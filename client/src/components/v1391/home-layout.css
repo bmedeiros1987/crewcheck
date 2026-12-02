@@ -11,3 +11,12 @@ html[data-crew-theme="light"] .cz-app .cc-home-shortcuts{background:#fff}html[da
 .cc-home-layout-heading>div{flex:1 1 10rem;min-width:0;overflow-wrap:anywhere}
 .cc-home-layout-heading>button{flex:0 1 auto;max-width:100%;justify-content:center;white-space:normal}
 .cc-home-layout-heading>button>svg{flex-shrink:0}
+
+.cc-home-seasonal-toggle {
+  display:flex;align-items:center;justify-content:space-between;gap:.6rem;width:100%;min-height:44px;
+  text-align:left;padding:.65rem .75rem;margin:.65rem 0;border:1px solid var(--cz-border);
+  border-radius:.7rem;background:var(--cz-card,transparent);color:inherit;font:inherit;
+}
+.cc-home-seasonal-toggle span {display:grid;gap:.15rem;}
+.cc-home-seasonal-toggle small {font-size:.8rem;}
+.cc-home-seasonal-toggle b {font-size:.8rem;}

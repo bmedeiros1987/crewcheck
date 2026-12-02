@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Hotel, MoonStar, Plane, CalendarDays } from 'lucide-react';
-import { classifyScheduleActivity } from '@/lib/scheduleActivityClassification';
+import { ArrowLeft, ChevronRight, Hotel, MoonStar, Plane, CalendarDays, Sparkles } from 'lucide-react';
+import { careStateForScheduleActivity, classifyScheduleActivity } from '@/lib/scheduleActivityClassification';
 import { rosterCardPresentation } from '@/lib/rosterPresentation';
 import { airportCity } from '@/lib/airports';
 import { savedStayEditorEvent } from '@/lib/stayEditorStore';
 import {
   associatedDetailedRest, dateInstant, detailedClock, detailedDayDate, detailedDayEvents, detailedDayKey,
   detailedDayLabel, detailedDuration, detailedFlightPlan, detailedIdentity, detailedNationalHoliday, detailedNextAction, detailedPresentation,
-  detailedRest, detailedShortDate, detailedText, resolveDetailedEvent, type DetailedEvent, type DetailedIdentity,
+  detailedRest, detailedSeasonalArt, detailedShortDate, detailedText, detailedVacationRange, resolveDetailedEvent, type DetailedEvent, type DetailedIdentity,
 } from '@/lib/flightDeckDetailed';
 import './flightdeck-detailed.css';
 
@@ -111,7 +111,11 @@ function FlightDetails({ event }: { event: DetailedEvent }) {
     </section>
   </>;
 }
-export function FlightDeckDetailed({ events, onRoster, onImport }: { events: DetailedEvent[]; onRoster: (date: Date) => void; onImport: () => void }) {
+function artPath(name: 'ferias' | 'natal' | 'reveillon') {
+  return import.meta.env.BASE_URL + 'assets/flightdeck-seasonal/' + name + '.webp';
+}
+
+export function FlightDeckDetailed({ events, onRoster, onImport, seasonalArt }: { events: DetailedEvent[]; onRoster: (date: Date) => void; onImport: () => void; seasonalArt: boolean }) {
   const [now,setNow] = useState(() => new Date());
   const today = detailedDayKey(now);
   const previousToday = useRef(today);
@@ -123,6 +127,10 @@ export function FlightDeckDetailed({ events, onRoster, onImport }: { events: Det
   const triggerBack = useRef<HTMLButtonElement>(null);
   const rows = detailedDayEvents(events,date);
   const holiday = detailedNationalHoliday(date);
+  // Feriado continua informativo mesmo quando decoração estiver desligada.
+  // Nenhuma saudação decorativa sobrepõe um dia de cuidado por luto.
+  const artAllowed = seasonalArt && !rows.some(candidate => careStateForScheduleActivity(candidate) === 'LUTO');
+  const holidayArt = artAllowed ? detailedSeasonalArt(date) : null;
   const next = detailedNextAction(events,date,now);
   const selected = resolveDetailedEvent(events,identity);
   const dates = [-1,0,1,2,3].map(delta => {
@@ -165,16 +173,23 @@ export function FlightDeckDetailed({ events, onRoster, onImport }: { events: Det
     <div className="cc-flightdeck-detail-days" role="group" aria-label="Dia da escala">
       {dates.map(day => { const key=detailedDayKey(day);return <button key={key} type="button" aria-label={detailedDayLabel(day)} aria-pressed={date===key} onClick={()=>setDate(key)}>{key.slice(-2)}</button>; })}
     </div>
-    {holiday && <aside className="cc-flightdeck-detail-holiday" aria-label="Feriado nacional"><CalendarDays aria-hidden="true"/><div><small>Feriado nacional</small><strong>{holiday}</strong></div></aside>}
+    {holidayArt ? <aside className="cc-flightdeck-detail-holiday cc-flightdeck-detail-holiday-art" aria-label={holiday ? 'Feriado nacional' : 'Data festiva'} data-seasonal-art={holidayArt.image}>
+      <img src={artPath(holidayArt.image)} alt="" loading="lazy" decoding="async" width={1100} height={367}/>
+      <div className="cc-flightdeck-seasonal-copy"><strong><Sparkles aria-hidden="true"/> {holidayArt.title}</strong>
+        <small>{detailedShortDate(detailedDayDate(date))} · {holiday ? 'Feriado nacional' : 'Véspera, não é feriado nacional'}</small>
+      </div>
+    </aside> : holiday && <aside className="cc-flightdeck-detail-holiday" aria-label="Feriado nacional"><CalendarDays aria-hidden="true"/><div><small>Feriado nacional</small><strong>{holiday}</strong></div></aside>}
     <div className="cc-flightdeck-detail-list">
       {rows.map((row,index) => {
         const c = row.canonical;
         const Icon = c?.kind === 'flight' ? Plane : c?.kind === 'journey-rest' ? MoonStar : classifyScheduleActivity(row) === 'PERNOITE' ? Hotel : CalendarDays;
         const details=info(row);
         const rest = c?.kind === 'stay' ? associatedDetailedRest(row,events) : null;
+        const vacation = detailedVacationRange(row,events);
         return <div className="cc-flightdeck-detail-entry" key={row.id+'-'+index}>
-          <button type="button" className="cc-flightdeck-detail-card" onClick={e=>openDetail(row,e.currentTarget)}>
-            <Icon aria-hidden="true"/><span><strong>{eventTitle(row)}</strong>{details.sub && <span>{details.sub}</span>}<small>{details.status}</small></span><ChevronRight aria-hidden="true"/>
+          <button type="button" className={'cc-flightdeck-detail-card' + (vacation && artAllowed ? ' cc-flightdeck-detail-vacation' : '')} onClick={e=>openDetail(row,e.currentTarget)}>
+            {vacation && artAllowed && <img src={artPath('ferias')} alt="" loading="lazy" decoding="async" width={1000} height={563} data-seasonal-art="ferias"/>}
+            <Icon aria-hidden="true"/><span><strong>{eventTitle(row)}</strong>{vacation ? <span>{dateSpan(vacation.start,vacation.end)} · Período na escala</span> : details.sub && <span>{details.sub}</span>}<small>{vacation ? 'Ver detalhes da programação' : details.status}</small></span><ChevronRight aria-hidden="true"/>
           </button>
           {rest && <button type="button" className="cc-flightdeck-detail-card" onClick={e=>openDetail(row,e.currentTarget,'rest')}>
             <MoonStar aria-hidden="true"/><span><strong>Descanso previsto</strong>

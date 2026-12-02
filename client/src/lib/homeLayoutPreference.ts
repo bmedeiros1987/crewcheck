@@ -6,6 +6,8 @@ export type HomeLayoutPreference = {
   mode: HomeMode;
   order: HomeSlotId[];
   visible: HomeSlotId[];
+  /** Undefined preserves the default on; false is the explicit decorative opt-out. */
+  seasonalArt?: boolean;
 };
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -41,7 +43,7 @@ export function normalizeHomeLayout(value: unknown): HomeLayoutPreference {
     : DEFAULT_HOME_LAYOUT.mode;
   const order = normalizeSlots(candidate.order, HOME_SLOT_ORDER);
   const visible = normalizeSlots(candidate.visible, REQUIRED_HOME_SLOTS);
-  return { version: 1, mode, order, visible };
+  return { version: 1, mode, order, visible, ...(candidate.version === 1 && typeof candidate.seasonalArt === 'boolean' ? { seasonalArt: candidate.seasonalArt } : {}) };
 }
 
 export function readHomeLayout(storage: PreferenceStorage, accountId: string | null | undefined): HomeLayoutPreference {

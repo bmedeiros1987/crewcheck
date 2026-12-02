@@ -8,7 +8,7 @@ export {DEFAULT_HOME_LAYOUT, readHomeLayout, saveHomeLayout} from './client/src/
 resolveDir:process.cwd(), loader:'ts' }, bundle:true, format:'esm', platform:'node', write:false });
 const {
  buildCanonicalRosterEvents,detailedDayEvents,detailedDayKey,detailedIdentity,resolveDetailedEvent,
- detailedRest,associatedDetailedRest,detailedNationalHoliday,detailedNextAction,detailedClock,detailedPresentation,detailedFlightPlan,
+ detailedRest,associatedDetailedRest,detailedNationalHoliday,detailedSeasonalArt,detailedVacationRange,detailedNextAction,detailedClock,detailedPresentation,detailedFlightPlan,
  DEFAULT_HOME_LAYOUT,readHomeLayout,saveHomeLayout,
 } = await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
 
@@ -59,10 +59,25 @@ assert.equal(detailedNationalHoliday('2027-01-01'),'Confraternização Universal
 assert.equal(detailedNationalHoliday('2026-12-24'),null);
 assert.equal(detailedNationalHoliday('2026-11-20'),'Dia Nacional de Zumbi e da Consciência Negra');
 assert.equal(detailedNationalHoliday('2023-11-20'),null);
+assert.equal(detailedSeasonalArt('2026-12-24')?.image,'natal');
+assert.equal(detailedSeasonalArt('2026-12-25')?.image,'natal');
+assert.equal(detailedSeasonalArt('2026-12-31')?.image,'reveillon');
+assert.equal(detailedSeasonalArt('2027-01-01')?.image,'reveillon');
+assert.equal(detailedSeasonalArt('2026-11-20'),null);
+const vacationDay=n=>({...day(n,[]),type:'DO',pairingCode:'VC'});
+const holidayEvents = buildCanonicalRosterEvents({days:[vacationDay(20),vacationDay(21),vacationDay(23)],month:12,year:2026,base:'BSB'}).map(c=>({...c,canonical:c}));
+const range=detailedVacationRange(holidayEvents.find(e=>e.canonical.date==='20/12/2026'),holidayEvents);
+assert.equal(detailedDayKey(range.start),'2026-12-20');
+assert.equal(detailedDayKey(range.end),'2026-12-21','do not extend vacation across unpublished dates');
+assert.equal(detailedVacationRange(route[0],rows),null);
 const memory=new Map(), storage={getItem:key=>memory.get(key)??null,setItem:(key,value)=>memory.set(key,value),removeItem:key=>memory.delete(key)};
 assert.equal(DEFAULT_HOME_LAYOUT.mode,'roster-mixed');
 assert.equal(saveHomeLayout(storage,'synthetic-A',{...DEFAULT_HOME_LAYOUT,mode:'roster-detailed'}),true);
 assert.equal(readHomeLayout(storage,'synthetic-A').mode,'roster-detailed');
 assert.equal(readHomeLayout(storage,'synthetic-B').mode,'roster-mixed');
 assert.equal(readHomeLayout(storage,null).mode,'roster-mixed');
+assert.equal(saveHomeLayout(storage,'synthetic-A',{...DEFAULT_HOME_LAYOUT,mode:'roster-detailed',seasonalArt:false}),true);
+assert.equal(readHomeLayout(storage,'synthetic-A').seasonalArt,false);
+assert.equal(readHomeLayout(storage,'synthetic-B').seasonalArt,undefined);
+assert.equal(readHomeLayout(storage,null).seasonalArt,undefined);
 console.log('PASS FlightDeck: ocorrência exata, reimportação, múltiplas etapas, virada em Brasília, repouso sem fallback, APZ provada, preferência por conta');

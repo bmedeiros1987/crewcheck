@@ -1,6 +1,6 @@
 import type { CanonicalRosterEvent } from './canonicalRoster';
 import { rosterDisplayIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from './rosterDisplayDate';
-import { classifyScheduleActivity, isProgramScheduleActivity, type ScheduleActivityLike } from './scheduleActivityClassification';
+import { careStateForScheduleActivity, classifyScheduleActivity, isProgramScheduleActivity, type ScheduleActivityLike } from './scheduleActivityClassification';
 
 const zone = ROSTER_DISPLAY_TIME_ZONE;
 const dateKey = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -182,4 +182,38 @@ export function detailedNationalHoliday(selectedRosterDay: string): string | nul
   const key = selectedRosterDay.slice(5);
   if (key === '11-20' && Number(selectedRosterDay.slice(0,4)) < 2024) return null;
   return nationalHolidays[key] || null;
+}
+
+export function detailedSeasonalArt(selectedRosterDay: string) {
+  const day = selectedRosterDay.slice(5);
+  if (day === '12-24' || day === '12-25') return { image: 'natal', title: 'Feliz Natal' } as const;
+  if (day === '12-31' || day === '01-01') return { image: 'reveillon', title: 'Feliz Ano Novo' } as const;
+  return null;
+}
+export function detailedVacationRange(event: DetailedEvent, events: DetailedEvent[]) {
+  if (!event.canonical || careStateForScheduleActivity(event) !== 'FERIAS') return null;
+  const published = rosterDisplayIso({canonical:event.canonical});
+  if (!published) return null;
+  const dates = new Set(events.flatMap(candidate => {
+    if (!candidate.canonical || careStateForScheduleActivity(candidate) !== 'FERIAS') return [];
+    const iso = rosterDisplayIso({canonical:candidate.canonical});
+    return iso ? [iso] : [];
+  }));
+  const start = detailedDayDate(published), end = detailedDayDate(published);
+  function advance(value: Date, step: number) {
+    const n = new Date(value);
+    n.setUTCDate(n.getUTCDate() + step);
+    return n;
+  }
+  for (;;) {
+    const previous = advance(start,-1);
+    if (!dates.has(detailedDayKey(previous))) break;
+    start.setTime(+previous);
+  }
+  for (;;) {
+    const next = advance(end,1);
+    if (!dates.has(detailedDayKey(next))) break;
+    end.setTime(+next);
+  }
+  return {start,end};
 }

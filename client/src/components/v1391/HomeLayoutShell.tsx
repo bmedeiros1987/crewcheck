@@ -37,7 +37,7 @@ function copyPreference(value: HomeLayoutPreference): HomeLayoutPreference {
   return { ...value, order: [...value.order], visible: [...value.visible] };
 }
 
-export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster, detailedRoster, detailedContext, editorOnly = false }: { slots: HomeLayoutSlot[]; standardContent?: ReactNode; shortcuts?: ReactNode; quickRoster?: ReactNode; detailedRoster?: ReactNode; detailedContext?: ReactNode; editorOnly?: boolean }) {
+export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster, detailedRoster, detailedContext, editorOnly = false }: { slots: HomeLayoutSlot[]; standardContent?: ReactNode; shortcuts?: ReactNode; quickRoster?: ReactNode; detailedRoster?: (seasonalArt: boolean) => ReactNode; detailedContext?: ReactNode; editorOnly?: boolean }) {
   const accountId = (() => { try { return getStoredUser()?.id || null; } catch { return null; } })();
   const [saved, setSaved] = useState(() => readHomeLayout(window.localStorage, accountId));
   const [draft, setDraft] = useState(() => copyPreference(saved));
@@ -145,6 +145,11 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
           <span>{draft.mode === mode && <Check aria-hidden="true"/>}</span><b>{modeCopy[mode].label}</b><small>{modeCopy[mode].detail}</small>
         </button>)}
       </div>
+      {draft.mode === 'roster-detailed' && <button type="button" className="cc-home-seasonal-toggle" role="switch" aria-checked={draft.seasonalArt !== false}
+        onClick={() => setDraft(current => ({...current, seasonalArt: current.seasonalArt === false}))}>
+        <span>Artes sazonais<small>Ilustrações de férias e datas festivas na Escala detalhada.</small></span>
+        <b aria-hidden="true">{draft.seasonalArt !== false ? 'Ativadas' : 'Desativadas'}</b>
+      </button>}
       {draft.mode === 'personalized' && <div className="cc-home-slot-editor">
         {draft.order.map((id, index) => {
           const slot = slotById.get(id);
@@ -163,7 +168,7 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
     <p className="cc-home-layout-status" role="status" aria-live="polite">{status}</p>
     <div className="cc-home-layout-content">
       {(preference.mode === 'personalized' || preference.mode === 'shortcuts') && shortcuts}
-      {preference.mode === 'roster-detailed' && detailedRoster ? <>{detailedContext}<div data-home-slot="next">{detailedRoster}</div>{['summary','limits','finance'].map(id => <div key={id} data-home-slot={id}>{slotById.get(id as HomeSlotId)?.content}</div>)}</>
+      {preference.mode === 'roster-detailed' && detailedRoster ? <>{detailedContext}<div data-home-slot="next">{detailedRoster(preference.seasonalArt !== false)}</div>{['summary','limits','finance'].map(id => <div key={id} data-home-slot={id}>{slotById.get(id as HomeSlotId)?.content}</div>)}</>
         : preference.mode === 'shortcuts' ? <>{['summary', 'limits'].map(id => <div key={id} data-home-slot={id}>{slotById.get(id as HomeSlotId)?.content}</div>)}</>
         : (preference.mode === 'roster' || preference.mode === 'roster-mixed') && quickRoster
         ? <><div data-home-slot="next">{quickRoster}</div>{['summary', 'limits'].map(id => <div key={id} data-home-slot={id}>{slotById.get(id as HomeSlotId)?.content}</div>)}</>
