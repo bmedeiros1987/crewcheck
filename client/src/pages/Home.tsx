@@ -3540,13 +3540,64 @@ function RadarView({ event }: { event: ZeroLeg }) {
   const verified = validatedRadarForEvent(event,state);
   const gateInfo = radarGateInfo(event,verified);
   const status = gateInfo.status || 'Não confirmado';
-  const gate = gateInfo.gate || 'Não confirmado';
-  const terminal = gateInfo.terminal || 'A confirmar';
-  const dep = event.departure;
-  const arr = event.arrival;
-  const quality = verified?.quality ? `${verified.quality}%` : 'Aguardando';
+  const operationalGate = gateInfo.gateSource === 'radar' && Boolean(gateInfo.gate);
+  const manualGate = gateInfo.gateSource === 'manual' && Boolean(gateInfo.gate);
+  const reportedGate = gateInfo.gateSource === 'reported' ? gateInfo.gate : '';
+  const displayGate = operationalGate || manualGate ? gateInfo.gate : '';
+  const gateSourceLabel = operationalGate ? 'Fonte operacional' : manualGate ? 'Informado por você' : '';
+  const gateTime = displayGate && gateInfo.updatedAtEpochMs > 0
+    ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(gateInfo.updatedAtEpochMs).replace(':','h')
+    : '';
+  const rosterDate = publishedGateDate(event.day?.date || event.canonical?.date);
+  const rosterDay = rosterDate ? `${rosterDate.slice(8,10)}/${rosterDate.slice(5,7)}` : '';
   const latency = verified?.latencyMs ? `${verified.latencyMs} ms` : '—';
-  return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>{flight || 'Voo'} · {event.origin} → {event.destination} · portão e status sincronizados com a próxima programação.</p></section><section className="cz-radar-screen"><article><div className="cz-radar-airline"><AirlineLogo code={airlineCode} name={airlineName}/><strong>{airlineName}</strong></div><h2>{flight || 'Voo'}</h2><p>{event.origin} → {event.destination}</p><strong>Portão: {gate} · {terminal}</strong><span>{radarFlightDateLabel(event)}</span><span>Status: {status}</span><span>{gateInfo.statusSource === 'manual' ? 'Informado por você' : gateInfo.statusSource === 'radar' ? 'Fonte operacional com evidência válida' : 'Sem confirmação operacional'}</span><span>Matrícula: {gateInfo.registration || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informado por você' : ''}</span>{Boolean(gateInfo.operationalConflicts?.length) && <span role="note">Há divergência; dados conflitantes não confirmados e valores manuais preservados.</span>}{event.status && <span>Planejamento da escala: {event.status}</span>}</article><article><Plane/><h2>Horários planejados da escala</h2><p>Partida {safe(dep, 'Não informada')} · Chegada {safe(arr, 'Não informada')}</p><strong>{verified?.ok ? 'Resposta recebida; confirmação por campo' : radarAvailabilityLabel(state)}</strong><span>{(state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message) || 'Consultando fontes operacionais disponíveis.'}</span></article><article><ShieldCheck/><h2>Qualidade</h2><p>Resposta {latency}; pontuação interna não comprova exatidão.</p><strong>{loading ? 'Atualizando...' : 'Seleção automática'}</strong><span>{state?.alternatives ? `${state.alternatives} fonte(s) responderam dentro do limite.` : 'Teste automático por disponibilidade.'}</span></article></section><section className="cz-toolbox"><h2>Ações</h2><div className="cz-tool-actions"><button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar e exportar ao card</button><button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button></div></section><ManualGateEditor event={event}/></>;
+  const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
+    : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
+  const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
+    || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
+  return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>Voo da sua escala</p></section>
+    <section className="cz-radar-screen" style={{gridTemplateColumns:'minmax(0,1fr)'}}>
+      <article aria-label="Voo e portão de embarque">
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
+          <strong>{airlineName} · {flight || 'Voo'}</strong>
+          {rosterDay && <span>{rosterDay} · Escala (Brasília)</span>}
+        </div>
+        <h2 style={{marginBlock:'12px'}}>{event.origin} → {event.destination}</h2>
+        <dl style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:12,margin:'0 0 16px',paddingBlockStart:12,borderTop:'1px solid var(--crew-border)'}}>
+          <div><dt style={{color:'var(--crew-muted)'}}>Partida prevista</dt><dd style={{margin:0}}><strong>{safe(event.departure,'Não informada')}</strong></dd></div>
+          <div><dt style={{color:'var(--crew-muted)'}}>Chegada prevista</dt><dd style={{margin:0}}><strong>{safe(event.arrival,'Não informada')}</strong></dd></div>
+        </dl>
+        <div style={{border:'1px solid var(--crew-border)',borderRadius:16,padding:14,background:'var(--crew-card-soft)'}} aria-live="polite">
+          <div style={{fontSize:12,fontWeight:700,textTransform:'uppercase'}}>Portão de embarque</div>
+          <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':'var(--crew-warn)'}}>{displayGate || 'Não confirmado'}</strong>
+          {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
+            : <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
+          {reportedGate && <div style={{marginBlockStart:6}}>Portão informado: {reportedGate} · a confirmar{gateInfo.reportedProvider ? ` (${gateInfo.reportedProvider})` : ''}</div>}
+        </div>
+        {Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência entre as informações. Os dados que você informou foram preservados.</p>}
+      </article>
+    </section>
+    <section className="cz-toolbox" aria-label="Ações do Radar">
+      <div className="cz-tool-actions">
+        <button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar Radar</button>
+        <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
+      </div>
+      <p role="status">{queryStatus}</p>
+      <details>
+        <summary>Detalhes do voo e da consulta</summary>
+        <p>{radarFlightDateLabel(event)}</p>
+        <p>Status: {status}{gateInfo.statusSource === 'manual' ? ' · informado por você' : gateInfo.statusSource === 'radar' ? ' · fonte operacional' : ' · sem confirmação operacional'}</p>
+        <p>Matrícula: {gateInfo.registration || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informada por você' : ''}</p>
+        {event.status && <p>Planejamento da escala: {event.status}</p>}
+        {gateInfo.plannedGate && <p>Portão na escala: {gateInfo.plannedGate} · não é confirmação em tempo real</p>}
+        <p>{queryDetail}</p>
+        {verified?.latencyMs && <p>Tempo de resposta: {latency}</p>}
+        <div className="cz-tool-actions">
+          <button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button>
+        </div>
+      </details>
+    </section>
+    <ManualGateEditor event={event}/></>;
 }
 
 type WeatherDisplayMode = 'both' | 'raw' | 'decoded';

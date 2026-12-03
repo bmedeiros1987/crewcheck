@@ -43,7 +43,15 @@ for(const component of ['FlightCard','RadarView']){
  let html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} cannot display neighboring gate`);assert(html.includes('24'),`${component} retains manual`);assert(html.includes('Escala 14/10/2032'));assert(html.includes('America/Sao_Paulo'));
  manual=null;cached={...good,updatedAt:now,sourceReceivedAt:now};html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} receipt without field observation is not operational`);
  manual=null;cached={...provenGood,updatedAt:now-31*60000,sourceReceivedAt:now-31*60000};html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} stale source denied`);
- cached={...provenGood,updatedAt:now,sourceReceivedAt:now};html=renderToStaticMarkup(client[component]({event}));assert(html.includes('99'),`${component} verified planned occurrence accepted despite estimated next day`);manual={scheduledDepartureUtc:'2032-10-14T12:00:00Z',origin:'GRU',destination:'REC',gate:'24',terminal:'1',author:'fixture',flight:'LA100',date:'2032-10-14',setAtEpochMs:now};
+ cached={...provenGood,updatedAt:now,sourceReceivedAt:now};html=renderToStaticMarkup(client[component]({event}));assert(html.includes('99'),`${component} verified planned occurrence accepted despite estimated next day`);if(component==='RadarView'){
+   assert.match(html,/data-radar-gate-value[^>]*>99<\/strong>/);
+   assert.match(html,/Fonte operacional · 09h00 \(Brasília\)/);
+   assert.match(html,/<summary>Detalhes do voo e da consulta<\/summary>/);
+   assert.doesNotMatch(html,/portão e status sincronizados/);
+   cached={...provenGood,gate:'',operationalEvidence:{},updatedAt:now};html=renderToStaticMarkup(client[component]({event}));
+   assert.match(html,/data-radar-gate-value[^>]*>Não confirmado<\/strong>/);
+   assert.match(html,/Voo localizado, sem portão confirmado/);
+ }manual={scheduledDepartureUtc:'2032-10-14T12:00:00Z',origin:'GRU',destination:'REC',gate:'24',terminal:'1',author:'fixture',flight:'LA100',date:'2032-10-14',setAtEpochMs:now};
 }
 const rbr={...event,origin:'RBR',day:{date:'14/10/2032'},canonical:{date:'2032-10-14',startDateTime:'2032-10-14T03:30:00Z'}};const label=client.radarFlightDateLabel(rbr);assert(label.includes('Escala 14/10/2032'));assert(label.includes('Origem 13/10/2032'));assert(label.includes('America/Rio_Branco'));
 for(const flight of ['LAN100','LA 100','TAM100','JJ100','LAN100-suffix','LA0100'])assert.equal(policy.radarFlightId(flight),m.exports.canonicalFlightId(flight));
