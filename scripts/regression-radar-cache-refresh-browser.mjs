@@ -121,7 +121,15 @@ try {
   await ctx.addInitScript(()=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYNTHETIC-A',name:'Synthetic'}));localStorage.setItem('crewcheck_auth_token','synthetic-SYNTHETIC-A');const add=window.addEventListener.bind(window),remove=window.removeEventListener.bind(window);window.radarListeners=new Set();window.addEventListener=(name,fn,...args)=>{if(name==='crewcheck:radar-updated')window.radarListeners.add(fn);return add(name,fn,...args)};window.removeEventListener=(name,fn,...args)=>{if(name==='crewcheck:radar-updated')window.radarListeners.delete(fn);return remove(name,fn,...args)}});
   const page=await ctx.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));await page.clock.install({time:new Date('2032-10-20T10:00:00Z')});await page.goto(origin);
   const gateLine=page.locator('[data-radar-gate-value]');
-  const gateIs=async value=>assert.equal(await gateLine.innerText(),value);
+  // These cache fixtures carry an occurrence-matched provider report, not
+  // a field observation. The highlighted operational gate must stay empty.
+  const gateReport=page.locator('article[aria-label="Voo e portão de embarque"]').getByText(/^Portão informado:/);
+  const gateIs=async value=>{
+   const reported=value!=='Não confirmado'&&value!=='M1';
+   assert.equal(await gateLine.innerText(),value==='M1'?'M1':'Não confirmado');
+   assert.equal(await gateReport.count(),reported?1:0);
+   if(reported)assert((await gateReport.innerText()).startsWith('Portão informado: '+value+' · a confirmar'));
+  };
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const completeReply=async(index,gate,extra={})=>{let timer;try{return await Promise.race([page.evaluate(({index,gate,extra})=>window.reply(index,gate,extra),{index,gate,extra}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Synthetic Radar read did not complete within 5000ms')),5000)})])}finally{clearTimeout(timer)}};
   const reply=async(index,gate,extra={})=>{await completeReply(index,gate,extra);await settle()};
@@ -129,7 +137,7 @@ try {
   const start=async()=>{const n=await count();await page.evaluate(()=>window.fetchRadar());await page.waitForFunction(n=>window.requests.length===n+1,n);return n};
   const queryGate=async(gate,extra={})=>{const n=await start();await reply(n,gate,extra);return n};
   await page.waitForFunction(()=>window.requests?.length===1).catch(async error=>{console.error(JSON.stringify({errors,body:await page.locator('body').innerText()}));throw error});await gateIs('Não confirmado');
-  await reply(0,'12');await gateIs('12');assert.equal(await page.getByText(/Fonte operacional · /).count(),1);
+  await reply(0,'12');await gateIs('12');assert.equal(await page.getByText(/Fonte operacional · /).count(),0);
   await queryGate('14');await gateIs('14');assert.equal(await page.evaluate(()=>window.radarListeners.size),1);
   const beforeSignals=await count();
   await page.evaluate(()=>window.signal('other-occurrence',{gate:'FORGED'}));await settle();await gateIs('14');
