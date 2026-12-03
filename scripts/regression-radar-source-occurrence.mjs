@@ -30,7 +30,7 @@ const good=await scope.handleRadar({}, {},url);assert.equal(good.ok,true);assert
 selectedNow=Date.parse('2032-10-14T02:59:59Z');const calls=providerCalls;await scope.handleRadar({}, {},url);assert.equal(providerCalls,calls,'force before origin day remains zero-provider');selectedNow=now;
 console.log('PASS actual raw/prepared server: neighboring-only row blocked, canonical URL override, aliases, delayed same flight and pre-day force');
 const compiled=await build({stdin:{contents:"export {resolveNextFlightGate,canonicalFlightId,RADAR_GATE_STALE_MS} from './client/src/lib/nextFlightGate';export {radarAvailabilityLabel} from './client/src/lib/radarAvailability';",resolveDir:root},bundle:true,platform:'node',format:'cjs',write:false});const m={exports:{}};Function('module','exports','require',compiled.outputFiles[0].text)(m,m.exports,require);
-const provenGood={...good,sourceOrigin:'GRU',sourceDestination:'REC',operationalEvidence:{gate:{version:1,value:'99',sourceObservedAt:'2032-10-14T12:00:00Z',provenance:'synthetic-field-observation'}}};
+const provenGood={...good,sourceOrigin:'GRU',sourceDestination:'REC',operationalEvidence:{gate:{version:1,value:'99',sourceObservedAt:'2032-10-14T11:54:00Z',provenance:'synthetic-field-observation'}}};
 let cached={...provenGood,updatedAt:now},manual={scheduledDepartureUtc:'2032-10-14T12:00:00Z',gate:'24',terminal:'1',author:'fixture',flight:'LA100',date:'2032-10-14',origin:'GRU',destination:'REC',setAtEpochMs:now};
 const event={id:'fixture-event',kind:'flight',flightNumber:'LA100',origin:'GRU',destination:'REC',day:{date:'14/10/2032'},date:new Date('2032-10-14T12:00:00Z'),canonical:{date:'2032-10-14',startDateTime:'2032-10-14T12:00:00Z'},departure:'09:00',arrival:'11:00'};
 const client=vm.createContext({...policy,...m.exports,followedFlight,resolveNextFlightGate:input=>m.exports.resolveNextFlightGate({...input,now}),React,Date:class extends Date{static now(){return now;}},localStorage:{},getStoredUser:()=>({}),manualGateAccountKey:()=> 'fixture-account',readManualGate:()=>manual,readRadarSnapshot:()=>cached,readBrowserRadarSnapshot:()=>cached,browserRadarContext:{revision:'synthetic-owned-reader'},useRadarSnapshot:()=>cached,
@@ -40,12 +40,12 @@ function visit(n){if(ts.isJsxOpeningElement(n)||ts.isJsxSelfClosingElement(n)){c
 vm.runInContext(extract('client/src/pages/Home.tsx',['followCandidate'],true,true)+extract('client/src/pages/Home.tsx',['browserRadarSignature','validatedRadarForEvent','radarGateInfo','radarFlightDateLabel','FlightCard','RadarView'],false,true),client);
 for(const component of ['FlightCard','RadarView']){
  cached={...provenGood,scheduledDepartureUtc:'2032-10-15T12:00:00Z',departure:'2032-10-15T12:00:00Z',updatedAt:now};
- let html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} cannot display neighboring gate`);assert(html.includes('24'),`${component} retains manual`);assert(html.includes('Escala 14/10/2032'));assert(html.includes('America/Sao_Paulo'));
+ let html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} cannot display neighboring gate`);assert(html.includes('24'),`${component} retains manual`);if(component==='RadarView')assert.match(html,/Informado por você · Registrado às 09h00 \(Brasília\)/);assert(html.includes('Escala 14/10/2032'));assert(html.includes('America/Sao_Paulo'));
  manual=null;cached={...good,updatedAt:now,sourceReceivedAt:now};html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} receipt without field observation is not operational`);
  manual=null;cached={...provenGood,updatedAt:now-31*60000,sourceReceivedAt:now-31*60000};html=renderToStaticMarkup(client[component]({event}));assert(!html.includes('99'),`${component} stale source denied`);
  cached={...provenGood,updatedAt:now,sourceReceivedAt:now};html=renderToStaticMarkup(client[component]({event}));assert(html.includes('99'),`${component} verified planned occurrence accepted despite estimated next day`);if(component==='RadarView'){
    assert.match(html,/data-radar-gate-value[^>]*>99<\/strong>/);
-   assert.match(html,/Fonte operacional · 09h00 \(Brasília\)/);
+   assert.match(html,/Fonte operacional · Recebido às 09h00 \(Brasília\)/);
    assert.match(html,/<summary>Detalhes do voo e da consulta<\/summary>/);
    assert.doesNotMatch(html,/portão e status sincronizados/);
    cached={...provenGood,gate:'',operationalEvidence:{},updatedAt:now};html=renderToStaticMarkup(client[component]({event}));
