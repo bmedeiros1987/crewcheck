@@ -76,7 +76,7 @@ function octoberSanitizerRegressions(sanitizer, expectVulnerable = false) {
 }
 
 try {
-  assert.equal(purifier.version, '3.4.17', 'the pinned patched sanitizer must actually execute');
+  assert.equal(purifier.version, '3.5.0', 'the pinned patched sanitizer must actually execute');
   octoberSanitizerRegressions(purifier);
   if (process.env.CREWCHECK_QA_PREVIOUS_DOMPURIFY_PACKAGE) {
     const previousRequire = createRequire(process.env.CREWCHECK_QA_PREVIOUS_DOMPURIFY_PACKAGE);
@@ -84,7 +84,7 @@ try {
     octoberSanitizerRegressions(previousRequire('dompurify')(window), true);
     console.log('PASS negative control: DOMPurify 3.4.16 retains detached handlers, shadow templates and XHTML SMIL href target; no execution');
   }
-  console.log('PASS DOMPurify 3.4.17: 10 parent/sibling hook probes, 6 shadow template probes and XHTML SMIL guard');
+  console.log('PASS DOMPurify 3.5.0: 10 parent/sibling hook probes, 6 shadow template probes and XHTML SMIL guard');
   assert(!purifier.sanitize('<img src=x onerror="window.pwned=1"><script>bad()</script>').includes('onerror'));
   for (const hook of ['afterSanitizeElements', 'afterSanitizeAttributes']) {
     purifier.removeAllHooks();
