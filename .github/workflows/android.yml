@@ -41,7 +41,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  watchface-format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      definitions: ${{ steps.validate.outputs.definitions }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.13.0'
+      - name: Check out Google's pinned Watch Face Format schema
+        uses: actions/checkout@v6
+        with:
+          repository: google/watchface
+          ref: 84fdc8821294f17ce099db54ec2f202c5783b4c1
+          path: wff-spec
+          sparse-checkout: third_party/wff/specification/documents
+          persist-credentials: false
+      - name: Install the XSD 1.1 validator
+        run: python3 -m pip install 'xmlschema==4.1.0' 'elementpath==5.1.4'
+      - name: Validate the original Watch Face Format definitions
+        run: python3 scripts/android-play/validate_watchface.py --schema-root wff-spec/third_party/wff/specification/documents
+      - name: Prepare canonical sources
+        run: node scripts/v139/apply.mjs
+      - name: Validate and fingerprint the prepared Watch Face Format definitions
+        id: validate
+        run: |
+          definitions=$(python3 scripts/android-play/validate_watchface.py --schema-root wff-spec/third_party/wff/specification/documents)
+          echo "definitions=$definitions" >> "$GITHUB_OUTPUT"
+          node scripts/regression-watchface-premium-layout.mjs
+
   build:
+    needs: watchface-format
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -123,6 +157,10 @@ jobs:
         run: curl --fail --location --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
       - name: Verify actual bundle manifests, signing and destinations
         run: python3 scripts/android-play/validate.py --bundletool "$RUNNER_TEMP/bundletool.jar" --output "$RUNNER_TEMP/play-bundles"
+      - name: Match packaged Watch Face Format definitions to the validated XML
+        env:
+          VALIDATED_WATCHFACE_DEFINITIONS: ${{ needs.watchface-format.outputs.definitions }}
+        run: python3 scripts/android-play/validate_watchface.py --bundle "$RUNNER_TEMP"/play-bundles/CrewCheck-watchface-*.aab
       - name: Upload mobile AAB
         uses: actions/upload-artifact@v4
         with:
