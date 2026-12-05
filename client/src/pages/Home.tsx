@@ -5739,27 +5739,36 @@ export default function Home() {
   const gateNoticeEvent = gateNoticeTarget?.isCurrent() && alertRosterOwned(bundle.roster)
     ? gateNoticeRosterEvent(bundle.roster,events,gateNoticeTarget.target) : null;
   useEffect(()=>{
-    let current=true;
-    const session=captureAuthSession(), entryView=activeViewRef.current, navigation=gateNoticeNavigation.current;
+    let mounted=true, requestRevision=0;
     const clear=()=>{
-      current=false;setGateNoticePending(null);
+      requestRevision++;setGateNoticePending(null);
       // Same-owner refresh/storage changes can leave Radar open. Keep an invalid
       // notice context so it renders unavailable instead of another next flight.
       setGateNoticeTarget(notice=>notice?{...notice,isCurrent:()=>false}:null);
     };
+    const readMarker=()=>{
+      if(!window.location.hash.startsWith('#cc-gate='))return;
+      clear();
+      const request=requestRevision, session=captureAuthSession(), entryView=activeViewRef.current, navigation=gateNoticeNavigation.current;
+      // The reader consumes the marker synchronously with replaceState. Duplicate
+      // hash events cannot refetch it; a later marker starts its own fenced request.
+      void readGateNoticeFromLocation().then(target=>{
+        if (!mounted || request!==requestRevision || !target || !session.isCurrent() || activeViewRef.current!==entryView
+         || gateNoticeNavigation.current!==navigation || !(Date.parse(target.expiresAt)>Date.now())) return;
+        // The authenticated target can arrive before active-roster bootstrap.
+        // Retain it only in this session; a matching owned roster must admit navigation.
+        setGateNoticePending({target,isCurrent:session.isCurrent,entryView,navigation});
+      }).catch(()=>{});
+    };
     const authEvents=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired'];
     for(const name of authEvents) window.addEventListener(name,clear);
     const onStorage=(event:StorageEvent)=>{if(event.key===null || event.key==='crewcheck_auth_token' || event.key==='crewcheck_auth_user') clear();};
+    const onPopstate=()=>{clear();readMarker();};
     window.addEventListener('storage',onStorage);
-    window.addEventListener('popstate',clear);
-    void readGateNoticeFromLocation().then(target=>{
-      if (!current || !target || !session.isCurrent() || activeViewRef.current!==entryView
-       || gateNoticeNavigation.current!==navigation || !(Date.parse(target.expiresAt)>Date.now())) return;
-      // The authenticated target can arrive before active-roster bootstrap.
-      // Retain it only in this session; a matching owned roster must admit navigation.
-      setGateNoticePending({target,isCurrent:session.isCurrent,entryView,navigation});
-    });
-    return()=>{current=false;window.removeEventListener('storage',onStorage);window.removeEventListener('popstate',clear);for(const name of authEvents) window.removeEventListener(name,clear);};
+    window.addEventListener('popstate',onPopstate);
+    window.addEventListener('hashchange',readMarker);
+    readMarker();
+    return()=>{mounted=false;requestRevision++;window.removeEventListener('storage',onStorage);window.removeEventListener('popstate',onPopstate);window.removeEventListener('hashchange',readMarker);for(const name of authEvents) window.removeEventListener(name,clear);};
   },[]);
   useEffect(()=>{
     const pending=gateNoticePending;

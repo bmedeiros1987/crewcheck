@@ -98,16 +98,15 @@ const home=fs.readFileSync(new URL('../client/src/pages/Home.tsx',import.meta.ur
 const entryStart=home.indexOf('  const [gateNoticeTarget,'),entryEnd=home.indexOf('  const event = nextFlight(events);',entryStart);
 assert(entryStart>0&&entryEnd>entryStart);
 const host=await transform('function renderEntry(){\n'+home.slice(entryStart,entryEnd)+'\nreturn {selected:gateNoticeEvent,hasNotice:gateNoticeTarget!==null};}\nglobalThis.renderEntry=renderEntry;',{loader:'ts',format:'cjs'});
-function entryFixture({loaded=false,response=read.payload.target}={}){
- let currentTime=now,currentSession=true,dirty=false,stateIndex=0,effectIndex=0,fetches=0,resolveResponse,nextTimer=0;
- const values=[],effects=[],queued=[],timers=new Map();
- const responsePromise=new Promise(resolve=>resolveResponse=resolve);
- const window=new EventTarget();window.setTimeout=(run,delay)=>{const id=++nextTimer;timers.set(id,{run,at:currentTime+delay});return id;};window.clearTimeout=id=>timers.delete(id);
+function entryFixture({loaded=false,response=read.payload.target,initialHash='#cc-gate='+'a'.repeat(64)}={}){
+ let currentTime=now,currentSession=true,authGeneration=0,dirty=false,stateIndex=0,effectIndex=0,fetches=0,nextTimer=0;
+ const values=[],effects=[],queued=[],responses=[],timers=new Map();
+ const window=new EventTarget();window.location={hash:initialHash};window.setTimeout=(run,delay)=>{const id=++nextTimer;timers.set(id,{run,at:currentTime+delay});return id;};window.clearTimeout=id=>timers.delete(id);
  const ctx={window,bundle:{roster:loaded?roster:{days:[]}},events:loaded?events:[],rosterOwned:true,view:'cockpit',activeViewRef:{current:'cockpit'},gateNoticeNavigation:{current:0},
   Date:class extends Date{static now(){return currentTime;}},
-  captureAuthSession:()=>({isCurrent:()=>currentSession}),alertRosterOwned:value=>value===roster&&ctx.rosterOwned,
+  captureAuthSession:()=>{const generation=authGeneration;return{isCurrent:()=>currentSession&&generation===authGeneration};},alertRosterOwned:value=>value===roster&&ctx.rosterOwned,
   gateNoticeRosterEvent:(r,e,target)=>lib.gateNoticeRosterEvent(r,e,target,currentTime),
-  readGateNoticeFromLocation:()=>{fetches++;return responsePromise;},
+  readGateNoticeFromLocation:()=>{if(!window.location.hash.startsWith('#cc-gate='))return Promise.resolve(null);window.location.hash='';fetches++;return new Promise(resolve=>responses.push(resolve));},
   setView:view=>{ctx.gateNoticeNavigation.current++;ctx.view=view;ctx.activeViewRef.current=view;dirty=true;},
   useState:initial=>{const index=stateIndex++;if(!(index in values))values[index]=initial;return[values[index],next=>{const value=typeof next==='function'?next(values[index]):next;if(!Object.is(values[index],value)){values[index]=value;dirty=true;}}];},
   useRef:initial=>ctx.useState({current:initial})[0],
@@ -118,11 +117,15 @@ function entryFixture({loaded=false,response=read.payload.target}={}){
  function flush(){let renders=0;do{dirty=false;stateIndex=0;effectIndex=0;rendered=ctx.renderEntry();while(queued.length)queued.shift()();assert(++renders<20,'effects must settle without polling');}while(dirty);}
  flush();
  return{get view(){return ctx.view;},get selected(){return rendered.selected;},get hasNotice(){return rendered.hasNotice;},get fetches(){return fetches;},
-  async reply(){resolveResponse(response);await Promise.resolve();await Promise.resolve();flush();},
+  async reply(index=responses.length-1,answer=response){assert(responses[index],'expected one admitted marker request');responses[index](answer);await Promise.resolve();await Promise.resolve();flush();},
   load({owned=true,duplicate=false}={}){ctx.bundle={roster};ctx.events=duplicate?[...events,...events]:events;ctx.rosterOwned=owned;flush();},
   navigate(view){ctx.setView(view);flush();},
   expire(){currentTime=Date.parse(read.payload.target.expiresAt)+1;for(const[id,timer]of[...timers])if(timer.at<=currentTime){timers.delete(id);timer.run();}flush();},
-  invalidate(name='crewcheck:auth-changed'){currentSession=false;window.dispatchEvent(Object.assign(new Event(name),name==='storage'?{key:'crewcheck_auth_user'}:{}));flush();},
+  invalidate(name='crewcheck:auth-changed'){currentSession=false;authGeneration++;window.dispatchEvent(Object.assign(new Event(name),name==='storage'?{key:'crewcheck_auth_user'}:{}));flush();},
+  authenticate(){currentSession=true;authGeneration++;window.dispatchEvent(new Event('crewcheck:auth-changed'));flush();},
+  warmClick(hash='#cc-gate='+'b'.repeat(64),popstateFirst=false){window.location.hash=hash;if(popstateFirst)window.dispatchEvent(new Event('popstate'));window.dispatchEvent(new Event('hashchange'));flush();},
+  duplicateHashEvent(){window.dispatchEvent(new Event('hashchange'));flush();},
+  get hash(){return window.location.hash;},
   popstate(){window.dispatchEvent(new Event('popstate'));flush();},
  };
 }
@@ -155,3 +158,21 @@ for(const invalidation of ['crewcheck:auth-changed','storage']){
  entry.navigate('cockpit');assert.equal(entry.hasNotice,false,'explicit navigation away clears unavailable context');
 }
 console.log('PASS literal Home entry hooks: delayed roster, exact-owned match, TTL before/after navigation, missing/ambiguous/foreign roster, user navigation/ABA/popstate/session cancellation; one target fetch, no polling.');
+entry=entryFixture({loaded:true,initialHash:''});assert.equal(entry.fetches,0);
+entry.warmClick();assert.equal(entry.fetches,1,'same-document worker navigation must consume a warm gate marker');
+assert.equal(entry.hash,'');entry.duplicateHashEvent();assert.equal(entry.fetches,1,'duplicate consumed event cannot refetch');
+await entry.reply();assert.equal(entry.view,'radar');assert.equal(entry.selected?.id,events[0].id);
+entry.warmClick('#unrelated');assert.equal(entry.fetches,1,'unrelated hashes are ignored');assert.equal(entry.selected?.id,events[0].id);
+for(const cancellation of ['popstate','navigation','auth']){
+ entry=entryFixture({loaded:true,initialHash:''});entry.warmClick();
+ if(cancellation==='popstate')entry.popstate();else if(cancellation==='navigation')entry.navigate('weather');else entry.invalidate();
+ await entry.reply();assert.equal(entry.selected,null,'cancelled warm response cannot admit a flight');
+ if(cancellation==='auth')entry.authenticate();
+ entry.warmClick('#cc-gate='+'c'.repeat(64),true);assert.equal(entry.fetches,2,'a later legitimate click remains admissible after cancellation');
+ await entry.reply();assert.equal(entry.selected?.id,events[0].id);assert.equal(entry.view,'radar');
+}
+entry=entryFixture({initialHash:''});entry.warmClick();entry.warmClick('#cc-gate='+'c'.repeat(64));
+await entry.reply(1,{...read.payload.target,destination:'BSB'});entry.load();assert.equal(entry.view,'cockpit');
+await entry.reply(0);assert.equal(entry.view,'cockpit','older response cannot replace the latest unmatched notice');
+entry.warmClick('#cc-gate='+'d'.repeat(64));await entry.reply();assert.equal(entry.view,'radar');assert.equal(entry.fetches,3);
+console.log('PASS literal warm entry: hashchange/popstate, consumed duplicate events, unrelated hashes, independent request sequences and new valid clicks after navigation/session cancellation; no repeated fetch or provider calls.');
