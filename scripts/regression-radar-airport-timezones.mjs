@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { build } from 'esbuild';
-import { airportTimeZone, reviewedAirportTimeZones } from '../shared/airport-timezones.mjs';
+import { airportTimeZone, radarAirportTimeZone, reviewedAirportTimeZones, reviewedRadarAirportTimeZones } from '../shared/airport-timezones.mjs';
 import { baseTimeZone } from '../shared/timezone-choice.mjs';
 import * as policy from '../shared/gate-query-day.mjs';
 
@@ -43,6 +43,29 @@ vm.runInContext(ts.transpileModule(presentationDeclarations+'\n'+presentationFun
 }
 vm.runInContext(ts.transpileModule(caller.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
 const zones = {JPA:'America/Fortaleza',FLN:'America/Sao_Paulo',NAT:'America/Fortaleza',VIX:'America/Sao_Paulo',JFK:'America/New_York',LIS:'Europe/Lisbon'};
+// Explicit expectations, based on the origin's clock (not the BRT roster clock).
+const extraWindows = [
+  ['OPS','2026-12-04','2026-12-04T04:00:00Z','2026-12-05T04:00:00Z','2026-12-05T03:30:00Z'],
+  ['FEN','2026-12-05','2026-12-05T02:00:00Z','2026-12-06T02:00:00Z','2026-12-05T02:30:00Z'],
+  ['LHR','2026-10-25','2026-10-24T23:00:00Z','2026-10-26T00:00:00Z','2026-10-25T12:00:00Z'],
+  ['LHR','2026-03-29','2026-03-29T00:00:00Z','2026-03-29T23:00:00Z','2026-03-29T12:00:00Z'],
+  ['MIA','2026-11-01','2026-11-01T04:00:00Z','2026-11-02T05:00:00Z','2026-11-01T12:00:00Z'],
+  ['MEX','2026-07-18','2026-07-18T06:00:00Z','2026-07-19T06:00:00Z','2026-07-18T12:00:00Z'],
+  ['CUN','2026-07-18','2026-07-18T05:00:00Z','2026-07-19T05:00:00Z','2026-07-18T12:00:00Z'],
+  ['ASU','2026-07-18','2026-07-18T03:00:00Z','2026-07-19T03:00:00Z','2026-07-18T12:00:00Z'],
+  ['AKL','2026-12-05','2026-12-04T11:00:00Z','2026-12-05T11:00:00Z','2026-12-05T01:00:00Z'],
+];
+const catalogSource = fs.readFileSync(new URL('client/src/lib/airports.ts',root),'utf8');
+const catalogCodes = [...catalogSource.split('export function airportCity')[0].matchAll(/^  ([A-Z]{3}):/gm)].map(match=>match[1]);
+assert(catalogCodes.length >= 26);
+for (const code of catalogCodes) assert.ok(radarAirportTimeZone(code), 'Radar must cover product catalog: '+code);
+for (const [code, data] of Object.entries(reviewedRadarAirportTimeZones)) {
+  assert.equal(radarAirportTimeZone(code.toLowerCase()),data.zone);
+  assert.equal(airportTimeZone(code),'','Radar coverage must not expand unrelated consumers');
+  assert.equal(baseTimeZone(code),'');
+  assert.equal(radarAirportTimeZone(data.icao),'','Radar occurrence identity remains IATA only');
+  assert.doesNotThrow(()=>new Intl.DateTimeFormat('en',{timeZone:data.zone}).format(0));
+}
 const identity = (origin, departureDate='2032-10-14', scheduledDepartureUtc='2032-10-14T15:00:00Z') => ({flight:'LA100',origin,destination:'REC',departureDate,scheduledDepartureUtc});
 const oldDeviceZone = process.env.TZ;
 try {
@@ -54,7 +77,7 @@ try {
       assert.equal(baseTimeZone(origin),'','Operational coverage must not expand personal base preference');
       assert(Object.isFrozen(reviewedAirportTimeZones[origin]));
     }
-    for (const origin of [...Object.keys(zones),'GRU','CPV','RBR','MAO','REC','ZZZ']) {
+    for (const origin of [...Object.keys(zones),...Object.keys(reviewedRadarAirportTimeZones),'GRU','CPV','RBR','MAO','REC','ZZZ']) {
       const roster={month:10,year:2032,base:'GRU',days:[{date:'14/10/2032',type:'VOO',legs:[{flightNumber:'LA100',origin,destination:'REC',departureTime:'12:00',arrivalTime:'15:00'}]}]};
       const events=buildCanonicalRosterEvents(roster), canonical=events.find(e=>e.kind==='flight');
       assert(canonical); assert.equal(canonical.startDateTime,'2032-10-14T15:00:00.000Z');
@@ -63,15 +86,23 @@ try {
       assert.equal(Boolean(policy.findPublishedGateOccurrence(roster,id,events)),known);
       assert.equal(policy.findPublishedGateOccurrence(roster,{...id,scheduledDepartureUtc:'2032-10-14T16:00:00Z'},events),null);
       const event={...canonical,canonical,date:new Date(canonical.startDateTime),originTimeZone:'Invented/Zone',timeZone:'Pacific/Auckland'};
-      now=Date.parse('2032-10-14T12:00:00Z');
+      now=Date.parse(canonical.startDateTime);
       const before=requests.length, result=await ctx.fetchRadarSnapshot(event,true);
       assert.equal(requests.length-before,known?1:0,origin+' must query only with a verified zone');
       if(!known) { assert.equal(result.querySuppressed,true); continue; }
       assert.equal(result.ok,true);
       assert.equal(policy.radarResultDecision({...result,sourceReceivedAt:now},id,now).allowed,true);
-      now=Date.parse('2032-10-13T12:00:00Z');
+      now=Date.parse(canonical.startDateTime)-48*60*60*1000;
       const count=requests.length, future=await ctx.fetchRadarSnapshot(event,true);
       assert.equal(requests.length,count); assert.equal(future.queryReason,'outside-published-flight-day');
+    }
+    for (const [origin,date,start,end,stamp] of extraWindows) {
+      const id=identity(origin,date,stamp), a=Date.parse(start), b=Date.parse(end);
+      assert.equal(policy.originFlightDate(stamp,origin),date,origin);
+      assert.equal(policy.gateQueryDay(id,a-1).allowed,false,origin);
+      assert.equal(policy.gateQueryDay(id,a).allowed,true,origin);
+      assert.equal(policy.gateQueryDay(id,b-1).allowed,true,origin);
+      assert.equal(policy.gateQueryDay(id,b).allowed,false,origin);
     }
     // UTC boundaries are explicit independent expectations, including 23/25-hour DST days.
     const windows=[
@@ -91,7 +122,7 @@ try {
       assert.equal(policy.originFlightDate(a,origin),date);
     }
     for (const code of ['ZZZ','XYZ','SBFL','J F K','America/New_York','',null]) {
-      assert.equal(airportTimeZone(code),'');
+      assert.equal(radarAirportTimeZone(code),'');
       assert.equal(policy.gateQueryDay({...identity(code),originTimeZone:'America/Sao_Paulo'},Date.parse('2032-10-14T12:00:00Z')).allowed,false);
     }
     for (const date of ['2032-02-30','2031-02-29','2032-13-01','garbage','']) assert.equal(policy.gateQueryDay(identity('JFK',date),Date.now()).allowed,false);
