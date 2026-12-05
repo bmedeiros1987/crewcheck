@@ -43,7 +43,14 @@
         };
       }),
       reports: () => transaction((store,done)=>{const values=[];const req=store.openCursor();req.onsuccess=()=>{const cursor=req.result;if(!cursor)return done(values);if(String(cursor.key).startsWith('event:')&&cursor.value.report&&values.length<50)values.push({key:cursor.key,...cursor.value.report});cursor.continue();};}),
-      acknowledge: keys => transaction((store,done)=>{for(const key of keys){const req=store.get(key);req.onsuccess=()=>{if(req.result)store.put({...req.result,report:null},key);};}done(null);}),
+      // Clear only the snapshot actually uploaded. A click may replace the
+      // display report while authenticated HTTP is in flight.
+      acknowledgeReports: reports => transaction((store,done)=>{for(const report of reports){
+        if(typeof report?.key!=='string'||!report.key.startsWith('event:')||!valid(report.envelope)||!['display_api_resolved','uncertain','clicked'].includes(report.status))continue;
+        const req=store.get(report.key);req.onsuccess=()=>{const current=req.result?.report;
+          if(current?.status===report.status&&JSON.stringify(current.envelope)===JSON.stringify(report.envelope))store.put({...req.result,report:null},report.key);
+        };
+      }done(null);}),
       report: (key,envelope,status) => transaction((store,done)=>{const req=store.get('event:'+key);req.onsuccess=()=>{if(req.result)store.put({...req.result,report:{envelope,status}},'event:'+key);done(null);};}),
       record: (key, status) => transaction((store, done) => { const req=store.get('event:'+key);req.onsuccess=()=>{store.put({...req.result,status},'event:'+key);done(null);}; }),
     };
@@ -90,7 +97,10 @@ if(typeof ServiceWorkerGlobalScope!=='undefined'&&self instanceof ServiceWorkerG
  else if(v.action==='status')result={ok:true,...await store.snapshot(v.ownerId)};
  else if(v.action==='gate-sync'&&gateReceiver)result=await gateReceiver.sync(v.gateBinding??null,v.binding,v.generation);
  else if(v.action==='reports')result={ok:true,reports:await store.reports()};
- else if(v.action==='acknowledge'&&Array.isArray(v.keys)&&v.keys.length<=50){await store.acknowledge(v.keys.filter(key=>typeof key==='string'&&key.startsWith('event:')));result={ok:true};}
+ // Legacy key-only ACKs cannot identify a snapshot; leave reports pending.
+ // Older workers ignore the new action too, so mixed bundles never fall back
+ // to clearing a report that changed during upload.
+ else if(v.action==='acknowledge-reports'&&Array.isArray(v.reports)&&v.reports.length<=50){await store.acknowledgeReports(v.reports);result={ok:true};}
  }catch{}finally{event.ports[0]?.postMessage(result);}})());});
  self.addEventListener('push',event=>event.waitUntil((async()=>{try{await store.prune(Date.now());const envelope=event.data?.json();if(envelope&&(Object.hasOwn(envelope,'authorityEpoch')||Object.hasOwn(envelope,'topicRevision')||String(envelope.eventKey||'').startsWith('gate-change-v1:'))){if(gateReceiver)await gateReceiver.receive(envelope);}else await self.CrewCheckPushOffline.processPush({enabled:true,envelope,store,registration:self.registration,clock:()=>Date.now()});}catch{}})()));
  // This event is optional browser evidence, not a universal renewal guarantee.

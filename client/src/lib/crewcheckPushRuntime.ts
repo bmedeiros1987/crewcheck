@@ -68,7 +68,9 @@ export async function reconcileCrewCheckPushDevice(){
  await authFetch(path,{method:'POST',body:JSON.stringify({action:'receipts',installationId:id,reports:reports.map((v:any)=>({envelope:v.envelope,status:v.status}))})});
  // A renewed token or A→B→A is a new session even when the final owner matches.
  // Keep unacknowledged reports for a later reconciliation under that session.
- if(current())await worker(registration,'acknowledge',{keys:reports.map((v:any)=>v.key)});
+ // A versioned action is intentional: an older worker must retain the reports
+ // rather than interpret this as its unsafe key-only acknowledgement.
+ if(current())await worker(registration,'acknowledge-reports',{reports:reports.map((v:any)=>({key:v.key,envelope:v.envelope,status:v.status}))});
 }
 // Foreground authenticated reconciliation only. Never request permission, subscribe,
 // auto-enroll a revoked account or pretend the worker can renew without a session.
