@@ -56,6 +56,31 @@ assert.equal(lib.gateNoticeRosterEvent(roster,[...events,...events],read.payload
 assert.equal(lib.gateNoticeRosterEvent(roster,events,{...read.payload.target,scheduledDepartureUtc:'2032-10-14T16:00:00.000Z'},now),null);
 assert.equal(lib.gateNoticeRosterEvent(roster,events,{...read.payload.target,destination:'BSB'},now),null);
 assert.equal(lib.gateNoticeRosterEvent(roster,events,read.payload.target,now+60_000),null);
+
+const publishedRoster = flightNumbers => ({
+  ...roster,
+  days: [{ ...roster.days[0], legs: flightNumbers.map(flightNumber => ({ ...roster.days[0].legs[0], flightNumber })) }],
+});
+const flightEvents = source => lib.buildCanonicalRosterEvents(source).filter(event => event.kind === 'flight')
+  .map(event => ({id: event.id, canonical: event}));
+for (const [publishedFlight, targetFlight] of [['LAN100', 'LA100'], ['TAM100', 'JJ100']]) {
+  const aliasRoster = publishedRoster([publishedFlight]);
+  const aliasEvents = flightEvents(aliasRoster);
+  const stored = {...job.sourceContext, identity: {...occurrence, flight: publishedFlight}};
+  const response = await call(makeDb({job: {sourceContext: stored}}));
+  assert.equal(response.status, 200);
+  assert.equal(response.payload.target.flight, targetFlight);
+  assert.equal(lib.gateNoticeRosterEvent(aliasRoster, aliasEvents, response.payload.target, now)?.id, aliasEvents[0].id,
+    'provider code must open the same published alias');
+  const ambiguous = publishedRoster([publishedFlight, targetFlight]);
+  // Project each independently so both candidates have the same exact UTC; consecutive duplicate clocks would roll over.
+  const sameInstantEvents = [...aliasEvents, ...flightEvents(publishedRoster([targetFlight]))];
+  assert.equal(lib.gateNoticeRosterEvent(ambiguous, sameInstantEvents, response.payload.target, now), null);
+  assert.equal(lib.gateNoticeRosterEvent(aliasRoster, aliasEvents, {...response.payload.target, flight: targetFlight + 'A'}, now), null);
+}
+const tamRoster = publishedRoster(['TAM100']);
+assert.equal(lib.gateNoticeRosterEvent(tamRoster, flightEvents(tamRoster), read.payload.target, now), null,
+  'TAM/JJ and LAN/LA remain separate identities');
 for(const changes of [{revoked:true},{consent:{active:false}},{consent:{revision:4}},{profile:'new-owner'},{job:{status:'queued'}},{job:{envelope:{...envelope,expiresAt:new Date(now).toISOString()}}},{job:{envelope:{...envelope,authorityEpoch:'d'.repeat(64)}}},{job:{installationKey:'unrelated'}}]) {
  const response=await call(makeDb(changes));assert.equal(response.status,404);assert.equal(response.payload.target,undefined);
 }
