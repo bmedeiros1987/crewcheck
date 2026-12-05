@@ -22,6 +22,10 @@ function pairPermits(p, a, b) {
   return p?.current === true && p.blocked === false && a !== b
     && p.members?.length === 2 && has(p.members, a) && has(p.members, b);
 }
+// Both entitlements must come from the server's effective plan, never from a chat payload.
+export function hasOwnerChatEntitlement(account) {
+  return account?.premium === true || account?.unlimited === true;
+}
 export function canMessage({ session, sender, recipient, pair, kind, now } = {}) {
   if (!canUseChat(session) || sender?.id !== session.accountId || !id(recipient?.id)
     || recipient.chatEligible !== true || !time(now)) return no('authentication-or-entitlement');
@@ -29,8 +33,8 @@ export function canMessage({ session, sender, recipient, pair, kind, now } = {})
   if (restricted(sender, 'chat', now) || restricted(recipient, 'chat', now)) return no('chat-restricted');
   if (pair.type === 'owner') {
     if (![sender.id, recipient.id].includes(pair.ownerId)) return no('unavailable');
-    const premiumUser = pair.ownerId === sender.id ? recipient : sender;
-    return kind === 'message' && premiumUser.premium === true ? ok() : no('premium-required');
+    const customer = pair.ownerId === sender.id ? recipient : sender;
+    return kind === 'message' && hasOwnerChatEntitlement(customer) ? ok() : no('paid-plan-required');
   }
   if (pair.type !== 'peer') return no('unavailable');
   if (kind === 'request') return pair.accepted === false && recipient.available === true
