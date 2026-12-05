@@ -2,11 +2,31 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mccChangedPaths } from './ci/mcc-comparison.mjs';
 import { reconcileMyCrewCareLogistics, normalizeMyCrewCareStays } from '../shared/myCrewCareLogistics.mjs';
 import { createMyCrewCarePersistentSession } from '../shared/myCrewCarePersistentSession.mjs';
 
 const read = (path) => readFileSync(path, 'utf8');
 const allowed = [
+  'scripts/ci/mcc-comparison.mjs',
+  'scripts/regression-mcc-comparison.mjs',
+  // Explicit OFF-only contract/fixture/regression additions; no directory wildcard.
+  'docs/mycrewcare-concierge-wake-handoff-off.md',
+  'docs/mycrewcare-partial-hotel-review-off.md',
+  'docs/mycrewcare-snapshot-monotonic-review-off.md',
+  'docs/mycrewcare-sso-contract-inactive.md',
+  'scripts/fixtures/mycrewcare-sso-contract/AndroidManifest.synthetic.xml',
+  'scripts/fixtures/mycrewcare-sso-contract/CrewCheckMyCrewCareSsoDraft.java',
+  'scripts/fixtures/mycrewcare-sso-contract/RedirectInstrumentation.java',
+  'scripts/fixtures/mycrewcare-sso-contract/SsoDraftHarness.java',
+  'scripts/fixtures/mycrewcare-sso-contract/debug-inactive.patch',
+  'scripts/regression-mycrewcare-consumer-boundary.mjs',
+  'scripts/regression-mycrewcare-partial-hotel.mjs',
+  'scripts/regression-mycrewcare-snapshot-monotonic.mjs',
+  'scripts/regression-mycrewcare-sso-draft.mjs',
+  'scripts/regression-mycrewcare-ownership-paths.mjs',
+  'docs/mycrewcare-ci-composition-review-off.md',
+
   'android-wrapper/app/src/debug/AndroidManifest.xml',
   'android-wrapper/app/src/debug/java/com/crewcheck/app/CrewCheckMyCrewCareDebugActivity.java',
   'scripts/regression-mycrewcare-debug-action.mjs',
@@ -58,18 +78,11 @@ const allowed = [
 ];
 
 function changedFiles() {
-  try {
-    const base = execFileSync('git', ['merge-base', 'HEAD', 'origin/main'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return execFileSync('git', ['diff', '--name-only', `${base}..HEAD`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim().split('\n').filter(Boolean);
-  } catch {
-    return [];
-  }
+  return [...mccChangedPaths({
+    baseSha: process.env.CREWCHECK_MCC_BASE_SHA,
+    headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
+    checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
+  })];
 }
 
 const changed = changedFiles();

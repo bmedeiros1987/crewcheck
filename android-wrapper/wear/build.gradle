@@ -11,13 +11,13 @@ def hasReleaseSigning = storeFilePath && storePasswordValue && keyAliasValue && 
 def generatedCrewWatchRes = file("$buildDir/generated/res/crewcheckBrand")
 
 tasks.register('generateCrewWatchBrandAssets') {
-    inputs.file(file('../../client/public/icons/crewcheck-icon-v2.png'))
+    inputs.file(file('../../client/public/assets/brand/crewcheck-app-icon-2026.png'))
     outputs.file(file("$generatedCrewWatchRes/drawable-nodpi/crewcheck_official.png"))
     doLast {
         def target = file("$generatedCrewWatchRes/drawable-nodpi")
         target.mkdirs()
         copy {
-            from file('../../client/public/icons/crewcheck-icon-v2.png')
+            from file('../../client/public/assets/brand/crewcheck-app-icon-2026.png')
             into target
             rename { 'crewcheck_official.png' }
         }
@@ -83,6 +83,7 @@ android {
 
     testOptions {
         unitTests.returnDefaultValues = true
+        unitTests.includeAndroidResources = true
     }
 }
 
@@ -92,6 +93,7 @@ dependencies {
     implementation 'androidx.wear.watchface:watchface-complications-data-source:1.2.1'
 
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
     testImplementation 'org.json:json:20250517'
 }
 

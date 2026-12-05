@@ -92,3 +92,13 @@ The first review caught gate-existence metadata on rejected occurrences; fixed a
 covered. A second review ran both projection and loopback HTTP regressions and found
 no blockers in the inert scope. Consumers must use occurrenceVerified as documented.
 CI status for the final SHA is recorded in PR #1047, not inferred from local tests.
+
+## Continuation on the current CrewCheck base (2026-12-05)
+
+The existing outbound gate HTTP contract remains isolated, with no production
+route or new credentials. The loopback suite verifies that a freshly received
+Radar snapshot with no provider observation time remains unshareable even
+under a synthetic grant. Access, redistribution, correct recipient and expiry
+are tested independently. The current Cirium Flex receipt is not a substitute
+for source observation. No inbound CrewTopia schedule adapter or webhook
+was added; those are separate from this read-only export.

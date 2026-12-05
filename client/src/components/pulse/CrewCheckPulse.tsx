@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -25,6 +25,7 @@ import {
 import './crewcheck-pulse.css';
 import { alertText } from '../../lib/alertExperienceText';
 import { setPendingNavigationContext, clearPendingNavigationContext } from '../../lib/navigationContext';
+import { availablePulseReturnTarget } from '../navigation/headerMenuAccess';
 
 export type { CrewCheckPulseMessage, CrewCheckPulseTone } from './pulseTypes';
 export { CREWCHECK_PULSE_EVENT, publishCrewCheckPulse } from './pulseRuntime';
@@ -50,10 +51,11 @@ const CATEGORY_ICON: Record<CrewCheckPulseCategory, typeof Info> = {
 
 type CrewCheckPulseProps = {
   compact?: boolean;
+  brandMark?: boolean;
   fallback?: ReactNode;
 };
 
-export function CrewCheckPulse({ compact = false, fallback = null }: CrewCheckPulseProps = {}) {
+export function CrewCheckPulse({ compact = false, brandMark = false, fallback = null }: CrewCheckPulseProps = {}) {
   const [state, setState] = useState(() => currentCrewCheckPulseState());
   const [expanded, setExpanded] = useState(false);
   const [languageRevision, setLanguageRevision] = useState(0);
@@ -72,23 +74,26 @@ export function CrewCheckPulse({ compact = false, fallback = null }: CrewCheckPu
   const { message, leaving, queued } = state;
   const messageKey = String(message?.dedupeKey || message?.id || message?.title || '');
 
-  useEffect(() => setExpanded(false), [messageKey]);
+  // Layout effect: a passive one could run after a tap in the new message's first
+  // frame and collapse what the user just opened.
+  useLayoutEffect(() => setExpanded(false), [messageKey]);
 
   const dismiss = useCallback(() => {
     if (compact && compactRef.current?.contains(document.activeElement)) {
-      const target = queued > 0 ? detailsRef.current : compactRef.current.closest('.cz-app')?.querySelector<HTMLButtonElement>('.cz-global-header .cz-brand-row button');
+      const target = queued > 0 ? detailsRef.current : availablePulseReturnTarget(compactRef.current.closest('.cz-app'));
       target?.focus({ preventScroll: true });
     }
-    const saved = dismissCrewCheckPulse();
+    const saved = dismissCrewCheckPulse(state.message || undefined);
     setExpanded(!saved);
     setSaveFailed(!saved);
-  }, [compact, queued]);
+  }, [compact, queued, state.message]);
 
   if (!message) return compact ? <>{fallback}</> : null;
 
   const tone: CrewCheckPulseTone = message.tone || 'informativo';
   const category: CrewCheckPulseCategory = message.category || 'general';
-  const Icon = category !== 'general' ? CATEGORY_ICON[category] : (TONE_ICON[tone] || Info);
+  const Icon = (category !== 'general' && CATEGORY_ICON[category]) || TONE_ICON[tone] || Info;
+  if (brandMark) return <span key={messageKey} className="cz-logo cc-pulse-compact-icon cc-pulse-brand-mark" role="img" aria-label="Notificações CrewCheck" data-crewcheck-brand="notifications"><Icon size={18} strokeWidth={2} absoluteStrokeWidth aria-hidden="true"/><i aria-hidden="true"/></span>;
   const act = () => {
     if (!message.action?.view) {
       setExpanded((value) => !value);
@@ -159,8 +164,8 @@ export function CrewCheckPulse({ compact = false, fallback = null }: CrewCheckPu
                 <ChevronDown size={16} aria-hidden="true"/>
               </button>
               {message.dismissible !== false && (
-                <button type="button" className="cc-pulse-dismiss" onClick={dismiss} aria-label={copy.close}>
-                  <X size={16}/>
+                <button type="button" className="cc-pulse-dismiss" onClick={dismiss} disabled={leaving} aria-label={copy.close}>
+                  <X size={16} aria-hidden="true"/>
                 </button>
               )}
             </div>

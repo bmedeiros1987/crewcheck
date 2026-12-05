@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout rootLayout;
     private WebView webView;
+    private StayAlarmHostAndroid stayAlarmHost;
     private WebView portalWebView;
     private View portalContainer;
     private TextView portalStatusText;
@@ -149,6 +150,7 @@ public class MainActivity extends Activity {
         rootLayout.addView(webView);
 
         configureWebView(webView, false);
+        stayAlarmHost = StayAlarmHostAndroid.install(this, webView);
         webView.addJavascriptInterface(new CrewCheckIFlightBridge(), "AndroidCrewCheckIFlight");
         webView.addJavascriptInterface(new CrewCheckNativeBridge(), "AndroidCrewCheckNative");
         billingBridge = new CrewCheckBillingBridge(this, webView);
@@ -156,6 +158,10 @@ public class MainActivity extends Activity {
         registerWatchSyncRequestReceiver();
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                super.onPageStarted(view, url, icon);
+                if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
+            }
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (request != null && request.getUrl() != null) {
@@ -232,6 +238,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // OS settings can change while the WebView remains mounted and unfocused.
+        dispatchCrewCheckPermissionStatus();
         resumeLifeCompanionMigrationIfNeeded();
         syncLifeCompanionToCrewCheckAndWatch("resume-cached");
         requestLifeCompanionRefresh();
@@ -336,7 +344,7 @@ public class MainActivity extends Activity {
         try {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
-            NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, "Alertas CrewCheck", NotificationManager.IMPORTANCE_DEFAULT);
+            NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, "Alertas CrewCheck", NotificationManager.IMPORTANCE_HIGH);
             channel.setDescription("Escala, saída inteligente, calendário e lembretes do CrewCheck.");
             manager.createNotificationChannel(channel);
         } catch (Exception ignored) {}
@@ -561,25 +569,37 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void scheduleCrewCheckNotification(String title, String body, long epochMillis) {
+    private boolean scheduleCrewCheckNotification(String title, String body, long epochMillis) {
         try {
-            if (epochMillis <= System.currentTimeMillis() || !hasCrewCheckNotificationPermission()) return;
+            if (epochMillis <= System.currentTimeMillis() || !hasCrewCheckNotificationPermission()) return false;
             ensureCrewCheckNotificationChannel();
-            Intent intent = new Intent(this, CrewCheckNotificationReceiver.class);
-            intent.putExtra("title", title == null || title.trim().isEmpty() ? "CrewCheck" : title);
-            intent.putExtra("body", body == null ? "" : body);
-            intent.putExtra("scheduledAt", epochMillis);
-            int requestCode = (int)(Math.abs((String.valueOf(title) + String.valueOf(body) + epochMillis).hashCode()) % 100000);
-            PendingIntent pendingIntent = PendingIntent.getBroadcast(this, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            android.app.AlarmManager alarm = (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            long when = epochMillis;
-            if (alarm == null) return;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarm.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pendingIntent);
-            } else {
-                alarm.set(android.app.AlarmManager.RTC_WAKEUP, when, pendingIntent);
-            }
-        } catch (Exception ignored) {}
+            String key = NotificationIdentity.key(title, body, epochMillis);
+            NotificationLedger ledger = new NotificationLedgerAndroid(this).ledger();
+            return ledger.schedule(key, epochMillis, epoch -> {
+                Intent intent = NotificationLedgerAndroid.envelope(this, key);
+                intent.putExtra("notificationKey", key);
+                intent.putExtra("notificationEpoch", epoch);
+                intent.putExtra("title", title == null || title.trim().isEmpty() ? "CrewCheck" : title);
+                intent.putExtra("body", body == null ? "" : body);
+                intent.putExtra("scheduledAt", epochMillis);
+                PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                android.app.AlarmManager alarm = (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                long when = epochMillis;
+                if (alarm == null) throw new IllegalStateException("alarm unavailable");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    // Reuse only an existing grant; never request special access here.
+                    if (Build.VERSION.SDK_INT < 31 || alarm.canScheduleExactAlarms()) {
+                        try {
+                            alarm.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pendingIntent);
+                            return;
+                        } catch (SecurityException revoked) { /* grant may change after the check */ }
+                    }
+                    alarm.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, when, pendingIntent);
+                } else {
+                    alarm.setExact(android.app.AlarmManager.RTC_WAKEUP, when, pendingIntent);
+                }
+            });
+        } catch (Exception ignored) { return false; }
     }
 
     private boolean isExternalSupportUrl(String url) {
@@ -1194,12 +1214,19 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean setNotificationCancellationScope(final String accountHint) {
+            NotificationLedger ledger = new NotificationLedgerAndroid(MainActivity.this).ledger();
+            if (accountHint != null && accountHint.length() > 512) { ledger.scope(""); return false; }
+            return ledger.scope(accountHint);
+        }
+
+        @JavascriptInterface
         public boolean scheduleNotification(final String title, final String body, final String epochMillis) {
             final long when;
             try { when = Long.parseLong(epochMillis); } catch (Exception ex) { return false; }
             if (when <= System.currentTimeMillis() || !hasCrewCheckNotificationPermission()) return false;
-            runOnUiThread(() -> scheduleCrewCheckNotification(title, body, when));
-            return true;
+            // AlarmManager is callable on the bridge thread; report OS acceptance, not UI enqueue.
+            return scheduleCrewCheckNotification(title, body, when);
         }
 
         @JavascriptInterface
@@ -2719,6 +2746,7 @@ try{
     @Override
     protected void onDestroy() {
         closePortalOnly();
+        if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {
             billingBridge.destroy();
             billingBridge = null;

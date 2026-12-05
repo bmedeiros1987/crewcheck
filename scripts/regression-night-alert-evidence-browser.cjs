@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {createRequire}=require('node:module');const {chromium}=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||__filename)('playwright');
 const out=path.resolve('artifacts/night-alert-evidence');fs.mkdirSync(out,{recursive:true});
 const ast=ts.createSourceFile('server.mjs',fs.readFileSync('server.mjs','utf8'),99,true,ts.ScriptKind.JS),responder=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='serveStatic');
-const scope=vm.createContext({fs,path,Buffer,distDir:path.resolve('dist'),sendJson:(res,code,body)=>{res.writeHead(code);res.end(JSON.stringify(body));}});vm.runInContext(responder.getText(ast)+'\nglobalThis.respond=serveStatic;',scope);const server=http.createServer((req,res)=>scope.respond(req,res,new URL(req.url,'http://localhost')));
+const scope=vm.createContext({guardStaticHtml: require('../server/static-html-guard.mjs').guardStaticHtml,fs,path,Buffer,distDir:path.resolve('dist'),sendJson:(res,code,body)=>{res.writeHead(code);res.end(JSON.stringify(body));}});vm.runInContext(responder.getText(ast)+'\nglobalThis.respond=serveStatic;',scope);const server=http.createServer((req,res)=>scope.respond(req,res,new URL(req.url,'http://localhost')));
 const seedSource=ts.createSourceFile('fixture.cjs',fs.readFileSync('scripts/regression-financial-ui-browser.cjs','utf8'),99,true,ts.ScriptKind.JS),seed=seedSource.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='seed'),fixtures=vm.createContext({});vm.runInContext(seed.getText(seedSource)+'\nglobalThis.seed=seed;',fixtures);
 const night=(date,flight)=>({date,year:2032,month:Number(date.split('/')[1]),type:'VOO',pairingCode:flight,dutyReport:'02:10',dutyDebrief:'10:30',dutyReportSource:'published',dutyDebriefSource:'published',legs:[{flightNumber:flight,origin:'GRU',destination:'REC',departureTime:'02:50',arrivalTime:'10:00',presentationTime:'02:10',workType:'OP'}]});
 const kind={year:2032,month:10,base:'GRU',rank:'CC',airline:'LA',crewName:'SYNTHETIC ONLY',days:[night('30/09/2032','LA9901'),night('01/10/2032','LA9902'),night('02/10/2032','LA9903')]};
@@ -29,7 +29,7 @@ function swap({owner,roster,returnBefore=false}) {
   assert.equal(await card.getByRole('button',{name:/Abrir .* na escala/}).count(),3);
   for(const date of ['02/10/2032','30/09/2032','02/10/2032','01/10/2032']) {
    await card.getByRole('button',{name:'Abrir '+date+' na escala',exact:true}).click();
-   await page.getByRole('heading',{name:'Escala inteligente',exact:true}).waitFor();
+   await page.locator('.cc-roster-premium-v1397').getByRole('heading',{name:'Escala',exact:true}).waitFor();
    const iso=date.split('/').reverse().join('-');const group=page.locator('[data-roster-iso="'+iso+'"]').first();
    await group.waitFor();
    await page.waitForFunction(key=>{const box=document.querySelector('[data-roster-iso="'+key+'"]')?.getBoundingClientRect();return box&&box.top<innerHeight&&box.bottom>0},iso);
@@ -42,7 +42,7 @@ function swap({owner,roster,returnBefore=false}) {
   await card.getByRole('button',{name:'Abrir 30/09/2032 na escala',exact:true}).click();
   const other={...kind,days:[{...night('20/10/2032','LA9999'),dutyReport:'12:00',dutyDebrief:'18:00',legs:[{flightNumber:'LA9999',origin:'GRU',destination:'REC',departureTime:'12:40',arrivalTime:'17:30',workType:'OP'}]}]};
   await page.evaluate(swap,{owner:'syn-b',roster:other});await page.locator('.cz-app[data-view="cockpit"]').waitFor();
-  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'roster'})));await page.getByRole('heading',{name:'Escala inteligente',exact:true}).waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'roster'})));await page.locator('.cc-roster-premium-v1397').getByRole('heading',{name:'Escala',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Voltar ao alerta',exact:true}).count(),0);assert.equal(await page.locator('[data-roster-iso="2032-09-30"]').count(),0);
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'alerts'})));assert.equal(await page.getByRole('button',{name:/Abrir .* na escala/}).count(),0);
   const pending={...kind,days:[{...night('01/10/2032','LA9904'),dutyDebrief:null,dutyDebriefSource:undefined},{date:'02/10/2032',year:2032,month:10,type:'HSB',pairingCode:'HSB',dutyReport:'12:00',dutyReportSource:'published',legs:[]},{...night('09/10/2032','LA9905'),dutyReport:'20:10',dutyDebrief:'01:00',legs:[{flightNumber:'LA9905',origin:'GRU',destination:'REC',departureTime:'20:50',arrivalTime:'00:30',presentationTime:'20:10',workType:'OP'}]}]};

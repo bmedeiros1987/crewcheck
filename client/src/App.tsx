@@ -1,3 +1,4 @@
+import BackToTop from './components/BackToTop';
 import { useStartupCopy } from './components/startupCopy';
 import { StartupProgress, type StartupStage } from "./components/StartupProgress";
 import { useEffect, useState, type ReactNode } from "react";
@@ -16,6 +17,7 @@ import WatchPage from "./pages/WatchPage";
 import VisitorAccessPage from "./pages/VisitorAccessPage";
 import SharedRosterPage from "./pages/SharedRosterPage";
 import AdminPartnerAccountsPage from "./pages/AdminPartnerAccountsPage";
+import PublicUpdatesPage from "./pages/PublicUpdatesPage";
 import AboutUsPage from "./pages/AboutUsPage";
 import SystemStatusPage from "./pages/SystemStatusPage";
 import TelegramConnectPage from "./pages/TelegramConnectPage";
@@ -26,6 +28,9 @@ import { applyDocumentLanguage, installGlobalStaticTranslations } from "./lib/i1
 import { installPwaUpdateCoordinator } from "./lib/pwaUpdateCoordinator";
 import TermsGate from "./components/TermsGate";
 import PartnerWelcome from "./components/PartnerWelcome";
+import NativePlayUpdateNotice from './components/NativePlayUpdateNotice';
+import PwaInstallNotice from './components/PwaInstallNotice';
+import { initializeCrewTextSize } from './lib/textSizePreference';
 
 type CrewThemeMode = 'light' | 'dark' | 'system';
 
@@ -59,11 +64,23 @@ function CrewCheckOpeningSplash({ label, stage = "session" }: { label?: string; 
 }
 
 async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: string) {
+  const controller = new AbortController();
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await fetch('/api/partner/demo-profile', { cache: 'no-store', credentials: 'same-origin' });
-    if (!response.ok) return;
-    const payload = await response.json().catch(() => null);
-    if (!isCurrent() || !accountKey || !payload?.partner || !payload?.demoRosterEnabled) return;
+    const deadline = new Promise<null>(resolve => {
+      timer = setTimeout(() => {
+        expired = true;
+        controller.abort();
+        resolve(null);
+      }, 5_000);
+    });
+    const profile = (async () => {
+      const response = await fetch('/api/partner/demo-profile', { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+      return response.ok ? response.json().catch(() => null) : null;
+    })();
+    const payload = await Promise.race([profile, deadline]);
+    if (expired || !isCurrent() || !accountKey || !payload?.partner || !payload?.demoRosterEnabled) return;
     const marker = `crewcheck_partner_demo_loaded:${accountKey}`;
     if (window.localStorage.getItem(marker) === '1') return;
     window.localStorage.setItem('crewcheck_demo_mode_seen', '1');
@@ -71,7 +88,9 @@ async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: str
     window.localStorage.setItem('crewcheck_partner_demo_account', accountKey);
     window.localStorage.setItem('crewcheck_partner_name', String(payload.partnerName || 'Parceiro CrewCheck'));
     window.localStorage.setItem(marker, '1');
-  } catch {}
+  } catch {} finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function Protected({ children }: { children: ReactNode }) {
@@ -149,6 +168,7 @@ function Router() {
     <Route path="/share/:token">{(params) => <SharedRosterPage token={params.token} />}</Route>
     <Route path="/admin/partners">{() => <Protected><AdminOnly><AdminPartnerAccountsPage /></AdminOnly></Protected>}</Route>
     <Route path="/telegram">{() => <Protected><TelegramConnectPage /></Protected>}</Route>
+    <Route path="/atualizacoes" component={PublicUpdatesPage} />
     <Route path="/sobre" component={AboutUsPage} />
     <Route path="/about" component={AboutUsPage} />
     <Route path="/status" component={SystemStatusPage} />
@@ -182,6 +202,7 @@ function Router() {
 }
 
 export default function App() {
+  useEffect(initializeCrewTextSize, []);
   const [, setLocation] = useLocation();
   const [appMode, setAppMode] = useState(false);
   const [maintenanceState, setMaintenanceState] = useState<{ enabled?: boolean; message?: string; title?: string; status?: string; adminBypass?: boolean; updatedAt?: string | null; estimatedReturnAt?: string | null; etaMinutes?: number | null } | null>(null);
@@ -230,7 +251,7 @@ export default function App() {
   const storedEmail = String(storedUser?.email || '').toLowerCase();
   const clientAdmin = storedRole.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(storedEmail);
   const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-  const publicPaths = ['/voyage', '/privacy', '/terms', '/about', '/sobre', '/status', '/system-status', '/oauth-verification', '/google-calendar', '/delete-account', '/guardian', '/visitor', '/share/'];
+  const publicPaths = ['/atualizacoes', '/voyage', '/privacy', '/terms', '/about', '/sobre', '/status', '/system-status', '/oauth-verification', '/google-calendar', '/delete-account', '/guardian', '/visitor', '/share/'];
   const maintenanceBlocks = Boolean(maintenanceState?.enabled && !clientAdmin && currentPath !== '/login' && !publicPaths.some((path) => currentPath.startsWith(path)));
 
   if (!bootSplashDone) return <CrewCheckOpeningSplash label="CrewCheck Premium" />;
@@ -238,6 +259,6 @@ export default function App() {
 
   return <ErrorBoundary>
     <Toaster richColors position={appMode ? "top-center" : "top-right"} />
-    <Router /><CrewCheckGlobalBottomMenu />
+    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop />
   </ErrorBoundary>;
 }

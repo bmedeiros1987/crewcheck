@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, Plane } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
-import { classifyScheduleActivity } from '@/lib/scheduleActivityClassification';
+import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { RosterActivityIcon } from './RosterLegend';
 import { NextFlightGateCard } from '@/components/nextflight/NextFlightGateCard';
 import './home-roster-preview.css';
 
@@ -12,7 +13,7 @@ export type HomeRosterEvent = {
   origin?: string; destination?: string; flightNumber?: string;
   presentation?: string; departure?: string; arrival?: string;
   day?: Record<string, any>; leg?: Record<string, any>;
-  canonical?: { date?: string; publishedDay?: { date?: string; type?: string; pairingCode?: string }; kind?: string; startDateTime?: string; endDateTime?: string; showPresentation?: boolean; isNextDay?: boolean };
+  canonical?: { date?: string; publishedDay?: { date?: string; type?: string; pairingCode?: string; hotel?: string | null }; kind?: string; code?: string; startDateTime?: string; endDateTime?: string; showPresentation?: boolean; isNextDay?: boolean };
 };
 
 function shiftDay(iso: string, offset: number) {
@@ -23,11 +24,6 @@ function shiftDay(iso: string, offset: number) {
 function dayLabel(iso: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('pt-BR', { ...options, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
 }
-function clock(value?: string) {
-  const match = /^(\d{1,2}):([0-5]\d)(\(\+\d+\))?$/.exec(String(value || '').trim());
-  return match && Number(match[1]) < 24 ? `${match[1].padStart(2, '0')}:${match[2]}${match[3] || ''}` : '—';
-}
-
 /** Read-only projection of the same events used by RosterLaunchView. */
 export function HomeRosterPreview({ events, onNavigate }: { events: HomeRosterEvent[]; onNavigate: (view: 'roster' | 'import') => void }) {
   const [now, setNow] = useState(() => Date.now());
@@ -40,7 +36,10 @@ export function HomeRosterPreview({ events, onNavigate }: { events: HomeRosterEv
     if (today !== previous) { setSelected(value => value === previous ? today : value); setStart(value => value === previous ? today : value); previousToday.current = today; }
   }, [today]);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
-  const ordered = useMemo(() => events.filter(event => !event.placeholder && !event.id.includes('placeholder') && event.canonical?.kind !== 'journey-rest').slice().sort(rosterDisplayCompare), [events]);
+  // Consulta rápida: tudo do dia, sem filtro (o filtro fica na legenda da escala completa).
+  // The signature also catches same-array publication edits.
+  const signature = rosterSourceSignature(events);
+  const ordered = useMemo(() => events.filter(event => !event.placeholder && !event.id.includes('placeholder') && event.canonical?.kind !== 'journey-rest').slice().sort(rosterDisplayCompare), [events, signature]);
   const dayEvents = ordered.filter(event => rosterDisplayIso(event) === selected);
   const unknown = ordered.filter(event => !rosterDisplayIso(event)).length;
   const nextDay = ordered.map(rosterDisplayIso).filter((iso): iso is string => Boolean(iso && iso > selected)).sort()[0];
@@ -59,14 +58,25 @@ export function HomeRosterPreview({ events, onNavigate }: { events: HomeRosterEv
     </div>
     <h3>{dayLabel(selected, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
     <div className="cc-home-roster-list">
-      {dayEvents.map((event, index) => <button type="button" key={`${event.id}:${index}`} data-roster-event-id={event.id} data-activity={classifyScheduleActivity(event)} onClick={() => open(event)} aria-label={`Abrir ${event.flightNumber || event.day?.pairingCode || event.day?.type || event.title || 'programação'} em ${dayLabel(selected, { day: 'numeric', month: 'long' })} no AIMS`}>
-        <span className="cc-home-roster-icon">{event.kind === 'flight' ? <Plane aria-hidden="true"/> : <CalendarDays aria-hidden="true"/>}</span>
-        <span className="cc-home-roster-copy"><strong>{event.flightNumber || event.day?.pairingCode || event.day?.type || event.title || 'Programação'}{event.leg?.workType && <small> · {event.leg.workType}</small>}</strong><span>{event.origin || '—'}{event.destination && event.destination !== event.origin ? ` → ${event.destination}` : ''}</span><small>{event.canonical?.showPresentation !== false && clock(event.presentation) !== '—' ? `Apresentação ${clock(event.presentation)}` : 'Detalhes publicados no AIMS'}</small></span>
-        <span className="cc-home-roster-clock"><strong>{clock(event.departure || event.day?.startTime || event.day?.dutyReport)}</strong><small>{clock(event.arrival || event.day?.endTime || event.day?.dutyDebrief)}</small></span><ChevronRight aria-hidden="true"/>
-      </button>)}
+      {dayEvents.map((event, index) => {
+        const card = rosterCardPresentation(event, selected);
+        const tone = ({ operating: 'flight', extra: 'extra', stay: 'layover', rest: 'off', 'journey-rest': 'rest', reserve: 'reserve', standby: 'standby', training: 'training', duty: 'duty' } as const)[card.mode];
+        const uncertainty = card.datesUnconfirmed ? 'Virada de dia indicada; datas a confirmar' : '';
+        return <button type="button" key={`${event.id}:${index}`} data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, início ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, fim ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
+          <span className="cc-home-roster-icon"><RosterActivityIcon mode={card.mode}/></span>
+          <span className="cc-home-roster-copy"><strong>{card.title}{!card.nonOperational && event.leg?.workType && <small> · {event.leg.workType}</small>}</strong>
+            {card.context && <span>{card.context}</span>}
+            {uncertainty && <small>{uncertainty}</small>}
+            {card.hotel && <small className="cc-home-roster-hotel">Hotel · {card.hotel}</small>}
+            {card.presentation && <small>Apresentação {card.presentation}</small>}
+            {card.note && <small>{card.note}</small>}
+          </span>
+          <span className="cc-home-roster-clock"><span><small>Início{card.startDate && ` · ${card.startDate}`}</small><strong>{card.start}</strong></span><span><small>Fim{card.endDate && ` · ${card.endDate}`}</small><strong>{card.end}</strong></span></span><ChevronRight aria-hidden="true"/>
+        </button>;
+      })}
       {!dayEvents.length && <div className="cc-home-roster-empty"><CalendarDays aria-hidden="true"/><p>{ordered.length ? 'Sem atividades informadas para esta data.' : 'Importe uma escala para consultar sua programação.'}</p>{nextDay ? <button type="button" onClick={() => select(nextDay)}>Próxima data com programação</button> : !ordered.length ? <button type="button" onClick={() => onNavigate('import')}>Importar escala</button> : null}</div>}
     </div>
-    {unknown > 0 && <p role="status">{unknown} {unknown === 1 ? 'atividade com data não confirmada' : 'atividades com data não confirmada'}. Consulte a escala completa.</p>}
+    {unknown > 0 && <p className="cc-home-roster-unknown" role="status">{unknown} {unknown === 1 ? 'atividade com data não confirmada' : 'atividades com data não confirmada'}. Consulte a escala completa.</p>}
     <footer>Horários publicados. Consulte sempre a escala e as comunicações oficiais da companhia.</footer>
   </section>
   {/* A Escala rápida não mostra portão; o próximo voo fica logo abaixo dela. */}

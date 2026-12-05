@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Database, FileClock, Mail, Navigation, QrCode, RefreshCw, ShieldCheck, TicketCheck, UserRound, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { authFetch } from '@/lib/authClient';
+import { EscalaContactAdmin } from '@/components/EscalaContact';
 import './control-center.css';
 
 type Overview = {
@@ -85,14 +86,15 @@ export default function AdminControlCenter() {
   const cards = [
     ['Usuários cadastrados', c.users, UserRound], ['Escalas armazenadas', c.rosters, FileClock], ['Escalas ativas', c.activeRosters, BarChart3],
     ['Acessos em 30 dias', c.accesses30d, UsersRound], ['Acessos hoje', c.accessesToday, UsersRound], ['Visitantes ativos', c.visitors, ShieldCheck],
-    ['E-mails rastreados', c.emails, Mail], ['Falhas de e-mail', c.emailFailures, Mail], ['Tickets abertos', c.ticketsOpen, TicketCheck],
-    ['QR Guardian ativos', c.guardianActive, QrCode], ['Tabelas do banco', c.tableCount, Database], ['Armazenamento do banco', bytesLabel(c.databaseBytes), Database],
+    ['E-mails enviados', c.emails, Mail], ['E-mails entregues', c.emailDelivered, Mail], ['Falhas de e-mail', c.emailFailures, Mail], ['Tickets abertos', c.ticketsOpen, TicketCheck],
+    ['QR Saúde ativos', c.guardianActive, QrCode], ['Registros estimados', c.databaseRowsApprox, Database], ['Tabelas do banco', c.tableCount, Database], ['Armazenamento do banco', bytesLabel(c.databaseBytes), Database],
   ] as const;
   const budget = maps?.budget;
   const budgetPercent = Math.min(100, Math.max(0, Number(budget?.percent || 0)));
   const mapsNeedsConfiguration = Boolean(maps && (!maps.googleConfigured || !maps.tomtomConfigured));
 
   return <section className="cc-control-shell">
+    <EscalaContactAdmin/>
     <header className="cc-control-hero admin"><span><BarChart3/></span><div><small>ADMIN · VISÃO AGREGADA</small><h1>Central de controle CrewCheck</h1><p>Indicadores operacionais e de crescimento sem abrir nomes, e-mails, escalas, localizações ou informações de saúde.</p></div><button onClick={load} disabled={busy}><RefreshCw className={busy ? 'cc-spin' : ''}/> Atualizar</button></header>
     <div className="cc-admin-privacy"><ShieldCheck/><div><strong>LGPD por padrão</strong><span>{overview?.dataPolicy || 'Somente contagens agregadas são exibidas.'}</span></div></div>
     <section className="cc-control-card cc-maps-budget" data-maps-budget-status={budget?.blocked || maps?.ok === false ? 'fallback' : 'google'}>

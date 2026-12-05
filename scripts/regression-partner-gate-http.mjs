@@ -70,6 +70,24 @@ try {
   response=await query({...base,resolveRights:async()=>[]});
   assert.equal(response.status,200);assert.equal(response.body.gate,null);assert.equal(response.body.confidence,0);
   assert.ok(!JSON.stringify(response.body).includes(radar.gate));
+  // Current Radar can report a freshly received value without the provider's
+  // actual observation timestamp. Even a synthetic redistribution grant does
+  // not authorize that value; receipt time must not be promoted to observedAt.
+  const receiptOnly = structuredClone(radar);
+  receiptOnly.provenance.fields.departureGate.observedAt = null;
+  receiptOnly.provenance.fields.departureGate.receivedAt = '2030-01-01T11:59:59Z';
+  receiptOnly.provenance.fields.departureGate.coverageState = 'provided_no_source_freshness';
+  response=await query({...base,readRadar:async()=>receiptOnly});
+  assert.equal(response.status,200); assert.equal(response.body.gate,null); assert.equal(response.body.shareable,false);
+  assert.deepEqual(response.body.provenance.fields,{});
+  // Account access and provider redistribution are independent, including
+  // when the controlling grant is revoked or replaced for this occurrence.
+  for (const denied of [{...grant,redistributionApproved:false},{...grant,accessApproved:false},{...grant,partnerId:'different-partner'},{...grant,validUntil:'2030-01-01T12:00:00Z'}]) {
+    response=await query({...base,resolveRights:async()=>[denied]});
+    assert.equal(response.status,200); assert.equal(response.body.gate,null); assert.equal(response.body.shareable,false);
+  }
+  const mounted = readFileSync(new URL('../server.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(mounted,/createPartnerGateHttpHandler|partnerGateHttp\.mjs/,'partner export is offline only');
   for(const failing of ['authorize','consumeRateLimit','resolveOccurrence','readRadar','resolveRights']) {
     response=await query({...base,[failing]:async()=>{throw Error('SYNTHETIC-SECRET');}});
     assert.equal(response.status,failing==='readRadar'||failing==='resolveRights'?502:503);
