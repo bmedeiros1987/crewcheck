@@ -160,7 +160,10 @@
   },
   "overrides": {
     "browserslist": "4.28.7",
-    "dompurify": "3.4.17",
+    "dompurify": "3.5.0",
+    "glob": {
+      "minimatch": "11.0.10"
+    },
     "@capacitor/cli": {
       "tar": "8.0.2"
     }
