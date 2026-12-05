@@ -33,8 +33,9 @@ function followCandidate(event: ZeroLeg): FollowedFlight | null {
   return followedFlight({eventId:event.id,flight:String(event.flightNumber || '').replace(/\\s+/g,'').toUpperCase(),origin:event.origin,destination:event.destination,scheduledDepartureUtc:event.canonical?.startDateTime,date:publishedGateDate(event.day?.date || event.canonical?.date)});
 }
 `;
- const anchor='function RadarView({ event }: { event: ZeroLeg }) {';
- if(!source.includes(anchor)) throw Error('Missing Radar view'); source=source.replace(anchor,helper+anchor);
+ const anchor=['function RadarView({ event }: { event: ZeroLeg }) {',
+  'function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry?: boolean }) {'].find(value=>source.includes(value));
+ if(!anchor) throw Error('Missing Radar view'); source=source.replace(anchor,helper+anchor);
  const marker='<ManualGateEditor event={event}/></>;';
  if(!source.includes(marker)) throw Error('Missing Radar footer');source=source.replace(marker,"<FollowFlightPanel key={manualGateAccountKey(getStoredUser())} candidate={followCandidate(event)}/><ManualGateEditor event={event}/></>;");
  const departureStart=source.indexOf('function AirportDeparture('), departureEnd=source.indexOf('\nfunction MonthlyMapView(', departureStart);
