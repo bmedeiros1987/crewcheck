@@ -53,7 +53,7 @@ export function findPublishedGateLeg(roster, request, canonicalEvents = []) {
   if (requestedUtc === '') return null;
   const matches = [];
   for (const event of canonicalEvents) {
-    if (event.kind !== 'flight' || normalize(event.flightNumber) !== normalize(request.flight) || normalize(event.origin) !== normalize(request.origin) || normalize(event.destination) !== normalize(request.destination)) continue;
+    if (event.kind !== 'flight' || radarFlightId(event.flightNumber) !== radarFlightId(request.flight) || normalize(event.origin) !== normalize(request.origin) || normalize(event.destination) !== normalize(request.destination)) continue;
     const utc = utcInstant(event.startDateTime), publishedDate = publishedGateDate(event.date);
     if (!utc || !publishedDate || originFlightDate(utc,event.origin) !== date || (requestedUtc !== undefined && requestedUtc !== utc)) continue;
     for (const day of Array.isArray(roster?.days) ? roster.days : []) {
