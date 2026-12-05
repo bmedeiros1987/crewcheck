@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { availabilityAt, canDecideCase, canMessage, canOpenCase, chatNotice, chatRolloutGate,
+import { availabilityAt, canDecideCase, canMessage, canOpenCase, chatNotice, chatRolloutGate, hasOwnerChatEntitlement,
   selectCaseEvidence, visiblePresence } from '../server/crew-chat/policy.mjs';
 
 const now = 10000;
@@ -45,6 +45,17 @@ test('direct owner conversation verifies effective Premium in both directions', 
   assert.equal(canMessage({...msg,pair:{...p,ownerId:'third'}}).ok,false);
   assert.equal(canMessage({...msg,pair:p,session:{...session,accountId:'b'},
     sender:{id:'b',sanctions:[]},recipient:{id:'a',chatEligible:true,premium:true,sanctions:[]}}).ok,true);
+});
+test('Unlimited alone enables the fixed owner conversation, not Free or client-like truthy strings', () => {
+  const ownerPair={...pair,type:'owner',ownerId:'b',accepted:false};
+  const unlimited={...sender,premium:false,unlimited:true};
+  assert.equal(hasOwnerChatEntitlement(unlimited),true);
+  assert.equal(hasOwnerChatEntitlement({premium:false,unlimited:false}),false);
+  assert.equal(hasOwnerChatEntitlement({premium:'true',unlimited:'true'}),false);
+  assert.equal(canMessage({...msg,pair:ownerPair,sender:unlimited}).ok,true);
+  assert.equal(canMessage({...msg,pair:{...ownerPair,blocked:true},sender:unlimited}).ok,false);
+  assert.equal(canMessage({...msg,pair:ownerPair,session:{...session,accountId:'b'},
+    sender:{id:'b',sanctions:[]},recipient:{...unlimited,chatEligible:true}}).ok,true);
 });
 test('platform sanctions are independent of personal blocks and respect expiration', () => {
   for (const end of [null, now+1, undefined]) assert.equal(canMessage({...msg,
