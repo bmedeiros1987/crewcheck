@@ -5776,9 +5776,14 @@ export default function Home() {
     if(!pending.isCurrent() || view!==pending.entryView || gateNoticeNavigation.current!==pending.navigation
       || !(Date.parse(pending.target.expiresAt)>Date.now())) {setGateNoticePending(null);return;}
     if(!alertRosterOwned(bundle.roster) || !gateNoticeRosterEvent(bundle.roster,events,pending.target))return;
+    // Protected may remount Home on a same-owner token refresh. Persist only
+    // a safe return view after the exact match, never the notice destination.
+    const returnUrl=new URL(window.location.href);
+    returnUrl.searchParams.set('view',pending.entryView==='radar'?'cockpit':pending.entryView);
+    history.replaceState(history.state,'',returnUrl);
     setGateNoticePending(null);
     setGateNoticeTarget({target:pending.target,isCurrent:pending.isCurrent});
-    setView('radar');
+    setViewState('radar');
   },[gateNoticePending,bundle.roster,events,view]);
   useEffect(()=>{ if(view!=='radar') setGateNoticeTarget(null); },[view]);
   useEffect(()=>{

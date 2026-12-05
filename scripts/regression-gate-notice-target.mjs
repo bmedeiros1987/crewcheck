@@ -98,16 +98,18 @@ const home=fs.readFileSync(new URL('../client/src/pages/Home.tsx',import.meta.ur
 const entryStart=home.indexOf('  const [gateNoticeTarget,'),entryEnd=home.indexOf('  const event = nextFlight(events);',entryStart);
 assert(entryStart>0&&entryEnd>entryStart);
 const host=await transform('function renderEntry(){\n'+home.slice(entryStart,entryEnd)+'\nreturn {selected:gateNoticeEvent,hasNotice:gateNoticeTarget!==null};}\nglobalThis.renderEntry=renderEntry;',{loader:'ts',format:'cjs'});
-function entryFixture({loaded=false,response=read.payload.target,initialHash='#cc-gate='+'a'.repeat(64)}={}){
+function entryFixture({loaded=false,response=read.payload.target,initialHash='#cc-gate='+'a'.repeat(64),initialView='cockpit'}={}){
  let currentTime=now,currentSession=true,authGeneration=0,dirty=false,stateIndex=0,effectIndex=0,fetches=0,nextTimer=0;
  const values=[],effects=[],queued=[],responses=[],timers=new Map();
- const window=new EventTarget();window.location={hash:initialHash};window.setTimeout=(run,delay)=>{const id=++nextTimer;timers.set(id,{run,at:currentTime+delay});return id;};window.clearTimeout=id=>timers.delete(id);
- const ctx={window,bundle:{roster:loaded?roster:{days:[]}},events:loaded?events:[],rosterOwned:true,view:'cockpit',activeViewRef:{current:'cockpit'},gateNoticeNavigation:{current:0},
+ const window=new EventTarget();window.location=new URL('https://fixture.invalid/app?view='+initialView+initialHash);window.setTimeout=(run,delay)=>{const id=++nextTimer;timers.set(id,{run,at:currentTime+delay});return id;};window.clearTimeout=id=>timers.delete(id);
+ const history={state:null,replaceState(state,_title,url){this.state=state;window.location=new URL(String(url),window.location);}};
+ const ctx={window,history,URL,bundle:{roster:loaded?roster:{days:[]}},events:loaded?events:[],rosterOwned:true,view:initialView,activeViewRef:{current:initialView},gateNoticeNavigation:{current:0},
   Date:class extends Date{static now(){return currentTime;}},
   captureAuthSession:()=>{const generation=authGeneration;return{isCurrent:()=>currentSession&&generation===authGeneration};},alertRosterOwned:value=>value===roster&&ctx.rosterOwned,
   gateNoticeRosterEvent:(r,e,target)=>lib.gateNoticeRosterEvent(r,e,target,currentTime),
   readGateNoticeFromLocation:()=>{if(!window.location.hash.startsWith('#cc-gate='))return Promise.resolve(null);window.location.hash='';fetches++;return new Promise(resolve=>responses.push(resolve));},
-  setView:view=>{ctx.gateNoticeNavigation.current++;ctx.view=view;ctx.activeViewRef.current=view;dirty=true;},
+  setView:view=>{ctx.gateNoticeNavigation.current++;const url=new URL(window.location.href);url.searchParams.set('view',view);history.replaceState(history.state,'',url);ctx.setViewState(view);},
+  setViewState:view=>{ctx.view=view;ctx.activeViewRef.current=view;dirty=true;},
   useState:initial=>{const index=stateIndex++;if(!(index in values))values[index]=initial;return[values[index],next=>{const value=typeof next==='function'?next(values[index]):next;if(!Object.is(values[index],value)){values[index]=value;dirty=true;}}];},
   useRef:initial=>ctx.useState({current:initial})[0],
   useEffect:(run,deps)=>{const index=effectIndex++,old=effects[index];if(!old||deps.some((value,n)=>!Object.is(value,old.deps[n]))){effects[index]={deps,cleanup:old?.cleanup};queued.push(()=>{effects[index].cleanup?.();effects[index].cleanup=run();});}},
@@ -126,6 +128,8 @@ function entryFixture({loaded=false,response=read.payload.target,initialHash='#c
   warmClick(hash='#cc-gate='+'b'.repeat(64),popstateFirst=false){window.location.hash=hash;if(popstateFirst)window.dispatchEvent(new Event('popstate'));window.dispatchEvent(new Event('hashchange'));flush();},
   duplicateHashEvent(){window.dispatchEvent(new Event('hashchange'));flush();},
   get hash(){return window.location.hash;},
+  get reloadView(){return window.location.searchParams.get('view');},
+  get href(){return window.location.href;},
   popstate(){window.dispatchEvent(new Event('popstate'));flush();},
  };
 }
@@ -176,3 +180,18 @@ await entry.reply(1,{...read.payload.target,destination:'BSB'});entry.load();ass
 await entry.reply(0);assert.equal(entry.view,'cockpit','older response cannot replace the latest unmatched notice');
 entry.warmClick('#cc-gate='+'d'.repeat(64));await entry.reply();assert.equal(entry.view,'radar');assert.equal(entry.fetches,3);
 console.log('PASS literal warm entry: hashchange/popstate, consumed duplicate events, unrelated hashes, independent request sequences and new valid clicks after navigation/session cancellation; no repeated fetch or provider calls.');
+entry=entryFixture({loaded:true});await entry.reply();assert.equal(entry.view,'radar');
+assert.equal(entry.reloadView,'cockpit','transient notice must not persist generic Radar across Protected remount');
+for(const prior of ['cockpit','weather','radar']){
+ entry=entryFixture({initialView:prior});await entry.reply();
+ assert.equal(entry.reloadView,prior,'unresolved marker must not rewrite the existing view');
+ entry.load();assert.equal(entry.selected?.id,events[0].id);assert.equal(entry.view,'radar');
+ const safe=prior==='radar'?'cockpit':prior;
+ assert.equal(entry.reloadView,safe);assert(!entry.href.includes('cc-gate')&&!entry.href.includes(occurrence.flight),'URL contains neither notice digest nor flight');
+ entry.invalidate();assert.equal(entry.selected,null);assert.equal(entry.hasNotice,true);
+ const remounted=entryFixture({loaded:true,initialView:entry.reloadView,initialHash:''});
+ assert.equal(remounted.view,safe);assert.equal(remounted.selected,null);assert.equal(remounted.fetches,0,'remount must not reconstruct or refetch a transient notice');
+}
+entry=entryFixture({loaded:true,initialView:'radar',response:null});await entry.reply();assert.equal(entry.reloadView,'radar','invalid marker preserves ordinary manual Radar navigation');
+entry=entryFixture({loaded:true,initialHash:''});entry.navigate('radar');assert.equal(entry.view,'radar');assert.equal(entry.reloadView,'radar','manual Radar remains an ordinary persistent navigation');
+console.log('PASS transient notice presentation: URL keeps safe prior view after exact match, prior Radar falls back to cockpit on remount, no persisted digest/flight, invalid markers and manual Radar remain unchanged.');
