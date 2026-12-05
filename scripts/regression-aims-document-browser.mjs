@@ -32,9 +32,9 @@ assert.equal(rootTag,'main');assert.ok(shellProps['data-version']);assert.equal(
 // shipping stylesheet. The harness supplies props, never replaces renderer logic.
 const entry = `
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
-import RosterLaunchView from '${path.resolve('client/src/components/v1391/RosterLaunchView.tsx')}';
-import {AimsDocumentView} from '${path.resolve('client/src/components/v1391/AimsDocumentView.tsx')}';
-import {setCrewCheckThemePreference} from '${path.resolve('client/src/lib/themeRuntime.ts')}';window.setAimsTheme=setCrewCheckThemePreference;
+import RosterLaunchView from ${JSON.stringify(path.resolve('client/src/components/v1391/RosterLaunchView.tsx'))};
+import {AimsDocumentView} from ${JSON.stringify(path.resolve('client/src/components/v1391/AimsDocumentView.tsx'))};
+import {setCrewCheckThemePreference} from ${JSON.stringify(path.resolve('client/src/lib/themeRuntime.ts'))};window.setAimsTheme=setCrewCheckThemePreference;
 const flight=(id,code,date)=>({id,kind:'flight',flightNumber:code,day:{date},origin:'AAA',destination:'BBB',operationalTimeZone:'America/Sao_Paulo',presentation:'21:45',departure:'23:30',arrival:'01:15(+1)',subtitle:'Detalhe sintético '+code,canonical:{kind:'flight',date,startDateTime:date+'T23:30:00-03:00',endDateTime:date+'T23:59:00-03:00'}});
 const activity=(id,type,date,kind='duty')=>({id,kind,title:type,day:{date,type,startTime:'08:00',endTime:'16:00'},canonical:{kind,date}});
 const comparable=(id,code,date,origin,destination,presentation,departure,arrival)=>({...flight(id,code,date),origin,destination,presentation,departure,arrival,canonical:{kind:'flight',date,startDateTime:date+'T'+departure+':00-03:00',endDateTime:date+'T'+arrival+':00-03:00'}});
