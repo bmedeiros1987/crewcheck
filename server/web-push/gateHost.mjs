@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import { createMysqlWatchAuthorityProducer } from '../watch-authority/mysql-authority-producer.mjs';
 import { installationBindingKey } from './installationRegistry.mjs';
-import { enqueueCrewCheckPush, dispatchPersistentPush } from './outbox.mjs';
+import { enqueueCrewCheckPush, dispatchPersistentPush, outboxKey, pushMayHaveReachedDevice } from './outbox.mjs';
 import { validPushEnvelope } from '../../shared/crewcheckPushContract.mjs';
 import { inspectGateSourceHistory } from './gateSourceHistory.mjs';
 import { gateCandidateEnvelope } from './gateCandidate.mjs';
-import { radarFlightId } from '../../shared/gate-query-day.mjs';
+import { gateQueryDay, radarFlightId, radarSourceEpoch } from '../../shared/gate-query-day.mjs';
 
 // Code connection only. No environment variable can activate this host.
 export const CREWCHECK_GATE_HOST_ENABLED = false;
@@ -91,6 +91,37 @@ export async function readGateBinding(db, identity, installationId, {enabled=fal
     return {ownerId:p.ownerId,installationId,consentRevision:installed.binding.revision,topicRevision:consent.revision,authorityEpoch:authority.epoch,active:true};
   });
 }
+// The browser passes an opaque event reference, never a flight or account
+// identity. Reuse the existing outbox, current installation, session and
+// consent. A read returns only navigation identifiers; it cannot send or poll.
+export async function readGateNoticeTarget(db, identity, {installationId,eventKey} = {}, {enabled=false,clock=Date.now}={}) {
+  if (enabled !== true || !id(installationId) || typeof eventKey !== 'string' || !/^gate-change-v1:[a-f0-9]{64}$/.test(eventKey)) return null;
+  const p = principal(identity,clock()); if (!p) return null;
+  const scope = {...p,installationId};
+  return transaction(db,async c=>{
+    const installed = await installation(c,scope);
+    if (!installed) return null;
+    const consent = await state(c,gateConsentKey(p.ownerId,installationId));
+    if (!sameInstallation(consent,scope) || consent.topic !== 'departure-gate-change' || consent.sessionId !== p.sessionId
+      || consent.installationRevision !== installed.binding.revision || !Number.isSafeInteger(consent.revision) || consent.revision < 1) return null;
+    const authority = await currentAuthority(c,scope,clock);
+    if (!authority || authority.epoch !== consent.authorityEpoch || authority.expiresAt > p.expiresAt) return null;
+    const job = await state(c,outboxKey({ownerId:p.ownerId,installationId,eventKey,consentRevision:installed.binding.revision}));
+    const e = job?.envelope;
+    if (job?.email !== p.email || job?.ownerId !== p.ownerId || job?.installationKey !== installed.endpointKey
+      || !pushMayHaveReachedDevice(job?.status) || !validPushEnvelope(e) || e.ownerId !== p.ownerId || e.installationId !== installationId
+      || e.eventKey !== eventKey || e.consentRevision !== installed.binding.revision || e.topicRevision !== consent.revision
+      || e.authorityEpoch !== authority.epoch || Date.parse(e.expiresAt) <= clock() || clock() >= authority.expiresAt
+      || Date.parse(e.expiresAt) > authority.expiresAt) return null;
+    const stored = job.sourceContext?.identity;
+    if (!id(job.sourceContext?.rosterRevision)) return null;
+    const target = {flight:radarFlightId(stored?.flight),origin:stored?.origin,destination:stored?.destination,
+      departureDate:stored?.departureDate,scheduledDepartureUtc:stored?.scheduledDepartureUtc};
+    if (target.origin === target.destination || !gateQueryDay(target,clock()).allowed) return null;
+    return { ...target, scheduledDepartureUtc:new Date(radarSourceEpoch(target.scheduledDepartureUtc)).toISOString(), expiresAt:e.expiresAt };
+  });
+}
+
 export function createGateOutboxConnection({ enabled = false, readSource = async () => null, clock = Date.now } = {}) {
   if (enabled !== true) return Object.freeze({ enqueue: async () => ({ status: 'disabled', received: null }), dispatch: async () => ({ status: 'disabled', received: null }) });
   const verifyContext = async (c, job, now) => {

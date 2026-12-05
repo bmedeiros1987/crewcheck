@@ -137,6 +137,16 @@ try {
   assert.equal((await connected.enqueue(db,identityContext,{...regrouped,envelope:{...gateEnvelope,expiresAt:new Date(NOW+120000).toISOString()}})).status,'accepted_unconfirmed','replay with regrouping/shorter expiry cannot create another event');
   assert.equal((await connected.dispatch(db,queued[0],configuration,async()=>{throw Error('duplicate');})).status,'accepted_unconfirmed');providerCalls=0;
   assert.equal((await receiver.receive(gateEnvelope)).status,'duplicate_or_revoked');assert.equal(displayCount,1);
+  let openedGateHref='';
+  const click=await worker.CrewCheckPushOffline.processClick({notification:notifications[0],store,
+    clients:{matchAll:async()=>[],openWindow:async value=>{openedGateHref=value;}},origin:'https://fixture.test',now:NOW});
+  assert.equal(click.opened,true);
+  assert.equal(openedGateHref,'https://fixture.test/app#cc-gate='+gateEnvelope.eventKey.slice('gate-change-v1:'.length));
+  const gateTargetInput={action:'gate-target',installationId:installId,eventKey:gateEnvelope.eventKey};
+  const gateTargetResponse=await callApi(gateTargetInput);
+  assert.equal(gateTargetResponse.status,200);
+  assert.deepEqual(gateTargetResponse.payload,{ok:true,target:{...identity,scheduledDepartureUtc:new Date(identity.scheduledDepartureUtc).toISOString(),expiresAt:gateEnvelope.expiresAt}});
+  assert.equal((await callApi({...gateTargetInput,eventKey:'gate-change-v1:'+'0'.repeat(64)})).status,404);
   const revokeRequest={...topic,requestId:'revoke_source_history_01'},localRevoke=await receiver.revoke(revokeRequest);
   assert(worker.CrewCheckGateReceiverOffline.matchesAck(localRevoke.ack,revokeRequest));assert.equal(localRevoke.ack.received,null);
   assert(!worker.CrewCheckGateReceiverOffline.matchesAck(localRevoke.ack,{...revokeRequest,authorityEpoch:'z'.repeat(64)}));
@@ -168,6 +178,7 @@ try {
   await db.query('UPDATE crewcheck_watch_sessions SET revoked=1,epoch=NULL,version=version+1 WHERE owner_id=? AND session_id=?',[ownerId,sessionId]);
   assert.equal((await connected.dispatch(db,revocationJobs[0],configuration,async()=>{providerCalls++;throw Error('forbidden real transport');})).status,'cancelled');assert.equal(providerCalls,0);
   assert.equal(await readGateBinding(db,identityContext,installId,{enabled:true,clock:()=>NOW}),null,'revoked canonical session cannot synchronize a worker topic');
+  assert.equal((await callApi(gateTargetInput)).status,404,'revoked canonical session cannot open a stored gate notice');
   const [topicRows]=await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[gateConsentKey(ownerId,installId)]);assert.equal((typeof topicRows[0].payload==='string'?JSON.parse(topicRows[0].payload):topicRows[0].payload).active,true,'session invalidation blocks independently of topic row');
   await assert.rejects(changeGateConsent(db,identityContext,{...consentInput,expectedRevision:1},{enabled:true,clock:()=>NOW}));
   assert.equal((await callApi({action:'gate-consent',...consentInput,enabled:false,confirmed:false,expectedRevision:1})).status,409,'revoked session cannot write consent');

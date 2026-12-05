@@ -17,6 +17,7 @@ import { AlertRosterNavigation } from '@/components/alerts/AlertRosterNavigation
 import * as rawNavigationContext from '@/lib/navigationContext';
 import { peekPendingNavigationContext as peekAlertRosterContext } from '@/lib/navigationContext';
 import { isGroundAlertIgnored, GROUND_DISPOSITION_EVENT } from '@/lib/groundAlertDispositions';
+import { gateNoticeRosterEvent, readGateNoticeFromLocation, type GateNoticeTarget } from '@/lib/gateNoticeTarget';
 import { alertRosterOwned } from '@/lib/alertRosterOwnership';
 import { AlertCenter } from '@/components/alerts/AlertCenter';
 import { alertAccount, alertDigest, alertIsReviewed, complianceAlertIdentity, ALERT_REVIEW_EVENT } from '@/lib/alertReviewStore';
@@ -3449,7 +3450,7 @@ function FeatureHub({ bundle, events, setBundle, setView, actions }: { bundle: B
 }
 
 
-function RadarView({ event }: { event: ZeroLeg }) {
+function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry?: boolean }) {
   const [snapshot, setState] = useState<RadarSnapshot | null>(() => readBrowserRadarSnapshot(event));
   const [loading, setLoading] = useState(false);
   const [displayTick, setDisplayTick] = useState(0);
@@ -3518,7 +3519,7 @@ function RadarView({ event }: { event: ZeroLeg }) {
     window.addEventListener('crewcheck:radar-presentation-context-changed', onPublication);
     window.addEventListener('crewcheck:radar-updated', onRadar);
     for (const name of accountEvents) window.addEventListener(name, onAccount);
-    if (!requestState.current.skipAutomaticRead) refresh(false);
+    if (!noticeEntry && !requestState.current.skipAutomaticRead) refresh(false);
     requestState.current.skipAutomaticRead = false;
     return () => {
       requestState.current.live = false;
@@ -3528,7 +3529,7 @@ function RadarView({ event }: { event: ZeroLeg }) {
       window.removeEventListener('crewcheck:radar-updated', onRadar);
       for (const name of accountEvents) window.removeEventListener(name, onAccount);
     };
-  }, [contextKey, token]);
+  }, [contextKey, token, noticeEntry]);
   useEffect(() => {
     const cached = currentCache();
     if (!cached) return;
@@ -5667,6 +5668,7 @@ export default function Home() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [view, setViewState] = useState<ZeroView>(() => new URLSearchParams(window.location.search).has('connect') ? 'community' : new URLSearchParams(window.location.search).get('view') ? normalizeInitialView(new URLSearchParams(window.location.search).get('view')) : normalizeInitialView(sessionStorage.getItem('crewcheck_force_view_once') || sessionStorage.getItem('crewcheck_initial_view')));
   const activeViewRef = useRef(view); activeViewRef.current = view;
+  const gateNoticeNavigation = useRef(0);
   useEffect(() => {
     const restoreFinancialView = () => { const linkedView = new URLSearchParams(window.location.search).get('view'); if (linkedView) setViewState(normalizeInitialView(linkedView)); };
     let navigationOwner = getStoredUser()?.id || null;
@@ -5687,6 +5689,7 @@ export default function Home() {
     return () => { window.removeEventListener('popstate',restoreFinancialView); for (const name of accountEvents) window.removeEventListener(name,resetAccountNavigation,true); };
   },[]);
   function setView(nextView: ZeroView) {
+    gateNoticeNavigation.current += 1;
     const {peekPendingNavigationContext,clearPendingNavigationContext}=rawNavigationContext;
     const url = new URL(window.location.href), previousView = activeViewRef.current;
     const sourceUrl = new URL(url); sourceUrl.searchParams.set('view',previousView);
@@ -5730,6 +5733,69 @@ export default function Home() {
   const [showIntro, setShowIntro] = useState(false);
   const [presentationRevision, setPresentationRevision] = useState(0);
   const events = useMemo(() => buildLegs(bundle.roster), [bundle.roster, presentationRevision]);
+  const [gateNoticeTarget, setGateNoticeTarget] = useState<{target:GateNoticeTarget;isCurrent:()=>boolean}|null>(null);
+  const [gateNoticePending, setGateNoticePending] = useState<{target:GateNoticeTarget;isCurrent:()=>boolean;entryView:ZeroView;navigation:number}|null>(null);
+  const [, refreshGateNoticeExpiry] = useState(0);
+  const gateNoticeEvent = gateNoticeTarget?.isCurrent() && alertRosterOwned(bundle.roster)
+    ? gateNoticeRosterEvent(bundle.roster,events,gateNoticeTarget.target) : null;
+  useEffect(()=>{
+    let mounted=true, requestRevision=0;
+    const clear=()=>{
+      requestRevision++;setGateNoticePending(null);
+      // Same-owner refresh/storage changes can leave Radar open. Keep an invalid
+      // notice context so it renders unavailable instead of another next flight.
+      setGateNoticeTarget(notice=>notice?{...notice,isCurrent:()=>false}:null);
+    };
+    const readMarker=()=>{
+      if(!window.location.hash.startsWith('#cc-gate='))return;
+      clear();
+      const request=requestRevision, session=captureAuthSession(), entryView=activeViewRef.current, navigation=gateNoticeNavigation.current;
+      // The reader consumes the marker synchronously with replaceState. Duplicate
+      // hash events cannot refetch it; a later marker starts its own fenced request.
+      void readGateNoticeFromLocation().then(target=>{
+        if (!mounted || request!==requestRevision || !target || !session.isCurrent() || activeViewRef.current!==entryView
+         || gateNoticeNavigation.current!==navigation || !(Date.parse(target.expiresAt)>Date.now())) return;
+        // The authenticated target can arrive before active-roster bootstrap.
+        // Retain it only in this session; a matching owned roster must admit navigation.
+        setGateNoticePending({target,isCurrent:session.isCurrent,entryView,navigation});
+      }).catch(()=>{});
+    };
+    const authEvents=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired'];
+    for(const name of authEvents) window.addEventListener(name,clear);
+    const onStorage=(event:StorageEvent)=>{if(event.key===null || event.key==='crewcheck_auth_token' || event.key==='crewcheck_auth_user') clear();};
+    const onPopstate=()=>{clear();readMarker();};
+    window.addEventListener('storage',onStorage);
+    window.addEventListener('popstate',onPopstate);
+    window.addEventListener('hashchange',readMarker);
+    readMarker();
+    return()=>{mounted=false;requestRevision++;window.removeEventListener('storage',onStorage);window.removeEventListener('popstate',onPopstate);window.removeEventListener('hashchange',readMarker);for(const name of authEvents) window.removeEventListener(name,clear);};
+  },[]);
+  useEffect(()=>{
+    const pending=gateNoticePending;
+    if(!pending)return;
+    if(!pending.isCurrent() || view!==pending.entryView || gateNoticeNavigation.current!==pending.navigation
+      || !(Date.parse(pending.target.expiresAt)>Date.now())) {setGateNoticePending(null);return;}
+    if(!alertRosterOwned(bundle.roster) || !gateNoticeRosterEvent(bundle.roster,events,pending.target))return;
+    // Protected may remount Home on a same-owner token refresh. Persist only
+    // a safe return view after the exact match, never the notice destination.
+    const returnUrl=new URL(window.location.href);
+    returnUrl.searchParams.set('view',pending.entryView==='radar'?'cockpit':pending.entryView);
+    history.replaceState(history.state,'',returnUrl);
+    setGateNoticePending(null);
+    setGateNoticeTarget({target:pending.target,isCurrent:pending.isCurrent});
+    setViewState('radar');
+  },[gateNoticePending,bundle.roster,events,view]);
+  useEffect(()=>{ if(view!=='radar') setGateNoticeTarget(null); },[view]);
+  useEffect(()=>{
+    const notice=gateNoticePending||gateNoticeTarget;
+    if(!notice)return;
+    // A local expiry render only; no polling or additional target/provider fetch.
+    const timer=window.setTimeout(()=>{
+      setGateNoticePending(current=>current===notice?null:current);
+      refreshGateNoticeExpiry(value=>value+1);
+    },Math.min(2147483647,Math.max(0,Date.parse(notice.target.expiresAt)-Date.now()+1)));
+    return()=>window.clearTimeout(timer);
+  },[gateNoticePending,gateNoticeTarget]);
   const event = nextFlight(events);
   const flightEvent = nextRealFlight(events);
   const compliance = currentCompliance(bundle);
@@ -6033,7 +6099,7 @@ export default function Home() {
     {view === 'plans' && <PlatformCenter mode="plans" onBack={() => setView('cockpit')}/>} 
     {view === 'community' && <PlatformCenter mode="community" rosterKey={`${Number(bundle.roster.year || 0)}-${String(Number(bundle.roster.month || 0)).padStart(2, '0')}`} onBack={() => setView('cockpit')} onEmailPdf={actions.email}/>} 
     {view === 'concierge' && <TelegramConciergeView bundle={bundle} setBundle={setBundle} setView={setView}/>}
-    {view === 'radar' && <RadarView event={flightEvent}/>}
+    {view === 'radar' && (gateNoticeTarget && !gateNoticeEvent ? <><Brand back/><p>O voo deste aviso não está mais disponível na escala.</p></> : <RadarView key={gateNoticeEvent ? 'notice:'+gateNoticeEvent.id : 'radar'} event={gateNoticeEvent || flightEvent} noticeEntry={Boolean(gateNoticeEvent)}/>)}
     {view === 'weather' && <WeatherView event={flightEvent}/>}
     {view === 'currency' && <CurrencyCalculator/>}
     {view === 'perdiem' && <PerDiemView bundle={bundle} freeDayEvaluation={freeDayEvaluation}/>}
