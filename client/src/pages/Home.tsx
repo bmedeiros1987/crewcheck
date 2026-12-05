@@ -138,7 +138,7 @@ import ThirteenthForecast from '@/components/finance/ThirteenthForecast';
 import SalaryBreakdownChart, { salaryDeductionEvidence } from '@/components/finance/SalaryBreakdownChart';
 import FinancialScreen, {useFinancialScreen} from '@/components/finance/FinancialScreen';
 import { nextAllowancePayment, type NextPayment } from '@/lib/nextFinancialPayment';
-import {createFinancialCalculationCache,financialInputSignature} from '@/lib/financialCalculationCache';
+import {createFinancialCalculationCache,financialInputSignature,eraseFinancialCalculationCache,FINANCIAL_CACHE_PREFIX} from '@/lib/financialCalculationCache';
 import {eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX} from '@/lib/financialForecastDrafts';
 import {readMonthlyFinancialSettings} from '@/lib/financialMonthlySettings';
 import {applyMonthlySalaryInputs} from '@/lib/monthlySalaryInputs';
@@ -2460,7 +2460,7 @@ function homeAllowancePayment(roster: CrewRoster) {
   if(!roster.days?.length)return null;
   const snapshot=financeSnapshot(roster),month=String(roster.year)+'-'+String(roster.month).padStart(2,'0');
   const evidence=aggregateAllowanceEvidence([snapshot]);
-  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,[month],new Date(),nominalFinancialDays([roster]));
+  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,[month],new Date(),nominalFinancialDays([roster]),[roster]);
 }
 const FINANCIAL_CACHE_BUILD=import.meta.env.VITE_CREWCHECK_BUILD_COMMIT||'local';
 const financialCalculationCache=createFinancialCalculationCache();
@@ -3389,7 +3389,7 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     let deletionSession:ReturnType<typeof captureAuthSession>|undefined;
     try {
       deletionSession=captureAuthSession();
-      const deletingOwner=financialRateOwner();
+      const deletingOwner=deletionSession.token ? financialRateOwner() : null;
       if (!confirm('Excluir permanentemente sua conta, escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.')||!deletionSession.isCurrent()) return;
       const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
       if(!deletionSession.isCurrent())return;
@@ -3404,7 +3404,7 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
           try {
             for(const key of Object.keys(localStorage)){
               if(!deletionSession.isCurrent())break;
-              if(key==='crewcheck_auth_token'||key==='crewcheck_auth_user'||key.startsWith(FORECAST_DRAFT_PREFIX))continue;
+              if(key==='crewcheck_auth_token'||key==='crewcheck_auth_user'||key.startsWith(FORECAST_DRAFT_PREFIX)||key.startsWith(FINANCIAL_CACHE_PREFIX))continue;
               if(key.startsWith('crewcheck_')||key.startsWith('crewcheck:'))localStorage.removeItem(key);
             }
           } catch {}
@@ -3416,9 +3416,11 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
           signedOut=captureAuthSession();
         }
       } catch {}
+      let cacheCleared=false;
+      try { cacheCleared=typeof deletingOwner==='string'&&eraseFinancialCalculationCache(deletingOwner,localStorage); } catch {}
       const cleared=await eraseDeletedOwnerForecastDrafts(deletingOwner);
       if(!signedOut?.isCurrent()||signedOut.token)return;
-      if(!cleared)alert('Conta excluída. A limpeza dos rascunhos financeiros ficou pendente neste dispositivo.');
+      if(!cleared||!cacheCleared)alert('Conta excluída. A limpeza dos dados financeiros ficou pendente neste dispositivo.');
       if(!signedOut.isCurrent())return;
       if(result.manageGooglePlayUrl&&confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')&&signedOut.isCurrent())window.open(result.manageGooglePlayUrl,'_blank','noopener,noreferrer');
       if(signedOut.isCurrent())window.location.assign('/login');
@@ -3571,13 +3573,64 @@ function RadarView({ event }: { event: ZeroLeg }) {
   const verified = validatedRadarForEvent(event,state);
   const gateInfo = radarGateInfo(event,verified);
   const status = gateInfo.status || 'Não confirmado';
-  const gate = gateInfo.gate || 'Não confirmado';
-  const terminal = gateInfo.terminal || 'A confirmar';
-  const dep = event.departure;
-  const arr = event.arrival;
-  const quality = verified?.quality ? `${verified.quality}%` : 'Aguardando';
+  const operationalGate = gateInfo.gateSource === 'radar' && Boolean(gateInfo.gate);
+  const manualGate = gateInfo.gateSource === 'manual' && Boolean(gateInfo.gate);
+  const reportedGate = gateInfo.gateSource === 'reported' ? gateInfo.gate : '';
+  const displayGate = operationalGate || manualGate ? gateInfo.gate : '';
+  const gateSourceLabel = operationalGate ? 'Fonte operacional' : manualGate ? 'Informado por você' : '';
+  const gateTime = displayGate && gateInfo.updatedAtEpochMs > 0
+    ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(gateInfo.updatedAtEpochMs).replace(':','h')
+    : '';
+  const rosterDate = publishedGateDate(event.day?.date || event.canonical?.date);
+  const rosterDay = rosterDate ? `${rosterDate.slice(8,10)}/${rosterDate.slice(5,7)}` : '';
   const latency = verified?.latencyMs ? `${verified.latencyMs} ms` : '—';
-  return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>{flight || 'Voo'} · {event.origin} → {event.destination} · portão e status sincronizados com a próxima programação.</p></section><section className="cz-radar-screen"><article><div className="cz-radar-airline"><AirlineLogo code={airlineCode} name={airlineName}/><strong>{airlineName}</strong></div><h2>{flight || 'Voo'}</h2><p>{event.origin} → {event.destination}</p><strong>Portão: {gate} · {terminal}</strong><span>{radarFlightDateLabel(event)}</span><span>Status: {status}</span><span>{gateInfo.statusSource === 'manual' ? 'Informado por você' : gateInfo.statusSource === 'radar' ? 'Fonte operacional com evidência válida' : 'Sem confirmação operacional'}</span><span>Matrícula: {gateInfo.registration || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informado por você' : ''}</span>{Boolean(gateInfo.operationalConflicts?.length) && <span role="note">Há divergência; dados conflitantes não confirmados e valores manuais preservados.</span>}{event.status && <span>Planejamento da escala: {event.status}</span>}</article><article><Plane/><h2>Horários planejados da escala</h2><p>Partida {safe(dep, 'Não informada')} · Chegada {safe(arr, 'Não informada')}</p><strong>{verified?.ok ? 'Resposta recebida; confirmação por campo' : radarAvailabilityLabel(state)}</strong><span>{(state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message) || 'Consultando fontes operacionais disponíveis.'}</span></article><article><ShieldCheck/><h2>Qualidade</h2><p>Resposta {latency}; pontuação interna não comprova exatidão.</p><strong>{loading ? 'Atualizando...' : 'Seleção automática'}</strong><span>{state?.alternatives ? `${state.alternatives} fonte(s) responderam dentro do limite.` : 'Teste automático por disponibilidade.'}</span></article></section><section className="cz-toolbox"><h2>Ações</h2><div className="cz-tool-actions"><button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar e exportar ao card</button><button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button></div></section><ManualGateEditor event={event}/></>;
+  const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
+    : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
+  const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
+    || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
+  return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>Voo da sua escala</p></section>
+    <section className="cz-radar-screen" style={{gridTemplateColumns:'minmax(0,1fr)'}}>
+      <article aria-label="Voo e portão de embarque">
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
+          <strong>{airlineName} · {flight || 'Voo'}</strong>
+          {rosterDay && <span>{rosterDay} · Escala (Brasília)</span>}
+        </div>
+        <h2 style={{marginBlock:'12px'}}>{event.origin} → {event.destination}</h2>
+        <dl style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:12,margin:'0 0 16px',paddingBlockStart:12,borderTop:'1px solid var(--crew-border)'}}>
+          <div><dt style={{color:'var(--crew-muted)'}}>Partida prevista</dt><dd style={{margin:0}}><strong>{safe(event.departure,'Não informada')}</strong></dd></div>
+          <div><dt style={{color:'var(--crew-muted)'}}>Chegada prevista</dt><dd style={{margin:0}}><strong>{safe(event.arrival,'Não informada')}</strong></dd></div>
+        </dl>
+        <div style={{border:'1px solid var(--crew-border)',borderRadius:16,padding:14,background:'var(--crew-card-soft)'}} aria-live="polite">
+          <div style={{fontSize:12,fontWeight:700,textTransform:'uppercase'}}>Portão de embarque</div>
+          <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':'var(--crew-warn)'}}>{displayGate || 'Não confirmado'}</strong>
+          {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
+            : <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
+          {reportedGate && <div style={{marginBlockStart:6}}>Portão informado: {reportedGate} · a confirmar{gateInfo.reportedProvider ? ` (${gateInfo.reportedProvider})` : ''}</div>}
+        </div>
+        {Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência entre as informações. Os dados que você informou foram preservados.</p>}
+      </article>
+    </section>
+    <section className="cz-toolbox" aria-label="Ações do Radar">
+      <div className="cz-tool-actions">
+        <button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar Radar</button>
+        <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
+      </div>
+      <p role="status">{queryStatus}</p>
+      <details>
+        <summary>Detalhes do voo e da consulta</summary>
+        <p>{radarFlightDateLabel(event)}</p>
+        <p>Status: {status}{gateInfo.statusSource === 'manual' ? ' · informado por você' : gateInfo.statusSource === 'radar' ? ' · fonte operacional' : ' · sem confirmação operacional'}</p>
+        <p>Matrícula: {gateInfo.registration || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informada por você' : ''}</p>
+        {event.status && <p>Planejamento da escala: {event.status}</p>}
+        {gateInfo.plannedGate && <p>Portão na escala: {gateInfo.plannedGate} · não é confirmação em tempo real</p>}
+        <p>{queryDetail}</p>
+        {verified?.latencyMs && <p>Tempo de resposta: {latency}</p>}
+        <div className="cz-tool-actions">
+          <button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button>
+        </div>
+      </details>
+    </section>
+    <ManualGateEditor event={event}/></>;
 }
 
 type WeatherDisplayMode = 'both' | 'raw' | 'decoded';
@@ -4537,13 +4590,14 @@ function PerDiemView({ bundle,freeDayEvaluation }: { bundle: BundleState;freeDay
     render={({snapshots,range,missing,controls,graph,coverageReady,requestRange})=>{
       const forecast = scopedFinancialForecast(snapshots.map(item=>item.snapshot),range,missing,fx.quotes);
       const evidence = aggregateAllowanceEvidence(snapshots.map(item=>item.snapshot));
-      const coveredDays = nominalFinancialDays(snapshots.map(item=>item.roster));
+      const rosters = snapshots.map(item=>item.roster);
+      const coveredDays = nominalFinancialDays(rosters);
       // Capture identity and payload use native evidence only, never live FX projections.
       const captureRows = financialRowsInRange(evidence.rows,range).map(row=>({iso:row.iso,label:row.label,currency:row.currency,value:row.value,source:row.source,rateVersion:row.rateVersion}));
       const selected = snapshots.find(item=>`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`===range.start.slice(0,7)) || {roster:bundle.roster,source:bundle.source};
       const knownPeriods = new Set(snapshots.map(item=>`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`));
       const auditRows = projectAllowanceFxRows(evidence.rows,fx.quotes,new Date().toISOString().slice(0,10));
-      const payment = nextAllowancePayment(auditRows, evidence.unclassifiedItems, coverageReady?[...knownPeriods]:[], new Date(), coveredDays);
+      const payment = nextAllowancePayment(auditRows, evidence.unclassifiedItems, coverageReady?[...knownPeriods]:[], new Date(), coveredDays, rosters);
       // The statement summarizes its selected scope, independently of today's next cycle.
       const statementPayment:NextPayment = {kind:'allowance',range,lines:forecast.monthlyRows,totals:forecast.nativeSummary.complete?forecast.nativeSummary.totalsByCurrency:null,calculationTotals:Object.keys(forecast.nativeSummary.knownTotalsByCurrency).length?forecast.nativeSummary.knownTotalsByCurrency:null,calculationPartial:!forecast.nativeSummary.complete,issues:forecast.monthlyUnclassifiedItems.map(item=>item.reason||'Dados do período pendentes.'),timing:'Crédito a confirmar para este período.',source:'Previsão da escala para o período selecionado; não confirma recebimento.',caption:'Diárias · período selecionado'};
       const captureFlights = [...new Map(snapshots.flatMap(item=>buildLegs(item.roster).filter(event=>event.kind==='flight'&&event.salaryClockKnown===true&&item.roster.days.some(day=>day.date===event.day.date&&(day.legs||[]).some(leg=>leg.flightNumber===event.flightNumber&&leg.origin===event.origin&&leg.destination===event.destination&&leg.departureTime===event.leg?.departureTime&&leg.arrivalTime===event.leg?.arrivalTime))&&/^\d{2}\/\d{2}\/\d{4}$/.test(event.day.date)).map(event=>({id:event.id,published:true,localDate:event.day.date.split('/').reverse().join('-'),timezone:'America/Sao_Paulo',airport:event.origin,label:`${event.day.date} · ${event.flightNumber} · ${event.origin} → ${event.destination} · ${event.departure} BRT`}))).map(flight=>[flight.id,flight])).values()];

@@ -47,7 +47,7 @@ async function bundleBrowserFixture() {
         import { captureAuthSession, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
         import { deleteCrewCheckAccount } from './client/src/lib/platformClient';
         import { financialRateOwner, financialRateSession } from './client/src/lib/financialStatementLearning';
-        import { eraseFinancialCalculationCache } from './client/src/lib/financialCalculationCache';
+        import { eraseFinancialCalculationCache, FINANCIAL_CACHE_PREFIX } from './client/src/lib/financialCalculationCache';
         import { FORECAST_DRAFT_PREFIX, eraseDeletedOwnerForecastDrafts, readLatestForecastDraft, saveForecastDraft } from './client/src/lib/financialForecastDrafts';
         const context = () => ({ guard: captureAuthSession(), session: financialRateSession() });
         const messages = [];
@@ -208,6 +208,9 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     assert.equal(Object.keys(beforeA).length, 2);
     assert.equal(Object.keys(beforeB).length, 2);
     await checkCookie(context, page, origin, ownerA);
+    await page.evaluate(keys => {
+      for (const key of keys) localStorage.setItem(key, 'account-local-cache-fixture');
+    }, [cacheMarker(ownerA), cacheMarker(ownerB)]);
 
     if (mode === 'cookie-only') {
       await page.evaluate(keys => {
@@ -276,6 +279,10 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     if (mode === 'cookie-only') {
       const values = await other.evaluate(keys => keys.map(key => localStorage.getItem(key)), [cacheMarker(ownerA), cacheMarker(ownerB)]);
       assert.deepEqual(values, ['unattributed-local-cache-fixture', 'unattributed-local-cache-fixture']);
+    }
+    if (mode !== 'cookie-only') {
+      const values = await other.evaluate(keys => keys.map(key => localStorage.getItem(key)), [cacheMarker(ownerA), cacheMarker(ownerB)]);
+      assert.deepEqual(values, [confirmed ? null : 'account-local-cache-fixture', 'account-local-cache-fixture']);
     }
     assert.deepEqual(await inspectDrafts(other, ownerA), mode === 'success' ? {} : beforeA);
     assert.deepEqual(await inspectDrafts(other, ownerB), beforeB);

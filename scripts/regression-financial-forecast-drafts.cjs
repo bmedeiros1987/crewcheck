@@ -340,6 +340,9 @@ async function main(){
     let logoutObserved;
     const logout=new Promise(resolve=>{logoutObserved=resolve;});
     f.storage.afterRemove=name=>{if(name===tokenKey){f.switchTo('', '');logoutObserved();}};
+    const cachePrefix='crewcheck_financial_calculation_cache_v1:';
+    const cacheKey=owner=>cachePrefix+encodeURIComponent(owner)+':2026-12:qa';
+    store.setItem(cacheKey(ownerA),'compute-A');store.setItem(cacheKey(ownerB),'compute-B');
     const originalDrafts=[...f.storage.data].filter(([name])=>name.startsWith(prefix));
     const currentUser=()=>JSON.parse(store.getItem(userKey)||'null');
     const getToken=()=>store.getItem(tokenKey);
@@ -378,7 +381,9 @@ async function main(){
     const execution=vm.runInNewContext(handler,{
      captureAuthSession,financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
      eraseDeletedOwnerForecastDrafts:f.api.eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX:prefix,
-     eraseFinancialCalculationCache:()=>true,
+     FINANCIAL_CACHE_PREFIX:cachePrefix,
+     eraseFinancialCalculationCache:(owner,storage)=>{assert.equal(owner,ownerA);storage.removeItem(cacheKey(owner));return true;},
+
      window:{localStorage:store,location,confirm,prompt,open:()=>assert.fail('no external links')},localStorage:store,confirm,prompt,
      alert:text=>messages.push(text),toast:{error:text=>messages.push(text)},
      deleteCrewCheckAccount:request,
@@ -414,6 +419,8 @@ async function main(){
     if(scenario.startsWith('blocked-auth-'))f.storage.onGet=null;
     const deletesOwn=['success','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-legacy-cleanup','blocked-legacy-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
     for(const [name,value] of originalDrafts)assert.equal(store.getItem(name),deletesOwn&&name.startsWith(prefix+ownerA+':')?null:value,scenario);
+    assert.equal(store.getItem(cacheKey(ownerB)),'compute-B',scenario);
+    assert.equal(store.getItem(cacheKey(ownerA)),deletesOwn||scenario==='blocked-cleanup'?null:'compute-A',scenario);
     assert.equal(requests,['switch-before','blocked-auth-read'].includes(scenario)?0:1);
     if(['switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-legacy-cleanup'].includes(scenario)){
      assert.equal(store.getItem(tokenKey),'fixture-'+ownerB);
