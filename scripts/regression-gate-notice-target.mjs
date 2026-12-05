@@ -97,7 +97,7 @@ console.log('PASS PWA worker click → existing authenticated outbox target → 
 const home=fs.readFileSync(new URL('../client/src/pages/Home.tsx',import.meta.url),'utf8');
 const entryStart=home.indexOf('  const [gateNoticeTarget,'),entryEnd=home.indexOf('  const event = nextFlight(events);',entryStart);
 assert(entryStart>0&&entryEnd>entryStart);
-const host=await transform('function renderEntry(){\n'+home.slice(entryStart,entryEnd)+'\nreturn gateNoticeEvent;}\nglobalThis.renderEntry=renderEntry;',{loader:'ts',format:'cjs'});
+const host=await transform('function renderEntry(){\n'+home.slice(entryStart,entryEnd)+'\nreturn {selected:gateNoticeEvent,hasNotice:gateNoticeTarget!==null};}\nglobalThis.renderEntry=renderEntry;',{loader:'ts',format:'cjs'});
 function entryFixture({loaded=false,response=read.payload.target}={}){
  let currentTime=now,currentSession=true,dirty=false,stateIndex=0,effectIndex=0,fetches=0,resolveResponse,nextTimer=0;
  const values=[],effects=[],queued=[],timers=new Map();
@@ -114,10 +114,10 @@ function entryFixture({loaded=false,response=read.payload.target}={}){
   useEffect:(run,deps)=>{const index=effectIndex++,old=effects[index];if(!old||deps.some((value,n)=>!Object.is(value,old.deps[n]))){effects[index]={deps,cleanup:old?.cleanup};queued.push(()=>{effects[index].cleanup?.();effects[index].cleanup=run();});}},
  };
  vm.runInNewContext(host.code,ctx);
- let selected=null;
- function flush(){let renders=0;do{dirty=false;stateIndex=0;effectIndex=0;selected=ctx.renderEntry();while(queued.length)queued.shift()();assert(++renders<20,'effects must settle without polling');}while(dirty);}
+ let rendered={selected:null,hasNotice:false};
+ function flush(){let renders=0;do{dirty=false;stateIndex=0;effectIndex=0;rendered=ctx.renderEntry();while(queued.length)queued.shift()();assert(++renders<20,'effects must settle without polling');}while(dirty);}
  flush();
- return{get view(){return ctx.view;},get selected(){return selected;},get fetches(){return fetches;},
+ return{get view(){return ctx.view;},get selected(){return rendered.selected;},get hasNotice(){return rendered.hasNotice;},get fetches(){return fetches;},
   async reply(){resolveResponse(response);await Promise.resolve();await Promise.resolve();flush();},
   load({owned=true,duplicate=false}={}){ctx.bundle={roster};ctx.events=duplicate?[...events,...events]:events;ctx.rosterOwned=owned;flush();},
   navigate(view){ctx.setView(view);flush();},
@@ -144,5 +144,14 @@ for(const phase of ['before-reply','pending'])for(const cancellation of ['naviga
  if(phase==='before-reply')await entry.reply();entry.load();
  assert.notEqual(entry.view,'radar',phase+'/'+cancellation);assert.equal(entry.selected,null);assert.equal(entry.fetches,1);
 }
-assert.match(home,/function setView\(nextView: ZeroView\) \{\s*gateNoticeNavigation.current \+= 1;/,'real navigation path must advance the notice fence');
+const navigationBody=home.slice(home.indexOf('  function setView(nextView: ZeroView)'),home.indexOf('  const currencyReturnView='));
+assert(navigationBody.includes('gateNoticeNavigation.current += 1;'),'real raw/prepared navigation path must advance the notice fence');
+for(const invalidation of ['crewcheck:auth-changed','storage']){
+ entry=entryFixture({loaded:true});await entry.reply();assert.equal(entry.selected?.id,events[0].id);
+ entry.invalidate(invalidation);
+ assert.equal(entry.view,'radar','same-owner refresh or cross-tab storage need not change the view');
+ assert.equal(entry.selected,null,'invalidated notice cannot show its previous flight');
+ assert.equal(entry.hasNotice,true,'retain unavailable notice context instead of substituting generic next-flight Radar');
+ entry.navigate('cockpit');assert.equal(entry.hasNotice,false,'explicit navigation away clears unavailable context');
+}
 console.log('PASS literal Home entry hooks: delayed roster, exact-owned match, TTL before/after navigation, missing/ambiguous/foreign roster, user navigation/ABA/popstate/session cancellation; one target fetch, no polling.');

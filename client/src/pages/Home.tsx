@@ -5741,7 +5741,12 @@ export default function Home() {
   useEffect(()=>{
     let current=true;
     const session=captureAuthSession(), entryView=activeViewRef.current, navigation=gateNoticeNavigation.current;
-    const clear=()=>{current=false;setGateNoticeTarget(null);setGateNoticePending(null);};
+    const clear=()=>{
+      current=false;setGateNoticePending(null);
+      // Same-owner refresh/storage changes can leave Radar open. Keep an invalid
+      // notice context so it renders unavailable instead of another next flight.
+      setGateNoticeTarget(notice=>notice?{...notice,isCurrent:()=>false}:null);
+    };
     const authEvents=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired'];
     for(const name of authEvents) window.addEventListener(name,clear);
     const onStorage=(event:StorageEvent)=>{if(event.key===null || event.key==='crewcheck_auth_token' || event.key==='crewcheck_auth_user') clear();};
