@@ -8,19 +8,25 @@ async function dispatch(options = {}) {
   const job = { ...makeJob(), ...options.job };
   let state = options.state || 'processing';
   let sends = 0;
+  let currentNow = now;
   const db = { query: async (sql, args) => {
     if (sql.startsWith('SELECT *')) return [state === 'processing' ? [{ ...job, status: state }] : []];
     if (sql.startsWith('SELECT created_at')) return [[{ created_at: new Date(now - (options.recreated ? 100 : 30_000)) }]];
     if (sql.includes("SET status='dispatching'")) {
+      if (options.delayStage === 'claim') currentNow = options.dispatchAt;
       if (options.cancelAtClaim) state = 'cancelled';
       if (state !== 'processing') return [{ affectedRows: 0 }];
       state = 'dispatching'; return [{ affectedRows: 1 }];
     }
     if (sql.includes('SET status=?')) state = args[0];
     if (sql.includes("SET status='cancelled'")) state = 'cancelled';
+    if (sql.includes("SET status='expired'")) state = 'expired';
     return [{ affectedRows: 1 }];
   } };
-  const invoke = () => dispatchClaimedJob(db, job, { now, findLink: async () => ({ chatId: options.changedLink ? 'another-chat' : job.chat_id }), deliver: async () => { sends++; if (options.throw) throw new Error('Unknown result'); return options.result || { ok: true }; } });
+  const invoke = () => dispatchClaimedJob(db, job, { now, clock: () => currentNow, findLink: async () => {
+    if (options.delayStage === 'link') currentNow = options.dispatchAt;
+    return { chatId: options.changedLink ? 'another-chat' : job.chat_id };
+  }, deliver: async () => { sends++; if (options.throw) throw new Error('Unknown result'); return options.result || { ok: true }; } });
   const outcome = await invoke();
   if (options.repeat) await invoke();
   return { outcome, state, sends };
@@ -36,6 +42,16 @@ assert.equal((await dispatch({ throw: true })).state, 'uncertain');
 assert.equal((await dispatch({ result: { ok: false, uncertain: false } })).state, 'pending');
 assert.equal((await dispatch({ result: { results: [{ ok: true }, { ok: false }] } })).state, 'partial');
 assert.equal((await dispatch()).outcome.delivered, null);
+for (const delayStage of ['link', 'claim']) {
+  const expiredDuringAwait = await dispatch({ delayStage, dispatchAt: now + 120_000, repeat: true });
+  assert.equal(expiredDuringAwait.sends, 0, `expiry during ${delayStage} must block transport`);
+  assert.equal(expiredDuringAwait.state, 'expired');
+  assert.equal(expiredDuringAwait.outcome.delivered, null);
+  assert.equal((await dispatch({ delayStage, dispatchAt: now + 119_000 })).sends, 1, 'exact grace boundary retained');
+  assert.equal((await dispatch({ delayStage, dispatchAt: now + 20_000 })).sends, 1, 'short delay retained');
+  assert.equal((await dispatch({ delayStage, dispatchAt: NaN })).sends, 0, 'invalid fresh clock cannot authorize transport');
+  assert.equal((await dispatch({ delayStage, dispatchAt: now - 2000 })).sends, 0, 'clock rollback before schedule cannot authorize transport');
+}
 
 async function request({ existing = null, body = {}, cancel = false, ownerId = 'current' } = {}) {
   let saved = existing;
