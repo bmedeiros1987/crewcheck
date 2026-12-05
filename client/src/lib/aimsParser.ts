@@ -227,7 +227,8 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       ...humanLeg,
       leg: {
         ...humanLeg.leg,
-        isNextDay: arrAbs >= 1440 || arrAbs < depAbs,
+        // Compare the leg's own civil dates, not the original column's day zero.
+        isNextDay: Math.floor(arrAbs / 1440) > Math.floor(depAbs / 1440),
         duration: Math.round(((arrAbs - depAbs) / 60) * 100) / 100,
       },
     };
@@ -270,7 +271,7 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       legs,
       dutyHours,
       flyingHours,
-      isNextDay: group.endAbs >= 1440 || minutesToAimsHumanClock(group.endAbs) <= minutesToAimsHumanClock(group.startAbs),
+      isNextDay: Math.floor(group.endAbs / 1440) > Math.floor(group.startAbs / 1440),
       hotel: last.leg.destination && last.leg.destination !== context.base ? last.leg.destination : null,
     };
     return makeAimsHumanRosterDay({ ...context, date, dayOfWeek, dateObj: startDate }, parsed, context.rawBlock);
