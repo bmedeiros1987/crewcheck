@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import {build} from 'esbuild';
+import {fileURLToPath} from 'node:url';
+import {build,transform} from 'esbuild';
 import {handleCrewCheckPush} from '../server/web-push/api.mjs';
 import {gateConsentKey} from '../server/web-push/gateHost.mjs';
 import {installationBindingKey} from '../server/web-push/installationRegistry.mjs';
@@ -44,7 +45,7 @@ const click=async (when=now,topic=binding)=>context.CrewCheckPushOffline.process
 assert.equal((await click()).opened,true);
 assert.equal(link,origin+'/app#cc-gate='+'a'.repeat(64));
 assert.equal(link.includes(ownerId)||link.includes(occurrence.flight)||link.includes(installationId),false);
-const compiled=await build({stdin:{contents:"export {gateNoticeEventKey,gateNoticeRosterEvent} from './client/src/lib/gateNoticeTarget.ts'; export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster.ts';",resolveDir:new URL('../',import.meta.url).pathname},write:false,bundle:true,platform:'node',format:'esm'});
+const compiled=await build({stdin:{contents:"export {gateNoticeEventKey,gateNoticeRosterEvent} from './client/src/lib/gateNoticeTarget.ts'; export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster.ts';",resolveDir:fileURLToPath(new URL('../',import.meta.url))},write:false,bundle:true,platform:'node',format:'esm'});
 const lib=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const read=await call(makeDb(),{}, {body:{eventKey:lib.gateNoticeEventKey(new URL(link).hash)}});
 assert.equal(read.status,200);assert.deepEqual(read.payload,{ok:true,target:{...occurrence,expiresAt:envelope.expiresAt}});
@@ -65,3 +66,58 @@ const disabled=makeDb();assert.equal((await call(disabled,{enabled:false})).stat
 assert.equal((await click(now,{...binding,active:false})).opened,false);
 assert.equal((await click(now+60_000)).opened,true);assert.equal(link,origin+'/app','expired click stays generic');
 console.log('PASS PWA worker click → existing authenticated outbox target → exact roster flight; account, consent, expiry and duplicate refusal; simulated transport/storage only.');
+
+// Execute Home's literal gate-entry hooks with deterministic React/browser doubles.
+// Canonical event matching is the real module above; no duplicate entry algorithm.
+const home=fs.readFileSync(new URL('../client/src/pages/Home.tsx',import.meta.url),'utf8');
+const entryStart=home.indexOf('  const [gateNoticeTarget,'),entryEnd=home.indexOf('  const event = nextFlight(events);',entryStart);
+assert(entryStart>0&&entryEnd>entryStart);
+const host=await transform('function renderEntry(){\n'+home.slice(entryStart,entryEnd)+'\nreturn gateNoticeEvent;}\nglobalThis.renderEntry=renderEntry;',{loader:'ts',format:'cjs'});
+function entryFixture({loaded=false,response=read.payload.target}={}){
+ let currentTime=now,currentSession=true,dirty=false,stateIndex=0,effectIndex=0,fetches=0,resolveResponse,nextTimer=0;
+ const values=[],effects=[],queued=[],timers=new Map();
+ const responsePromise=new Promise(resolve=>resolveResponse=resolve);
+ const window=new EventTarget();window.setTimeout=(run,delay)=>{const id=++nextTimer;timers.set(id,{run,at:currentTime+delay});return id;};window.clearTimeout=id=>timers.delete(id);
+ const ctx={window,bundle:{roster:loaded?roster:{days:[]}},events:loaded?events:[],rosterOwned:true,view:'cockpit',activeViewRef:{current:'cockpit'},gateNoticeNavigation:{current:0},
+  Date:class extends Date{static now(){return currentTime;}},
+  captureAuthSession:()=>({isCurrent:()=>currentSession}),alertRosterOwned:value=>value===roster&&ctx.rosterOwned,
+  gateNoticeRosterEvent:(r,e,target)=>lib.gateNoticeRosterEvent(r,e,target,currentTime),
+  readGateNoticeFromLocation:()=>{fetches++;return responsePromise;},
+  setView:view=>{ctx.gateNoticeNavigation.current++;ctx.view=view;ctx.activeViewRef.current=view;dirty=true;},
+  useState:initial=>{const index=stateIndex++;if(!(index in values))values[index]=initial;return[values[index],next=>{const value=typeof next==='function'?next(values[index]):next;if(!Object.is(values[index],value)){values[index]=value;dirty=true;}}];},
+  useRef:initial=>ctx.useState({current:initial})[0],
+  useEffect:(run,deps)=>{const index=effectIndex++,old=effects[index];if(!old||deps.some((value,n)=>!Object.is(value,old.deps[n]))){effects[index]={deps,cleanup:old?.cleanup};queued.push(()=>{effects[index].cleanup?.();effects[index].cleanup=run();});}},
+ };
+ vm.runInNewContext(host.code,ctx);
+ let selected=null;
+ function flush(){let renders=0;do{dirty=false;stateIndex=0;effectIndex=0;selected=ctx.renderEntry();while(queued.length)queued.shift()();assert(++renders<20,'effects must settle without polling');}while(dirty);}
+ flush();
+ return{get view(){return ctx.view;},get selected(){return selected;},get fetches(){return fetches;},
+  async reply(){resolveResponse(response);await Promise.resolve();await Promise.resolve();flush();},
+  load({owned=true,duplicate=false}={}){ctx.bundle={roster};ctx.events=duplicate?[...events,...events]:events;ctx.rosterOwned=owned;flush();},
+  navigate(view){ctx.setView(view);flush();},
+  expire(){currentTime=Date.parse(read.payload.target.expiresAt)+1;for(const[id,timer]of[...timers])if(timer.at<=currentTime){timers.delete(id);timer.run();}flush();},
+  invalidate(name='crewcheck:auth-changed'){currentSession=false;window.dispatchEvent(Object.assign(new Event(name),name==='storage'?{key:'crewcheck_auth_user'}:{}));flush();},
+  popstate(){window.dispatchEvent(new Event('popstate'));flush();},
+ };
+}
+let entry=entryFixture();await entry.reply();assert.equal(entry.view,'cockpit','do not open Radar before exact roster match');
+entry.load();assert.equal(entry.view,'radar','authenticated gate target must survive delayed active-roster bootstrap');
+assert.equal(entry.selected?.id,events[0].id);assert.equal(entry.fetches,1,'bootstrap must not refetch the notice');
+entry.expire();assert.equal(entry.selected,null,'opened exact-flight presentation expires without switching flights');assert.equal(entry.fetches,1);
+entry=entryFixture({loaded:true});await entry.reply();assert.equal(entry.view,'radar');assert.equal(entry.selected?.id,events[0].id);
+entry=entryFixture();await entry.reply();entry.load({owned:false});assert.equal(entry.view,'cockpit','another account roster cannot admit navigation');entry.load({duplicate:true});assert.equal(entry.view,'cockpit','ambiguous occurrence cannot admit navigation');entry.load();assert.equal(entry.view,'radar');
+entry=entryFixture();await entry.reply();entry.expire();entry.load();assert.equal(entry.view,'cockpit','expired pending target cannot navigate after bootstrap');
+entry=entryFixture({loaded:true,response:{...read.payload.target,expiresAt:new Date(now).toISOString()}});await entry.reply();assert.equal(entry.view,'cockpit','expired response refused');
+entry=entryFixture({loaded:true,response:null});await entry.reply();assert.equal(entry.view,'cockpit');
+for(const phase of ['before-reply','pending'])for(const cancellation of ['navigation','navigation-ABA','popstate','auth','storage']){
+ entry=entryFixture();if(phase==='pending')await entry.reply();
+ if(cancellation==='navigation'||cancellation==='navigation-ABA'){entry.navigate('weather');if(cancellation==='navigation-ABA')entry.navigate('cockpit');}
+ else if(cancellation==='popstate')entry.popstate();
+ else if(cancellation==='storage')entry.invalidate('storage');
+ else entry.invalidate();
+ if(phase==='before-reply')await entry.reply();entry.load();
+ assert.notEqual(entry.view,'radar',phase+'/'+cancellation);assert.equal(entry.selected,null);assert.equal(entry.fetches,1);
+}
+assert.match(home,/function setView\(nextView: ZeroView\) \{\s*gateNoticeNavigation.current \+= 1;/,'real navigation path must advance the notice fence');
+console.log('PASS literal Home entry hooks: delayed roster, exact-owned match, TTL before/after navigation, missing/ambiguous/foreign roster, user navigation/ABA/popstate/session cancellation; one target fetch, no polling.');

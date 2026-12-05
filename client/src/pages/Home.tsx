@@ -5668,6 +5668,7 @@ export default function Home() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [view, setViewState] = useState<ZeroView>(() => new URLSearchParams(window.location.search).has('connect') ? 'community' : new URLSearchParams(window.location.search).get('view') ? normalizeInitialView(new URLSearchParams(window.location.search).get('view')) : normalizeInitialView(sessionStorage.getItem('crewcheck_force_view_once') || sessionStorage.getItem('crewcheck_initial_view')));
   const activeViewRef = useRef(view); activeViewRef.current = view;
+  const gateNoticeNavigation = useRef(0);
   useEffect(() => {
     const restoreFinancialView = () => { const linkedView = new URLSearchParams(window.location.search).get('view'); if (linkedView) setViewState(normalizeInitialView(linkedView)); };
     let navigationOwner = getStoredUser()?.id || null;
@@ -5688,6 +5689,7 @@ export default function Home() {
     return () => { window.removeEventListener('popstate',restoreFinancialView); for (const name of accountEvents) window.removeEventListener(name,resetAccountNavigation,true); };
   },[]);
   function setView(nextView: ZeroView) {
+    gateNoticeNavigation.current += 1;
     const {peekPendingNavigationContext,clearPendingNavigationContext}=rawNavigationContext;
     const url = new URL(window.location.href), previousView = activeViewRef.current;
     const sourceUrl = new URL(url); sourceUrl.searchParams.set('view',previousView);
@@ -5732,28 +5734,49 @@ export default function Home() {
   const [presentationRevision, setPresentationRevision] = useState(0);
   const events = useMemo(() => buildLegs(bundle.roster), [bundle.roster, presentationRevision]);
   const [gateNoticeTarget, setGateNoticeTarget] = useState<{target:GateNoticeTarget;isCurrent:()=>boolean}|null>(null);
-  const gateNoticeRoster = useRef({roster:bundle.roster,events});
-  gateNoticeRoster.current={roster:bundle.roster,events};
+  const [gateNoticePending, setGateNoticePending] = useState<{target:GateNoticeTarget;isCurrent:()=>boolean;entryView:ZeroView;navigation:number}|null>(null);
+  const [, refreshGateNoticeExpiry] = useState(0);
   const gateNoticeEvent = gateNoticeTarget?.isCurrent() && alertRosterOwned(bundle.roster)
     ? gateNoticeRosterEvent(bundle.roster,events,gateNoticeTarget.target) : null;
   useEffect(()=>{
     let current=true;
-    const session=captureAuthSession(), entryView=activeViewRef.current;
-    const clear=()=>{current=false;setGateNoticeTarget(null);};
+    const session=captureAuthSession(), entryView=activeViewRef.current, navigation=gateNoticeNavigation.current;
+    const clear=()=>{current=false;setGateNoticeTarget(null);setGateNoticePending(null);};
     const authEvents=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired'];
     for(const name of authEvents) window.addEventListener(name,clear);
     const onStorage=(event:StorageEvent)=>{if(event.key===null || event.key==='crewcheck_auth_token' || event.key==='crewcheck_auth_user') clear();};
     window.addEventListener('storage',onStorage);
+    window.addEventListener('popstate',clear);
     void readGateNoticeFromLocation().then(target=>{
-      const {roster,events:published}=gateNoticeRoster.current;
       if (!current || !target || !session.isCurrent() || activeViewRef.current!==entryView
-       || !alertRosterOwned(roster) || !gateNoticeRosterEvent(roster,published,target)) return;
-      setGateNoticeTarget({target,isCurrent:session.isCurrent});
-      setView('radar');
+       || gateNoticeNavigation.current!==navigation || !(Date.parse(target.expiresAt)>Date.now())) return;
+      // The authenticated target can arrive before active-roster bootstrap.
+      // Retain it only in this session; a matching owned roster must admit navigation.
+      setGateNoticePending({target,isCurrent:session.isCurrent,entryView,navigation});
     });
-    return()=>{current=false;window.removeEventListener('storage',onStorage);for(const name of authEvents) window.removeEventListener(name,clear);};
+    return()=>{current=false;window.removeEventListener('storage',onStorage);window.removeEventListener('popstate',clear);for(const name of authEvents) window.removeEventListener(name,clear);};
   },[]);
+  useEffect(()=>{
+    const pending=gateNoticePending;
+    if(!pending)return;
+    if(!pending.isCurrent() || view!==pending.entryView || gateNoticeNavigation.current!==pending.navigation
+      || !(Date.parse(pending.target.expiresAt)>Date.now())) {setGateNoticePending(null);return;}
+    if(!alertRosterOwned(bundle.roster) || !gateNoticeRosterEvent(bundle.roster,events,pending.target))return;
+    setGateNoticePending(null);
+    setGateNoticeTarget({target:pending.target,isCurrent:pending.isCurrent});
+    setView('radar');
+  },[gateNoticePending,bundle.roster,events,view]);
   useEffect(()=>{ if(view!=='radar') setGateNoticeTarget(null); },[view]);
+  useEffect(()=>{
+    const notice=gateNoticePending||gateNoticeTarget;
+    if(!notice)return;
+    // A local expiry render only; no polling or additional target/provider fetch.
+    const timer=window.setTimeout(()=>{
+      setGateNoticePending(current=>current===notice?null:current);
+      refreshGateNoticeExpiry(value=>value+1);
+    },Math.min(2147483647,Math.max(0,Date.parse(notice.target.expiresAt)-Date.now()+1)));
+    return()=>window.clearTimeout(timer);
+  },[gateNoticePending,gateNoticeTarget]);
   const event = nextFlight(events);
   const flightEvent = nextRealFlight(events);
   const compliance = currentCompliance(bundle);
