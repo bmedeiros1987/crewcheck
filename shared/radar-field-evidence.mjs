@@ -28,8 +28,8 @@ export function normalizeRadarGate(value) {
   return EMPTY_VALUES.test(raw) || /CONFIRMAR|INFORMAD/.test(raw) || POSITION_VALUES.test(raw) || raw.length > 12 ? '' : raw;
 }
 const cleanStatus = value => { const raw = text(value); return raw && raw.length <= 80 && !EMPTY_VALUES.test(raw.toUpperCase()) && !/aguardando|monitorando|n[aã]o confirmado/i.test(raw) ? raw : ''; };
-const cleanRegistration = value => { const raw = upper(value); return raw.length >= 3 && raw.length <= 16 && /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(raw) && !EMPTY_VALUES.test(raw) && !/CONFIRM|INFORMAD/.test(raw) ? raw : ''; };
-const NORMALIZE = Object.freeze({ gate: normalizeRadarGate, status: cleanStatus, registration: cleanRegistration });
+export const normalizeRadarRegistration = value => { const raw = upper(value); return raw.length >= 3 && raw.length <= 16 && /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(raw) && !EMPTY_VALUES.test(raw) && !/CONFIRM|INFORMAD/.test(raw) ? raw : ''; };
+const NORMALIZE = Object.freeze({ gate: normalizeRadarGate, status: cleanStatus, registration: normalizeRadarRegistration });
 
 // Comparison is not admission: positions and malformed nonempty values remain
 // disagreements, even though they cannot be displayed as a proved gate. Only

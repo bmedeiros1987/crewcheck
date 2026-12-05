@@ -42,7 +42,7 @@ const presentationFunctions=['browserRadarGeneration','browserRadarContextIsCurr
 vm.runInContext(ts.transpileModule(presentationDeclarations+'\n'+presentationFunctions,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
 }
 vm.runInContext(ts.transpileModule(caller.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
-const zones = {FLN:'America/Sao_Paulo',NAT:'America/Fortaleza',VIX:'America/Sao_Paulo',JFK:'America/New_York',LIS:'Europe/Lisbon'};
+const zones = {JPA:'America/Fortaleza',FLN:'America/Sao_Paulo',NAT:'America/Fortaleza',VIX:'America/Sao_Paulo',JFK:'America/New_York',LIS:'Europe/Lisbon'};
 const identity = (origin, departureDate='2032-10-14', scheduledDepartureUtc='2032-10-14T15:00:00Z') => ({flight:'LA100',origin,destination:'REC',departureDate,scheduledDepartureUtc});
 const oldDeviceZone = process.env.TZ;
 try {
@@ -75,7 +75,7 @@ try {
     }
     // UTC boundaries are explicit independent expectations, including 23/25-hour DST days.
     const windows=[
-      ...['FLN','NAT','VIX','GRU','CPV'].map(o=>[o,'2032-10-14','2032-10-14T03:00:00Z','2032-10-15T03:00:00Z']),
+      ...['JPA','FLN','NAT','VIX','GRU','CPV'].map(o=>[o,'2032-10-14','2032-10-14T03:00:00Z','2032-10-15T03:00:00Z']),
       ['RBR','2032-10-14','2032-10-14T05:00:00Z','2032-10-15T05:00:00Z'],
       ['JFK','2032-03-14','2032-03-14T05:00:00Z','2032-03-15T04:00:00Z'],
       ['JFK','2032-11-07','2032-11-07T04:00:00Z','2032-11-08T05:00:00Z'],

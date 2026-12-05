@@ -4,6 +4,8 @@ Review date: 2026-11-08. This bounded extension fixes FLN, NAT, VIX, JFK and LIS
 
 ## Evidence
 
+- JPA / SBJP (reviewed 2026-12-05): [Aena airport identity](https://www.aenabrasil.com.br/pt/aeroportos/aeroporto-internacional-de-joao-pessoa-presidente-castro-pinto/Historico.html), [DECEA ROTAER João Pessoa/PB](https://aisweb.decea.mil.br/?codigo=SBJP&i=aerodromos), and IANA zone1970.tab (PB → America/Fortaleza). This is an operational mapping only, not a personal base.
+
 - FLN / SBFL: [ANAC airport identity](https://www.anac.gov.br/en/concessions/sbfl-fln/) and [DECEA location Florianópolis/SC](https://aisweb.decea.mil.br/?codigo=SBFL&i=aerodromos). IANA assigns SC to America/Sao_Paulo.
 - NAT / SBSG: [airport operator's 2024 noise report, IATA/ICAO identifiers](https://natal-airport.com/assets/zurich-natal-ptbr/media/content-page/blocks/files/NAT_Relat%C3%B3rioAnualRu%C3%ADdo2024.pdf) and [DECEA Natal/RN](https://aisweb.decea.mil.br/?codigo=SBSG&i=aerodromos). IANA assigns RN to America/Fortaleza.
 - VIX / SBVT: [airport operator identity and Vitória/ES address](https://vitoria-airport.com.br/aeroporto-de-vitoria-vix/servicos) and [DECEA Vitória/ES](https://aisweb.decea.mil.br/?codigo=SBVT&i=aerodromos). IANA assigns ES to America/Sao_Paulo.

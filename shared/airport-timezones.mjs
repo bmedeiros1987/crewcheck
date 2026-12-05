@@ -11,6 +11,7 @@ import { baseTimeZone } from './timezone-choice.mjs';
 // device preference, nearby coordinates or a fixed UTC offset.
 export const reviewedAirportTimeZones = Object.freeze({
   CPV: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBKG', region: 'BR-PB', reviewedOn: '2026-10-14' }),
+  JPA: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBJP', region: 'BR-PB', reviewedOn: '2026-12-05' }),
   FLN: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBFL', region: 'BR-SC', reviewedOn: '2026-11-08' }),
   NAT: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBSG', region: 'BR-RN', reviewedOn: '2026-11-08' }),
   VIX: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBVT', region: 'BR-ES', reviewedOn: '2026-11-08' }),
