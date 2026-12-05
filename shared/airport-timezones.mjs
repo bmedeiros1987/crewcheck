@@ -61,6 +61,7 @@ export const reviewedRadarAirportTimeZones = Object.freeze({
   MVD: Object.freeze({ zone: 'America/Montevideo', icao: 'SUMU', region: 'UY-CA' }),
   MXP: Object.freeze({ zone: 'Europe/Rome', icao: 'LIMC', region: 'IT-25' }),
   OPS: Object.freeze({ zone: 'America/Cuiaba', icao: 'SBSI', region: 'BR-MT' }),
+  PHB: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBPB', region: 'BR-PI' }),
   PMW: Object.freeze({ zone: 'America/Araguaina', icao: 'SBPJ', region: 'BR-TO' }),
   PVH: Object.freeze({ zone: 'America/Porto_Velho', icao: 'SBPV', region: 'BR-RO' }),
   RAO: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBRP', region: 'BR-SP' }),
