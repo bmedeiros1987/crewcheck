@@ -21,6 +21,7 @@ const makeDb=(changes={})=>{
  const consent={...base,topic:'departure-gate-change',sessionId,revision:3,installationRevision:2,authorityEpoch,...changes.consent};
  const states=new Map([[installationBindingKey(ownerId,installationId),{...base,revision:2,endpointKey}], [endpointKey,{...base,revision:2,sealed:'unused'}],[gateConsentKey(ownerId,installationId),consent],[outboxKey(envelope),{...job,...changes.job}]]);
  const conn={beginTransaction:async()=>{transactions++;},commit:async()=>{},rollback:async()=>{},release(){},query:async(sql,params)=>{
+  assert.match(sql,/^(SELECT |SET TRANSACTION )/, 'gate-target must not write to the outbox');
   if(sql.includes('crewcheck_platform_profiles'))return [[{public_id:changes.profile||ownerId}]];
   if(sql.includes('crewcheck_platform_accounts'))return [[{must_change_password:0}]];
   if(sql.includes('crewcheck_telegram_state'))return [[...(states.has(params[0])?[{payload:states.get(params[0])}]:[])]];
@@ -81,6 +82,19 @@ for (const [publishedFlight, targetFlight] of [['LAN100', 'LA100'], ['TAM100', '
 const tamRoster = publishedRoster(['TAM100']);
 assert.equal(lib.gateNoticeRosterEvent(tamRoster, flightEvents(tamRoster), read.payload.target, now), null,
   'TAM/JJ and LAN/LA remain separate identities');
+
+for (const status of ['dispatching', 'uncertain']) {
+  const uncertainDelivery = { ...job, status };
+  const response = await call(makeDb({job: uncertainDelivery}));
+  assert.equal(response.status, 200, 'valid click after a potentially delivered push must resolve');
+  assert.deepEqual(response.payload, read.payload, 'resolve only navigation identity, without asserting delivery');
+  assert.equal((await call(makeDb({job: uncertainDelivery, revoked:true}))).status, 404);
+  const expiredEnvelope = {...envelope, expiresAt: new Date(now).toISOString()};
+  assert.equal((await call(makeDb({job: {...uncertainDelivery, envelope:expiredEnvelope}}))).status, 404);
+}
+for (const status of ['expired', 'expired_subscription', 'cancelled', 'disabled', 'queued']) {
+  assert.equal((await call(makeDb({job: {status}}))).status, 404);
+}
 for(const changes of [{revoked:true},{consent:{active:false}},{consent:{revision:4}},{profile:'new-owner'},{job:{status:'queued'}},{job:{envelope:{...envelope,expiresAt:new Date(now).toISOString()}}},{job:{envelope:{...envelope,authorityEpoch:'d'.repeat(64)}}},{job:{installationKey:'unrelated'}}]) {
  const response=await call(makeDb(changes));assert.equal(response.status,404);assert.equal(response.payload.target,undefined);
 }

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { createMysqlWatchAuthorityProducer } from '../watch-authority/mysql-authority-producer.mjs';
 import { installationBindingKey } from './installationRegistry.mjs';
-import { enqueueCrewCheckPush, dispatchPersistentPush, outboxKey } from './outbox.mjs';
+import { enqueueCrewCheckPush, dispatchPersistentPush, outboxKey, pushMayHaveReachedDevice } from './outbox.mjs';
 import { validPushEnvelope } from '../../shared/crewcheckPushContract.mjs';
 import { inspectGateSourceHistory } from './gateSourceHistory.mjs';
 import { gateCandidateEnvelope } from './gateCandidate.mjs';
@@ -109,7 +109,7 @@ export async function readGateNoticeTarget(db, identity, {installationId,eventKe
     const job = await state(c,outboxKey({ownerId:p.ownerId,installationId,eventKey,consentRevision:installed.binding.revision}));
     const e = job?.envelope;
     if (job?.email !== p.email || job?.ownerId !== p.ownerId || job?.installationKey !== installed.endpointKey
-      || job?.status !== 'accepted_unconfirmed' || !validPushEnvelope(e) || e.ownerId !== p.ownerId || e.installationId !== installationId
+      || !pushMayHaveReachedDevice(job?.status) || !validPushEnvelope(e) || e.ownerId !== p.ownerId || e.installationId !== installationId
       || e.eventKey !== eventKey || e.consentRevision !== installed.binding.revision || e.topicRevision !== consent.revision
       || e.authorityEpoch !== authority.epoch || Date.parse(e.expiresAt) <= clock() || clock() >= authority.expiresAt
       || Date.parse(e.expiresAt) > authority.expiresAt) return null;
