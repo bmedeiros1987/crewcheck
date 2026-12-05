@@ -5,7 +5,7 @@ Estado: código isolado, sem rota, flag de produção, notificação ou alteraç
 ## Produto e fronteiras
 
 - Um histórico por conversa para CrewCheck e miniapp CrewCierge. O bot só abre o miniapp e, com adesão separada, envia aviso genérico; não recebe conteúdo.
-- Contato interno fixado Falar com Bruno para Premium. Entitlement conferido no servidor em cada ação. Chat de pares por aceitação; remover desfaz o vínculo, bloquear impede novas interações entre as contas, sem apagar a cópia privada da outra.
+- Contato interno fixado Falar com Bruno para Premium e Unlimited. Permissão calculada a partir do plano vigente e conferida no servidor em cada ação. Chat de pares por aceitação; remover desfaz o vínculo, bloquear impede novas interações entre as contas, sem apagar a cópia privada da outra.
 - Localidade (somente cidade canônica) e atividade têm audiências independentes e padrão Ninguém. Todos significa contas autenticadas elegíveis a Conversas, excluindo bloqueados. Amigos escolhidos requer vínculo aceito e selecionado. Sem endereço, hotel, voo, matrícula, posição em tempo real ou horário de sono de terceiros.
 - Presença automática opcional por fonte (escala confirmada, intervalo de sono configurado, treino agendado). Limite de validade para fontes e mudança de fuso; treino agendado não significa presença. Status manual prevalece.
 - Avisos de chat ligados por padrão após permissão do aparelho, com controles global e por conversa. Pedido urgente só quando receptor está disponível, optou por receber e autorizou remetente; ultrapassa só o silêncio da conversa. Não ultrapassa bloqueio, mudo global, sistema/Não Perturbe nem limite de pedidos. Não é canal de emergência e não garante resposta.
