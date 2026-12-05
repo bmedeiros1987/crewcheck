@@ -63,14 +63,19 @@
       return { status: 'display_api_resolved', received: null }; // Not proof the user received/read it.
     } catch { await store.record(key, 'uncertain'); return { status: 'uncertain', received: null }; }
   }
-  async function processClick({ notification, store, clients, origin }) {
+  async function processClick({ notification, store, clients, origin, now = Date.now() }) {
     notification.close();
     if (notification.data?.route !== '/app' || !sameBinding(await store.binding(), notification.data.binding) || !await gateCurrent(store, notification.data.envelope)) return { opened: false };
     if(store.report&&valid(notification.data.envelope))await store.report(JSON.stringify([notification.data.envelope.ownerId,notification.data.envelope.eventKey,notification.data.envelope.installationId,notification.data.envelope.consentRevision]),notification.data.envelope,'clicked');
-    const target = new URL('/app', origin).href;
+    const target = new URL('/app', origin);
+    const envelope = notification.data.envelope;
+    // Navigation carries a digest only, never a flight, account or gate. The
+    // authenticated app must obtain the target from the server.
+    if (gate(envelope) && valid(envelope) && Date.parse(envelope.expiresAt) > now
+      && sameBinding(notification.data.binding, envelope)) target.hash = 'cc-gate=' + envelope.eventKey.slice('gate-change-v1:'.length);
     const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
     const own = windows.find(client => { try { return new URL(client.url).origin === origin; } catch { return false; } });
-    if (own) { await own.navigate(target); await own.focus(); } else await clients.openWindow(target);
+    if (own) { await own.navigate(target.href); await own.focus(); } else await clients.openWindow(target.href);
     return { opened: true }; // Opening does not declare BIDS complete or acknowledge reading.
   }
   root.CrewCheckPushOffline = { indexedStore, processPush, processClick };
