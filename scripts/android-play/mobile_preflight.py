@@ -45,7 +45,10 @@ def inspect(session):
             summaries = []
             for release in releases:
                 assert release['track'] == track
-                raw_codes = [a['versionCode'] for a in release.get('activeArtifacts', [])]
+                artifacts = release.get('activeArtifacts', [])
+                if not isinstance(artifacts, list):
+                    raise ValueError('activeArtifacts must be a list when present')
+                raw_codes = [artifact['versionCode'] for artifact in artifacts]
                 assert all(type(code) is int or (type(code) is str and code.isascii()
                     and code.isdigit() and not code.startswith('0')) for code in raw_codes)
                 codes = [int(code) for code in raw_codes]

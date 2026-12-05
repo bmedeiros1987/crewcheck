@@ -145,6 +145,34 @@ for code in (True, 144200.5, '00144200', '１４４２００', '1e5', '', -1, 21
 print('PASS: malformed version codes are not coerced/truncated into release evidence')
 
 
+class ActiveArtifactsSession(MixedSession):
+    def __init__(self, release):
+        super().__init__({})
+        self.release = release
+
+    def request(self, method, url, **kwargs):
+        result = super().request(method, url, **kwargs)
+        if self.calls[-1] == 'production':
+            return PayloadResponse({'releases': [self.release]})
+        return result
+
+
+release = {'track': 'production', 'releaseLifecycleState': m.PUBLISHED}
+for valid in (release, {**release, 'activeArtifacts': []}):
+    report = m.inspect(ActiveArtifactsSession(valid))
+    assert report['tracks']['production']['releases'] == [{'state': m.PUBLISHED, 'versionCodes': []}]
+    assert report['readAccessVerified'] is True and m.inspection_failed(report) is False
+
+for invalid in ({}, '', None, {'versionCode': 144200}, [None], [{}], ['synthetic sensitive artifact']):
+    report = m.inspect(ActiveArtifactsSession({**release, 'activeArtifacts': invalid}))
+    assert report['tracks']['production'].get('state') == 'unverified'
+    assert 'releases' not in report['tracks']['production']
+    assert report['readAccessVerified'] is False and m.inspection_failed(report) is True
+    assert report['publicationAllowed'] is False
+    assert 'synthetic sensitive artifact' not in str(report)
+print('PASS: only an omitted or empty artifact list can represent no active artifacts')
+
+
 class ReportedShapeSession:
     """Synthesize the reviewer's observed shape, not a new live observation."""
     def request(self, method, url, **kwargs):
