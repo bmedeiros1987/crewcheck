@@ -146,6 +146,14 @@ export async function dispatchClaimedJob(db, selected, { deliver, findLink, now 
     finally { connection.release(); }
   } else [claim] = await db.query(claimSql, [job.id, job.locked_at]);
   if (!claim.affectedRows) return { status: 'skipped' };
+  // Binding lookups and the durable claim can outlive the scheduling grace.
+  // Check again immediately before transport; no await may separate this check
+  // from deliver. A claimed job that is no longer due must never be sent.
+  const dispatchNow = clock();
+  if (!Number.isFinite(dispatchNow) || dispatchNow < when || dispatchNow > when + JOB_GRACE_SECONDS * 1000) {
+    await db.query("UPDATE crewcheck_notification_jobs SET status='expired',locked_at=NULL WHERE id=? AND status='dispatching' AND locked_at=?", [job.id, job.locked_at]);
+    return { status: 'expired', accepted: false, delivered: null };
+  }
   let result;
   try { result = await deliver(job); } catch { result = { ok: false, uncertain: true }; }
   const parts = Array.isArray(result?.results) ? result.results : [result];
