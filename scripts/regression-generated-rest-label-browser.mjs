@@ -49,7 +49,7 @@ const { chromium } = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import
 let browser;
 const results = [];
 try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
     for (const theme of ['dark', 'light'])
         for (const scale of [100, 200]) {
             const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });

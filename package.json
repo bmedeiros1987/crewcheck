@@ -8,7 +8,7 @@
     "prepare:v139": "node scripts/v139/apply.mjs",
     "dev": "node scripts/v139/apply.mjs && node scripts/stay-screenshot-assets.mjs && vite --host 0.0.0.0",
     "build": "node scripts/v139/apply.mjs && node scripts/p1-concierge-journey/compile.mjs && node scripts/stay-screenshot-assets.mjs && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port ${PORT:-4173}",
+    "preview": "vite preview --host 0.0.0.0",
     "check": "node scripts/v139/apply.mjs && tsc --noEmit",
     "start": "node scripts/v139/apply.mjs && node scripts/p1-concierge-journey/compile.mjs && node --import ./server/telegram-fast-ack.mjs server.mjs",
     "serve": "node scripts/v139/apply.mjs && node scripts/p1-concierge-journey/compile.mjs && node --import ./server/telegram-fast-ack.mjs server.mjs",
