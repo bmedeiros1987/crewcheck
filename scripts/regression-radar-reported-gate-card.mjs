@@ -52,13 +52,16 @@ vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget
 
 const render = value => { snapshot = value; return renderToStaticMarkup(scope.RadarView({event})); };
 const report = render(base);
-assert.match(report,/data-radar-gate-value[^>]*>50 · a confirmar<\/strong>/);
-assert.match(report,/Informado por .*Confirme no painel/);
+assert.match(report,/data-radar-gate-value[^>]*>50<\/strong>/);
+assert.match(report,/aria-label="Informações sobre o portão" aria-expanded="false"/);
+assert.doesNotMatch(report,/a confirmar|O portão pode mudar|Informado por/);
 assert.doesNotMatch(report,/Portão confirmado pelo Radar|Fonte operacional · Recebido/);
 const confirmed = render({...base,operationalEvidence:{gate:{version:1,value:'50',sourceObservedAt:'2032-12-06T16:37:00Z',provenance:'synthetic-observation'}}});
 assert.match(confirmed,/data-radar-gate-value[^>]*>50<\/strong>/);
 assert.match(confirmed,/Portão confirmado pelo Radar/);
 for (const bad of [null,{...base,gate:''},{...base,updatedAt:now-31*60000,sourceReceivedAt:now-31*60000},{...base,sourceDestination:'FLN',destination:'FLN'},{...base,scheduledDepartureUtc:'2032-12-07T17:05:00Z'}, {...base,scheduledDepartureUtc:'2032-12-06T17:10:00Z'}]) {
-  assert.match(render(bad),/data-radar-gate-value[^>]*>Não confirmado<\/strong>/);
+  const missing = render(bad);
+  assert.match(missing,/data-radar-gate-value[^>]*>Não confirmado<\/strong>/);
+  assert.doesNotMatch(missing,/Informações sobre o portão/);
 }
-console.log('PASS RadarView: reported gate is prominent and qualified, confirmed gate unchanged, invalid/stale/other occurrence hidden; no network');
+console.log('PASS RadarView: reported gate is prominent, with a closed information control, confirmed gate unchanged, invalid/stale/other occurrence hidden; no network');

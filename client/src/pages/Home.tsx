@@ -3454,6 +3454,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const [snapshot, setState] = useState<RadarSnapshot | null>(() => readBrowserRadarSnapshot(event));
   const [loading, setLoading] = useState(false);
   const [displayTick, setDisplayTick] = useState(0);
+  const [gateInfoOpenFor, setGateInfoOpenFor] = useState<string | null>(null);
   const flight = safe(event.flightNumber, '');
   const airlineCode = event.airlineCode || normalizedAirlineCode(flight);
   const airlineName = airlineNameFor(airlineCode, event.airlineName);
@@ -3545,6 +3546,8 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const manualGate = gateInfo.gateSource === 'manual' && Boolean(gateInfo.gate);
   const reportedGate = gateInfo.gateSource === 'reported' ? gateInfo.gate : '';
   const displayGate = operationalGate || manualGate ? gateInfo.gate : '';
+  const visibleGate = displayGate || reportedGate;
+  const gateInfoOpen = gateInfoOpenFor === contextKey;
   const gateSourceLabel = operationalGate ? 'Fonte operacional' : manualGate ? 'Informado por você' : '';
   const gateTime = displayGate && gateInfo.updatedAtEpochMs > 0
     ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(gateInfo.updatedAtEpochMs).replace(':','h')
@@ -3553,7 +3556,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const rosterDay = rosterDate ? `${rosterDate.slice(8,10)}/${rosterDate.slice(5,7)}` : '';
   const latency = verified?.latencyMs ? `${verified.latencyMs} ms` : '—';
   const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
-    : reportedGate ? 'Portão informado pela fonte, sem confirmação operacional'
+    : reportedGate ? ''
     : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
   const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
     || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
@@ -3571,10 +3574,18 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         </dl>
         <div style={{border:'1px solid var(--crew-border)',borderRadius:16,padding:14,background:'var(--crew-card-soft)'}} aria-live="polite">
           <div style={{fontSize:12,fontWeight:700,textTransform:'uppercase'}}>Portão de embarque</div>
-          <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':'var(--crew-warn)'}}>{displayGate || (reportedGate ? `${reportedGate} · a confirmar` : 'Não confirmado')}</strong>
+          <div style={{display:'flex',alignItems:'center',gap:4}}>
+            <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':visibleGate?'inherit':'var(--crew-warn)'}}>{visibleGate || 'Não confirmado'}</strong>
+            {visibleGate && <button type="button" aria-label="Informações sobre o portão" aria-expanded={gateInfoOpen}
+              onClick={() => setGateInfoOpenFor(gateInfoOpen ? null : contextKey)}
+              style={{display:'inline-grid',placeItems:'center',minWidth:44,minHeight:44,padding:0,border:0,background:'transparent',color:'var(--crew-muted)',fontSize:'1.1rem',cursor:'pointer'}}><span aria-hidden="true">ⓘ</span></button>}
+          </div>
+          {visibleGate && gateInfoOpen && <p style={{marginBlock:'4px 8px'}}>
+            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}, sem confirmação operacional. ` : ''}
+            O portão pode mudar. Confira no painel do aeroporto.
+          </p>}
           {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
-            : reportedGate ? <p style={{marginBlock:'6px 0'}}>Informado por {gateInfo.reportedProvider || 'uma fonte do Radar'}. Confirme no painel do aeroporto.</p>
-            : <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
+            : !reportedGate && <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
         </div>
         {Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência entre as informações. Os dados que você informou foram preservados.</p>}
       </article>
@@ -3584,7 +3595,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         <button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar Radar</button>
         <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
       </div>
-      <p role="status">{queryStatus}</p>
+      {queryStatus && <p role="status">{queryStatus}</p>}
       <details>
         <summary>Detalhes do voo e da consulta</summary>
         <p>{radarFlightDateLabel(event)}</p>
