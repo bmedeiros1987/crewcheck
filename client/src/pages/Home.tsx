@@ -3587,8 +3587,8 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
       <details>
         <summary>Detalhes do voo e da consulta</summary>
         <p>{radarFlightDateLabel(event)}</p>
-        <p>Status: {status}{gateInfo.statusSource === 'manual' ? ' · informado por você' : gateInfo.statusSource === 'radar' ? ' · fonte operacional' : ' · sem confirmação operacional'}</p>
-        <p>Matrícula: {gateInfo.registration || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informada por você' : ''}</p>
+        <p>Status: {gateInfo.reportedDetails?.status?.value || status}{gateInfo.statusSource === 'manual' ? ' · informado por você' : gateInfo.statusSource === 'radar' ? ' · fonte operacional' : gateInfo.reportedDetails?.status ? ` · informado por ${gateInfo.reportedDetails.status.provider}, a confirmar` : ' · sem confirmação operacional'}</p>
+        <p>Matrícula: {gateInfo.registration || gateInfo.reportedDetails?.registration?.value || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informada por você' : gateInfo.registrationSource === 'radar' ? ' · fonte operacional' : gateInfo.reportedDetails?.registration ? ` · informada por ${gateInfo.reportedDetails.registration.provider}, a confirmar` : ''}</p>
         {event.status && <p>Planejamento da escala: {event.status}</p>}
         {gateInfo.plannedGate && <p>Portão na escala: {gateInfo.plannedGate} · não é confirmação em tempo real</p>}
         <p>{queryDetail}</p>

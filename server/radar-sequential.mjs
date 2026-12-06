@@ -1,3 +1,4 @@
+import { normalizeRadarRegistration } from '../shared/radar-field-evidence.mjs';
 import { gateQueryDay, radarResultDecision, radarSourceEpoch } from '../shared/gate-query-day.mjs';
 
 const ROUTING = 'cirium-flightaware-v1';
@@ -49,6 +50,29 @@ function retainPrimaryStatus(candidate, primary, identity, now) {
     fields: { ...candidate.provenance.fields, status: { ...field } } } };
 }
 
+function retainPrimaryRegistration(candidate, primary, identity, now) {
+  const field = primary?.provenance?.fields?.registration;
+  const registration = normalizeRadarRegistration(primary?.registration);
+  // Do not renew observation or receipt: this is a provider-reported value only.
+  if (primary?.provider !== 'cirium-flex' || !eligible(primary, identity, now) || !registration
+    || candidate.cancelled === true || primary.cancelled === true
+    || candidate.operationalConflicts?.includes('registration') || primary.operationalConflicts?.includes('registration')
+    || field?.provider !== 'cirium-flex' || normalizeRadarRegistration(field.value) !== registration
+    || field.observedAt !== null || field.coverageState !== 'provided_no_source_freshness'
+    || radarSourceEpoch(field.receivedAt) !== primary.sourceReceivedAt
+    || !fresh(field.receivedAt, now, 30 * 60_000)) return candidate;
+
+  const fallbackRegistration = normalizeRadarRegistration(candidate.registration);
+  if (fallbackRegistration === registration) return candidate;
+  const { registration: ignored, ...fields } = candidate.provenance.fields;
+  const matchedProviders = [...new Set([...candidate.provenance.matchedProviders, 'cirium-flex'])];
+  if (fallbackRegistration) return { ...candidate, registration: '',
+    operationalConflicts: [...new Set([...(candidate.operationalConflicts || []), 'registration'])],
+    provenance: { ...candidate.provenance, matchedProviders, fields } };
+  return { ...candidate, registration, provenance: { ...candidate.provenance, matchedProviders,
+    fields: { ...fields, registration: { ...field, value: registration } } } };
+}
+
 /** Callers provide the existing bounded/aborting adapters. Await primary completion
  * before starting at most one fallback; no retries, racing, new transport or activation.
  * `fallback: null` means the fallback is not permitted (Flex only): it is never started. */
@@ -82,12 +106,13 @@ export async function runCiriumFlightAwareSequence({ identity, primary, fallback
     // The existing FlightAware adapter provides live response receipt, but no
     // documented per-gate source-update time. Keep that absence explicit.
     if (fresh(received, now(), 30 * 60_000)) {
-      const candidate = { ...second, provider: 'flightaware', gate: gateValue(second.gate), gateUpdate: null,
+      const registration = second.operationalConflicts?.includes('registration') ? '' : normalizeRadarRegistration(second.registration);
+      const candidate = { ...second, provider: 'flightaware', gate: gateValue(second.gate), gateUpdate: null, registration,
         provenance: { occurrenceKey: '', matchedProviders: ['flightaware'], fields: Object.fromEntries(
-          [['departureGate', gateValue(second.gate)], ['departureTerminal', second.terminal], ['status', second.status]]
+          [['departureGate', gateValue(second.gate)], ['departureTerminal', second.terminal], ['status', second.status], ['registration', registration]]
             .filter(([, value]) => typeof value === 'string' && value.trim()).map(([field, value]) => [field,
               { value, provider: 'flightaware', observedAt: null, receivedAt: new Date(received).toISOString(), coverageState: 'provided_no_source_freshness' }])) } };
-      if (candidate.gate) return project(retainPrimaryStatus(candidate, first, identity, now()), reason, attempted, now());
+      if (candidate.gate) return project(retainPrimaryRegistration(retainPrimaryStatus(candidate, first, identity, now()), first, identity, now()), reason, attempted, now());
       if (!eligible(first, identity, now())) return project(candidate, reason, attempted, now());
     }
   }

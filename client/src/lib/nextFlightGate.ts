@@ -65,6 +65,9 @@ export type RadarGateSnapshot = {
   sourceDestination?: string;
   quality?: number;
   alternatives?: number;
+  provenance?: { fields?: Partial<Record<'status' | 'registration', {
+    value?: unknown; provider?: unknown; observedAt?: unknown; receivedAt?: unknown; coverageState?: unknown;
+  }>> };
   /** Public provider key of the winning response (e.g. 'flightaware'); labels a reported gate. */
   provider?: string;
   /** Source-produced departure-gate update, never the local fetch/cache clock. */
@@ -152,6 +155,8 @@ export type NextFlightGateInfo = {
   plannedGate: string;
   registration: string;
   registrationSource: 'manual' | 'radar' | null;
+  /** Radar details only: never serialized as a confirmed operational field. */
+  reportedDetails?: Partial<Record<'status' | 'registration', { value: string; provider: string }>>;
   manualStatus: ManualOperationalField | null;
   manualRegistration: ManualOperationalField | null;
   conflicts: { gate: boolean; status: boolean; registration: boolean };
@@ -655,6 +660,22 @@ export function resolveNextFlightGate(input: {
   if (manualStatus && radarStatus && manualStatus.value !== radarStatus) conflicts.status = true;
   if (manualRegistration && radarRegistration && manualRegistration.value !== radarRegistration) conflicts.registration = true;
   if (divergence) conflicts.gate = true;
+  const reportedDetails: NonNullable<NextFlightGateInfo['reportedDetails']> = {};
+  if (radar && receivedFresh) {
+    for (const field of ['status', 'registration'] as const) {
+      const existing = field === 'status' ? manualStatus || radarStatus : manualRegistration || radarRegistration;
+      if (existing || conflicts[field] || radar.operationalEvidence?.[field]) continue;
+      const proof = radar.provenance?.fields?.[field];
+      if ((proof?.provider !== 'cirium-flex' && proof?.provider !== 'flightaware')
+        || proof.observedAt !== null || proof.coverageState !== 'provided_no_source_freshness'
+        || typeof proof.receivedAt !== 'string' || typeof proof.value !== 'string') continue;
+      const normalizer = field === 'status' ? cleanStatus : cleanRegistration;
+      const value = normalizer(radar[field]), at = radarSourceEpoch(proof.receivedAt);
+      if (!value || normalizer(proof.value) !== value || !Number.isFinite(at) || at <= 0 || at > receipt || now - at > RADAR_GATE_STALE_MS) continue;
+      reportedDetails[field] = { value, provider: providerLabel(proof.provider) };
+      automaticFieldValidUntilEpochMs[field] = at + RADAR_GATE_STALE_MS;
+    }
+  }
 
   const declaredType = linkedManualGate && manual ? validManualBoardingType(manual.boardingType,manual.gate,manual.setAtEpochMs) : undefined;
   // Manual declarations retain the existing manual-input lifecycle. This is
@@ -684,7 +705,7 @@ export function resolveNextFlightGate(input: {
     registrationSource: manualRegistration ? 'manual' : radarRegistration ? 'radar' : null,
     plannedStatus: rosterStatus,
     plannedGate: rosterGate.gate,
-    manualStatus, manualRegistration, conflicts,
+    reportedDetails, manualStatus, manualRegistration, conflicts,
     operationalConflicts: (['gate','status','registration'] as const).filter(field=>conflicts[field]),
     manualGateUnlinked: Boolean(manual?.gate && !linkedManualGate),
     updatedAtEpochMs,
