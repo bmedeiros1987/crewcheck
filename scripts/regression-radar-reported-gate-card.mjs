@@ -35,6 +35,7 @@ const scope = vm.createContext({
   getToken: () => 'offline-fixture', browserRadarSignature: () => 'offline',
   readBrowserRadarSnapshot: () => snapshot, safe: (v,f) => v || f, normalizedAirlineCode: () => 'LA',
   airlineNameFor: () => 'LATAM', Brand: no, Radar: no, CloudSun: no, Globe2: no, ManualGateEditor: no,
+  FlightDeckNavigationContext: no,
   useState: v => [typeof v === 'function' ? v() : v, no], useRef: v => ({ current: v }), useEffect: no,
   resolveNextFlightGate: input => compiled.exports.resolveNextFlightGate({ ...input, now }),
 });
