@@ -122,13 +122,13 @@ try {
   const page=await ctx.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));await page.clock.install({time:new Date('2032-10-20T10:00:00Z')});await page.goto(origin);
   const gateLine=page.locator('[data-radar-gate-value]');
   // These cache fixtures carry an occurrence-matched provider report, not
-  // a field observation. The highlighted operational gate must stay empty.
-  const gateReport=page.locator('article[aria-label="Voo e portão de embarque"]').getByText(/^Portão informado:/);
+  // a field observation. The main display must pair the value with its unconfirmed state.
+  const gateReport=page.locator('article[aria-label="Voo e portão de embarque"]').getByText(/^Informado por .*Confirme no painel/);
   const gateIs=async value=>{
    const reported=value!=='Não confirmado'&&value!=='M1';
-   assert.equal(await gateLine.innerText(),value==='M1'?'M1':'Não confirmado');
+   assert.equal(await gateLine.innerText(),reported?value+' · a confirmar':value,'reported gate is prominent but never unqualified');
    assert.equal(await gateReport.count(),reported?1:0);
-   if(reported)assert((await gateReport.innerText()).startsWith('Portão informado: '+value+' · a confirmar'));
+   if(reported)assert(!((await gateReport.innerText()).includes('Fonte operacional')));
   };
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const completeReply=async(index,gate,extra={})=>{let timer;try{return await Promise.race([page.evaluate(({index,gate,extra})=>window.reply(index,gate,extra),{index,gate,extra}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Synthetic Radar read did not complete within 5000ms')),5000)})])}finally{clearTimeout(timer)}};

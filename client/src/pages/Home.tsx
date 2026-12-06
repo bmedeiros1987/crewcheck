@@ -3553,6 +3553,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const rosterDay = rosterDate ? `${rosterDate.slice(8,10)}/${rosterDate.slice(5,7)}` : '';
   const latency = verified?.latencyMs ? `${verified.latencyMs} ms` : '—';
   const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
+    : reportedGate ? 'Portão informado pela fonte, sem confirmação operacional'
     : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
   const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
     || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
@@ -3570,10 +3571,10 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         </dl>
         <div style={{border:'1px solid var(--crew-border)',borderRadius:16,padding:14,background:'var(--crew-card-soft)'}} aria-live="polite">
           <div style={{fontSize:12,fontWeight:700,textTransform:'uppercase'}}>Portão de embarque</div>
-          <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':'var(--crew-warn)'}}>{displayGate || 'Não confirmado'}</strong>
+          <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':'var(--crew-warn)'}}>{displayGate || (reportedGate ? `${reportedGate} · a confirmar` : 'Não confirmado')}</strong>
           {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
+            : reportedGate ? <p style={{marginBlock:'6px 0'}}>Informado por {gateInfo.reportedProvider || 'uma fonte do Radar'}. Confirme no painel do aeroporto.</p>
             : <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
-          {reportedGate && <div style={{marginBlockStart:6}}>Portão informado: {reportedGate} · a confirmar{gateInfo.reportedProvider ? ` (${gateInfo.reportedProvider})` : ''}</div>}
         </div>
         {Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência entre as informações. Os dados que você informou foram preservados.</p>}
       </article>
