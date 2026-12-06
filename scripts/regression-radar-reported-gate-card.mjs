@@ -35,7 +35,8 @@ const scope = vm.createContext({
   getToken: () => 'offline-fixture', browserRadarSignature: () => 'offline',
   readBrowserRadarSnapshot: () => snapshot, safe: (v,f) => v || f, normalizedAirlineCode: () => 'LA',
   airlineNameFor: () => 'LATAM', Brand: no, Radar: no, CloudSun: no, Globe2: no, ManualGateEditor: no,
-  FlightDeckNavigationContext: no,
+  // Prepared app adds navigation and follow panels; this fixture renders the Radar card only.
+  FlightDeckNavigationContext: no, FollowFlightPanel: no, followCandidate: no,
   useState: v => [typeof v === 'function' ? v() : v, no], useRef: v => ({ current: v }), useEffect: no,
   resolveNextFlightGate: input => compiled.exports.resolveNextFlightGate({ ...input, now }),
 });
@@ -57,7 +58,7 @@ assert.doesNotMatch(report,/Portão confirmado pelo Radar|Fonte operacional · R
 const confirmed = render({...base,operationalEvidence:{gate:{version:1,value:'50',sourceObservedAt:'2032-12-06T16:37:00Z',provenance:'synthetic-observation'}}});
 assert.match(confirmed,/data-radar-gate-value[^>]*>50<\/strong>/);
 assert.match(confirmed,/Portão confirmado pelo Radar/);
-for (const bad of [null,{...base,gate:''},{...base,updatedAt:now-31*60000,sourceReceivedAt:now-31*60000},{...base,sourceDestination:'FLN',destination:'FLN'},{...base,scheduledDepartureUtc:'2032-12-07T17:05:00Z'}]) {
+for (const bad of [null,{...base,gate:''},{...base,updatedAt:now-31*60000,sourceReceivedAt:now-31*60000},{...base,sourceDestination:'FLN',destination:'FLN'},{...base,scheduledDepartureUtc:'2032-12-07T17:05:00Z'}, {...base,scheduledDepartureUtc:'2032-12-06T17:10:00Z'}]) {
   assert.match(render(bad),/data-radar-gate-value[^>]*>Não confirmado<\/strong>/);
 }
 console.log('PASS RadarView: reported gate is prominent and qualified, confirmed gate unchanged, invalid/stale/other occurrence hidden; no network');
