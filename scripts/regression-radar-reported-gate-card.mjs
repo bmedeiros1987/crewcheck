@@ -6,6 +6,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
 import ts from 'typescript';
+import { fetchCiriumFlexOccurrence } from '../server/cirium-flex-radar.mjs';
 import * as query from '../shared/gate-query-day.mjs';
 
 const require = createRequire(import.meta.url);
@@ -50,7 +51,7 @@ const code = names.map(name => {
 }).join('\n');
 vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React}}).outputText,scope);
 
-const render = value => { snapshot = value; return renderToStaticMarkup(scope.RadarView({event})); };
+const render = (value, target = event) => { snapshot = value; return renderToStaticMarkup(scope.RadarView({event: target})); };
 const report = render(base);
 assert.match(report,/data-radar-gate-value[^>]*>50<\/strong>/);
 assert.match(report,/aria-label="Informações sobre o portão" aria-expanded="false"/);
@@ -65,3 +66,34 @@ for (const bad of [null,{...base,gate:''},{...base,updatedAt:now-31*60000,source
   assert.doesNotMatch(missing,/Informações sobre o portão/);
 }
 console.log('PASS RadarView: reported gate is prominent, with a closed information control, confirmed gate unchanged, invalid/stale/other occurrence hidden; no network');
+
+ // GRU data is a fabricated Flex response, not a public panel feed or a real gate.
+ const gru = {...event, id:'gru-fixture', flightNumber:'LA4321', origin:'GRU', destination:'BSB'};
+ const gruId = {flight:gru.flightNumber, origin:gru.origin, destination:gru.destination,
+   departureDate:'2032-12-06', scheduledDepartureUtc:gru.canonical.startDateTime};
+ const appendix = {airlines:[{fs:'LX',iata:'LA'}], airports:[{fs:'GF',iata:'GRU'},{fs:'BF',iata:'BSB'},{fs:'CF',iata:'CGH'}]};
+ const row = {carrierFsCode:'LX', flightNumber:'4321', departureAirportFsCode:'GF', arrivalAirportFsCode:'BF',
+   status:'S', operationalTimes:{scheduledGateDeparture:{dateUtc:'2032-12-06T17:05:00Z'}},
+   airportResources:{departureGate:'270',arrivalGate:'99',departureTerminal:'2'}};
+ const call = flightStatuses => fetchCiriumFlexOccurrence({identity:gruId,
+   credentials:{appId:'fictional',appKey:'fictional'},now:()=>now,fetchImpl:async url=>{
+     assert.equal(url.searchParams.get('airport'),'GRU');
+     return {ok:true,json:async()=>({appendix,flightStatuses})};
+   }});
+ // Mirrors the origin/route and receipt fields written by saveRadarSnapshot.
+ const shown = result => render({...result,sourceOrigin:result.origin,sourceDestination:result.destination,
+   operationalDate:gruId.departureDate, updatedAt:result.sourceReceivedAt},gru);
+ const first = await call([row]);
+ assert.equal(first.provenance.fields.departureGate.observedAt,null);
+ assert.equal(first.gateUpdate,null);
+ assert.match(shown(first),/data-radar-gate-value[^>]*>270<\/strong>/);
+ assert.doesNotMatch(shown(first),/Portão confirmado pelo Radar/);
+ const second = await call([{...row,airportResources:{...row.airportResources,departureGate:'271'}}]);
+ assert.match(shown(second),/data-radar-gate-value[^>]*>271<\/strong>/);
+ assert.equal(second.gateUpdate,null);
+ const onlyArrival = await call([{...row,airportResources:{arrivalGate:'99'}}]);
+ assert.match(shown(onlyArrival),/data-radar-gate-value[^>]*>Não confirmado<\/strong>/);
+ const wrongAirport = await call([{...row,departureAirportFsCode:'CF'}]);
+ assert.equal(wrongAirport.providerState,'not_found');
+ assert.equal((await call([row,row])).providerState,'not_found');
+ console.log('PASS Radar de Guarulhos: resposta Flex fictícia, troca visível, sem prova operacional ou alerta, sem portão de chegada, outro aeroporto ou ocorrência duplicada');
