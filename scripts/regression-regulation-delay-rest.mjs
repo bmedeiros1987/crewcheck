@@ -36,4 +36,16 @@ assert.equal(c({...overnight,transportMode:'unknown'}).notice,'confirm_rest_tran
 assert.equal(c({...overnight,transportReadyAt:t('07','02:36')}).notice,'rest_below_reference');
 assert.equal(c({...overnight,transportMode:'unknown',nextReportAt:t('07','14:00')}).notice,'rest_below_reference');
 assert.equal(c({...overnight,scopeReviewed:false}).notice,undefined);
-console.log('31 checks: midnight, rest, ACT planning threshold, transport and notice');
+// Longer projected duty: 16h is only an initial floor, not an ACT decision.
+const longDuty={projectedDutyEndAt:t('07','01:41'),nextReportAt:t('07','18:30')};
+assert.equal(c(longDuty).availableRestMinutes,1009);
+assert.equal(c(longDuty).lowerBoundMinutes,960);
+assert.equal(c(longDuty).notice,'review_rest_rule');
+assert.equal(c(longDuty).state,'pending');
+assert.equal(c(longDuty).marginMinutes,null);
+assert.equal(c({...longDuty,nextReportAt:t('07','17:41')}).notice,'review_rest_rule');
+assert.equal(c({...longDuty,nextReportAt:t('07','17:40')}).notice,'rest_below_reference');
+assert.equal(c({...longDuty,nextReportAt:t('07','18:41')}).notice,'review_rest_rule');
+assert.equal(c({...longDuty,transportMode:'unknown'}).notice,'confirm_rest_transport');
+assert.equal(c({...longDuty,nextReportAt:null}).notice,null);
+console.log('41 checks: midnight, rest, ACT planning threshold, transport and notice');

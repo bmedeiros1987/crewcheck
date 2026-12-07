@@ -11,8 +11,8 @@ export function regulationDelayRest(input={}){
   return {state:'needs_review'};
  const duration=end-start;
  // Law 13.475, art. 48; ACT 3.5.3 depends on *planned* time, not the delay.
- // Keep the ACT hour as a separate conservative planning buffer above 12h:
- // the app only flags a lower-bound shortfall there; it never grants clearance.
+ // Above 12h this is only a lower bound; the full applicable rule needs
+ // review, including how the ACT addition combines with the higher floor.
  const statutory=(duration<=12*HOUR?12:duration<=15*HOUR?16:24)*HOUR;
  const b117=duration<=12*HOUR?12*HOUR:12*HOUR+2*(duration-12*HOUR);
  const lowerBound=Math.max(statutory,b117)+(duration<=12*HOUR&&planEnd-start>10*HOUR?HOUR:0);
@@ -37,7 +37,8 @@ export function regulationDelayRest(input={}){
  const marginMinutes=state==='projected_interval'?Math.floor((next-earliest)/MIN):null;
  // Channels can render the same finding; this does not authorize a send.
  const notice=state==='projected_shortfall'?'rest_below_reference':
-   next!==null&&!available?'confirm_rest_transport':null;
+   next!==null&&!available?'confirm_rest_transport':
+   next!==null&&duration>12*HOUR?'review_rest_rule':null;
  return {state,madrugada,notice,availableRestMinutes,marginMinutes,lowerBoundMinutes:Math.ceil(lowerBound/MIN),
   earliestNextReport:iso(earliest),transportKnown:available,
   additionalReview:duration>12*HOUR,
