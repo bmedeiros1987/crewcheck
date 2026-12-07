@@ -216,8 +216,15 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
   const groups: Group[] = [];
   let current: Group | null = null;
   let floor = 0;
+  let previousArrival = 0;
+  let previousDestination = '';
+  let previousDebriefEstimated = false;
   for (const humanLeg of humanLegs) {
-    const depAbs = normalizeAimsHumanForward(minutesOfDay(humanLeg.leg.departureTime), floor);
+    // A synthetic debrief after an intermediate leg can overlap a short
+    // published connection. For the same airport, use the actual arrival
+    // as the chronological floor; keep a published debrief as a boundary.
+    const departureFloor = previousDebriefEstimated && humanLeg.leg.origin === previousDestination ? previousArrival : floor;
+    const depAbs = normalizeAimsHumanForward(minutesOfDay(humanLeg.leg.departureTime), departureFloor);
     const reportBase = minutesOfDay(humanLeg.reportTime || humanLeg.leg.departureTime);
     let reportAbs = normalizeAimsHumanForward(reportBase, Math.max(0, depAbs - 6 * 60));
     while (reportAbs > depAbs) reportAbs -= 1440;
@@ -249,6 +256,9 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       current = { legs: [enriched], startAbs: reportAbs, endAbs: debriefAbs, rawStartDate: addAimsHumanDays(context.dateObj, Math.floor(reportAbs / 1440)) };
     }
     floor = Math.max(floor, debriefAbs);
+    previousArrival = arrAbs;
+    previousDestination = humanLeg.leg.destination;
+    previousDebriefEstimated = humanLeg.debriefSource === 'estimated';
   }
   if (current) groups.push(current);
 
