@@ -8,6 +8,7 @@ import type {CanonicalRosterEvent} from '@/lib/canonicalRoster';
 import {resolvePerDiemRule} from '@/lib/financialRules';
 import {publishedDutyEndpoints} from '@/lib/canonicalDutyMeasurement';
 import {regulationScenarioSeed,regulationDraftForm,regulationScheduleProjection} from '@shared/regulationScenarioPrefill.mjs';
+import {regulationDelayRest} from '@shared/regulationDelayRest.mjs';
 import {regulationContextExplanation} from '@shared/regulationContextExplanation.mjs';
 import type {RosterDay} from '@/lib/pdfParser';
 import type {ScheduleDayLike} from '@/components/v1432/ManualRegulationView';
@@ -21,7 +22,7 @@ import './regulation-scenario.css';
 const session=()=>{const u=getStoredUser(),t=getToken();return u&&t&&!['visitor','guest'].includes(u.role||'')?[u.id,u.email,t].join(':'):'';};
 const number=(s:string)=>/^\d+$/.test(s)?Number(s):null;
 const dateOf=(s?:string|null)=>{const m=String(s||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);return m?`${m[3]}-${m[2]}-${m[1]}`:/^\d{4}-\d{2}-\d{2}$/.test(s||'')?s!:'';};
-const defaults=()=>({takeoff:'',normalEnd:'',offset:'',flight:'',delay:'0',taxi:'',postFlight:'',tasks:'',operation:'',extension:false,reviewed:false,publicationOffsetReviewed:false,composition:'',acclimatization:'unknown',limitSource:'Referência informada para esta simulação',limitBasis:'',presentation:'',presentationReviewed:false,acclimatizedClockReviewed:false,regime:'',timingChange:'flight-delay',changeReviewed:false,method:'schedule',plannedEnd:'',plannedEndSource:'',scheduledArrival:'',reviewRequired:false,manualLastActivity:'unknown'});
+const defaults=()=>({takeoff:'',normalEnd:'',offset:'',flight:'',delay:'0',taxi:'',postFlight:'',tasks:'',operation:'',extension:false,reviewed:false,publicationOffsetReviewed:false,composition:'',acclimatization:'unknown',limitSource:'Referência informada para esta simulação',limitBasis:'',presentation:'',presentationReviewed:false,acclimatizedClockReviewed:false,regime:'',timingChange:'flight-delay',changeReviewed:false,method:'schedule',plannedEnd:'',plannedEndSource:'',scheduledArrival:'',reviewRequired:false,manualLastActivity:'unknown',restScopeReviewed:false,restNextReport:'',restTransport:'unknown',restTransportAt:''});
 function localClock(instant:string|undefined,offset:string){if(!instant||!/^([+-])(\d{2}):(\d{2})$/.test(offset))return '-';const sign=offset[0]==='-'?-1:1,shift=sign*(Number(offset.slice(1,3))*60+Number(offset.slice(4)))*60000;return new Date(Date.parse(instant)+shift).toISOString().slice(0,16).replace('T',' · ');}
 // Optional admitted-host input. No current cache is promoted into admission and
 // no subscription/fetch is created here. captureAuthSession is continuity only;
@@ -59,7 +60,7 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
  const [arrivalMode,setArrivalMode]=useState('manual');
  useEffect(()=>setArrivalMode('manual'),[key,basis,operationalArrival]);
  const form={...defaults(),...regulationDraftForm(draft,key,seed,basis)} as Form;
- const update=(changes:Partial<Form>)=>setDraft(previous=>({key,basis,overrides:{...(previous.key===key?previous.overrides:{}),...(previous.basis!==basis?{reviewed:false,publicationOffsetReviewed:false}:{}),...changes}}));
+ const update=(changes:Partial<Form>)=>setDraft(previous=>({key,basis,overrides:{...(previous.key===key?previous.overrides:{}),...(previous.basis!==basis?{reviewed:false,publicationOffsetReviewed:false,restScopeReviewed:false,restNextReport:'',restTransport:'unknown',restTransportAt:''}:{}),...(changes.reviewed===false?{restScopeReviewed:false,restNextReport:'',restTransport:'unknown',restTransportAt:''}:{}),...changes}}));
  useEffect(()=>{
   const reset=()=>{observedOwner.current=session();admittedOwner.current='';setDraft({key:'',basis:'',overrides:{}});refresh(n=>n+1);};
   // Storage also carries theme and other preferences from another tab. Only a
@@ -89,6 +90,15 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
  const operationalCrossesDate=useOperational&&localClock(finalProgram?.startDateTime,form.offset).slice(0,10)!==localClock(operationalProjection.scenario.dutyEnd,form.offset).slice(0,10);
  const deadlines=regulationDeadlineSummary(form,selectedProjection,{lastActivity,hasPositioning});
  const extensionMargin=regulationExtensionMargin(deadlines,form.extension);
+ const dutyProgram=explicitInstant(seed.plannedEnd+form.offset);
+ const canReviewRest=sourceAllowed&&Boolean(scheduleDay)&&Boolean(deadlines.normalDutyEnd)&&!hasPositioning&&
+   offsetValid&&form.offset==='-03:00'&&form.regime==='rbac117-b1'&&form.operation==='domestic'&&
+   form.composition==='simple'&&form.acclimatization==='acclimatized'&&form.timingChange==='flight-delay'&&
+   dutyProgram!==null&&form.presentation===seed.presentation;
+ const rest=regulationDelayRest({scopeReviewed:canReviewRest&&form.restScopeReviewed,reportAt:form.presentation+form.offset,
+  plannedDutyEndAt:seed.plannedEnd+form.offset,projectedDutyEndAt:deadlines.projectedDutyEnd,
+  nextReportAt:form.restNextReport+form.offset,transportMode:form.restTransport,
+  transportReadyAt:form.restTransportAt+form.offset});
  const explanation=regulationContextExplanation({allowed:sourceAllowed,scheduleDay,program,reference,form,result});
  const acclimatization=form.acclimatization==='acclimatized'?'Aclimatado':form.acclimatization==='not_acclimatized'?'Não aclimatado':'Indeterminado';
  const alerts=(sourceAllowed?compliance?.alerts||[]:[]).filter(a=>a.actionable!==false&&!['dados_insuficientes','informativa'].includes(a.classification||'')).slice(0,2);
@@ -119,6 +129,23 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
    <p>Recalcula a previsão. O atraso não aumenta o limite da jornada.</p>
   </section>
   {known&&(useOperational?operationalCrossesDate:result.crossesReferenceDate)&&<p role="status" className="cc-reg-scenario-warning">A projeção muda de data. Madrugadas e histórico precisam ser reavaliados.</p>}
+  <details className="cc-reg-scenario-details"><summary>Repouso após o atraso</summary>
+   <p>Simulação para voo doméstico, fora da base, sob o ACT LATAM e a referência B.1 revisada. Não muda a escala e não autoriza operação.</p>
+   {!canReviewRest?<p>Confirme a apresentação, o encerramento planejado e o limite aplicável para simular o repouso.</p>:<>
+    <label><input type="checkbox" checked={form.restScopeReviewed} onChange={e=>update({restScopeReviewed:e.target.checked})}/> Conferi o encerramento planejado da escala, o ACT LATAM e o pernoite fora da base, no mesmo fuso, sem regra especial de transporte entre aeroportos.</label>
+    <p>Encerramento planejado usado para o ACT: <strong>{localClock(new Date(dutyProgram!).toISOString(),form.offset)}</strong>. {seed.plannedEndSource}</p>
+    <label>Próxima apresentação (Brasília)<input type="datetime-local" value={form.restNextReport} onChange={e=>update({restNextReport:e.target.value})}/></label>
+    <label>Disponibilidade do transporte<select value={form.restTransport} onChange={e=>update({restTransport:e.target.value})}><option value="unknown">A confirmar</option><option value="at_release">Disponível no encerramento</option><option value="at_time">Informar horário de disponibilidade</option></select></label>
+    {form.restTransport==='at_time'&&<label>Transporte disponível (Brasília)<input type="datetime-local" value={form.restTransportAt} onChange={e=>update({restTransportAt:e.target.value})}/></label>}
+    {rest.state!=='needs_review'&&<div role="status">
+     {rest.madrugada&&<p>Esta jornada toca a janela de madrugada. Confira o total no histórico da escala.</p>}
+     {rest.earliestNextReport&&<p>{rest.transportKnown?'Próxima apresentação a partir de':'Horário mais cedo se o transporte estiver disponível ao encerrar'}: <strong>{localClock(rest.earliestNextReport,form.offset)}</strong>.</p>}
+     {rest.state==='projected_shortfall'?<p>A apresentação informada fica {rest.shortfallMinutes} min antes da referência mínima. Confira com a Escala.</p>:
+      rest.state==='projected_interval'?<p>O intervalo previsto comporta o mínimo deste cenário. Confirme a liberação e o transporte reais.</p>:<p>Repouso ainda não verificável.</p>}
+     {rest.additionalReview&&<p>Jornada projetada acima de 12h. A referência é um piso; confirme a aplicação do ACT e do manual com a Escala.</p>}
+    </div>}
+   </>}
+  </details>
   <details className="cc-reg-scenario-details"><summary>Como foi calculado <ChevronDown aria-hidden="true"/></summary><p>Corte dos motores e fim da jornada são limites previstos e condicionais do cenário, nessa ordem cronológica. Não confirmam corte real nem execução da jornada. O sinal - indica dado não confirmado ou limite não calculável; os motivos permanecem nos dados e nas regras deste cenário.</p>
   {!useOperational&&explanation&&<section className="cc-reg-scenario-details" aria-label="Concierge explica esta jornada">
    <h2>Concierge · Entenda esta jornada</h2>
@@ -162,7 +189,7 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
    {useOperational&&!operationalConflict&&<table aria-label="Marcos da previsão operacional"><caption>Previsão operacional · {operationalRead.provider} · UTC{form.offset}</caption><thead><tr><th>Marco</th><th>Previsão selecionada</th></tr></thead><tbody><tr><th>Motores</th><td>{localClock(operationalRead.engineStopAt,form.offset)}</td></tr><tr><th>Encerramento</th><td>{localClock(operationalRead.dutyEndAt,form.offset)}</td></tr></tbody></table>}
    {useOperational?<p>Chegada operacional + táxi informado, pós-voo e tarefas. Atraso manual não somado.</p>:<p>{form.method==='schedule'?'Jornada programada: compara encerramento publicado/estimado + atraso com o limite de referência. Tempos de pouso e táxi não são inferidos. ':''}Conta detalhada: decolagem + atraso + tempo em voo + táxi + pós-voo + tarefas. Limite do cenário: limite normal revisado {form.extension?'+ 60 min':'+ 0 min'}. O tempo de voo não recebe 60 minutos.</p>}
    <details><summary>Hipótese excepcional de extensão</summary><label className="cc-reg-extension-switch"><span>Simular extensão de 1 hora</span><input type="checkbox" role="switch" aria-label="Simular extensão de 1 hora" checked={form.extension} onChange={e=>update({extension:e.target.checked})}/></label><p>A hipótese não altera os dois prazos normais acima e depende das condições e decisão competentes.</p>{extensionMargin!==null&&<p>Margem da hipótese: {extensionMargin} min. Não é autorização operacional.</p>}</details>
-   <details><summary>Fontes e condições</summary><p>Lei 13.475/2017, arts. 35 §4 e 40; RBAC 117 EMD01, 117.3(n)(4) e B117.17(b), vigente desde 01/08/2024. Extensão depende de decisão e condições operacionais competentes.</p><p>ACT LATAM comissários 2025/2027, cláusula 3.3.1: adicional remuneratório não autoriza extensão. Manual/SGRF específico não comprovado. Repouso, madrugadas e limites acumulados: indeterminados nesta comparação temporal.</p><a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13475.htm" target="_blank" rel="noreferrer">Lei do Aeronauta</a><a href="https://pergamum.anac.gov.br/pergamum/vinculos/RBAC117EMD01.pdf" target="_blank" rel="noreferrer">RBAC 117 EMD01</a></details>
+   <details><summary>Fontes e condições</summary><p>Lei 13.475/2017, arts. 35 §4 e 40; RBAC 117 EMD01, 117.3(n)(4) e B117.17(b), vigente desde 01/08/2024. Extensão depende de decisão e condições operacionais competentes.</p><p>ACT LATAM comissários 2025/2027, cláusula 3.3.1: adicional remuneratório não autoriza extensão. Manual/SGRF específico não comprovado. Repouso e cruzamento da madrugada têm uma simulação separada. O total de madrugadas e os limites acumulados exigem histórico.</p><a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13475.htm" target="_blank" rel="noreferrer">Lei do Aeronauta</a><a href="https://pergamum.anac.gov.br/pergamum/vinculos/RBAC117EMD01.pdf" target="_blank" rel="noreferrer">RBAC 117 EMD01</a></details>
    <button type="button" onClick={()=>setDraft({key,basis,overrides:{}})}><RotateCcw aria-hidden="true"/> Restaurar programação</button>
   </details>
  </section>;
