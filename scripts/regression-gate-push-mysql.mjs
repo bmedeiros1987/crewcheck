@@ -172,11 +172,32 @@ try {
   const nextObservation={...observation('26'),sourceReceivedAt:NOW-5000,departureGateUpdate:{...observation('26').departureGateUpdate,updatedAt:new Date(NOW-10000).toISOString()}};
   source={...source,previousObservation:obs,observation:nextObservation};await mutate(a,s=>s.observation=nextObservation);
   await composedProducer().process();assert.equal(producerEnvelopes.length,2,'a later different proved gate derives its own event');
-  const revokedInput={...jobInput,envelope:producerEnvelopes[1],sourceContext:{...sourceContext,gate:'26',sourceUpdatedAt:nextObservation.departureGateUpdate.updatedAt}};assert.equal((await connected.enqueue(db,identityContext,revokedInput)).status,'queued');
-  const [revocationJobs]=await db.query("SELECT state_key,payload FROM crewcheck_telegram_state WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.envelope.eventKey'))=?",[revokedInput.envelope.eventKey]);assert.equal(revocationJobs.length,1);
+  const staleInput={...jobInput,envelope:producerEnvelopes[1],sourceContext:{...sourceContext,gate:'26',sourceUpdatedAt:nextObservation.departureGateUpdate.updatedAt}};
+  assert.equal((await connected.enqueue(db,identityContext,staleInput)).status,'queued');
+  const queuedFor=async input=>{const [rows]=await db.query("SELECT state_key,payload FROM crewcheck_telegram_state WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.envelope.eventKey'))=?",[input.envelope.eventKey]);assert.equal(rows.length,1);return rows[0];};
+  const staleJob=await queuedFor(staleInput);
+  const previousSource=source;
+  // Same account and unchanged permission. The current roster now has a different flight.
+  // Check the real persistent dispatcher, not just candidate generation.
+  source={ownerId,rosterRevision:'roster_fixture_v2',observation:{...nextObservation,flight:'LA101'},previousObservation:{...obs,flight:'LA101'}};
+  const unexpectedTransport=async()=>{providerCalls++;throw Error('outdated queued job reached transport');};
+  assert.equal((await connected.dispatch(db,staleJob,configuration,unexpectedTransport)).status,'cancelled');
+  assert.equal(providerCalls,0,'replaced roster is checked before handoff');
+  assert.equal((await callApi({action:'gate-target',installationId:installId,eventKey:staleInput.envelope.eventKey})).status,404,'cancelled job cannot open a flight');
+  source=previousSource;
+  assert.equal((await connected.dispatch(db,staleJob,configuration,unexpectedTransport)).status,'cancelled','old queued snapshot cannot restart a cancelled job');
+  assert.equal(providerCalls,0);
+  console.log('PASS roster removed after enqueue: persistent outbox cancels before provider; stale row is not replayable');
+
+  const finalObservation={...observation('27'),sourceReceivedAt:NOW-3000,departureGateUpdate:{...observation('27').departureGateUpdate,updatedAt:new Date(NOW-7000).toISOString()}};
+  source={...source,previousObservation:nextObservation,observation:finalObservation};await mutate(a,s=>s.observation=finalObservation);
+  await composedProducer().process();assert.equal(producerEnvelopes.length,3,'new gate proof is independent of a cancelled job');
+  const revokedInput={...jobInput,envelope:producerEnvelopes[2],sourceContext:{...sourceContext,gate:'27',sourceUpdatedAt:finalObservation.departureGateUpdate.updatedAt}};
+  assert.equal((await connected.enqueue(db,identityContext,revokedInput)).status,'queued');
+  const revocationJob=await queuedFor(revokedInput);
   // Revoked canonical session blocks existing persistent outbox before opening subscription/provider.
   await db.query('UPDATE crewcheck_watch_sessions SET revoked=1,epoch=NULL,version=version+1 WHERE owner_id=? AND session_id=?',[ownerId,sessionId]);
-  assert.equal((await connected.dispatch(db,revocationJobs[0],configuration,async()=>{providerCalls++;throw Error('forbidden real transport');})).status,'cancelled');assert.equal(providerCalls,0);
+  assert.equal((await connected.dispatch(db,revocationJob,configuration,async()=>{providerCalls++;throw Error('forbidden real transport');})).status,'cancelled');assert.equal(providerCalls,0);
   assert.equal(await readGateBinding(db,identityContext,installId,{enabled:true,clock:()=>NOW}),null,'revoked canonical session cannot synchronize a worker topic');
   assert.equal((await callApi(gateTargetInput)).status,404,'revoked canonical session cannot open a stored gate notice');
   const [topicRows]=await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[gateConsentKey(ownerId,installId)]);assert.equal((typeof topicRows[0].payload==='string'?JSON.parse(topicRows[0].payload):topicRows[0].payload).active,true,'session invalidation blocks independently of topic row');
