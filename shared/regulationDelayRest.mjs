@@ -32,7 +32,13 @@ export function regulationDelayRest(input={}){
  }
  const state=next!==null&&next<earliest?'projected_shortfall':
    !available||next===null||duration>12*HOUR?'pending':'projected_interval';
- return {state,madrugada,lowerBoundMinutes:Math.ceil(lowerBound/MIN),
+ // Shared minute-level facts; pending transport must not manufacture rest.
+ const availableRestMinutes=available&&next!==null?Math.max(0,Math.floor((next-transport)/MIN)):null;
+ const marginMinutes=state==='projected_interval'?Math.floor((next-earliest)/MIN):null;
+ // Channels can render the same finding; this does not authorize a send.
+ const notice=state==='projected_shortfall'?'rest_below_reference':
+   next!==null&&!available?'confirm_rest_transport':null;
+ return {state,madrugada,notice,availableRestMinutes,marginMinutes,lowerBoundMinutes:Math.ceil(lowerBound/MIN),
   earliestNextReport:iso(earliest),transportKnown:available,
   additionalReview:duration>12*HOUR,
   shortfallMinutes:state==='projected_shortfall'?Math.ceil((earliest-next)/MIN):null};

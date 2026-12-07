@@ -139,9 +139,10 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
     {form.restTransport==='at_time'&&<label>Transporte disponível (Brasília)<input type="datetime-local" value={form.restTransportAt} onChange={e=>update({restTransportAt:e.target.value})}/></label>}
     {rest.state!=='needs_review'&&<div role="status">
      {rest.madrugada&&<p>Esta jornada toca a janela de madrugada. Confira o total no histórico da escala.</p>}
+     {rest.availableRestMinutes!=null&&<p>Repouso previsto: <strong>{Math.floor(rest.availableRestMinutes/60)}h{String(rest.availableRestMinutes%60).padStart(2,'0')}</strong>.</p>}
      {rest.earliestNextReport&&<p>{rest.transportKnown?'Próxima apresentação a partir de':'Horário mais cedo se o transporte estiver disponível ao encerrar'}: <strong>{localClock(rest.earliestNextReport,form.offset)}</strong>.</p>}
-     {rest.state==='projected_shortfall'?<p>A apresentação informada fica {rest.shortfallMinutes} min antes da referência mínima. Confira com a Escala.</p>:
-      rest.state==='projected_interval'?<p>O intervalo previsto comporta o mínimo deste cenário. Confirme a liberação e o transporte reais.</p>:<p>Repouso ainda não verificável.</p>}
+     {rest.notice==='rest_below_reference'?<p>A apresentação informada fica {rest.shortfallMinutes} min antes da referência mínima de repouso. Confira com a Escala.</p>:rest.notice==='confirm_rest_transport'?<p>Confirme a disponibilidade do transporte para verificar o repouso.</p>:
+      rest.state==='projected_interval'?<p>Margem prevista: {rest.marginMinutes} min. Confirme a liberação e o transporte reais.</p>:<p>Repouso ainda não verificável.</p>}
      {rest.additionalReview&&<p>Jornada projetada acima de 12h. A referência é um piso; confirme a aplicação do ACT e do manual com a Escala.</p>}
     </div>}
    </>}

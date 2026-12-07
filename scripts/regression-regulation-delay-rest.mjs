@@ -23,4 +23,17 @@ assert.equal(c({plannedDutyEndAt:t('06','23:41')}).lowerBoundMinutes,780);
 assert.equal(c({scopeReviewed:false}).state,'needs_review');
 assert.equal(c({reportAt:'2026-12-06T13:40'}).state,'needs_review');
 assert.equal(c({projectedDutyEndAt:'2026-12-07T04:25:00Z'}).earliestNextReport,c().earliestNextReport);
-console.log('20 checks: midnight, rest, planning threshold and transport');
+// Synthetic case crossing midnight; explicit UTC and local offsets must agree.
+const overnight={projectedDutyEndAt:'2026-12-07T04:13:00Z',transportMode:'at_time',transportReadyAt:t('07','01:20')};
+assert.equal(c(overnight).availableRestMinutes,855);
+assert.equal(c(overnight).marginMinutes,75);
+assert.equal(c(overnight).earliestNextReport,'2026-12-07T17:20:00.000Z');
+assert.equal(c({...overnight,transportMode:'unknown'}).availableRestMinutes,null);
+assert.equal(c({...overnight,nextReportAt:null}).marginMinutes,null);
+assert.equal(c({projectedDutyEndAt:t('07','01:41'),nextReportAt:t('07','19:00')}).marginMinutes,null);
+assert.equal(c(overnight).notice,null);
+assert.equal(c({...overnight,transportMode:'unknown'}).notice,'confirm_rest_transport');
+assert.equal(c({...overnight,transportReadyAt:t('07','02:36')}).notice,'rest_below_reference');
+assert.equal(c({...overnight,transportMode:'unknown',nextReportAt:t('07','14:00')}).notice,'rest_below_reference');
+assert.equal(c({...overnight,scopeReviewed:false}).notice,undefined);
+console.log('31 checks: midnight, rest, ACT planning threshold, transport and notice');
