@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 const pages = {
   home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh'], ['📊 Status', 'status']],
-  status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['🧾 Diárias', 'diarias'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh']],
+  status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['📖 Regulamentação', 'conformidade'], ['🗓️ Rotina', 'rotina'], ['🌤️ Meteorologia', 'weather'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh']],
   programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   transporte: [['🚗 Saída', 'saida'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
@@ -71,9 +71,85 @@ const safeStatusValue = (value, pattern) => {
 const iata = /^[A-Z]{3}$/;
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const flightNumber = /^[A-Z0-9]{2,3}\d{2,5}$/;
-export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches, selectProgram }) {
+const statusZone = 'America/Sao_Paulo';
+const statusDay = new Intl.DateTimeFormat('sv-SE', { timeZone: statusZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+const statusDateTitle = new Intl.DateTimeFormat('pt-BR', { timeZone: statusZone, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: statusZone, day: '2-digit', month: '2-digit', year: 'numeric' });
+const vacationCodes = new Set(['VC', 'FERIAS']);
+const offCodes = new Set(['DO', 'DOF', 'DOP', 'DOPR', 'DR', 'FR', 'FOLGA']);
+const codesOf = day => [day?.pairingCode, day?.type].map(foldMenuText);
+const restKind = day => {
+  if (!day || day.legs?.length) return null;
+  const codes = codesOf(day);
+  return codes.some(x => vacationCodes.has(x)) ? 'vacation' : codes.some(x => offCodes.has(x)) ? 'off' : null;
+};
+const restDate = day => {
+  const s = typeof day?.date === 'string' ? day.date.trim() : '';
+  const v = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
+  const iso = v ? [v[3], v[2], v[1]].join('-') : /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  const midday = new Date(iso + 'T12:00:00Z');
+  if (!iso || !Number.isFinite(midday.getTime()) || midday.toISOString().slice(0,10) !== iso) return '';
+  return iso;
+};
+function nextStatusFromRest(records, now, restThrough) {
+  const candidate = records.find(row => {
+    if (!(row?.start instanceof Date) || !Number.isFinite(+row.start) || row.start <= now || statusDay.format(row.start) <= restThrough) return false;
+    return !restKind(row.day) && !codesOf(row.day).includes('OFF');
+  });
+  if (!candidate) return { stage: 'unconfirmed' };
+  const report = safeStatusValue(candidate.day?.dutyReport, clockTime);
+  const evidence = String(candidate.day?.dutyReportSource || '').toLowerCase();
+  // Missing, estimated or derived report times must not start a countdown.
+  if (!report || report !== candidate.startTime || (evidence && evidence !== 'published') || restDate(candidate.day) !== statusDay.format(candidate.start)) return { stage: 'unconfirmed' };
+  const hours = (+candidate.start - +now) / 3_600_000;
+  if (hours > 24) return { stage: 'later' };
+  const leg = candidate.legs?.[0], routeOrigin = safeStatusValue(leg?.origin || candidate.day?.base, iata);
+  const routeDestination = safeStatusValue(leg?.destination, iata);
+  const number = safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber);
+  const availability = ['HSB','HSBE','ASB'].includes(candidate.code);
+  const home = ['HSB','HSBE'].includes(candidate.code);
+  const label = home ? 'Sobreaviso em casa' : candidate.code === 'ASB' ? 'Reserva' : number && routeOrigin && routeDestination
+    ? [number, routeOrigin + ' → ' + routeDestination].join(' · ') : [number || 'Atividade na escala', routeOrigin].filter(Boolean).join(' · ');
+  return {
+    stage: hours <= 3 ? 'near' : 'preview',
+    day: statusDateTitle.format(candidate.start), time: report, label, availability, home,
+    gate: hours <= 3 ? safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/) : '',
+  };
+}
+function restStatus(roster, records, now, current) {
+  if (!Array.isArray(roster.days) || !Number.isFinite(+now)) return null;
+  if (current?.start <= now && current?.end >= now && !restKind(current.day)
+    && ![current.code, ...codesOf(current.day)].includes('OFF')) return null;
+  const today = statusDay.format(now);
+  const rows = new Map();
+  for (const row of roster.days.slice(0, 370)) {
+    const key = restDate(row);
+    if (!key) continue;
+    const kind = restKind(row);
+    if (!rows.has(key)) rows.set(key, kind);
+    else if (rows.get(key) !== kind) rows.set(key, null);
+  }
+  const kind = rows.get(today);
+  if (!kind) return null;
+  let through = today;
+  for (let cursor = new Date(today + 'T12:00:00Z');;) {
+    cursor = new Date(+cursor + 86_400_000);
+    const key = cursor.toISOString().slice(0, 10);
+    if (rows.get(key) !== kind) break;
+    through = key;
+  }
+  return {
+    kind: 'rest', today: kind === 'vacation' ? 'Férias' : 'Folga',
+    through: through !== today || kind === 'vacation' ? dayLabel.format(new Date(through + 'T12:00:00Z')) : '',
+    next: nextStatusFromRest(records, now, through),
+  };
+}
+
+export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches, selectProgram, listPrograms }) {
   if (!snapshot?.roster || !accessMatches(profile, snapshot)) return null;
   const record = selectProgram(snapshot.roster, now);
+  const rest = restStatus(snapshot.roster, listPrograms?.(snapshot.roster) || [], now, record);
+  if (rest) return rest;
   if (!record) return { kind: 'empty' };
   // Never infer report time from departure time. An in-progress pairing may
   // contain a finished first leg, so do not present that leg as the next flight.
@@ -100,6 +176,19 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
 export function formatTelegramStatus(data) {
   const heading = '📊 CrewCierge · Status';
   if (!data) return heading + '\nEscala indisponível nesta conversa.';
+  if (data.kind === 'rest') {
+    const lines = [heading, `Hoje: ${data.today} na escala${data.through ? ` · até ${data.through}` : ''}`];
+    const next = data.next;
+    if (next.stage === 'unconfirmed') lines.push('', 'Próxima programação: ainda não confirmada na escala disponível.');
+    else if (next.stage !== 'later') {
+      lines.push('', `Próxima programação: ${next.day} · ${next.time} (Brasília)`, next.label);
+      if (next.stage === 'near' && !next.home) {
+        if (next.gate) lines.push(`Portão na escala: ${next.gate} · Pode mudar`);
+        lines.push('Saída e pick-up: consulte pelos botões.');
+      }
+    }
+    return lines.join('\n');
+  }
   if (data.kind === 'empty') return heading + '\nNenhuma programação encontrada na escala disponível. Isso não confirma folga.';
   const lines = [heading, [data.label, data.date].filter(Boolean).join(' · ')];
   if (data.flight && data.origin && data.destination) lines.push(`✈️ ${data.flight} · ${data.origin} → ${data.destination}`);

@@ -30,8 +30,8 @@ test('status labels roster gate as provisional, and never infers presentation fr
 });
 test('status has two-column shortcuts and keeps the existing menu accessible', () => {
   const a = menuTemplate('status').inline_keyboard;
-  assert.deepEqual(a.map(r => r.length), [2,2,2,1]);
-  assert.deepEqual(a.flat().map(b=>b.callback_data.split(':').at(-1)), ['escala','portao','saida','hoteis','diarias','home','status_refresh']);
+  assert.deepEqual(a.map(r => r.length), [2,2,2,2,1]);
+  assert.deepEqual(a.flat().map(b=>b.callback_data.split(':').at(-1)), ['escala','portao','saida','hoteis','conformidade','rotina','weather','home','status_refresh']);
   assert.ok(menuTemplate().inline_keyboard.flat().some(b => b.text.includes('Emergência')));
 });
 test('private status opens, refresh edits that same message, and a changed owner gets no data', async () => {
@@ -78,4 +78,31 @@ test('private status opens, refresh edits that same message, and a changed owner
   const sentBefore = sent.length;
   assert.equal(await menu.text(message), true);
   assert.equal(sent.length, sentBefore);
+});
+
+test('published rest remains today and upcoming duty appears only inside the 24h and 3h boundaries', () => {
+  const today = '07/01/2026';
+  const apz = new Date('2026-01-08T01:40:00-03:00');
+  const program = sample({
+    start: apz, startTime:'01:40',
+    day: { date:'08/01/2026', dutyReport:'01:40', dutyReportSource:'published' }
+  });
+  const card = (at, days=[{date:today,type:'DO',legs:[]}], records=[program], current=program) =>
+    formatTelegramStatus(telegramStatusFromRoster({}, {roster:{days}}, new Date(at), {
+      accessMatches:()=>true, selectProgram:()=>current, listPrograms:()=>records
+    }));
+  assert.doesNotMatch(card('2026-01-07T01:39:59-03:00'), /Próxima programação/);
+  const preview = card('2026-01-07T01:40:00-03:00');
+  assert.match(preview, /Hoje: Folga na escala[\s\S]*Próxima programação: quinta-feira, 08\/01\/2026 · 01:40 \(Brasília\)/);
+  assert.doesNotMatch(preview, /Portão|pick-up/);
+  const near = card('2026-01-07T22:40:00-03:00');
+  assert.match(near, /Hoje: Folga[\s\S]*Portão na escala: 44 · Pode mudar/);
+  assert.doesNotMatch(card('2026-01-07T22:39:59-03:00'), /Portão/);
+  assert.doesNotMatch(card('2026-01-08T00:00:00-03:00'), /Hoje: Folga/);
+  assert.match(card('2026-01-07T22:40:00-03:00', [{date:today,type:'VC',legs:[]},{date:'08/01/2026',type:'VC',legs:[]}]),
+    /Hoje: Férias na escala · até 08\/01\/2026[\s\S]*ainda não confirmada/);
+  assert.doesNotMatch(card('2026-01-07T22:40:00-03:00', [{date:today,type:'OFF',legs:[]}]), /Hoje: Folga/);
+  assert.doesNotMatch(card('2026-01-07T22:40:00-03:00', [], [], null), /Hoje: Folga|Hoje: Férias/);
+  assert.match(card('2026-01-07T22:40:00-03:00', [{date:today,type:'FR',legs:[]}],
+    [{...program,day:{...program.day,dutyReportSource:'inferred'}}]), /ainda não confirmada/);
 });
