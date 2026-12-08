@@ -7,6 +7,9 @@
  * tap, plus event order on one observation clock (e.g. relative to video start).
  * Do not include provider message IDs or tokens. The reviewer must still verify
  * the recording; this helper only checks consistency of supplied observations.
+ * Convert the actual synthetic envelope expiry to this same clock reference:
+ * envelopeExpiresMs = envelope expiry timestamp minus recording clock origin.
+ * Do not substitute a fixed number of minutes or an unverified TTL.
  */
 import { pathToFileURL } from 'node:url';
 
@@ -66,6 +69,10 @@ export function classify(e) {
   if (!(state <= change && change < visible && visible < tap && tap <= detail && detail <= end)) {
     return result('failed', 'notice-must-be-visible-after-change-and-before-opening');
   }
+  const expiry = e.timeline?.envelopeExpiresMs;
+  if (expiry == null) return result('inconclusive', 'require-envelope-expiry');
+  if (!elapsedMs(expiry) || expiry <= change) return result('invalid', 'invalid-envelope-expiry');
+  if (visible >= expiry) return result('failed', 'notice-visible-at-or-after-expiry');
   return result('observed', 'channel-scenario-only-not-release');
 }
 
