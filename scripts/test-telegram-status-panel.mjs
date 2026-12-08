@@ -9,19 +9,24 @@ const sample = (extra = {}) => ({
   legs: [{flightNumber: 'LA 1234', origin: 'BSB', destination: 'GYN', gate: '44'}],
   day: {dutyReport: '13:00'}, ...extra
 });
-test('status shows the linked next flight, never an unverified gate or inferred presentation', () => {
+test('status labels roster gate as provisional, and never infers presentation from departure', () => {
   const build = (program, allowed = true) => formatTelegramStatus(telegramStatusFromRoster({}, {roster: {}}, when,
     { accessMatches: () => allowed, selectProgram: () => program }));
   assert.match(build(sample()), /LA1234 · BSB → GYN/);
-  assert.match(build(sample()), /Apresentação na escala: 13:00/);
-  assert.doesNotMatch(build(sample()), /44/);
+  assert.match(build(sample()), /Apresentação: 13:00/);
+  assert.match(build(sample()), /Portão na escala: 44 · Pode mudar/);
+  assert.match(build(sample()), /Saída Inteligente: consulte pelo botão Saída/);
+  assert.match(build(sample()), /Pick-up: consulte pelo botão Pernoite/);
+  assert.doesNotMatch(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'<script>',terminal:'T1'}]})), /<script>|Terminal/);
+  assert.match(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'44',terminal:'Terminal 1',departureTime:'14:20'}]})), /Partida na escala: 14:20[\s\S]*Portão na escala: 44 · Terminal 1 · Pode mudar/);
   assert.doesNotMatch(build(sample({day:{}})), /Apresentação/);
   assert.doesNotMatch(build(sample({start:new Date(t - 1000)})), /LA1234/);
   assert.doesNotMatch(build(sample(), false), /LA1234|13:00/);
   assert.match(build(null), /não confirma folga/i);
   const hsb = build(sample({code:'HSB', legs:[]}));
   assert.match(hsb, /Sobreaviso em casa/);
-  assert.doesNotMatch(hsb, /Apresentação/);
+  assert.doesNotMatch(hsb, /Apresentação|Pick-up/);
+  assert.match(hsb, /Saída Inteligente: não se aplica/);
 });
 test('status has two-column shortcuts and keeps the existing menu accessible', () => {
   const a = menuTemplate('status').inline_keyboard;

@@ -87,6 +87,10 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
     flight: safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber),
     origin: safeStatusValue(leg?.origin, iata),
     destination: safeStatusValue(leg?.destination, iata),
+    // Roster hints are not provider observations and must never claim live status.
+    gate: safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/),
+    terminal: safeStatusValue(leg?.terminal, /^(?:[A-Z]|(?:T(?:ERMINAL)?[ -]?)?\d{1,2}[A-Z]?)$/),
+    departure: safeStatusValue(leg?.departureTime, clockTime),
     report: code === 'HSB' || code === 'HSBE' ? '' : safeStatusValue(record.day?.dutyReport, clockTime),
     start: safeStatusValue(record.startTime, clockTime), end: safeStatusValue(record.endTime, clockTime),
     date: record.start instanceof Date && Number.isFinite(record.start.getTime())
@@ -99,9 +103,20 @@ export function formatTelegramStatus(data) {
   if (data.kind === 'empty') return heading + '\nNenhuma programação encontrada na escala disponível. Isso não confirma folga.';
   const lines = [heading, [data.label, data.date].filter(Boolean).join(' · ')];
   if (data.flight && data.origin && data.destination) lines.push(`✈️ ${data.flight} · ${data.origin} → ${data.destination}`);
-  if (data.report) lines.push(`🕒 Apresentação na escala: ${data.report}`);
+  if (data.report) lines.push(`🕒 Apresentação: ${data.report}${data.departure ? ` · Partida na escala: ${data.departure}` : ''}`);
+  else if (data.departure) lines.push(`🕒 Partida na escala: ${data.departure}`);
   else if (data.label === 'Sobreaviso em casa' && data.start && data.end) lines.push(`🕒 ${data.start}–${data.end}`);
-  lines.push('Portão, saída e pick-up: consulte pelos botões.');
+  if (data.label === 'Sobreaviso em casa') {
+    lines.push('🚗 Saída Inteligente: não se aplica ao sobreaviso em casa.');
+  } else if (data.label === 'Em programação') {
+    lines.push('🚪 Portão e pick-up: consulte pelos botões.');
+  } else {
+    if (data.flight && data.origin && data.destination) lines.push(data.gate
+      ? `🚪 Portão na escala: ${data.gate}${data.terminal ? ` · Terminal ${data.terminal.replace(/^T(?:ERMINAL)?[ -]?(?=\d)/, '')}` : ''} · Pode mudar`
+      : '🚪 Portão: consulte o Radar pelo botão Portão.');
+    lines.push('🚗 Saída Inteligente: consulte pelo botão Saída.');
+    lines.push('🏨 Pick-up: consulte pelo botão Pernoite.');
+  }
   return lines.join('\n');
 }
 
