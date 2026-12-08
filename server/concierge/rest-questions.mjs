@@ -12,7 +12,12 @@ export const restFaq = [basics.minimum, basics.pickup, basics.dayoff, basics.sle
 export function replyToRestQuestion(raw) {
   if (typeof raw !== 'string' || raw.length > 500) return null;
   const q = raw.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
-  if (!q || /^\//.test(q) || /\b(emergencia|socorro|sos|incendio|fogo|roubo|metar|taf|atis|farmacia|hospital|diarias|pagamento|holerite)\b/.test(q)) return null;
+  if (!q || /^\//.test(q) || /\b(emergencia|socorro|sos|incendio|fogo|roubo|metar|taf|atis|farmacia|hospital|diarias?|pagamento|holerite|conformidade|irregularidades?)\b/.test(q)) return null;
+  // Explicit fact requests win over a public FAQ, even in a mixed question.
+  const logistics = /\b(?:pick[ -]?up|traslado|transporte|van|apz|apresentacao)\b/.test(q);
+  const timing = /\b(?:que horas|quando (?:e|sai|chega|sera|vai|me pega)|qual (?:e )?(?:(?:o|a) )?(?:(?:meu|minha) )?(?:horario|pick[ -]?up|apresentacao|apz))\b/.test(q);
+  const explicitReview = /\b(?:revis(?:ar|e|ao)|verific(?:ar|a|acao)|analis(?:ar|e))\b/.test(q) && /\brbac\b/.test(q);
+  if ((logistics && timing) || explicitReview) return null;
   const rest = /\b(repouso|descanso|fadiga)\b/.test(q);
   const answers = [];
   if (/\bfolga\b/.test(q) && /\b(em branco|sem programacao|vazi[oa])\b/.test(q)) answers.push(basics.dayoff);

@@ -30,3 +30,43 @@ test('backend preparado responde a mesma FAQ no app e no WhatsApp sem interpreta
   assert.match(source,/buildTelegramConciergeReply\(String\(body\.text \|\| body\.message \|\| ''\), \{ \.\.\.profile, channel: 'app' \}, snapshot\)/);
   assert.match(source,/configureWhatsAppConcierge\(async[\s\S]*?channel: 'whatsapp'[\s\S]*?ensureActive\(\);\s*const reply = await buildTelegramConciergeReply/);
 });
+
+const mixed = [
+  'Qual o meu pick-up e quanto tempo de repouso vou ter?',
+  'Quando sai a van e meu descanso de 13h foi suficiente?',
+  'Qual o valor da minha diária e cumpri o repouso?',
+  'Revisar conformidade do meu repouso mínimo',
+  'Revisar RBAC e descanso mínimo',
+];
+
+test('FAQ não encerra perguntas combinadas antes da consulta existente', () => {
+  for (const query of mixed) assert.equal(replyToRestQuestion(query), null, query);
+  assert.match(replyToRestQuestion('Qual a diferença entre pick-up e apresentação?'), /horários diferentes/);
+  assert.match(replyToRestQuestion('Tenho sempre 13h de repouso pelo ACT?'), /não são um mínimo geral/);
+});
+
+test('as perguntas combinadas preservam o roteamento no servidor preparado', async () => {
+  const source = fs.readFileSync('server.mjs','utf8');
+  const start = source.indexOf("async function buildTelegramConciergeReply(text = ''");
+  const end = source.indexOf('\n}',start)+2;
+  const seen = [];
+  const scope = vm.createContext({replyToRestQuestion, stayMenuReply: async()=>({handled:false}),
+    conciergePreferenceCommandV14336: async (input)=>{seen.push(input);return {handled:true,reply:'fluxo mantido'};},
+    conciergeHumanizeReplyV14408:x=>x,conciergeFinalizeReplyV14354:x=>x});
+  vm.runInContext(source.slice(start,end)+'\nglobalThis.answer=buildTelegramConciergeReply;',scope);
+  for (const channel of ['app','whatsapp']) {
+    for (const query of mixed) assert.equal(await scope.answer(query,{channel}), 'fluxo mantido');
+  }
+  assert.deepEqual(seen,[...mixed,...mixed]);
+});
+
+test('Telegram mantém a revisão explícita de conformidade na leitura de fatos', async () => {
+  const {createTelegramMenu}=await import('../../server/concierge/telegram-menu.mjs');
+  const profile={linked:true,channel:'telegram',chatType:'private',chatId:'42',email:'fixture@example.test'};
+  let reads=0;const sent=[];
+  const menu=createTelegramMenu({profile:async()=>profile, snapshot:async()=>{reads++;return {};},
+    facts:()=>({summary:'Dados verificados neste resumo de teste.',signature:null}),
+    send:async(id,text)=>sent.push(text)});
+  await menu.text({chat:{id:42,type:'private'},from:{id:42},text:mixed[3]});
+  assert.equal(reads,1);assert.equal(sent.length,1);assert.match(sent[0],/Dados verificados/);
+});
