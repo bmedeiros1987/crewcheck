@@ -521,3 +521,38 @@ test('revoked binding cannot use an issued Diárias callback or read a snapshot'
   assert.equal(f.count('sendMessage'), before); assert.deepEqual(f.snapshotReads, []); assert.deepEqual(f.producers, []);
   assert.match(f.answers.at(-1), /não está disponível/);
 });
+
+test('Telegram setup validates Portuguese catalog and reports partial failures', async () => {
+  for (const mode of ['success', 'reject-commands', 'bad-command-response', 'reject-button', 'bad-diagnostic']) {
+    const calls = [];
+    const context = vm.createContext({
+      telegramApiUrl: method => 'https://fixture.invalid/' + method,
+      telegramWebhookUrl: () => 'https://app.fixture.invalid/api/telegram/webhook',
+      envAny: () => '',
+      safeText: value => String(value ?? ''),
+      sendJson: (_res, _status, body) => body,
+      telegramWebhookDiagnostic: async () => ({ ok: mode !== 'bad-diagnostic' }),
+      fetch: async (url, options) => {
+        assert.equal(new URL(url).hostname, 'fixture.invalid');
+        const method = url.split('/').at(-1), body = JSON.parse(options.body);
+        calls.push({ method, body });
+        const rejected = (method === 'setMyCommands' && (body.language_code !== 'pt' || mode === 'reject-commands'))
+          || (method === 'setChatMenuButton' && mode === 'reject-button');
+        if (method === 'setMyCommands' && mode === 'bad-command-response') {
+          return { ok: true, json: async () => { throw new Error('Invalid synthetic JSON'); } };
+        }
+        return { ok: !rejected, json: async () => ({ ok: !rejected, result: !rejected }) };
+      },
+    });
+    vm.runInContext(['configureTelegramBotMenu', 'handleTelegramSetupWebhook'].map(name => extract(source, name)).join('\n'), context);
+    const result = await context.handleTelegramSetupWebhook({}, {});
+    assert.equal(result.ok, mode === 'success', mode);
+    const catalog = calls.find(call => call.method === 'setMyCommands').body;
+    assert.equal(catalog.language_code, 'pt');
+    assert.deepEqual(catalog.commands.filter(entry => ['reiniciar', 'ajuda'].includes(entry.command)).map(entry => entry.command), materialized ? ['reiniciar', 'ajuda'] : ['ajuda']);
+    assert.equal(result.menu.commands, !['reject-commands','bad-command-response'].includes(mode));
+    assert.equal(result.menu.menuButton, mode !== 'reject-button');
+    assert.equal(result.message === 'Webhook e menu do bot atualizados.', mode === 'success', mode);
+    assert.deepEqual(calls.map(call => call.method).sort(), ['setChatMenuButton', 'setMyCommands', 'setWebhook']);
+  }
+});
