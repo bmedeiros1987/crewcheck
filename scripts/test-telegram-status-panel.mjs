@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createTelegramMenu, formatTelegramStatus, menuTemplate, telegramStatusFromRoster } from '../server/concierge/telegram-menu.mjs';
+
+const t = Date.parse('2026-01-07T15:00:00Z');
+const when = new Date(t);
+const sample = (extra = {}) => ({
+  code: 'VOO', start: new Date(t + 3600000), startTime: '13:00', endTime: '15:00',
+  legs: [{flightNumber: 'LA 1234', origin: 'BSB', destination: 'GYN', gate: '44'}],
+  day: {dutyReport: '13:00'}, ...extra
+});
+test('status shows the linked next flight, never an unverified gate or inferred presentation', () => {
+  const build = (program, allowed = true) => formatTelegramStatus(telegramStatusFromRoster({}, {roster: {}}, when,
+    { accessMatches: () => allowed, selectProgram: () => program }));
+  assert.match(build(sample()), /LA1234 · BSB → GYN/);
+  assert.match(build(sample()), /Apresentação na escala: 13:00/);
+  assert.doesNotMatch(build(sample()), /44/);
+  assert.doesNotMatch(build(sample({day:{}})), /Apresentação/);
+  assert.doesNotMatch(build(sample({start:new Date(t - 1000)})), /LA1234/);
+  assert.doesNotMatch(build(sample(), false), /LA1234|13:00/);
+  assert.match(build(null), /não confirma folga/i);
+  const hsb = build(sample({code:'HSB', legs:[]}));
+  assert.match(hsb, /Sobreaviso em casa/);
+  assert.doesNotMatch(hsb, /Apresentação/);
+});
+test('status has two-column shortcuts and keeps the existing menu accessible', () => {
+  const a = menuTemplate('status').inline_keyboard;
+  assert.deepEqual(a.map(r => r.length), [2,2,2,1]);
+  assert.deepEqual(a.flat().map(b=>b.callback_data.split(':').at(-1)), ['escala','portao','saida','hoteis','diarias','home','status_refresh']);
+  assert.ok(menuTemplate().inline_keyboard.flat().some(b => b.text.includes('Emergência')));
+});
+test('private status opens, refresh edits that same message, and a changed owner gets no data', async () => {
+  const sent = [], edited = [];
+  let current = { linked:true, channel:'telegram', chatType:'private', chatId:'100', email:'example@example.test', accessKeyHash:'example-v1' };
+  let snapshot = { roster:{} };
+  let rotate = false;
+  const menu = createTelegramMenu({
+    profile: async () => current,
+    snapshot: async () => { if (rotate) current = {...current, accessKeyHash:'example-v2'}; return snapshot; },
+    status: (profile, s, date) => telegramStatusFromRoster(profile, s, date, { accessMatches: () => true, selectProgram: () => s.record }),
+    answer: async () => {},
+    send: async (chat, text, extra) => {
+      const markup = await menu.markup(chat, extra);
+      if (!markup) return {ok:false};
+      const message_id = sent.length + 1;
+      sent.push({chat, text, markup, message_id});
+      return {ok:true, data:{result:{message_id}}};
+    },
+    edit: async (chat, message_id, text, markup) => {
+      edited.push({chat, message_id, text, markup});
+      return {ok:true};
+    }
+  }, () => t);
+  const message = { chat:{id:100,type:'private'}, from:{id:100}, text:'/status' };
+  assert.equal(await menu.text({...message, chat:{id:100,type:'group'}}), false);
+  assert.equal(sent.length, 0);
+  snapshot.record = sample();
+  assert.equal(await menu.text(message), true);
+  const panel = sent.at(-1);
+  assert.match(panel.text, /LA1234/);
+  const button = panel.markup.reply_markup.inline_keyboard.at(-1)[0];
+  snapshot.record = sample({day:{dutyReport:'14:00'}});
+  const update = { callback_query:{ id:'one', from:{id:100}, data:button.callback_data,
+    message:{chat:message.chat, message_id:panel.message_id, text:panel.text} } };
+  assert.equal(await menu.callback(update), true);
+  assert.equal(edited.length, 1);
+  assert.equal(edited[0].message_id, panel.message_id);
+  assert.match(edited[0].text, /14:00/);
+  assert.equal(sent.at(-1), panel);
+  assert.equal(await menu.callback(update), true);
+  assert.equal(edited.length, 1);
+  rotate = true;
+  const sentBefore = sent.length;
+  assert.equal(await menu.text(message), true);
+  assert.equal(sent.length, sentBefore);
+});

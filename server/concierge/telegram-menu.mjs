@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
 const pages = {
-  home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh']],
+  home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh'], ['📊 Status', 'status']],
+  status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['🧾 Diárias', 'diarias'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh']],
   programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   transporte: [['🚗 Saída', 'saida'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
@@ -27,7 +28,7 @@ const foldMenuText = value => String(value || '').normalize('NFD').replace(/[\u0
 // Public text aliases belong to the existing routers, independently of labels.
 // Renaming a button must not turn a supported navigation intent into a flight
 // or airport parameter while a guided question is active.
-const navigationAliases = ['MENU', 'AJUDA', 'HELP', 'INICIO', 'VOLTAR AO MENU', 'CONFIGURACOES', 'MINHA ESCALA', 'HOTEIS', 'MEU PERNOITE'];
+const navigationAliases = ['MENU', 'STATUS', 'AJUDA', 'HELP', 'INICIO', 'VOLTAR AO MENU', 'CONFIGURACOES', 'MINHA ESCALA', 'HOTEIS', 'MEU PERNOITE'];
 const navigationNames = new Set([...Object.values(pages).flat().map(([label]) => foldMenuText(label)), ...navigationAliases]);
 const priorityNavigation = value => /^\/|\bEMERGENCIA\b|^SOS\b/.test(foldMenuText(value)) || navigationNames.has(foldMenuText(value));
 export const hotelsUrl = 'https://crewcheck.online/?view=hotels';
@@ -61,6 +62,47 @@ export function menuGreeting(name = '') {
   const first = safe.split(/\s+/)[0];
   const greeting = first && /\p{L}/u.test(first) && !/@|\d{4}/.test(first) ? `Olá, ${first}!` : 'Olá!';
   return `${greeting} Sou o CrewCierge, assistente do CrewCheck.\n\nEscolha uma opção abaixo. Você também pode escrever sua pergunta ou enviar a escala em PDF.`;
+}
+
+const safeStatusValue = (value, pattern) => {
+  const valueText = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return pattern.test(valueText) ? valueText : '';
+};
+const iata = /^[A-Z]{3}$/;
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const flightNumber = /^[A-Z0-9]{2,3}\d{2,5}$/;
+export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches, selectProgram }) {
+  if (!snapshot?.roster || !accessMatches(profile, snapshot)) return null;
+  const record = selectProgram(snapshot.roster, now);
+  if (!record) return { kind: 'empty' };
+  // Never infer report time from departure time. An in-progress pairing may
+  // contain a finished first leg, so do not present that leg as the next flight.
+  const active = record.start <= now;
+  const leg = !active ? record.legs?.[0] : null;
+  const code = safeStatusValue(record.code, /^[A-Z0-9]{2,8}$/);
+  const label = code === 'ASB' ? 'Reserva' : code === 'HSB' || code === 'HSBE' ? 'Sobreaviso em casa'
+    : active ? 'Em programação' : 'Próxima programação';
+  return {
+    kind: 'record', label,
+    flight: safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber),
+    origin: safeStatusValue(leg?.origin, iata),
+    destination: safeStatusValue(leg?.destination, iata),
+    report: code === 'HSB' || code === 'HSBE' ? '' : safeStatusValue(record.day?.dutyReport, clockTime),
+    start: safeStatusValue(record.startTime, clockTime), end: safeStatusValue(record.endTime, clockTime),
+    date: record.start instanceof Date && Number.isFinite(record.start.getTime())
+      ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(record.start) : '',
+  };
+}
+export function formatTelegramStatus(data) {
+  const heading = '📊 CrewCierge · Status';
+  if (!data) return heading + '\nEscala indisponível nesta conversa.';
+  if (data.kind === 'empty') return heading + '\nNenhuma programação encontrada na escala disponível. Isso não confirma folga.';
+  const lines = [heading, [data.label, data.date].filter(Boolean).join(' · ')];
+  if (data.flight && data.origin && data.destination) lines.push(`✈️ ${data.flight} · ${data.origin} → ${data.destination}`);
+  if (data.report) lines.push(`🕒 Apresentação na escala: ${data.report}`);
+  else if (data.label === 'Sobreaviso em casa' && data.start && data.end) lines.push(`🕒 ${data.start}–${data.end}`);
+  lines.push('Portão, saída e pick-up: consulte pelos botões.');
+  return lines.join('\n');
 }
 
 // All state is bounded, ephemeral and transport-scoped. Restart invalidates old
@@ -216,6 +258,19 @@ export function createTelegramMenu(deps, now = Date.now) {
     context.messageId = result?.ok === true ? messageId(result.data?.result?.message_id) : null;
     if (!context.messageId) tickets.delete(context.token);
   }
+  async function statusText(profile) {
+    const snapshot = await deps.snapshot(profile);
+    if (!await stillOwner(profile)) return null;
+    return formatTelegramStatus(deps.status?.(profile, snapshot, new Date(now())));
+  }
+  async function openStatus(profile) {
+    const text = await statusText(profile);
+    if (!text) return;
+    const context = { owner: owner(profile), text, messageId: null, token: null };
+    const delivered = await deps.send(profile.chatId, text, { [navigationGuard]: context, reply_markup: menuTemplate('status') });
+    if (delivered?.ok === true) context.messageId = messageId(delivered.data?.result?.message_id);
+    if (!context.messageId) tickets.delete(context.token);
+  }
   async function showFacts(profile, detail = false, expected = null, page = 0) {
     if (!deps.facts) { await send(profile.chatId, missingComplianceReply()); return; }
     const current = await identity({ chat: { id: profile.chatId, type: 'private' }, from: { id: profile.chatId } });
@@ -289,6 +344,11 @@ export function createTelegramMenu(deps, now = Date.now) {
         await navigation(profile, query, ticket, 'Consulta cancelada.', 'home');
         return true;
       }
+      if (action === 'status' || action === 'status_refresh') {
+        const panel = await statusText(profile);
+        if (panel) await navigation(profile, query, ticket, panel, 'status');
+        return true;
+      }
       if (pages[action]) {
         await navigation(profile, query, ticket, action === 'home' ? menuGreeting() : pageText[action] || 'Escolha uma opção:', action);
         return true;
@@ -324,6 +384,13 @@ export function createTelegramMenu(deps, now = Date.now) {
   async function text(message = {}) {
     const chat = String(message.chat?.id || '');
     const factText = String(message.text || '').trim();
+    if (/^(?:\/status(?:@\w+)?|status|\/menu(?:@\w+)?|menu)$/i.test(factText)) {
+      const profile = await identity(message);
+      if (!profile) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      await openStatus(profile);
+      return true;
+    }
     if (deps.facts && (/^\/conformidade(?:@\w+)?(?:\s|$)/i.test(factText)
       || (!factText.startsWith('/') && /\b(?:rbac|act|irregularidade|conformidade)\b|^revisar escala$/i.test(factText)))) {
       const profile = await identity(message);
