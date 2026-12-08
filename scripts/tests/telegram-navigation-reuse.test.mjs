@@ -408,7 +408,7 @@ for(const publicProfile of ['missing','revoked','lookup-failure'])test(`private 
 test('inline symbol labels retain ordered actions, layout and existing app destinations', () => {
   const contracts = {
     home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh', 'status'],
-    status: ['escala', 'portao', 'saida', 'hoteis', 'conformidade', 'rotina', 'weather', 'home', 'status_refresh'],
+    status: ['escala', 'portao', 'saida', 'hoteis', 'conformidade', 'rotina', 'weather', 'home', 'status_refresh', 'reset'],
     programacao: ['hoje', 'amanha', 'proximo', 'escala', 'radar', 'portao', 'home', 'home'],
     transporte: ['saida', 'home', 'home'],
     regulamentacao: ['conformidade', 'home', 'home'],

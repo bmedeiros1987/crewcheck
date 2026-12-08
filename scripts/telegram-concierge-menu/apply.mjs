@@ -63,5 +63,6 @@ if (runtimeStart >= 0) {
 if (!source.includes('const crewcheckMenu = createTelegramMenu(')) source = source.replace('async function processTelegramUpdate(update = {}) {', runtime + 'async function processTelegramUpdate(update = {}) {');
 replace('async function processTelegramUpdate(update = {}) {', 'async function processTelegramUpdate(update = {}) {\n  if (await crewcheckMenu.callback(update)) return true;\n  if (await crewcheckMenu.text(update.message || {})) return true;');
 replace('  const v1391TelegramHandled = await handleV139Telegram(update, sendTelegramMessage);', '  await crewcheckMenu.interrupt(update.message || {});\n  const v1391TelegramHandled = await handleV139Telegram(update, sendTelegramMessage);');
+replace("    { command: 'ajuda', description: 'Todos os comandos' },", "    { command: 'reiniciar', description: 'Reiniciar consulta e abrir Ajuda' },\n    { command: 'ajuda', description: 'Todos os comandos' },");
 fs.writeFileSync(file, source);
 console.log('[telegram-menu] private one-use inline navigation; direct existing producers; no live sends');

@@ -33,8 +33,8 @@ test('status labels roster gate as provisional, and never infers presentation fr
 });
 test('status has two-column shortcuts and keeps the existing menu accessible', () => {
   const a = menuTemplate('status').inline_keyboard;
-  assert.deepEqual(a.map(r => r.length), [2,2,2,2,1]);
-  assert.deepEqual(a.flat().map(b=>b.callback_data.split(':').at(-1)), ['escala','portao','saida','hoteis','conformidade','rotina','weather','home','status_refresh']);
+  assert.deepEqual(a.map(r => r.length), [2,2,2,2,2]);
+  assert.deepEqual(a.flat().map(b=>b.callback_data.split(':').at(-1)), ['escala','portao','saida','hoteis','conformidade','rotina','weather','home','status_refresh','reset']);
   assert.ok(menuTemplate().inline_keyboard.flat().some(b => b.text.includes('Emergência')));
 });
 test('private status opens, refresh edits that same message, and a changed owner gets no data', async () => {
@@ -109,4 +109,45 @@ test('published rest remains today and upcoming duty appears only inside the 24h
   assert.doesNotMatch(card('2026-01-07T22:40:00-03:00', [], [], null), /Hoje: Folga|Hoje: Férias/);
   assert.match(card('2026-01-07T22:40:00-03:00', [{date:today,type:'FR',legs:[]}],
     [{...program,day:{...program.day,dutyReportSource:'inferred'}}]), /ainda não confirmada/);
+});
+
+test('reset in a guided question opens help; expired menus can recover by command without reading the roster', async () => {
+  let now = t; let reads = 0; let replies = 0;
+  const sent = [];
+  const profile = {linked:true,channel:'telegram',chatType:'private',chatId:'100',email:'test@example.test',accessKeyHash:'test'};
+  const menu = createTelegramMenu({
+    profile: async () => profile,
+    snapshot: async () => { reads++; return null; },
+    reply: async () => { replies++; return 'unexpected'; },
+    answer: async () => {},
+    send: async (chat, text, extra) => {
+      const markup = await menu.markup(chat, extra);
+      const message_id = sent.length + 1, date = Math.floor(now/1000);
+      sent.push({text, markup, message_id, date});
+      return {ok:true,data:{result:{message_id,date}}};
+    },
+  }, ()=>now);
+  const chat={id:100,type:'private'}, from={id:100};
+  const msg = (text, extra={})=>({chat,from,text,message_id:sent.length+10,date:Math.floor(now/1000),...extra});
+  const button = (panel,label)=>panel.markup.reply_markup.inline_keyboard.flat().find(b=>b.text===label);
+  const press=(panel,label,id)=>menu.callback({callback_query:{id,from,data:button(panel,label).callback_data,
+    message:{chat,text:panel.text,message_id:panel.message_id}}});
+  await menu.text(msg('/status'));
+  await press(sent.at(-1),'🚪 Portão','portao');
+  const question = sent.at(-1);
+  assert.match(question.text,/Digite o voo/);
+  const scopeBefore = reads;
+  await press(question,'♻️ Reiniciar','reset');
+  assert.match(sent.at(-1).text,/Consulta reiniciada/);
+  assert.match(sent.at(-1).text,/Sou o CrewCierge/);
+  assert.equal(await menu.text(msg('LA1234')), false, 'old question is no longer able to route');
+  const sends = sent.length;
+  await press(question,'♻️ Reiniciar','replay');
+  assert.equal(sent.length,sends);
+  assert.equal(replies,0);
+  now+=60*60_000;
+  assert.equal(await menu.text(msg('/reiniciar')),true);
+  assert.match(sent.at(-1).text,/Consulta reiniciada/);
+  assert.equal(reads,scopeBefore);
+  assert.equal(await menu.text(msg('/reiniciar',{chat:{id:100,type:'group'}})),false);
 });

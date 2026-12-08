@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 const pages = {
   home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh'], ['📊 Status', 'status']],
-  status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['📖 Regulamentação', 'conformidade'], ['🗓️ Rotina', 'rotina'], ['🌤️ Meteorologia', 'weather'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh']],
+  status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['📖 Regulamentação', 'conformidade'], ['🗓️ Rotina', 'rotina'], ['🌤️ Meteorologia', 'weather'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh'], ['♻️ Reiniciar', 'reset']],
   programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   transporte: [['🚗 Saída', 'saida'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
@@ -28,7 +28,7 @@ const foldMenuText = value => String(value || '').normalize('NFD').replace(/[\u0
 // Public text aliases belong to the existing routers, independently of labels.
 // Renaming a button must not turn a supported navigation intent into a flight
 // or airport parameter while a guided question is active.
-const navigationAliases = ['MENU', 'STATUS', 'AJUDA', 'HELP', 'INICIO', 'VOLTAR AO MENU', 'CONFIGURACOES', 'MINHA ESCALA', 'HOTEIS', 'MEU PERNOITE'];
+const navigationAliases = ['MENU', 'STATUS', 'REINICIAR', 'AJUDA', 'HELP', 'INICIO', 'VOLTAR AO MENU', 'CONFIGURACOES', 'MINHA ESCALA', 'HOTEIS', 'MEU PERNOITE'];
 const navigationNames = new Set([...Object.values(pages).flat().map(([label]) => foldMenuText(label)), ...navigationAliases]);
 const priorityNavigation = value => /^\/|\bEMERGENCIA\b|^SOS\b/.test(foldMenuText(value)) || navigationNames.has(foldMenuText(value));
 export const hotelsUrl = 'https://crewcheck.online/?view=hotels';
@@ -332,7 +332,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     await clearPrompt(profile, previous);
     if (!currentPrompt(chat, prompt)) return;
     const delivered = await deps.send(profile.chatId, text, { [promptGuard]: prompt,
-      reply_markup: { inline_keyboard: [[{ text: '✖️ Cancelar', callback_data: 'cc_nav:entry:cancel' }]] } });
+      reply_markup: { inline_keyboard: [[{ text: '✖️ Cancelar', callback_data: 'cc_nav:entry:cancel' }, { text: '♻️ Reiniciar', callback_data: 'cc_nav:entry:reset' }]] } });
     const result = delivered?.data?.result;
     prompt.id = messageId(result?.message_id);
     prompt.date = Number.isSafeInteger(result?.date) && result.date > 0 ? result.date : null;
@@ -425,7 +425,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     const [, version, token, action] = String(query.data).split(':');
     const ticket = tickets.get(token);
     if (version !== 'v1' || !ticket || ticket.chat !== String(profile.chatId) || ticket.owner !== owner(profile) || !ticket.actions.has(action)) {
-      await deps.answer(query.id, 'Este menu expirou. Escreva Ajuda para abrir um novo menu.');
+      await deps.answer(query.id, 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.');
       return true;
     }
     if (ticket.prompt && currentPrompt(String(profile.chatId), ticket.prompt) && ticket.prompt.id === null) {
@@ -448,6 +448,10 @@ export function createTelegramMenu(deps, now = Date.now) {
       await deps.answer(query.id, '');
       await clearPrompt(profile, retired);
       if (!await stillOwner(profile)) return true;
+      if (action === 'reset') {
+        await navigation(profile, query, ticket, `Consulta reiniciada.\n\n${menuGreeting()}`, 'home');
+        return true;
+      }
       if (ticket.prompt) {
         await navigation(profile, query, ticket, 'Consulta cancelada.', 'home');
         return true;
@@ -492,6 +496,13 @@ export function createTelegramMenu(deps, now = Date.now) {
   async function text(message = {}) {
     const chat = String(message.chat?.id || '');
     const factText = String(message.text || '').trim();
+    if (/^(?:\/reiniciar(?:@\w+)?|reiniciar)$/i.test(factText)) {
+      const profile = await identity(message);
+      if (!profile) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      if (await stillOwner(profile)) await send(profile.chatId, 'Consulta reiniciada.\n\n' + menuGreeting(), 'home', profile);
+      return true;
+    }
     if (/^(?:\/status(?:@\w+)?|status)$/i.test(factText)) {
       const profile = await identity(message);
       if (!profile) return false;
