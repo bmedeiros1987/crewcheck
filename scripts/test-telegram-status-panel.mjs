@@ -7,7 +7,7 @@ const when = new Date(t);
 const sample = (extra = {}) => ({
   code: 'VOO', start: new Date(t + 3600000), startTime: '13:00', endTime: '15:00',
   legs: [{flightNumber: 'LA 1234', origin: 'BSB', destination: 'GYN', gate: '44'}],
-  day: {dutyReport: '13:00'}, ...extra
+  day: {dutyReport: '13:00', dutyReportSource:'published', dutyDebrief:'15:00', dutyDebriefSource:'published'}, ...extra
 });
 test('status labels roster gate as provisional, and never infers presentation from departure', () => {
   const build = (program, allowed = true) => formatTelegramStatus(telegramStatusFromRoster({}, {roster: {}}, when,
@@ -20,6 +20,13 @@ test('status labels roster gate as provisional, and never infers presentation fr
   assert.doesNotMatch(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'<script>',terminal:'T1'}]})), /<script>|Terminal/);
   assert.match(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'44',terminal:'Terminal 1',departureTime:'14:20'}]})), /Partida na escala: 14:20[\s\S]*Portão na escala: 44 · Terminal 1 · Pode mudar/);
   assert.doesNotMatch(build(sample({day:{}})), /Apresentação/);
+  const sameClock = { flightNumber:'LA1234',origin:'BSB',destination:'GYN',departureTime:'13:00' };
+  for (const dutyReportSource of ['estimated', 'unknown', undefined]) {
+    const card = build(sample({day:{dutyReport:'13:00',dutyReportSource},legs:[sameClock]}));
+    assert.match(card, /Partida na escala: 13:00/);
+    assert.doesNotMatch(card, /Apresentação/);
+  }
+  assert.doesNotMatch(build(sample({start:new Date(t - 1000),day:{dutyDebrief:'15:00',dutyDebriefSource:'estimated'}})), /Fim na escala/);
   const active = build(sample({start:new Date(t - 1000)}));
   assert.doesNotMatch(active, /LA1234/);
   assert.match(active, /Fim na escala: 15:00[\s\S]*Limite de jornada: não verificado/);
@@ -68,7 +75,7 @@ test('private status opens, refresh edits that same message, and a changed owner
   const panel = sent.at(-1);
   assert.match(panel.text, /LA1234/);
   const button = panel.markup.reply_markup.inline_keyboard.at(-1)[0];
-  snapshot.record = sample({day:{dutyReport:'14:00'}});
+  snapshot.record = sample({day:{dutyReport:'14:00',dutyReportSource:'published'}});
   const update = { callback_query:{ id:'one', from:{id:100}, data:button.callback_data,
     message:{chat:message.chat, message_id:panel.message_id, text:panel.text} } };
   assert.equal(await menu.callback(update), true);
@@ -109,6 +116,8 @@ test('published rest remains today and upcoming duty appears only inside the 24h
   assert.doesNotMatch(card('2026-01-07T22:40:00-03:00', [], [], null), /Hoje: Folga|Hoje: Férias/);
   assert.match(card('2026-01-07T22:40:00-03:00', [{date:today,type:'FR',legs:[]}],
     [{...program,day:{...program.day,dutyReportSource:'inferred'}}]), /ainda não confirmada/);
+  assert.match(card('2026-01-07T22:40:00-03:00', [{date:today,type:'FR',legs:[]}],
+    [{...program,day:{...program.day,dutyReportSource:undefined}}]), /ainda não confirmada/);
 });
 
 test('reset in a guided question opens help; expired menus can recover by command without reading the roster', async () => {

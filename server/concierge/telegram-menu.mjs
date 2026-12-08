@@ -70,6 +70,7 @@ const safeStatusValue = (value, pattern) => {
 };
 const iata = /^[A-Z]{3}$/;
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const publishedStatusClock = (day, field) => day?.[`${field}Source`] === 'published' ? safeStatusValue(day[field], clockTime) : '';
 const flightNumber = /^[A-Z0-9]{2,3}\d{2,5}$/;
 const statusZone = 'America/Sao_Paulo';
 const statusDay = new Intl.DateTimeFormat('sv-SE', { timeZone: statusZone, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -97,10 +98,9 @@ function nextStatusFromRest(records, now, restThrough) {
     return !restKind(row.day) && !codesOf(row.day).includes('OFF');
   });
   if (!candidate) return { stage: 'unconfirmed' };
-  const report = safeStatusValue(candidate.day?.dutyReport, clockTime);
-  const evidence = String(candidate.day?.dutyReportSource || '').toLowerCase();
+  const report = publishedStatusClock(candidate.day, 'dutyReport');
   // Missing, estimated or derived report times must not start a countdown.
-  if (!report || report !== candidate.startTime || (evidence && evidence !== 'published') || restDate(candidate.day) !== statusDay.format(candidate.start)) return { stage: 'unconfirmed' };
+  if (!report || report !== candidate.startTime || restDate(candidate.day) !== statusDay.format(candidate.start)) return { stage: 'unconfirmed' };
   const hours = (+candidate.start - +now) / 3_600_000;
   if (hours > 24) return { stage: 'later' };
   const leg = candidate.legs?.[0], routeOrigin = safeStatusValue(leg?.origin || candidate.day?.base, iata);
@@ -168,8 +168,8 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
     gate: safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/),
     terminal: safeStatusValue(leg?.terminal, /^(?:[A-Z]|(?:T(?:ERMINAL)?[ -]?)?\d{1,2}[A-Z]?)$/),
     departure: safeStatusValue(leg?.departureTime, clockTime),
-    report: code === 'HSB' || code === 'HSBE' ? '' : safeStatusValue(record.day?.dutyReport, clockTime),
-    start: safeStatusValue(record.startTime, clockTime), end: safeStatusValue(record.endTime, clockTime),
+    report: code === 'HSB' || code === 'HSBE' ? '' : publishedStatusClock(record.day, 'dutyReport'),
+    start: publishedStatusClock(record.day, 'dutyReport'), end: publishedStatusClock(record.day, 'dutyDebrief'),
     date: record.start instanceof Date && Number.isFinite(record.start.getTime())
       ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(record.start) : '',
   };
