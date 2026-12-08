@@ -49,3 +49,19 @@ assert.equal(c({...longDuty,nextReportAt:t('07','18:41')}).notice,'review_rest_r
 assert.equal(c({...longDuty,transportMode:'unknown'}).notice,'confirm_rest_transport');
 assert.equal(c({...longDuty,nextReportAt:null}).notice,null);
 console.log('41 checks: midnight, rest, ACT planning threshold, transport and notice');
+
+// Source boundary: a delay does not activate the LATAM planned-time clause,
+// and a hotel pick-up timestamp must not stand in for either official report
+// or transport availability after release.
+const delayedAcrossThreshold={plannedDutyEndAt:t('06','23:39'),projectedDutyEndAt:t('07','00:13'),nextReportAt:t('07','12:13')};
+assert.equal(c(delayedAcrossThreshold).lowerBoundMinutes,720);
+assert.equal(c(delayedAcrossThreshold).state,'projected_interval');
+assert.equal(c({...delayedAcrossThreshold,nextReportAt:t('07','12:12')}).shortfallMinutes,1);
+const latePickup=t('07','14:05');
+assert.equal(c({...overnight,pickupAt:latePickup}).availableRestMinutes,c(overnight).availableRestMinutes);
+assert.equal(c({...overnight,nextReportAt:null,pickupAt:latePickup}).state,'pending');
+assert.equal(c({...overnight,nextReportAt:null,pickupAt:latePickup}).availableRestMinutes,null);
+assert.equal(c({...overnight,transportMode:'unknown',pickupAt:latePickup}).notice,'confirm_rest_transport');
+assert.equal(c({...overnight,transportMode:'unknown',pickupAt:latePickup}).availableRestMinutes,null);
+assert.equal(c({...overnight,scopeReviewed:undefined,aircraftType:'B789'}).state,'needs_review');
+console.log('9 extra checks: delay vs planned threshold, hotel pickup and crew scope');
