@@ -22,6 +22,17 @@ const emergencyImport = "import { openEmergencyTelegramMenu } from './server/v13
 if (!source.includes(emergencyImport)) source = emergencyImport + '\n' + source;
 const factsImport = "import { buildDutyFacts } from './server/concierge/duty-facts.mjs';";
 if (!source.includes(factsImport)) source = factsImport + '\n' + source;
+const restImport = "import { replyToRestQuestion } from './server/concierge/rest-questions.mjs';";
+if (!source.includes(restImport)) source = restImport + '\n' + source;
+// Both entry points verify account ownership before calling this builder. Keep
+// other transports, emergencies, and any non-FAQ input on their existing routes.
+const replyStart = "  if (stayMenu.text) text = stayMenu.text;";
+replace(replyStart, replyStart + `
+  if (profile.channel === 'app' || profile.channel === 'whatsapp') {
+    const publicRestReply = replyToRestQuestion(text);
+    if (publicRestReply) return publicRestReply;
+  }`);
+
 const keyboard = source.indexOf('const conciergeKeyboard = {');
 if (keyboard >= 0) source = source.slice(0, keyboard) + "const conciergeKeyboard = menuTemplate();" + source.slice(source.indexOf('\n};', keyboard) + 3);
 functionBody('conciergeHelp', "function conciergeHelp(name = '') {\n  return menuGreeting(name);\n}");

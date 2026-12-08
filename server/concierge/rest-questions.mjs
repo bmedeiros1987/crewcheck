@@ -16,7 +16,7 @@ export function replyToRestQuestion(raw) {
   const rest = /\b(repouso|descanso|fadiga)\b/.test(q);
   const answers = [];
   if (/\bfolga\b/.test(q) && /\b(em branco|sem programacao|vazi[oa])\b/.test(q)) answers.push(basics.dayoff);
-  if (/\b(pick[ -]?up|traslado|transporte)\b/.test(q) && (rest || /\b(apz|apresentacao)\b/.test(q))) answers.push(basics.pickup);
+  if (/\b(pick[ -]?up|traslado|transporte)\b/.test(q) && (rest || /\b(apz|apresentacao)\b/.test(q) && /\b(conta|contam|diferenca|mesmo|vale|equivale)\b/.test(q))) answers.push(basics.pickup);
   if (rest && (/(?:\b13\s*(?:horas|h)\b|\btreze\s+horas\b|\badicional\b|\bminimo\b)/.test(q)
     || /\b(jornada|atraso)\b/.test(q) && /\b(act|planejad[ao]|atraso)\b/.test(q))) answers.push(basics.minimum);
   if (rest && /\b(sono|dormi|cansad[oa]|fadiga)\b/.test(q)) answers.push(basics.sleep);
