@@ -3,6 +3,10 @@
  * Does not produce, send or inspect push messages or authorize release.
  * Usage: node scripts/check-gate-delivery-evidence.mjs < evidence.json
  * Exit: 0 expected behavior observed, 1 failed/inconclusive, 2 invalid input.
+ * Positive evidence records the same synthetic event at dispatch, display and
+ * tap, plus event order on one observation clock (e.g. relative to video start).
+ * Do not include provider message IDs or tokens. The reviewer must still verify
+ * the recording; this helper only checks consistency of supplied observations.
  */
 import { pathToFileURL } from 'node:url';
 
@@ -15,6 +19,10 @@ const flight = x => x && typeof x.number === 'string' && /^[A-Z0-9]{2}[0-9]{1,5}
   && typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date)
   && new Date(x.date + 'T00:00:00Z').toJSON()?.slice(0, 10) === x.date
   && /^[A-Z]{3}$/.test(x.from ?? '') && /^[A-Z]{3}$/.test(x.to ?? '') && x.from !== x.to;
+
+const noticeId = x => typeof x === 'string' && /^qa-[A-Za-z0-9_-]{1,60}$/.test(x);
+const timelineFields = ['stateRecordedMs', 'changeMs', 'noticeVisibleMs', 'tapMs', 'detailVisibleMs', 'endMs'];
+const elapsedMs = x => Number.isSafeInteger(x) && x >= 0;
 
 export function classify(e) {
   const result = (status, reason) => ({ status, reason });
@@ -38,6 +46,25 @@ export function classify(e) {
   if (e.notificationTap !== true || e.openedView !== 'flight-detail' ||
       !['number', 'date', 'from', 'to'].every(k => e.openedFlight?.[k] === e.expectedFlight[k])) {
     return result('failed', 'tap-must-open-exact-flight-detail');
+  }
+  if (e.appState === 'closed-normally') {
+    if (e.reopenedBeforeNotice == null) return result('inconclusive', 'require-closed-until-notice');
+    if (e.reopenedBeforeNotice !== false) return result('failed', 'app-reopened-before-notice');
+  }
+  if (e.appState === 'phone-off') {
+    if (e.phoneRemainedOff == null) return result('inconclusive', 'require-phone-off-until-tap');
+    if (e.phoneRemainedOff !== true) return result('failed', 'phone-not-off-through-tap');
+  }
+  const ids = [e.expectedNoticeId, e.observedNoticeId, e.tappedNoticeId];
+  const times = timelineFields.map(k => e.timeline?.[k]);
+  if (ids.some(x => x == null) || times.some(x => x == null)) {
+    return result('inconclusive', 'require-same-notice-and-timeline-evidence');
+  }
+  if (!ids.every(noticeId) || !times.every(elapsedMs)) return result('invalid', 'invalid-notice-timeline');
+  if (ids.some(x => x !== ids[0])) return result('failed', 'notice-id-mismatch');
+  const [state, change, visible, tap, detail, end] = times;
+  if (!(state <= change && change < visible && visible < tap && tap <= detail && detail <= end)) {
+    return result('failed', 'notice-must-be-visible-after-change-and-before-opening');
   }
   return result('observed', 'channel-scenario-only-not-release');
 }

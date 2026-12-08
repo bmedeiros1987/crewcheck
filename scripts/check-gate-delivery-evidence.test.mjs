@@ -8,11 +8,14 @@ const observed = {
   expectedFlight:flight,openedFlight:{...flight},visibleNoticeCount:1,
   syntheticRoster:true,isolatedTransport:true,remoteGateChange:true,observedOnTarget:true,
   observationComplete:true,notificationTap:true,openedView:'flight-detail',
+  reopenedBeforeNotice:false,
+  expectedNoticeId:'qa-event-42', observedNoticeId:'qa-event-42', tappedNoticeId:'qa-event-42',
+  timeline:{ stateRecordedMs:100, changeMs:200, noticeVisibleMs:300, tapMs:400, detailVisibleMs:500, endMs:600 },
 };
 
 test('channels and states are reported separately', () => {
   for (const patch of [{}, {channel:'pwa',deviceKind:'browser'},
-    {channel:'watch',deviceKind:'physical-device',appState:'phone-off'}]) {
+    {channel:'watch',deviceKind:'physical-device',appState:'phone-off',phoneRemainedOff:true}]) {
     assert.deepEqual(classify({...observed,...patch}),{
       status:'observed',reason:'channel-scenario-only-not-release',
     });
@@ -36,4 +39,21 @@ test('Android force-stop does not count as normal closure', () => {
   const forced = {...observed,appState:'force-stopped',visibleNoticeCount:0};
   assert.deepEqual(classify(forced),{status:'observed',reason:'force-stop-separate-not-closed-app-pass'});
   assert.equal(classify({...forced,visibleNoticeCount:1}).status,'failed');
+});
+
+test('only the same remote notice observed before the tap and the flight detail can count', () => {
+  const timeline = observed.timeline;
+  for (const patch of [
+    {reopenedBeforeNotice:true}, {observedNoticeId:'qa-stale-event'}, {tappedNoticeId:'qa-different-event'},
+    {timeline:{...timeline,noticeVisibleMs:199}},
+    {timeline:{...timeline,noticeVisibleMs:410}},
+    {timeline:{...timeline,detailVisibleMs:399}},
+    {timeline:{...timeline,stateRecordedMs:210}},
+    {timeline:{...timeline,endMs:490}},
+  ]) assert.equal(classify({...observed,...patch}).status,'failed',JSON.stringify(patch));
+  assert.equal(classify({...observed,timeline:undefined}).status,'inconclusive');
+  assert.equal(classify({...observed,reopenedBeforeNotice:undefined}).status,'inconclusive');
+  assert.equal(classify({...observed,channel:'watch',deviceKind:'physical-device',appState:'phone-off',phoneRemainedOff:false}).status,'failed');
+  assert.equal(classify({...observed,timeline:{...timeline,tapMs:'400'}}).status,'invalid');
+  assert.equal(classify({...observed,observedNoticeId:undefined}).status,'inconclusive');
 });
