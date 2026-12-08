@@ -3,6 +3,7 @@ import fs from 'node:fs';
 const path = 'client/src/pages/Home.tsx';
 if (!fs.existsSync(path)) throw new Error(`[p1-home-layout] arquivo ausente: ${path}`);
 let source = fs.readFileSync(path, 'utf8');
+if (!source.includes("from '@/components/v1391/FlightDeckDetailed'")) source = "import { FlightDeckDetailed } from '@/components/v1391/FlightDeckDetailed';\n" + source;
 if (!source.includes("from '@/components/v1391/HomeRosterPreview'")) source = "import { HomeRosterPreview } from '@/components/v1391/HomeRosterPreview';\n" + source;
 
 if (!source.includes("from '@/components/finance/HomeFinancialCard'")) source = "import HomeFinancialCard from '@/components/finance/HomeFinancialCard';\n" + source;
@@ -82,7 +83,7 @@ if (!source.includes('function PersonalizedCockpit(')) {
     },
   ];
 
-  return <HomeLayoutShell slots={slots} quickRoster={<HomeRosterPreview events={events} onNavigate={setView}/>} standardContent={canonicalContent} shortcuts={<HomeFavoriteShortcuts setView={setView} openMenu={openMenu}/>}/>;
+  return <HomeLayoutShell slots={slots} quickRoster={<HomeRosterPreview events={events} onNavigate={setView}/>} detailedRoster={(seasonalArt) => <FlightDeckDetailed seasonalArt={seasonalArt} events={events} onRoster={(date) => { setPendingRosterFocus(date); setView('roster'); }} onImport={onUpload}/>} detailedContext={contextOnly ? canonicalContent : null} standardContent={canonicalContent} shortcuts={<HomeFavoriteShortcuts setView={setView} openMenu={openMenu}/>}/>;
 }
 `;
   const wrapperAnchor = source.indexOf('\nfunction rosterCode', start);
@@ -111,5 +112,11 @@ if (!source.includes('function HomeFavoriteShortcuts(')) {
 }
 
 
+source = source.replace('detailedRoster={<FlightDeckDetailed events=', 'detailedRoster={(seasonalArt) => <FlightDeckDetailed seasonalArt={seasonalArt} events=');
+if (!source.includes('detailedRoster={(seasonalArt) => <FlightDeckDetailed')) {
+  const anchor = 'standardContent={canonicalContent} shortcuts=';
+  if (!source.includes(anchor)) throw new Error('[p1-home-layout] âncora da Escala detalhada ausente');
+  source = source.replace(anchor, "detailedRoster={(seasonalArt) => <FlightDeckDetailed seasonalArt={seasonalArt} events={events} onRoster={(date) => { setPendingRosterFocus(date); setView('roster'); }} onImport={onUpload}/>} detailedContext={contextOnly ? canonicalContent : null} " + anchor);
+}
 fs.writeFileSync(path, source, 'utf8');
 console.log('[p1-home-layout] visual modes materialized; canonical alerts unchanged');

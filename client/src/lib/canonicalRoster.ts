@@ -36,6 +36,9 @@ export type CanonicalRosterEvent = {
   journeyBoundary: JourneyBoundaryReason | null;
   /** Proven duration of a journey-rest interval, when both endpoints exist. */
   restMinutes?: number;
+  /** Explicitly published markers only; never the display-window fallback. */
+  restVerifiedStartDateTime?: string;
+  restVerifiedEndDateTime?: string;
 };
 
 const MONTHS: Record<string, number> = {
@@ -753,6 +756,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
               showPresentation: false,
               groundBeforeMinutes: null,
               restMinutes,
+              restVerifiedStartDateTime: restStartProved?.toISOString(),
+              restVerifiedEndDateTime: restEndProved?.toISOString(),
               journeyId: currentJourneyId,
               journeyBoundary: boundary,
             });

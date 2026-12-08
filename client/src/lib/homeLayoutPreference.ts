@@ -1,4 +1,4 @@
-export type HomeMode = 'standard' | 'personalized' | 'mixed' | 'roster' | 'shortcuts' | 'roster-mixed';
+export type HomeMode = 'standard' | 'personalized' | 'mixed' | 'roster' | 'shortcuts' | 'roster-mixed' | 'roster-detailed';
 export type HomeSlotId = 'summary' | 'finance' | 'next' | 'limits' | 'smart';
 
 export type HomeLayoutPreference = {
@@ -6,6 +6,8 @@ export type HomeLayoutPreference = {
   mode: HomeMode;
   order: HomeSlotId[];
   visible: HomeSlotId[];
+  /** Undefined preserves the default on; false is the explicit decorative opt-out. */
+  seasonalArt?: boolean;
 };
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -36,12 +38,12 @@ function normalizeSlots(value: unknown, fallback: HomeSlotId[]): HomeSlotId[] {
 export function normalizeHomeLayout(value: unknown): HomeLayoutPreference {
   if (!value || typeof value !== 'object') return { ...DEFAULT_HOME_LAYOUT, order: [...HOME_SLOT_ORDER], visible: [...HOME_SLOT_ORDER] };
   const candidate = value as Partial<HomeLayoutPreference>;
-  const mode: HomeMode = candidate.version === 1 && ['standard', 'personalized', 'mixed', 'roster', 'shortcuts', 'roster-mixed'].includes(String(candidate.mode))
+  const mode: HomeMode = candidate.version === 1 && ['standard', 'personalized', 'mixed', 'roster', 'shortcuts', 'roster-mixed', 'roster-detailed'].includes(String(candidate.mode))
     ? candidate.mode as HomeMode
     : DEFAULT_HOME_LAYOUT.mode;
   const order = normalizeSlots(candidate.order, HOME_SLOT_ORDER);
   const visible = normalizeSlots(candidate.visible, REQUIRED_HOME_SLOTS);
-  return { version: 1, mode, order, visible };
+  return { version: 1, mode, order, visible, ...(candidate.version === 1 && typeof candidate.seasonalArt === 'boolean' ? { seasonalArt: candidate.seasonalArt } : {}) };
 }
 
 export function readHomeLayout(storage: PreferenceStorage, accountId: string | null | undefined): HomeLayoutPreference {

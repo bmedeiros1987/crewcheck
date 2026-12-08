@@ -1,0 +1,83 @@
+.cc-flightdeck-detailed,.cc-flightdeck-detail-dialog {
+  --fd-bg:#111b29;--fd-panel:#172638;--fd-line:#3a526b;--fd-strong:#f4f7fb;--fd-muted:#b2c4d9;--fd-accent:#9fd9fa;--fd-focus:#20394e;--fd-chip:#21354c;
+}
+html[data-crew-theme="light"] :is(.cc-flightdeck-detailed,.cc-flightdeck-detail-dialog) {
+  --fd-bg:#f6f9fd;--fd-panel:#fff;--fd-line:#a7bbce;--fd-strong:#162a40;--fd-muted:#475d74;--fd-accent:#075988;--fd-focus:#e6f4fc;--fd-chip:#e6eef7;
+}
+.cc-flightdeck-detailed,.cc-flightdeck-detail-dialog {color:var(--fd-strong);background:var(--fd-bg);padding:clamp(.85rem,3vw,1.4rem);border:1px solid var(--fd-line);border-radius:1.15rem;min-width:0;max-width:100%;box-sizing:border-box;}
+.cc-flightdeck-detailed {display:grid;gap:.8rem;margin-block:.7rem;}
+.cc-flightdeck-detail-heading {display:grid;gap:.2rem; margin-block:.1rem .55rem;}
+.cc-flightdeck-detail-heading>span,.cc-flightdeck-detail-highlight>small,.cc-flightdeck-detail-next small {text-transform:uppercase;letter-spacing:.065em;color:var(--fd-accent);font-size:.73rem;font-weight:750;}
+.cc-flightdeck-detail-heading h2 {font-size:clamp(1.45rem,5vw,2.2rem);line-height:1.1;margin:.35rem 0 0;color:var(--fd-strong);}
+.cc-flightdeck-detail-heading p,.cc-flightdeck-detail-panel p {color:var(--fd-muted);margin:.35rem 0 0;line-height:1.45;}
+.cc-flightdeck-detail-days {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.35rem;background:var(--fd-panel);padding:.5rem;border:1px solid var(--fd-line);border-radius:.95rem;}
+.cc-flightdeck-detail-days button,.cc-flightdeck-detail-more,.cc-flightdeck-detail-back {font:inherit;min-height:44px;border:1px solid transparent;border-radius:.7rem;background:var(--fd-chip);color:var(--fd-strong);cursor:pointer;}
+.cc-flightdeck-detail-days button {font-weight:750;padding:0;}
+.cc-flightdeck-detail-days button[aria-pressed="true"] {background:var(--fd-accent);color:var(--fd-bg);box-shadow:inset 0 -3px 0 currentColor;}
+.cc-flightdeck-detail-list,.cc-flightdeck-detail-entry {display:grid;gap:.6rem;}
+.cc-flightdeck-detail-card {display:grid;grid-template-columns:auto minmax(0,1fr) auto;width:100%;min-height:62px;text-align:left;align-items:center;gap:.65rem;padding:.75rem;color:var(--fd-strong);background:var(--fd-panel);border:1px solid var(--fd-line);border-radius:.9rem;font:inherit;cursor:pointer;overflow-wrap:anywhere;}
+.cc-flightdeck-detail-card:hover,.cc-flightdeck-detail-card:focus-visible {border-color:var(--fd-accent);}
+.cc-flightdeck-detail-card>span {display:grid;gap:.25rem;min-width:0;}
+.cc-flightdeck-detail-card>span>span {color:var(--fd-muted);font-size:.9rem;}
+.cc-flightdeck-detail-card>span>small {color:var(--fd-accent);font-weight:650;}
+.cc-flightdeck-detail-card>svg,.cc-flightdeck-detail-more>svg,.cc-flightdeck-detail-back>svg {color:var(--fd-accent);width:1.1rem;height:1.1rem;}
+.cc-flightdeck-detail-next {grid-template-columns:minmax(0,1fr) max-content auto;background:var(--fd-focus);border-color:var(--fd-accent);}
+.cc-flightdeck-detail-next>strong {font-variant-numeric:tabular-nums;}
+.cc-flightdeck-detail-more,.cc-flightdeck-detail-back {display:flex;align-items:center;gap:.5rem;width:max-content;max-width:100%;padding:.55rem .7rem;text-align:left;}
+.cc-flightdeck-detailed button:focus-visible,.cc-flightdeck-detail-dialog button:focus-visible {outline:2px solid var(--fd-accent);outline-offset:2px;}
+.cc-flightdeck-detail-dialog {width:min(37rem,calc(100vw - 1.35rem));max-height:calc(100dvh - 1.4rem);overflow:auto;overscroll-behavior:contain;margin:auto;overflow-wrap:anywhere;}
+.cc-flightdeck-detail-dialog::backdrop {background:#09121cd6;}
+.cc-flightdeck-detail-back {margin-bottom:.9rem;}
+.cc-flightdeck-detail-panel {margin:.65rem 0 0;padding:.85rem;background:var(--fd-panel);border:1px solid var(--fd-line);border-radius:.9rem;}
+.cc-flightdeck-detail-panel h3 {margin:.2rem 0;color:var(--fd-strong);font-size:1.1rem;}
+.cc-flightdeck-detail-highlight {background:var(--fd-focus);border-color:var(--fd-accent);}
+.cc-flightdeck-detail-highlight h3 {font-size:1.45rem;}
+.cc-flightdeck-detail-route {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr);gap:.4rem;align-items:center;}
+.cc-flightdeck-detail-route>div {display:grid;gap:.2rem;min-width:0;}
+.cc-flightdeck-detail-route>div:last-child {text-align:right;}
+.cc-flightdeck-detail-route>div>strong {font-size:clamp(1.1rem,5vw,1.8rem);}
+.cc-flightdeck-detail-route>div>span {font-size:clamp(.9rem,4vw,1.35rem);font-weight:750;}
+.cc-flightdeck-detail-route>div>small {color:var(--fd-muted);}
+.cc-flightdeck-detail-route>p {text-align:center;font-size:.8rem;line-height:1.25;margin:0;}
+.cc-flightdeck-detail-route>p::before {content:"";display:block;height:1px;background:var(--fd-line);margin-bottom:.45rem;}
+.cc-flightdeck-detail-rows {margin:.4rem 0 0;}
+.cc-flightdeck-detail-rows>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:.5rem;padding:.6rem 0;border-top:1px solid var(--fd-line);}
+.cc-flightdeck-detail-rows>div:first-child {border-top:none;}
+.cc-flightdeck-detail-rows dt {color:var(--fd-muted);}
+.cc-flightdeck-detail-rows dd {margin:0;font-weight:650;text-align:right;min-width:0;}
+@media(max-width:370px) {
+  .cc-flightdeck-detail-card {gap:.4rem;padding:.65rem;}
+  .cc-flightdeck-detail-days {gap:.25rem;padding:.35rem;}
+}
+
+.cc-flightdeck-detail-holiday {display:flex;align-items:center;gap:.65rem;border:1px solid var(--fd-line);border-radius:.8rem;padding:.65rem .75rem;background:var(--fd-panel);overflow-wrap:anywhere;}
+.cc-flightdeck-detail-holiday svg {width:1.1rem;height:1.1rem;flex:none;color:var(--fd-accent);}
+.cc-flightdeck-detail-holiday div {display:grid;gap:.15rem;min-width:0;}
+.cc-flightdeck-detail-holiday small {color:var(--fd-muted);}
+
+/* Art is contained in its own subcard; everything operational is a separate row. */
+.cc-flightdeck-detail-holiday.cc-flightdeck-detail-holiday-art {
+  position:relative;isolation:isolate;overflow:hidden;min-height:3.85rem;padding:.65rem .8rem;
+  background:#101c28;color:#f7faff;border-color:#49627e;
+}
+.cc-flightdeck-detail-holiday-art>img {
+  position:absolute;z-index:-2;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:right center;
+}
+.cc-flightdeck-detail-holiday-art::after {
+  content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;
+  background:linear-gradient(90deg,#101c28 0%,#101c28f7 30%,#101c28c9 53%,#101c2812 83%,transparent);
+}
+.cc-flightdeck-detail-holiday-art .cc-flightdeck-seasonal-copy {
+  max-width:79%;color:#f7faff;overflow-wrap:normal;text-shadow:0 1px 2px #000;
+}
+.cc-flightdeck-detail-holiday-art .cc-flightdeck-seasonal-copy strong {display:flex;align-items:center;gap:.35rem;color:#f7faff;}
+.cc-flightdeck-detail-holiday-art .cc-flightdeck-seasonal-copy small {color:#e4edf8;}
+.cc-flightdeck-detail-holiday-art .cc-flightdeck-seasonal-copy svg {color:#d6edff;flex:none;}
+.cc-flightdeck-detail-card.cc-flightdeck-detail-vacation {gap:.42rem .65rem;padding-top:.5rem;}
+.cc-flightdeck-detail-vacation>img {
+  display:block;grid-column:1/-1;width:100%;max-height:13rem;height:auto;aspect-ratio:2.13;
+  object-fit:cover;object-position:50% 58%;border-radius:.55rem;
+}
+@media (max-width:375px) {
+  .cc-flightdeck-detail-holiday-art .cc-flightdeck-seasonal-copy {max-width:83%;}
+}
