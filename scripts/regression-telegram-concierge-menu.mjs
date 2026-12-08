@@ -39,7 +39,7 @@ assert(sent.some(item => item.extra.reply_markup.remove_keyboard === true), 'fir
 const removals = sent.filter(item => item.extra.reply_markup.remove_keyboard === true).length;
 await home();
 assert.equal(sent.filter(item => item.extra.reply_markup.remove_keyboard === true).length, removals, 'migration is not repeated for each menu');
-assert.deepEqual(output.extra.reply_markup.inline_keyboard.flat().map(button => button.text), ['📅 Programação', '🏨 Pernoite', '🚗 Transporte', '💰 Financeiro', '🧾 Diárias', '📖 Regulamentação', '➕ Mais', '🚨 Emergência', '🔄 Atualizar']);
+assert.deepEqual(output.extra.reply_markup.inline_keyboard.flat().map(button => button.text), ['📅 Programação', '🏨 Pernoite', '🚗 Transporte', '💰 Financeiro', '🧾 Diárias', '📖 Regulamentação', '➕ Mais', '🚨 Emergência', '🔄 Atualizar', '📊 Status']);
 for (const button of output.extra.reply_markup.inline_keyboard.flat()) {
   assert(Buffer.byteLength(button.callback_data) <= 64);
   assert(!button.callback_data.includes(account));

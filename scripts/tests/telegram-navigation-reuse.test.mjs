@@ -1,3 +1,4 @@
+import '../test-telegram-status-panel.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs';
@@ -406,7 +407,8 @@ for(const publicProfile of ['missing','revoked','lookup-failure'])test(`private 
 
 test('inline symbol labels retain ordered actions, layout and existing app destinations', () => {
   const contracts = {
-    home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh'],
+    home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh', 'status'],
+    status: ['escala', 'portao', 'saida', 'hoteis', 'conformidade', 'rotina', 'weather', 'home', 'status_refresh', 'reset'],
     programacao: ['hoje', 'amanha', 'proximo', 'escala', 'radar', 'portao', 'home', 'home'],
     transporte: ['saida', 'home', 'home'],
     regulamentacao: ['conformidade', 'home', 'home'],
@@ -422,7 +424,7 @@ test('inline symbol labels retain ordered actions, layout and existing app desti
     financeiro_details: ['financeiro', 'home'],
   };
   assert.deepEqual(menuTemplate().inline_keyboard.map(row => row.map(button => button.text)),
-    [['📅 Programação', '🏨 Pernoite'], ['🚗 Transporte', '💰 Financeiro'], ['🧾 Diárias', '📖 Regulamentação'], ['➕ Mais', '🚨 Emergência'], ['🔄 Atualizar']]);
+    [['📅 Programação', '🏨 Pernoite'], ['🚗 Transporte', '💰 Financeiro'], ['🧾 Diárias', '📖 Regulamentação'], ['➕ Mais', '🚨 Emergência'], ['🔄 Atualizar', '📊 Status']]);
   for (const [page, actions] of Object.entries(contracts)) {
     const markup = menuTemplate(page);
     assert.deepEqual(Object.keys(markup), ['inline_keyboard'], 'no persistent bottom keyboard');
@@ -518,4 +520,39 @@ test('revoked binding cannot use an issued Diárias callback or read a snapshot'
   f.revoke(); await f.press(root, '🧾 Diárias');
   assert.equal(f.count('sendMessage'), before); assert.deepEqual(f.snapshotReads, []); assert.deepEqual(f.producers, []);
   assert.match(f.answers.at(-1), /não está disponível/);
+});
+
+test('Telegram setup validates Portuguese catalog and reports partial failures', async () => {
+  for (const mode of ['success', 'reject-commands', 'bad-command-response', 'reject-button', 'bad-diagnostic']) {
+    const calls = [];
+    const context = vm.createContext({
+      telegramApiUrl: method => 'https://fixture.invalid/' + method,
+      telegramWebhookUrl: () => 'https://app.fixture.invalid/api/telegram/webhook',
+      envAny: () => '',
+      safeText: value => String(value ?? ''),
+      sendJson: (_res, _status, body) => body,
+      telegramWebhookDiagnostic: async () => ({ ok: mode !== 'bad-diagnostic' }),
+      fetch: async (url, options) => {
+        assert.equal(new URL(url).hostname, 'fixture.invalid');
+        const method = url.split('/').at(-1), body = JSON.parse(options.body);
+        calls.push({ method, body });
+        const rejected = (method === 'setMyCommands' && (body.language_code !== 'pt' || mode === 'reject-commands'))
+          || (method === 'setChatMenuButton' && mode === 'reject-button');
+        if (method === 'setMyCommands' && mode === 'bad-command-response') {
+          return { ok: true, json: async () => { throw new Error('Invalid synthetic JSON'); } };
+        }
+        return { ok: !rejected, json: async () => ({ ok: !rejected, result: !rejected }) };
+      },
+    });
+    vm.runInContext(['configureTelegramBotMenu', 'handleTelegramSetupWebhook'].map(name => extract(source, name)).join('\n'), context);
+    const result = await context.handleTelegramSetupWebhook({}, {});
+    assert.equal(result.ok, mode === 'success', mode);
+    const catalog = calls.find(call => call.method === 'setMyCommands').body;
+    assert.equal(catalog.language_code, 'pt');
+    assert.deepEqual(catalog.commands.filter(entry => ['reiniciar', 'ajuda'].includes(entry.command)).map(entry => entry.command), materialized ? ['reiniciar', 'ajuda'] : ['ajuda']);
+    assert.equal(result.menu.commands, !['reject-commands','bad-command-response'].includes(mode));
+    assert.equal(result.menu.menuButton, mode !== 'reject-button');
+    assert.equal(result.message === 'Webhook e menu do bot atualizados.', mode === 'success', mode);
+    assert.deepEqual(calls.map(call => call.method).sort(), ['setChatMenuButton', 'setMyCommands', 'setWebhook']);
+  }
 });

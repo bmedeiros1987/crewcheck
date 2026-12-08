@@ -3422,7 +3422,11 @@ async function handleTelegramSetupWebhook(req, res) {
     const data = await response.json().catch(() => ({}));
     const menu = await configureTelegramBotMenu();
     const diagnostic = await telegramWebhookDiagnostic();
-    return sendJson(res, 200, { ok: Boolean(response.ok && data.ok !== false && diagnostic.ok), configured: true, expectedWebhookUrl: webhookUrl, telegramDescription: safeText(data?.description).slice(0, 180), menu, diagnostic, message: response.ok && data.ok !== false ? 'Webhook e menu do bot atualizados.' : safeText(data?.description || 'Webhook não atualizado agora.') });
+    const webhookOk = Boolean(response.ok && data.ok === true && diagnostic.ok);
+    const menuOk = Boolean(menu.commands && menu.menuButton);
+    const message = !webhookOk ? safeText(data?.description || 'Webhook não validado agora.')
+      : menuOk ? 'Webhook e menu do bot atualizados.' : 'Webhook validado; menu do bot não configurado por completo.';
+    return sendJson(res, 200, { ok: webhookOk && menuOk, configured: true, expectedWebhookUrl: webhookUrl, telegramDescription: safeText(data?.description).slice(0, 180), menu, diagnostic, message });
   } catch {
     return sendJson(res, 200, { ok: false, configured: true, expectedWebhookUrl: webhookUrl, message: 'Webhook não atualizado agora.' });
   }
@@ -3455,11 +3459,11 @@ async function configureTelegramBotMenu() {
     try {
       const response = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       const result = await response.json().catch(() => ({}));
-      return Boolean(response.ok && result.ok !== false);
+      return Boolean(response.ok && result.ok === true && result.result === true);
     } catch { return false; }
   };
   const [commandsOk, buttonOk] = await Promise.all([
-    call('setMyCommands', { commands, language_code: 'pt-br' }),
+    call('setMyCommands', { commands, language_code: 'pt' }),
     call('setChatMenuButton', { menu_button: { type: 'commands' } }),
   ]);
   return { commands: commandsOk, menuButton: buttonOk };
