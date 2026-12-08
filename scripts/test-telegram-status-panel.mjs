@@ -20,7 +20,10 @@ test('status labels roster gate as provisional, and never infers presentation fr
   assert.doesNotMatch(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'<script>',terminal:'T1'}]})), /<script>|Terminal/);
   assert.match(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'44',terminal:'Terminal 1',departureTime:'14:20'}]})), /Partida na escala: 14:20[\s\S]*Portão na escala: 44 · Terminal 1 · Pode mudar/);
   assert.doesNotMatch(build(sample({day:{}})), /Apresentação/);
-  assert.doesNotMatch(build(sample({start:new Date(t - 1000)})), /LA1234/);
+  const active = build(sample({start:new Date(t - 1000)}));
+  assert.doesNotMatch(active, /LA1234/);
+  assert.match(active, /Fim na escala: 15:00[\s\S]*Limite de jornada: não verificado/);
+  assert.doesNotMatch(build(sample()), /Limite de jornada/);
   assert.doesNotMatch(build(sample(), false), /LA1234|13:00/);
   assert.match(build(null), /não confirma folga/i);
   const hsb = build(sample({code:'HSB', legs:[]}));
@@ -58,6 +61,7 @@ test('private status opens, refresh edits that same message, and a changed owner
   }, () => t);
   const message = { chat:{id:100,type:'private'}, from:{id:100}, text:'/status' };
   assert.equal(await menu.text({...message, chat:{id:100,type:'group'}}), false);
+  assert.equal(await menu.text({...message, text:'/menu'}), false, 'legacy menu stays with the existing router');
   assert.equal(sent.length, 0);
   snapshot.record = sample();
   assert.equal(await menu.text(message), true);

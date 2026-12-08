@@ -160,6 +160,7 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
     : active ? 'Em programação' : 'Próxima programação';
   return {
     kind: 'record', label,
+    showDutyReview: active && Array.isArray(record.legs) && record.legs.length > 0,
     flight: safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber),
     origin: safeStatusValue(leg?.origin, iata),
     destination: safeStatusValue(leg?.destination, iata),
@@ -198,7 +199,10 @@ export function formatTelegramStatus(data) {
   if (data.label === 'Sobreaviso em casa') {
     lines.push('🚗 Saída Inteligente: não se aplica ao sobreaviso em casa.');
   } else if (data.label === 'Em programação') {
-    lines.push('🚪 Portão e pick-up: consulte pelos botões.');
+    if (data.showDutyReview) {
+      if (data.end) lines.push(`Fim na escala: ${data.end}`);
+      lines.push('⏱️ Limite de jornada: não verificado. Veja Regulamentação.');
+    } else lines.push('🚪 Portão e pick-up: consulte pelos botões.');
   } else {
     if (data.flight && data.origin && data.destination) lines.push(data.gate
       ? `🚪 Portão na escala: ${data.gate}${data.terminal ? ` · Terminal ${data.terminal.replace(/^T(?:ERMINAL)?[ -]?(?=\d)/, '')}` : ''} · Pode mudar`
@@ -488,7 +492,7 @@ export function createTelegramMenu(deps, now = Date.now) {
   async function text(message = {}) {
     const chat = String(message.chat?.id || '');
     const factText = String(message.text || '').trim();
-    if (/^(?:\/status(?:@\w+)?|status|\/menu(?:@\w+)?|menu)$/i.test(factText)) {
+    if (/^(?:\/status(?:@\w+)?|status)$/i.test(factText)) {
       const profile = await identity(message);
       if (!profile) return false;
       await clearPrompt(profile, takeFlow(chat, flows.get(chat)));

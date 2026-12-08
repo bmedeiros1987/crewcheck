@@ -1,3 +1,4 @@
+import '../test-telegram-status-panel.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs';
@@ -406,7 +407,8 @@ for(const publicProfile of ['missing','revoked','lookup-failure'])test(`private 
 
 test('inline symbol labels retain ordered actions, layout and existing app destinations', () => {
   const contracts = {
-    home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh'],
+    home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh', 'status'],
+    status: ['escala', 'portao', 'saida', 'hoteis', 'conformidade', 'rotina', 'weather', 'home', 'status_refresh'],
     programacao: ['hoje', 'amanha', 'proximo', 'escala', 'radar', 'portao', 'home', 'home'],
     transporte: ['saida', 'home', 'home'],
     regulamentacao: ['conformidade', 'home', 'home'],
@@ -422,7 +424,7 @@ test('inline symbol labels retain ordered actions, layout and existing app desti
     financeiro_details: ['financeiro', 'home'],
   };
   assert.deepEqual(menuTemplate().inline_keyboard.map(row => row.map(button => button.text)),
-    [['📅 Programação', '🏨 Pernoite'], ['🚗 Transporte', '💰 Financeiro'], ['🧾 Diárias', '📖 Regulamentação'], ['➕ Mais', '🚨 Emergência'], ['🔄 Atualizar']]);
+    [['📅 Programação', '🏨 Pernoite'], ['🚗 Transporte', '💰 Financeiro'], ['🧾 Diárias', '📖 Regulamentação'], ['➕ Mais', '🚨 Emergência'], ['🔄 Atualizar', '📊 Status']]);
   for (const [page, actions] of Object.entries(contracts)) {
     const markup = menuTemplate(page);
     assert.deepEqual(Object.keys(markup), ['inline_keyboard'], 'no persistent bottom keyboard');
