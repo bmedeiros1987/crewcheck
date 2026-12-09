@@ -75,6 +75,7 @@ um voo da escala publicada de hoje ou amanhã.
 | Alarmes locais no Android | Implementado (AlarmManager do aparelho) | Permissão de notificação no aparelho. Não é push remoto: só dispara o que foi agendado no próprio celular |
 | Web Push (PWA, navegador) | Implementado e desligado | As 6 variáveis abaixo **e** uma campanha de BIDS cadastrada (ver abaixo) |
 | Aviso de troca de portão | Componente isolado, desligado no código (`CREWCHECK_GATE_HOST_ENABLED = false`) | Não liga por configuração: falta construir a consulta periódica do Radar para quem consentir. Isso gera custo recorrente de API e precisa de decisão |
+| Briefing antes da apresentação (Telegram) | Implementado, tela em Menu → Concierge Telegram, desligado no código (`TELEGRAM_OPERATIONAL_BRIEFING_ENABLED = false` em `server/concierge/telegram-briefing.mjs`) | Não liga por variável de ambiente. A tela já responde "ainda não disponíveis". Ligar exige trocar a constante numa mudança revisada, conforme a lista de checagem em `docs/telegram-operational-briefing-off.md` (testes com MySQL real, revisão independente e autorização de envio) |
 | Push nativo no Android (Firebase) | Não existe | Funcionalidade nova; precisa de decisão |
 
 ### Web Push: como gerar as variáveis
@@ -108,3 +109,4 @@ verificado, fuso, competência e datas de abertura e fechamento, nada é enviado
 3. Construir o aviso automático de troca de portão (consulta periódica, custo recorrente).
 4. Construir push nativo no Android (Firebase).
 5. Cadastrar a campanha de BIDS com as datas oficiais, para o Web Push ter o que enviar.
+6. Liberar o briefing antes da apresentação pelo Telegram (troca de constante no código, depois da revisão descrita acima).
