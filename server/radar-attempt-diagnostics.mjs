@@ -2,8 +2,8 @@ import { normalizeRadarGate } from '../shared/radar-field-evidence.mjs';
 import { radarSourceEpoch } from '../shared/gate-query-day.mjs';
 
 const PROVIDERS = Object.freeze(['flightaware','custom','aviationstack','airlabs','aerodatabox','cirium-sky','cirium-flex','oag']);
-const INSTRUMENTED = Object.freeze(['flightaware','custom','aviationstack','airlabs','aerodatabox']);
-const COUNTERS = Object.freeze(['networkAttempts','httpResponses','httpErrorResponses','transportFailures','timeouts','invalidJsonResponses','normalizedResults','matchedWithGateResults','matchedWithoutGateResults','rejectedOccurrenceResults','unavailableResults']);
+const INSTRUMENTED = Object.freeze(['flightaware','custom','aviationstack','airlabs','aerodatabox','cirium-flex']);
+const COUNTERS = Object.freeze(['networkAttempts','httpResponses','httpErrorResponses','transportFailures','timeouts','invalidJsonResponses','providerBodyErrors','normalizedResults','matchedWithGateResults','matchedWithoutGateResults','rejectedOccurrenceResults','unavailableResults']);
 const REASONS = new Set(['source-unverified','source-origin-date-unverified','source-other-flight-or-route','source-instant-unverified','source-other-day','source-other-occurrence','source-stale','source-occurrence-confirmed']);
 const format = value => value == null ? 'missing' : typeof value !== 'string' ? 'non-string' : !value.trim() ? 'empty'
   : Number.isFinite(radarSourceEpoch(value)) ? 'absolute-valid'
@@ -21,6 +21,7 @@ export function createRadarAttemptDiagnostics({now=Date.now}={}) {
       else if(event==='http'&&Number.isInteger(status)&&status>=100&&status<=599){increment(state,'httpResponses');state.lastHttpStatus=status;if(status<200||status>=300)increment(state,'httpErrorResponses');}
       else if(event==='transport'||event==='timeout'){increment(state,'transportFailures');if(event==='timeout')increment(state,'timeouts');}
       else if(event==='invalid-json')increment(state,'invalidJsonResponses');
+      else if(event==='provider-body-error')increment(state,'providerBodyErrors');
     },
     result(provider,value,decision) {
       const state=states.get(provider);if(!state||!value||typeof value!=='object')return;
