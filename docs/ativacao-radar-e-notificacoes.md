@@ -62,7 +62,9 @@ não têm efeito nenhum hoje e precisam ser renomeadas ou removidas:
 ### Como conferir em produção
 
 O painel administrativo de confiabilidade e `/api/radar-health` (somente admin) mostram quais fontes estão
-configuradas e como responderam por último. Depois de ajustar o Render e reiniciar o serviço, abra o Radar de
+configuradas e como responderam por último. O item "Radar de voos" do painel só fica "Configurado" quando
+existe uma das chaves da tabela acima. Antes desta mudança ele ignorava a AeroDataBox e o endpoint próprio, e
+contava chaves que sozinhas não ligam nada (FlightAware sem permissão, OAG sem integração). Depois de ajustar o Render e reiniciar o serviço, abra o Radar de
 um voo da escala publicada de hoje ou amanhã.
 
 ## 2. Notificações

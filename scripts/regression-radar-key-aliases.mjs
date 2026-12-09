@@ -31,6 +31,23 @@ for (const [name, expected] of [['AVIATIONSTACK_API_KEY', true], ['AVIATIONSTACK
   assert.equal(scope.configuredProviders().find(item => item.key === 'aviationstack').available, expected, name);
 }
 
+// Reliability panel: a key counts as "Radar configured" exactly when it alone enables a source.
+{
+  const declaration = ast.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(ast) === 'RADAR_SELF_SUFFICIENT_KEYS'));
+  assert(declaration, 'RADAR_SELF_SUFFICIENT_KEYS');
+  const listed = vm.runInNewContext(declaration.getText(ast) + '\nRADAR_SELF_SUFFICIENT_KEYS');
+  assert.match(fs.readFileSync('server.mjs', 'utf8'), /reliabilityModule\('radar','Radar de voos',RADAR_SELF_SUFFICIENT_KEYS\)/);
+  const candidates = [...listed, 'FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY', 'OAG_FLIGHT_INFO_PRIMARY_KEY', 'CIRIUM_APP_ID'];
+  for (const name of candidates) {
+    const env = { [name]: 'synthetic-only' };
+    const scope = vm.createContext({ process: { env }, envAny: keys => keys.map(key => String(env[key] || '').trim()).find(Boolean) || '' });
+    vm.runInContext(source(['configuredProviders']).replace('ciriumRadarRegistration(),', ''), scope);
+    // FlightAware never runs without RADAR_FLIGHTAWARE_FALLBACK_ENABLED (see regression-radar-flightaware-off).
+    const enablesSource = scope.configuredProviders().some(item => item.key !== 'flightaware' && item.available);
+    assert.equal(listed.includes(name), enablesSource, name);
+  }
+}
+
 // Cirium Flex: FLIGHTSTATS_APP_ID/KEY are the same Flex credential. They still change
 // nothing without CIRIUM_FLEX_RADAR_ENABLED=true.
 configureRadarPaidSources({ pool: { query: async () => assert.fail('NO_LEDGER_WRITE') }, fetchImpl: () => assert.fail('NO_NETWORK') });

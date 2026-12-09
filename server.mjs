@@ -358,6 +358,8 @@ async function providerAeroDataBox(ctx, timeoutMs) {
     message: 'Radar atualizado.',
   });
 }
+// Each of these alone enables a legacy-race source (see the providers above).
+const RADAR_SELF_SUFFICIENT_KEYS = Object.freeze(['AERODATABOX_API_KEY', 'AVIATIONSTACK_API_KEY', 'AVIATIONSTACK_ACCESS_KEY', 'AIRLABS_API_KEY', 'CREWCHECK_FLIGHT_STATUS_URL']);
 function configuredProviders() {
   return [
     ciriumRadarRegistration(),
@@ -4112,7 +4114,9 @@ function reliabilityEnvItems() {
     reliabilityModule('admin','Admin',['CREWCHECK_ADMIN_EMAILS','CREWCHECK_ADMIN_EMAIL']),
     reliabilityModule('maps','Mapas e rotas',['GOOGLE_MAPS_SERVER_KEY','GOOGLE_ROUTES_API_KEY','GOOGLE_MAPS_API_KEY','TOMTOM_API_KEY']),
     reliabilityModule('places','Locais/academias',['GOOGLE_PLACES_API_KEY','GOOGLE_PLACES_SERVER_KEY']),
-    reliabilityModule('radar','Radar de voos',['FLIGHTAWARE_AEROAPI_KEY','AEROAPI_KEY','AIRLABS_API_KEY','AVIATIONSTACK_API_KEY','AVIATIONSTACK_ACCESS_KEY','OAG_FLIGHT_INFO_PRIMARY_KEY']),
+    // Only keys that turn on a source by themselves (the legacy race). FlightAware needs its
+    // explicit fallback permission and OAG has no adapter, so neither proves a working Radar.
+    reliabilityModule('radar','Radar de voos',RADAR_SELF_SUFFICIENT_KEYS),
     reliabilityModule('weather','Meteorologia',['REDEMET_API_KEY','CREWCHECK_REDEMET_API_KEY','AVIATION_WEATHER_API_BASE','CREWCHECK_WEATHER_API_BASE'], 'REDEMET ou contingência meteorológica configurada.', 'REDEMET sem credencial; contingência pública permanece disponível.'),
     reliabilityModule('weather-alerts','Alertas meteorológicos',['CREWCHECK_SCHEDULER_SECRET','WEATHER_ALERT_SCHEDULER_SECRET'], 'Monitor protegido pronto para agendamento.', 'Configure o segredo do agendador para ativar alertas automáticos.'),
     reliabilityModule('telegram','Telegram',['TELEGRAM_BOT_TOKEN','CREWCHECK_TELEGRAM_BOT_TOKEN']),
