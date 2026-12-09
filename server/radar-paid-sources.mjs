@@ -174,7 +174,8 @@ const refused = provider => ({ ok: false, configured: false, provider, providerS
  */
 export function ciriumFlexRadarOptions(env = process.env) {
   if (env.CIRIUM_FLEX_RADAR_ENABLED !== 'true') return undefined;
-  const appId = String(env.CIRIUM_APP_ID || '').trim(), appKey = String(env.CIRIUM_APP_KEY || '').trim();
+  // FLIGHTSTATS_APP_ID/KEY: the older deployment template's names for the same Flex credential.
+  const appId = String(env.CIRIUM_APP_ID || env.FLIGHTSTATS_APP_ID || '').trim(), appKey = String(env.CIRIUM_APP_KEY || env.FLIGHTSTATS_APP_KEY || '').trim();
   const fallbackAllowed = radarFlightAwareFallbackEnabled(env);
   const base = { enabled: true, sequential: true, flightAwareFallback: fallbackAllowed, provider: 'cirium-flex' };
   if (!appId || !appKey || !paidRuntime) return { ...base, primary: async () => refused('cirium-flex'), ...(fallbackAllowed ? { guardFallback: async () => refused('flightaware') } : {}) };
