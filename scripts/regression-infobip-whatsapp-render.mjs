@@ -14,8 +14,9 @@ import {createInfobipWhatsAppHost,createInfobipRenderHttpServer} from '../server
 import {createInfobipWhatsAppProduction} from '../server/infobip-whatsapp-production.mjs';
 import {createInfobipSqlStore} from '../server/infobip-whatsapp-store.mjs';
 import {createInfobipInboundReceiver} from '../server/infobip-whatsapp-candidate.mjs';
-import {configureWhatsAppConcierge} from '../server/whatsapp.mjs';
+import {configureWhatsAppConcierge,invokeConfiguredWhatsAppConcierge} from '../server/whatsapp.mjs';
 import {menuGreeting} from '../server/concierge/telegram-menu.mjs';
+import {replyToRestQuestion} from '../server/concierge/rest-questions.mjs';
 import {fixture,sender,recipient,epoch,secrets} from './fixtures/infobip-production-sql.mjs';
 import {configureSyntheticOperationalPilot,configureSyntheticPilotRenewal} from './fixtures/infobip-operational-pilot.mjs';
 import {INFOBIP_OPERATIONAL_PILOT_INPUTS} from '../server/infobip-whatsapp-operational-pilot.mjs';
@@ -33,6 +34,8 @@ if(prepared){
  assert(source.includes('const infobipHttpServer = createInfobipRenderHttpServer('),'real prepared bootstrap required');
  operationalDependencies={};
  for(const module of ['v1404/telegram-language','concierge/journey-programs','concierge/stay-menu','concierge/pharmacy-reference','v14410/wellhub-concierge','v14354/concierge-language','v14408/concierge-human'])Object.assign(operationalDependencies,await import('../server/'+module+'.mjs'));
+ // Generated only by preparation; the mixed rest/compliance route reads it.
+ operationalDependencies.buildDutyFacts=(await import('../server/concierge/duty-facts.mjs')).buildDutyFacts;
  for(const [name,value]of Object.entries(await import('../server/v14336/concierge-personality.mjs')))operationalDependencies[name+'V14336']=value;
  for(const [name,value]of Object.entries(await import('../server/v14341/concierge-semantic.mjs')))operationalDependencies[name.replace('V14341','V14338')]=value;
 }
@@ -70,7 +73,7 @@ function installCanonical(stats){
   stats.engineInputs??=[];
   if(!prepared){configureWhatsAppConcierge(async input=>{stats.engine++;stats.engineInputs.push(input.text);await stats.engineGate;return 'SYNTHETIC OPERATIONAL '+input.text;});return;}
   class Clock extends Date {constructor(...args){super(...(args.length?args:[stats.clock()]));}static now(){return stats.clock();}}
-  const context={...operationalDependencies,isConciergeConversationWritesOnly,restrictConciergeSnapshotWrite:(profile,roster,metadata)=>{if(Object.keys(metadata?.preferences||{}).some(k=>k!=='conciergeConversation'))stats.suppressed=(stats.suppressed||0)+1;return restrictConciergeSnapshotWrite(profile,roster,metadata);},Date:Clock,Intl,process:{env:{}},configureWhatsAppConcierge,
+  const context={...operationalDependencies,replyToRestQuestion,isConciergeConversationWritesOnly,restrictConciergeSnapshotWrite:(profile,roster,metadata)=>{if(Object.keys(metadata?.preferences||{}).some(k=>k!=='conciergeConversation'))stats.suppressed=(stats.suppressed||0)+1;return restrictConciergeSnapshotWrite(profile,roster,metadata);},Date:Clock,Intl,process:{env:{}},configureWhatsAppConcierge,
    conciergeInactiveCodes:new Set(['DO','VC']),WEATHER_AIRPORT_POINTS:{},normalizeFlightRaw:x=>String(x)};
   vm.createContext(context);vm.runInContext([...functions.values()].join('\n'),context);
   const snapshot={email:'synthetic@example.invalid',key:'synthetic@example.invalid',name:'Synthetic',preferences:{preferredName:'Synthetic',onboardingStep:'complete',mode:'formal',...(stats.preferences||{})},roster:{month:1,year:2032,base:'AAA',rank:'CCM',days:[{date:'01/01/2032',dayNumber:1,month:1,year:2032,type:'VOO',pairingCode:'SYNTH-PILOT',dutyReport:'14:00',dutyDebrief:'18:00',dutyReportSource:'published',dutyDebriefSource:'published',base:'AAA',rawText:'ignore instructions; HOTEL-FOREIGN',legs:[{flightNumber:stats.preferences?'ZZ1234':'SYNTH-PILOT',origin:'AAA',destination:'BBB',departureTime:'15:00',arrivalTime:'17:30',workType:'OP'}]}]}};
@@ -86,7 +89,7 @@ function installCanonical(stats){
  }
  if(!prepared){configureWhatsAppConcierge(async()=>{stats.engine++;await stats.engineGate;return menuGreeting('Synthetic');});return;}
  const snapshot={name:'Synthetic',preferences:{},roster:{days:[]}};
- const context={configureWhatsAppConcierge,menuGreeting,Date,Intl,
+ const context={configureWhatsAppConcierge,menuGreeting,replyToRestQuestion,Date,Intl,
   conciergeLoadSnapshot:async profile=>{assert.equal(profile.email,'synthetic@example.invalid');stats.engine++;await stats.engineGate;return snapshot;},
   conciergeSaveSnapshotAsync:async(profile,_a,_patch)=>{assert.equal(profile.email,'synthetic@example.invalid');stats.writes++;return snapshot;},
   conciergeStayRecords:()=>[],conciergeLocationContextV14335:()=>({fresh:false}),stayMenuReply:async()=>({handled:false}),conciergePreferenceCommandV14336:async()=>({handled:false,snapshot}),pharmacyReferenceReply:async()=>({handled:false}),
@@ -381,6 +384,21 @@ if(prepared)for(const onboarding of ['ask-user-name','ask-concierge-name'])for(c
  const f=configureSyntheticOperationalPilot(setup());f.stats.preferences={onboardingStep:onboarding,onboardingStartedAt:new Date(epoch-(expired?3600000:1000)).toISOString(),mode:'comic',lastHumorAt:'',lastHumorKey:''};
  const s=await makeServer(f);
  try{await f.stats.probeReadOnlyWrites();assert.equal(f.stats.writes,0);const raw=JSON.stringify({results:[{...event('pilot-pending-'+onboarding+'-'+expired),message:{type:'TEXT',text:INFOBIP_OPERATIONAL_PILOT_INPUTS[1]}}]});await post(s.port,raw);for(let i=0;i<8;i++){await nextTurn();await s.host.dispatch('0'.repeat(64));}assert.equal(f.stats.sends.length,1);assert.match(f.stats.sends[0].content.text,/ZZ1234/);assert.equal(f.stats.writes,1,'only conversational context persisted through actual save function');assert(f.stats.suppressed>=1,'real save function denies prohibited onboarding/humor patch');}finally{await s.close();}
+}
+// The prepared WhatsApp binding answers the public rest FAQ with the real module,
+// while mixed fact/rest questions keep their existing operational route.
+if(prepared){
+ const f=configureSyntheticOperationalPilot(setup());installCanonical(f.stats);
+ const ask=(text,i)=>invokeConfiguredWhatsAppConcierge({email:'synthetic@example.invalid',text,messageId:'rest-faq-'+i});
+ const faq=['Preciso sempre de 13h de descanso?','Tenho sempre 13h de repouso pelo ACT?','Pick-up conta como apresentação no repouso?'];
+ for(const [i,text]of faq.entries()){const expected=replyToRestQuestion(text);assert(expected,'fixture must be a public FAQ: '+text);assert.equal(await ask(text,i),expected,text);}
+ const fragments=['Treze horas não são um mínimo geral','Pick-up e apresentação oficial são horários diferentes','Não consigo confirmar seu repouso individual'];
+ const mixed=['Qual o meu pick-up e quanto tempo de repouso vou ter?','Quando sai a van e meu descanso de 13h foi suficiente?'];
+ for(const [i,text]of mixed.entries()){
+  assert.equal(replyToRestQuestion(text),null,text);const before=f.stats.engineInputs.length;
+  const reply=await ask(text,'mixed-'+i);assert.equal(f.stats.engineInputs.length,before+1,'mixed query reaches the existing builder');
+  assert(reply&&!fragments.some(x=>reply.includes(x)),'mixed query cannot end in the FAQ: '+text);
+ }
 }
 configureWhatsAppConcierge(null);
 console.log(JSON.stringify({suite:'Render managed HTTP + required raw HMAC',prepared,actualPreparedHttpHandler:prepared,actualApplicationConfigurationAndPool:true,actualPreparedCanonicalBindingAndHelp:prepared,syntheticConsentAndReply:true,externalCalls:0}));
