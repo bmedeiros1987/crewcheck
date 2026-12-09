@@ -3,7 +3,7 @@ import { gateQueryDay, radarResultDecision, radarSourceEpoch } from '../shared/g
 
 const freshForMs = 15 * 60_000;
 const gate = value => typeof value === 'string' && /^[A-Z]?\d{1,3}[A-Z]?$/.test(value);
-const utc = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value)
+const utc = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
   ? radarSourceEpoch(value) : NaN;
 
 // QA only. No network calls, writer, authorization inference or send adapter.
