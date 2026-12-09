@@ -82,6 +82,15 @@ export async function fetchCiriumFlexOccurrence({ identity, credentials, fetchIm
     phase = 'body';
     const payload = await response.json();
     phase = 'normalize';
+    // Flex may signal failure in a successful HTTP envelope. Do not classify
+    // that response as an empty result or admit rows from a failed envelope.
+    const providerError = payload?.error;
+    const hasError = providerError != null && (typeof providerError === 'string' ? Boolean(providerError.trim())
+      : typeof providerError === 'object' ? Object.keys(providerError).length > 0 : true);
+    if (hasError) {
+      diagnostics.transport(provider, 'provider-body-error');
+      return { ok: false, configured: true, provider, providerState: 'provider_error' };
+    }
     const receivedAt = now(), row = selectCiriumFlexOccurrence(payload, identity, receivedAt);
     if (!row) {
       const unavailable = { ok: false, configured: true, provider, providerState: 'not_found', message: 'Voo não localizado na fonte operacional.' };

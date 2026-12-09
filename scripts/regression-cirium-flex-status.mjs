@@ -90,6 +90,30 @@ assert.equal(metrics().counts.timeouts, 1);
 assert.equal(metrics().counts.networkAttempts, 7);
 assert.equal(metrics().counts.httpResponses, 5);
 assert.deepEqual(metrics().confirmedBilledUsage, { state: 'unknown', units: null });
+// Flex reports failures in the body of HTTP 200 by default. A failed body must
+// never become an occurrence miss or admit even a matching flight.
+const envelope = payload => fetchCiriumFlexOccurrence({ ...args, fetchImpl: async () => ({
+  status: 200, ok: true, json: async () => payload,
+}) });
+const beforeEnvelopes = metrics().counts;
+for (const flightStatuses of [[], [base]]) {
+  const result = await envelope({ appendix, flightStatuses, error: { errorCode: 'NEVER_RECORD_CODE', errorMessage: 'NEVER_RECORD_ERROR' } });
+  assert.equal(result.providerState, 'provider_error');
+  assert.equal(result.ok, false);
+  assert.equal(result.gate, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /NEVER_RECORD/);
+}
+for (const error of [undefined, null, {}, '', '  ', []]) {
+  assert.equal((await envelope({ appendix, flightStatuses: [base], error })).gate, '12');
+}
+assert.equal((await envelope({ appendix, flightStatuses: [], error: {} })).providerState, 'not_found');
+const afterEnvelopes = metrics().counts;
+assert.equal(afterEnvelopes.providerBodyErrors - beforeEnvelopes.providerBodyErrors, 2);
+assert.equal(afterEnvelopes.unavailableResults - beforeEnvelopes.unavailableResults, 1);
+assert.equal(afterEnvelopes.matchedWithGateResults - beforeEnvelopes.matchedWithGateResults, 6);
+assert.equal(afterEnvelopes.httpResponses - beforeEnvelopes.httpResponses, 9);
+assert.equal(afterEnvelopes.httpErrorResponses, beforeEnvelopes.httpErrorResponses);
+assert.equal(afterEnvelopes.transportFailures, beforeEnvelopes.transportFailures);
 assert.doesNotMatch(JSON.stringify(diagnostics.snapshot()), /NEVER_RECORD|LA4774|AJU|flightstats/);
 console.log('PASS Cirium Flex diagnostics: genuine attempts only; with gate, without gate, unmatched, HTTP, JSON, transport, timeout, no secrets');
 console.log('PASS Cirium Flex: missing/invalid status has no invented provenance; eight explicit codes, exact occurrence, arrival gate isolation, no external calls');
