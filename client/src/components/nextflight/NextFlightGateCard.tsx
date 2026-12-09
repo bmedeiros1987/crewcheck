@@ -98,10 +98,12 @@ export function NextFlightGateCard({ events }: { events: readonly NextFlightLike
         <div><dt>Apresentação</dt><dd>{info.presentation || 'Não informada'}</dd></div>
         <div><dt>Terminal</dt><dd>{info.terminal || 'Não informado'}</dd></div>
         <div><dt>Status operacional</dt><dd>{status} · {statusSourceLabel(info)}</dd></div><div><dt>Matrícula</dt><dd>{info.registration || 'Não confirmada'}{info.registrationSource === 'manual' ? ' · informado por você' : info.registrationSource === 'radar' ? ' · fonte com evidência válida' : ''}</dd></div>{info.plannedStatus && <div><dt>Planejamento da escala</dt><dd>{info.plannedStatus}</dd></div>}{info.plannedGate && <div><dt>Portão publicado na escala</dt><dd>{info.plannedGate} · não confirma portão atual</dd></div>}
+        {info.aircraftPosition && <div><dt>Posição da aeronave</dt><dd>{info.aircraftPosition} · informada por {info.sourceProvider} · a confirmar · não é portão de embarque</dd></div>}
+        {info.baggageBelt && <div><dt>Esteira de bagagem em {info.destination || 'destino'}</dt><dd>{info.baggageBelt} · informada por {info.sourceProvider} · a confirmar no aeroporto</dd></div>}
         <div><dt>Tipo de embarque</dt><dd>{boardingTypeLabel(info.boardingType)}{info.manualBoardingType ? ` · informado por ${info.manualBoardingType.author} em ${sourceGateUpdateLabel(info.manualBoardingType.setAtEpochMs)}` : ''}</dd></div>
         <div><dt>Fonte do portão</dt><dd>{gateSourceLabel(info)}</dd></div>
         {info.radarRejected && <div><dt>Radar</dt><dd>{info.radarRejected === 'position'
-          ? 'A fonte informou posição da aeronave, não portão. Ignorada.'
+          ? 'A fonte informou posição da aeronave, não portão. O portão segue não confirmado.'
           : info.radarRejected === 'not-ok'
             ? 'Sem dado confirmado da fonte.'
             : info.radarRejected === 'unproven-day'

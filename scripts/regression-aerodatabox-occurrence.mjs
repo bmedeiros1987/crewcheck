@@ -45,7 +45,23 @@ payload=[{...row,departure:{...row.departure,gate:null}}];assert.equal(resolve(a
 payload=[{...row,number:'QA999'}];assert.equal((await read()).ok,false);
 const manual={flight:occurrence.flight,origin:occurrence.origin,destination:occurrence.destination,date:'2032-10-21',scheduledDepartureUtc:occurrence.scheduledDepartureUtc,gate:'7A',author:'synthetic',setAtEpochMs:now};
 const manualResult=mod.exports.resolveNextFlightGate({event,radar:{...accepted,sourceOrigin:accepted.origin,sourceDestination:accepted.destination,updatedAt:now},manual,now});assert.equal(manualResult.gate,'7A');assert.equal(manualResult.gateSource,'manual');
-assert.equal(calls,5);console.log('PASS actual AeroDataBox adapter → public projection → card resolver: reported receipt window only; no observation/status promotion; failed/conflicting proof denied; matching row selection, missing, ambiguity/other occurrence, change and manual preserved; zero external network.');
+assert.equal(calls,5);
+// Arrival baggage belt and a stand label travel with the same exact-occurrence response:
+// shown only as provider-reported while that receipt is fresh, never as the departure gate.
+{
+ payload=[{...row,arrival:{...row.arrival,baggageBelt:'7'}}];const withBelt=await read();
+ assert.equal(withBelt.baggageBelt,'7');const info=resolve(withBelt);
+ assert.equal(info.baggageBelt,'7');assert.equal(info.gate,'12');assert.equal(info.sourceProvider,'Fonte operacional');
+ assert.equal(info.aircraftPosition,'');
+ const late=mod.exports.resolveNextFlightGate({event,radar:{...withBelt,sourceOrigin:withBelt.origin,sourceDestination:withBelt.destination,updatedAt:now+31*60_000},now:now+31*60_000});
+ assert.equal(late.baggageBelt,'','expired receipt hides the belt');
+ assert.equal(resolve({...withBelt,destination:'REC'}).baggageBelt,'','another segment never lends its belt');
+ assert.equal(resolve({...withBelt,baggageBelt:'TBD'}).baggageBelt,'','absence marker is not a belt');
+ payload=[{...row,departure:{...row.departure,gate:'POS 21'}}];const stand=resolve(await read());
+ assert.equal(stand.gate,'');assert.equal(stand.radarRejected,'position');assert.equal(stand.aircraftPosition,'POS 21');assert.equal(stand.baggageBelt,'');
+ payload=[{...row,arrival:{...row.arrival,baggageBelt:null}}];assert.equal((await read()).baggageBelt,'');
+}
+console.log('PASS actual AeroDataBox adapter → public projection → card resolver: reported receipt window only; no observation/status promotion; failed/conflicting proof denied; matching row selection, missing, ambiguity/other occurrence, change and manual preserved; zero external network.');
 
 // Provider health with the real server functions: a valid response for another
 // occurrence is not a provider failure, so other flights keep querying it; an HTTP

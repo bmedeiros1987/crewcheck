@@ -13,6 +13,8 @@ on:
       - 'server/gate-source-update.mjs'
       - 'server/aerodatabox-occurrence.mjs'
       - 'scripts/regression-aerodatabox-occurrence.mjs'
+      - 'scripts/regression-radar-key-aliases.mjs'
+      - 'server/radar-paid-sources.mjs'
       - 'shared/radar-field-evidence.mjs'
       - 'scripts/regression-radar-field-evidence.mjs'
       - 'client/src/lib/manualGateNotices.ts'
@@ -88,6 +90,7 @@ jobs:
           TZ=America/Sao_Paulo node scripts/regression-airlabs-explicit-utc.mjs
           TZ=Pacific/Auckland node scripts/regression-airlabs-explicit-utc.mjs
           node scripts/regression-aerodatabox-occurrence.mjs
+          node scripts/regression-radar-key-aliases.mjs
           TZ=UTC node scripts/regression-radar-receipt-preserved.mjs
           TZ=America/Sao_Paulo node scripts/regression-radar-receipt-preserved.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-receipt-preserved.mjs
@@ -135,6 +138,7 @@ jobs:
           TZ=America/Sao_Paulo node scripts/regression-airlabs-explicit-utc.mjs
           TZ=Pacific/Auckland node scripts/regression-airlabs-explicit-utc.mjs
           node scripts/regression-aerodatabox-occurrence.mjs
+          node scripts/regression-radar-key-aliases.mjs
           TZ=UTC node scripts/regression-radar-receipt-preserved.mjs
           TZ=America/Sao_Paulo node scripts/regression-radar-receipt-preserved.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-receipt-preserved.mjs

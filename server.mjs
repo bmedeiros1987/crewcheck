@@ -87,6 +87,8 @@ function publicRadarPayload(item = {}, now = Date.now()) {
     destination: firstKnown(item.destination),
     aircraft: firstKnown(item.aircraft),
     registration: firstKnown(item.registration),
+    // Arrival-side fact of the same answering source; never fills the departure gate.
+    baggageBelt: String(firstKnown(item.baggageBelt, item.baggage)).trim().slice(0, 16),
     latencyMs: Number(item.latencyMs || 0),
     quality: Number(item.quality || item.score || 0),
     alternatives: Number(item.alternatives || 0),
@@ -183,6 +185,7 @@ function normalizeFlightAwareFlight(row = {}, ctx) {
     destination: firstKnown(row.destination?.code_iata, row.destination?.code, row.destination?.airport_code),
     aircraft: firstKnown(row.aircraft_type, row.aircrafttype),
     registration: firstKnown(row.registration, row.tailnumber),
+    baggageBelt: firstKnown(row.baggage_claim),
     cancelled: Boolean(row.cancelled),
     message: 'Radar atualizado.',
   };
@@ -240,13 +243,15 @@ async function providerCustom(ctx, timeoutMs, origin, destination) {
     destination: firstKnown(payload?.destination, payload?.arrival?.iata),
     aircraft: firstKnown(payload?.aircraft, payload?.aircraft?.iata, payload?.aircraft?.icao),
     registration: firstKnown(payload?.registration, payload?.aircraft?.registration),
+    baggageBelt: firstKnown(payload?.baggageBelt, payload?.arrival?.baggage),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
   });
 }
 async function providerAviationstack(ctx, timeoutMs) {
-  const key = envAny(['AVIATIONSTACK_API_KEY']);
-  if (!key || !providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY'])) return null;
+  // AVIATIONSTACK_ACCESS_KEY is the older deployment template's name for the same key.
+  const key = envAny(['AVIATIONSTACK_API_KEY', 'AVIATIONSTACK_ACCESS_KEY']);
+  if (!key || !providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY', 'AVIATIONSTACK_ACCESS_KEY'])) return null;
   const started = Date.now();
   const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(key)}&flight_iata=${encodeURIComponent(ctx.iata)}`;
   const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'aviationstack', ctx?.gateQueryEvidence);
@@ -274,6 +279,7 @@ async function providerAviationstack(ctx, timeoutMs) {
     destination: firstKnown(row.arrival?.iata, row.arrival?.icao),
     aircraft: firstKnown(row.aircraft?.iata, row.aircraft?.icao),
     registration: firstKnown(row.aircraft?.registration),
+    baggageBelt: firstKnown(row.arrival?.baggage),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
   });
@@ -309,6 +315,7 @@ async function providerAirLabs(ctx, timeoutMs) {
     destination: firstKnown(row.arr_iata, row.arr_icao),
     aircraft: firstKnown(row.aircraft_icao),
     registration: firstKnown(row.reg_number),
+    baggageBelt: firstKnown(row.arr_baggage),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
   });
@@ -346,6 +353,7 @@ async function providerAeroDataBox(ctx, timeoutMs) {
     destination: firstKnown(row.arrival?.airport?.iata, row.arrival?.airport?.icao),
     aircraft: firstKnown(row.aircraft?.model, row.aircraft?.reg),
     registration: firstKnown(row.aircraft?.reg),
+    baggageBelt: firstKnown(row.arrival?.baggageBelt),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
   });
@@ -355,7 +363,7 @@ function configuredProviders() {
     ciriumRadarRegistration(),
     { key: 'flightaware', available: Boolean(envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) },
     { key: 'custom', available: Boolean(envAny(['CREWCHECK_FLIGHT_STATUS_URL'])) },
-    { key: 'aviationstack', available: Boolean(envAny(['AVIATIONSTACK_API_KEY'])) },
+    { key: 'aviationstack', available: Boolean(envAny(['AVIATIONSTACK_API_KEY', 'AVIATIONSTACK_ACCESS_KEY'])) },
     { key: 'airlabs', available: Boolean(envAny(['AIRLABS_API_KEY'])) },
     { key: 'aerodatabox', available: Boolean(envAny(['AERODATABOX_API_KEY'])) },
   ];
