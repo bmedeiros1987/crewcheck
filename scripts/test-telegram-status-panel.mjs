@@ -151,8 +151,10 @@ test('reset in a guided question opens help; expired menus can recover by comman
   assert.match(sent.at(-1).text,/Sou o CrewCierge/);
   assert.equal(await menu.text(msg('LA1234')), false, 'old question is no longer able to route');
   const sends = sent.length;
+  // Reiniciar is the escape hatch: an old copy still opens one fresh menu.
   await press(question,'♻️ Reiniciar','replay');
-  assert.equal(sent.length,sends);
+  assert.equal(sent.length,sends+1);
+  assert.match(sent.at(-1).text,/Consulta reiniciada/);
   assert.equal(replies,0);
   now+=60*60_000;
   assert.equal(await menu.text(msg('/reiniciar')),true);

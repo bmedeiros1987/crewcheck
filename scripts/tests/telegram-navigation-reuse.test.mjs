@@ -104,7 +104,7 @@ test('web-only hotel destination and short accessible controls', () => {
   const buttons = menuTemplate('hoteis').inline_keyboard.flat();
   assert.equal(buttons.find(x => x.text === '🏨 Abrir Hotéis no app').url, hotelsUrl);
   assert.equal(hotelsUrl, 'https://crewcheck.online/?view=hotels');
-  assert.deepEqual(buttons.filter(x => x.callback_data).map(x => x.text), ['🕘 Histórico', '📝 Hotel no app', '🛏️ Quarto no app', '↩️ Voltar', '🏠 Início']);
+  assert.deepEqual(buttons.filter(x => x.callback_data).map(x => x.text), ['🕘 Histórico', '📝 Hotel no app', '🛏️ Quarto no app', '🏠 Início']);
   assert(!buttons.some(x => /APK/i.test(x.text)));
   const home = fs.readFileSync('client/src/pages/Home.tsx', 'utf8');
   assert(home.includes("if (value === 'hotels' || value === 'hoteis') return 'hotels'"));
@@ -134,16 +134,19 @@ for (const mode of ['http', 'throw', 'applied-throw']) test(`edit ${mode}: retir
   f.mode(mode); const sends = f.count('sendMessage'); await f.press(previous, '🌤️ Meteorologia');
   assert.equal(f.count('sendMessage'), sends + 1);
   assert.deepEqual(f.messages.get(previous.message_id).reply_markup.inline_keyboard, []);
+  // An old navigation button recovers: it opens the same page again instead of a dead end.
   const after = f.count('sendMessage'); await f.press(previous, '🌤️ Meteorologia');
-  assert.equal(f.count('sendMessage'), after); assert.match(f.answers.at(-1), /expirou/);
+  assert.equal(f.count('sendMessage'), after + 1); assert(!f.answers.some(text => /expirou/.test(text)));
+  assert(f.latest().reply_markup.inline_keyboard.flat().some(x => x.text === '🌤️ METAR'));
   await f.press(f.latest(), '↩️ Voltar'); assert(f.latest().reply_markup.inline_keyboard.flat().some(x => x.text === '🌤️ Meteorologia'));
 });
 
-test('failed clear preserves text, but old callbacks cannot duplicate producers', async () => {
+test('failed clear preserves text; concurrent duplicates run once and a later old tap recovers', async () => {
   const f = fixture(); await f.root(); await f.press(f.latest(), '📅 Programação'); const root = structuredClone(f.latest()); f.clearFailure();
   await Promise.all([f.press(root, '📅 Hoje'), f.press(root, '📅 Hoje')]);
   assert.deepEqual(f.producers, ['/hoje']); assert.equal(f.messages.get(root.message_id).text, root.text);
-  const count = f.count('sendMessage'); await f.press(root, '📅 Hoje'); assert.equal(f.count('sendMessage'), count);
+  const count = f.count('sendMessage'); await f.press(root, '📅 Hoje');
+  assert.equal(f.count('sendMessage'), count + 1); assert.deepEqual(f.producers, ['/hoje', '/hoje']);
 });
 
 test('concurrent duplicate callbacks do not edit twice', async () => {
@@ -151,7 +154,7 @@ test('concurrent duplicate callbacks do not edit twice', async () => {
   let release; const gate = new Promise(resolve => { release = resolve; }); f.pause(gate);
   const first = f.press(nav, '🌤️ Meteorologia');
   while (!f.count('editMessageText')) await new Promise(resolve => setTimeout(resolve, 0));
-  await f.press(nav, '🌿 Bem-estar'); assert.match(f.answers.at(-1), /expirou/);
+  await f.press(nav, '🌿 Bem-estar'); assert.match(f.answers.at(-1), /Aguarde/);
   release(); await first; const edited = structuredClone(f.latest());
   await f.press(edited, '↩️ Voltar'); assert.equal(f.count('editMessageText'), 2);
   assert.equal(f.count('sendMessage'), 3, 'only initial removal/root and first navigation were sent');
@@ -164,10 +167,12 @@ test('revoked/private identity denies callbacks and never edits or dispatches', 
   assert.match(f.answers.at(-1), /não está disponível/);
 });
 
-test('expiry/restart are explicit and do not create another menu or execute actions', async () => {
+test('expired navigation recovers for the verified owner without running unrelated producers', async () => {
   const f = fixture(); await f.root(); const root = structuredClone(f.latest()); const count = f.count('sendMessage');
   f.expire(); await f.press(root, '📅 Programação');
-  assert.equal(f.count('sendMessage'), count); assert.equal(f.producers.length, 0); assert.match(f.answers.at(-1), /expirou/);
+  assert(f.count('sendMessage') > count); assert.equal(f.producers.length, 0); assert(!f.answers.some(text => /expirou/.test(text)));
+  assert(f.latest().reply_markup.inline_keyboard.flat().some(x => x.text === '📅 Hoje'));
+  await f.press(f.latest(), '📅 Hoje'); assert.deepEqual(f.producers, ['/hoje']);
 });
 
 
@@ -183,12 +188,13 @@ test('new ticket clicked during edit is retained, with clear busy feedback', asy
   assert.equal(f.count('editMessageText'), 2);
 });
 
-test('uncertain edit plus failed clear leaves only inert old controls', async () => {
+test('uncertain edit plus failed clear: old controls recover as a fresh request', async () => {
   const f = fixture(); await f.root(); await f.press(f.latest(), '➕ Mais'); const nav = structuredClone(f.latest());
   f.mode('applied-throw'); f.clearFailure(); await f.press(nav, '🌤️ Meteorologia');
   const uncertain = structuredClone(f.messages.get(nav.message_id)); const sends = f.count('sendMessage');
   await f.press(uncertain, '🌤️ METAR');
-  assert.match(f.answers.at(-1), /expirou/); assert.equal(f.count('sendMessage'), sends); assert.equal(f.producers.length, 0);
+  assert(!f.answers.some(text => /expirou/.test(text))); assert.equal(f.count('sendMessage'), sends + 1); assert.equal(f.producers.length, 0);
+  assert.match(f.latest().text, /ICAO/);
 });
 
 test('identity revoked during cleanup stops action and fallback', async () => {
@@ -199,9 +205,17 @@ test('identity revoked during cleanup stops action and fallback', async () => {
 });
 
 
-test('fresh process rejects old tickets with no transport mutation', async () => {
+test('fresh process keeps old navigation working for the verified owner', async () => {
   const first = fixture(); await first.root(); const previous = structuredClone(first.latest());
   const restarted = fixture(); await restarted.dispatch(first.callback(previous, '📅 Programação'));
+  assert(!restarted.answers.some(text => /expirou/.test(text))); assert.equal(restarted.count('sendMessage') >= 1, true);
+  assert(restarted.latest().reply_markup.inline_keyboard.flat().some(x => x.text === '📅 Hoje'));
+  assert.equal(restarted.producers.length, 0);
+});
+
+test('fresh process still rejects old emergency and cancel controls', async () => {
+  const first = fixture(); await first.root(); const previous = structuredClone(first.latest());
+  const restarted = fixture(); await restarted.dispatch(first.callback(previous, '🚨 Emergência'));
   assert.match(restarted.answers.at(-1), /expirou/); assert.equal(restarted.requests.length, 0);
 });
 
@@ -407,24 +421,24 @@ for(const publicProfile of ['missing','revoked','lookup-failure'])test(`private 
 
 test('inline symbol labels retain ordered actions, layout and existing app destinations', () => {
   const contracts = {
-    home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh', 'status'],
+    home: ['status', 'programacao', 'hoteis', 'saida', 'diarias', 'more', 'emergencia'],
     status: ['escala', 'portao', 'saida', 'hoteis', 'conformidade', 'rotina', 'weather', 'home', 'status_refresh', 'reset'],
-    programacao: ['hoje', 'amanha', 'proximo', 'escala', 'radar', 'portao', 'home', 'home'],
-    transporte: ['saida', 'home', 'home'],
-    regulamentacao: ['conformidade', 'home', 'home'],
-    more: ['weather', 'wellness', 'home', 'home'],
+    programacao: ['hoje', 'amanha', 'proximo', 'escala', 'radar', 'portao', 'home'],
+    transporte: ['saida', 'home'],
+    regulamentacao: ['conformidade', 'more', 'home'],
+    more: ['weather', 'wellness', 'regulamentacao', 'financeiro', 'refresh', 'home'],
     weather: ['metar', 'taf', 'atis', 'more', 'home'],
     wellness: ['hospitais', 'farmacias', 'academias', 'rotina', 'more', 'home'],
-    hoteis: ['historico_pernoites', 'informar_hotel', 'adicionar_quarto', 'home', 'home'],
+    hoteis: ['historico_pernoites', 'informar_hotel', 'adicionar_quarto', 'home'],
     duty: ['duty_basis', 'regulamentacao', 'home'],
     duty_details: ['duty_summary', 'home'],
     finance: ['finance_details', 'home', 'home'],
-    financeiro: ['financeiro_details', 'home', 'home'],
+    financeiro: ['financeiro_details', 'more', 'home'],
     finance_details: ['diarias', 'home'],
     financeiro_details: ['financeiro', 'home'],
   };
   assert.deepEqual(menuTemplate().inline_keyboard.map(row => row.map(button => button.text)),
-    [['📅 Programação', '🏨 Pernoite'], ['🚗 Transporte', '💰 Financeiro'], ['🧾 Diárias', '📖 Regulamentação'], ['➕ Mais', '🚨 Emergência'], ['🔄 Atualizar', '📊 Status']]);
+    [['📊 Status', '📅 Programação'], ['🏨 Pernoite', '🚗 Saída'], ['🧾 Diárias', '➕ Mais'], ['🚨 Emergência']]);
   for (const [page, actions] of Object.entries(contracts)) {
     const markup = menuTemplate(page);
     assert.deepEqual(Object.keys(markup), ['inline_keyboard'], 'no persistent bottom keyboard');
@@ -447,10 +461,10 @@ test('categories invoke only the selected existing handler and preserve result o
   for (const [category, label, command, context] of [
     ['📅 Programação','📅 Hoje','/hoje','📅 Hoje'], ['📅 Programação','📆 Amanhã','/amanha','✈️ Escala'],
     ['📅 Programação','⏭️ Próxima','/proximo','📅 Hoje'], ['📅 Programação','✈️ Escala','/escala','📅 Hoje'],
-    ['🚗 Transporte','🚗 Saída','/saida','🚗 Saída'], ['🏨 Pernoite','🕘 Histórico','/historico_pernoites','🕘 Histórico'],
+    [null,'🚗 Saída','/saida','🚗 Saída'], ['🏨 Pernoite','🕘 Histórico','/historico_pernoites','🕘 Histórico'],
     ['🏨 Pernoite','📝 Hotel no app','/informar_hotel','🕘 Histórico'], ['🏨 Pernoite','🛏️ Quarto no app','/adicionar_quarto','🕘 Histórico'],
   ]) {
-    await f.root(); await f.press(f.latest(),category); const before=f.producers.length;
+    await f.root(); if (category) await f.press(f.latest(),category); const before=f.producers.length;
     await f.press(f.latest(),label); assert.equal(f.producers.length,before+1); assert.equal(f.producers.at(-1),command);
     assert(f.latest().reply_markup.inline_keyboard.flat().some(b=>b.text===context));
     const result=structuredClone(f.latest()); await f.press(result,'🏠 Início'); assert.equal(f.messages.get(result.message_id).text,result.text);
@@ -460,7 +474,7 @@ test('categories invoke only the selected existing handler and preserve result o
 test('short financial states disclose details on touch without reading a source or invoking a producer',async()=>{
   const f=fixture();
   for(const label of ['💰 Financeiro','🧾 Diárias']) {
-    await f.root(); await f.press(f.latest(),label); const summary=f.latest().text;
+    await f.root(); if (label==='💰 Financeiro') await f.press(f.latest(),'➕ Mais'); await f.press(f.latest(),label); const summary=f.latest().text;
     assert(summary.length<160); assert.match(summary,/indisponíveis/); assert(!summary.includes('pernoites'));
     await f.press(f.latest(),'🔎 Detalhes'); assert.match(f.latest().text,/fonte autorizada/);
     await f.press(f.latest(),'↩️ Voltar'); assert.equal(f.latest().text,summary); await f.press(f.latest(),'🏠 Início');
@@ -469,17 +483,15 @@ test('short financial states disclose details on touch without reading a source 
 });
 
 test('refresh rereads existing snapshot once and rotates controls without running any other producer',async()=>{
-  const f=fixture(); await f.root(); const old=structuredClone(f.latest());
+  const f=fixture(); await f.root(); await f.press(f.latest(),'➕ Mais'); const old=structuredClone(f.latest());
   await Promise.all([f.press(old,'🔄 Atualizar'),f.press(old,'🔄 Atualizar')]);
   assert.deepEqual(f.snapshotReads,['synthetic@example.test']); assert.deepEqual(f.producers,[]); assert.match(f.latest().text,/Menu atualizado/);
-  await f.press(old,'📅 Programação'); assert.match(f.answers.at(-1),/expirou/);
   await f.press(f.latest(),'📅 Programação'); await f.press(f.latest(),'📅 Hoje'); assert.deepEqual(f.producers,['/hoje']);
 });
 
 for(const change of ['revoke','relink']) test(`refresh ${change} during read cannot deliver a new menu`,async()=>{
-  const f=fixture(); await f.root(); const old=structuredClone(f.latest()),sends=f.count('sendMessage');
+  const f=fixture(); await f.root(); await f.press(f.latest(),'➕ Mais'); const old=structuredClone(f.latest()),sends=f.count('sendMessage');
   f.onSnapshot(()=>f[change]()); await f.press(old,'🔄 Atualizar'); assert.equal(f.count('sendMessage'),sends); assert.deepEqual(f.producers,[]);
-  await f.press(old,'🔄 Atualizar'); assert.equal(f.snapshotReads.length,1);
 });
 
 for(const stage of ['snapshot','producer']) test(`owner change during ${stage} cannot deliver former-owner output`,async()=>{

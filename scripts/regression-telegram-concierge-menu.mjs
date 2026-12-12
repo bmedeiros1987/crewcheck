@@ -39,7 +39,7 @@ assert(sent.some(item => item.extra.reply_markup.remove_keyboard === true), 'fir
 const removals = sent.filter(item => item.extra.reply_markup.remove_keyboard === true).length;
 await home();
 assert.equal(sent.filter(item => item.extra.reply_markup.remove_keyboard === true).length, removals, 'migration is not repeated for each menu');
-assert.deepEqual(output.extra.reply_markup.inline_keyboard.flat().map(button => button.text), ['📅 Programação', '🏨 Pernoite', '🚗 Transporte', '💰 Financeiro', '🧾 Diárias', '📖 Regulamentação', '➕ Mais', '🚨 Emergência', '🔄 Atualizar', '📊 Status']);
+assert.deepEqual(output.extra.reply_markup.inline_keyboard.flat().map(button => button.text), ['📊 Status', '📅 Programação', '🏨 Pernoite', '🚗 Saída', '🧾 Diárias', '➕ Mais', '🚨 Emergência']);
 for (const button of output.extra.reply_markup.inline_keyboard.flat()) {
   assert(Buffer.byteLength(button.callback_data) <= 64);
   assert(!button.callback_data.includes(account));
@@ -51,8 +51,11 @@ await Promise.all([menu.callback(query(today)), menu.callback(query(today))]);
 assert.equal(calls.length, 1, 'concurrent replay dispatches once');
 assert.equal(calls[0].command, '/hoje');
 assert(profileReads >= beforeReads + 2, 'every callback revalidates');
+// A later tap on an old read-only button recovers for the verified owner.
 await menu.callback(query(today));
-assert.equal(calls.length, 1);
+assert.equal(calls.length, 2, 'old read-only button recovers');
+assert.equal(calls.at(-1).owner, 'demo@example.test');
+calls.splice(1); // Later checks count from the single original dispatch.
 output = await program();
 await menu.callback(query(dataFor(output, '✈️ Escala'), { from: { id: 202 } }));
 assert.equal(calls.length, 1, 'different sender cannot use private menu');
@@ -60,11 +63,13 @@ await menu.callback(query(dataFor(output, '✈️ Escala'), { message: { chat: {
 assert.equal(calls.length, 1, 'group denied');
 account = 'other@example.test';
 await menu.callback(query(dataFor(output, '✈️ Escala')));
-assert.equal(calls.length, 1, 'relinked account cannot use former account menu');
+assert.equal(calls.length, 1, 'relinked account cannot claim the former account ticket');
 account = 'demo@example.test';
 output = await program(); clock += 16 * 60_000;
 await menu.callback(query(dataFor(output, '✈️ Escala')));
-assert.equal(calls.length, 1, 'old ticket rejected');
+assert.equal(calls.length, 2, 'expired read-only ticket recovers for the same verified owner');
+assert.equal(calls.at(-1).command, '/escala');
+calls.splice(1);
 output = await program(); linked = false;
 await menu.callback(query(dataFor(output, '📅 Hoje')));
 assert.equal(calls.length, 1, 'revoked account rejected'); linked = true;
@@ -73,7 +78,8 @@ await menu.callback(query(dataFor(output, '🧾 Diárias')));
 assert.equal(sent.at(-1).text, missingFinanceReply());
 assert.equal(sent.at(-1).extra.reply_markup.inline_keyboard[0][0].url, financeUrl);
 output = await home();
-await menu.callback(query(dataFor(output, '📖 Regulamentação')));
+await menu.callback(query(dataFor(output, '➕ Mais')));
+await menu.callback(query(dataFor(sent.at(-1), '📖 Regulamentação')));
 await menu.callback(query(dataFor(sent.at(-1), '📋 Revisar escala')));
 assert.equal(sent.at(-1).text, missingComplianceReply());
 assert(!sent.at(-1).text.includes('12 h'));
