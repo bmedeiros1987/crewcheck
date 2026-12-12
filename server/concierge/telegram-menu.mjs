@@ -438,6 +438,12 @@ export function createTelegramMenu(deps, now = Date.now) {
       await deps.answer(query.id, 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.');
       return true;
     }
+    // A recovered old button never interrupts a pending guided question; only
+    // Reiniciar, the escape hatch, may replace it.
+    if (ticket.recovered && action !== 'reset' && flows.get(String(profile.chatId))?.prompt?.active) {
+      await deps.answer(query.id, 'Responda à pergunta atual ou toque em Cancelar.');
+      return true;
+    }
     if (ticket.prompt && currentPrompt(String(profile.chatId), ticket.prompt) && ticket.prompt.id === null) {
       await deps.answer(query.id, 'Aguarde a pergunta terminar de abrir e tente novamente.');
       return true;
