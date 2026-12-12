@@ -1,15 +1,16 @@
 import { randomBytes } from 'node:crypto';
 
 const pages = {
-  home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh'], ['📊 Status', 'status']],
+  // Short root: the five daily questions first, everything else under Mais.
+  home: [['📊 Status', 'status'], ['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Saída', 'saida'], ['🧾 Diárias', 'diarias'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia']],
   status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['📖 Regulamentação', 'conformidade'], ['🗓️ Rotina', 'rotina'], ['🌤️ Meteorologia', 'weather'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh'], ['♻️ Reiniciar', 'reset']],
-  programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  transporte: [['🚗 Saída', 'saida'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  more: [['🌤️ Meteorologia', 'weather'], ['🌿 Bem-estar', 'wellness'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
+  programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['🏠 Início', 'home']],
+  transporte: [['🚗 Saída', 'saida'], ['🏠 Início', 'home']],
+  regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
+  more: [['🌤️ Meteorologia', 'weather'], ['🌿 Bem-estar', 'wellness'], ['📖 Regulamentação', 'regulamentacao'], ['💰 Financeiro', 'financeiro'], ['🔄 Atualizar', 'refresh'], ['🏠 Início', 'home']],
   weather: [['🌤️ METAR', 'metar'], ['🌤️ TAF', 'taf'], ['📻 ATIS', 'atis'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
   wellness: [['🏥 Hospitais', 'hospitais'], ['💊 Farmácias', 'farmacias'], ['🏋️ Academias', 'academias'], ['🗓️ Rotina', 'rotina'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
-  hoteis: [['🕘 Histórico', 'historico_pernoites'], ['📝 Hotel no app', 'informar_hotel'], ['🛏️ Quarto no app', 'adicionar_quarto'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
+  hoteis: [['🕘 Histórico', 'historico_pernoites'], ['📝 Hotel no app', 'informar_hotel'], ['🛏️ Quarto no app', 'adicionar_quarto'], ['🏠 Início', 'home']],
   duty: [['📖 Fundamento', 'duty_basis'], ['↩️ Voltar', 'regulamentacao'], ['🏠 Início', 'home']],
   duty_details: [['↩️ Voltar', 'duty_summary'], ['🏠 Início', 'home']],
 };
@@ -22,6 +23,8 @@ const pageText = {
 };
 const commands = new Set(['hoje', 'escala', 'amanha', 'proximo', 'saida', 'hospitais', 'farmacias', 'academias', 'rotina', 'informar_hotel', 'adicionar_quarto', 'historico_pernoites', 'configuracoes']);
 const parameters = { radar: 'Digite o voo, por exemplo LA1234.', portao: 'Digite o voo, por exemplo LA1234.', metar: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', taf: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', atis: 'Digite o código ICAO do aeroporto, por exemplo SBGR.' };
+const recoverableActions = new Set(['status', 'status_refresh', 'refresh', 'reset', 'conformidade', 'diarias', 'financeiro', 'finance_details', 'financeiro_details']);
+const recoverable = action => typeof action === 'string' && (Object.hasOwn(pages, action) || recoverableActions.has(action) || commands.has(action) || Object.hasOwn(parameters, action));
 const TTL = 15 * 60_000;
 const MAX = 2000;
 const foldMenuText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^[^\p{L}/]+/u, '').trim().toUpperCase();
@@ -49,7 +52,7 @@ export function menuTemplate(page = 'home') {
     const general = page.startsWith('financeiro'), detail = page.endsWith('_details');
     return { inline_keyboard: [[{ text: '💰 Ver Diárias no app', url: financeUrl }],
       ...(!detail ? [[{ text: '🔎 Detalhes', callback_data: `cc_nav:entry:${general ? 'financeiro_details' : 'finance_details'}` }]] : []),
-      [{ text: '↩️ Voltar', callback_data: `cc_nav:entry:${detail ? general ? 'financeiro' : 'diarias' : 'home'}` }, { text: '🏠 Início', callback_data: 'cc_nav:entry:home' }]] };
+      [{ text: '↩️ Voltar', callback_data: `cc_nav:entry:${detail ? general ? 'financeiro' : 'diarias' : general ? 'more' : 'home'}` }, { text: '🏠 Início', callback_data: 'cc_nav:entry:home' }]] };
   }
   const items = pages[page] || pages.home;
   const rows = [];
@@ -423,9 +426,22 @@ export function createTelegramMenu(deps, now = Date.now) {
     if (!profile) { await deps.answer(query.id, 'Este menu não está disponível nesta conversa.'); return true; }
     prune(tickets); prune(flows);
     const [, version, token, action] = String(query.data).split(':');
-    const ticket = tickets.get(token);
+    // Tickets live in memory, are single-use and expire after TTL or a restart.
+    // A visible button without a ticket is still a request from the verified
+    // owner of this private chat: recover it when the action is a read-only
+    // navigation or query, so old menus keep working. Cancel, emergency, fact
+    // pagination and guided questions stay bound to their original ticket.
+    const ticket = tickets.get(token) || (version === 'v1' && /^[0-9a-f]{24}$/.test(token || '') && recoverable(action)
+      ? { at: now(), chat: String(profile.chatId), owner: owner(profile), actions: new Set([action]),
+        factRevision: null, factPage: 0, navigation: null, prompt: null, recovered: true } : null);
     if (version !== 'v1' || !ticket || ticket.chat !== String(profile.chatId) || ticket.owner !== owner(profile) || !ticket.actions.has(action)) {
       await deps.answer(query.id, 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.');
+      return true;
+    }
+    // A recovered old button never interrupts a pending guided question; only
+    // Reiniciar, the escape hatch, may replace it.
+    if (ticket.recovered && action !== 'reset' && flows.get(String(profile.chatId))?.prompt?.active) {
+      await deps.answer(query.id, 'Responda à pergunta atual ou toque em Cancelar.');
       return true;
     }
     if (ticket.prompt && currentPrompt(String(profile.chatId), ticket.prompt) && ticket.prompt.id === null) {
@@ -440,7 +456,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     }
     const key = `${profile.chatId}:${messageId(query.message?.message_id) || token}`;
     if (busy.has(key)) { await deps.answer(query.id, 'Aguarde a navegação terminar e tente novamente.'); return true; }
-    tickets.delete(token); // Claim before any asynchronous transport or producer.
+    if (!ticket.recovered) tickets.delete(token); // Claim before any asynchronous transport or producer.
     busy.add(key);
     const chat = String(profile.chatId);
     const retired = takeFlow(chat, flows.get(chat));
