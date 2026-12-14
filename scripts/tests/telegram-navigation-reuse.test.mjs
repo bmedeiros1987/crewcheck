@@ -64,7 +64,7 @@ function fixture({publicProfile='linked'}={}) {
     const fn = name => { const match = source.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n}`)); assert(match, name); return match[0]; };
     const runtime = source.match(/const crewcheckMenu = createTelegramMenu\([\s\S]*?\n}\);/)[0];
     assert(runtime.includes('...createTelegramMenuTransport('));
-    context = vm.createContext({ createTelegramMenu: deps => createTelegramMenu(deps, () => time), createTelegramMenuTransport, telegramApiUrl: apiUrl, fetch,
+    context = vm.createContext({ createTelegramMenu: deps => createTelegramMenu(deps, () => time), process: {env: {CREWCIERGE_TELEGRAM_PILOT_CHAT_ID:'101', CREWCIERGE_TELEGRAM_PILOT_EMAIL:'synthetic@example.test'}}, createTelegramMenuTransport, telegramApiUrl: apiUrl, fetch,
       telegramProfileForChatAsync: async () => profile(), conciergeLoadSnapshot: snapshot, buildTelegramConciergeReply: reply,
       answerTelegramCallback: answer, conciergeWeatherKeyboard: producerContext.conciergeWeatherKeyboard, conciergeSettingsKeyboard: {},
       handleTelegramWeatherCallback:async()=>false, handleTelegramCallCallback:async()=>false,
@@ -80,7 +80,7 @@ function fixture({publicProfile='linked'}={}) {
       const response = await fetch(apiUrl('sendMessage'), { body: JSON.stringify({ chat_id: chatId, text, ...extra }) });
       return { ok: true, data: await response.json() };
     };
-    menu = createTelegramMenu({ ...createTelegramMenuTransport({ apiUrl, fetch }), profile: async () => profile(), snapshot, reply, answer, send, weatherKeyboard:producerContext.conciergeWeatherKeyboard }, () => time);
+    menu = createTelegramMenu({ ...createTelegramMenuTransport({ apiUrl, fetch }), profile: async () => profile(), pilot: p => p.email === 'synthetic@example.test' && String(p.chatId) === '101', snapshot, reply, answer, send, weatherKeyboard:producerContext.conciergeWeatherKeyboard }, () => time);
     root = () => send(101, menuGreeting(), { reply_markup: menuTemplate() });
     dispatch = update => menu.callback(update);
     input = message => menu.text(message);
@@ -561,7 +561,7 @@ test('Telegram setup validates Portuguese catalog and reports partial failures',
     assert.equal(result.ok, mode === 'success', mode);
     const catalog = calls.find(call => call.method === 'setMyCommands').body;
     assert.equal(catalog.language_code, 'pt');
-    assert.deepEqual(catalog.commands.filter(entry => ['reiniciar', 'ajuda'].includes(entry.command)).map(entry => entry.command), materialized ? ['reiniciar', 'ajuda'] : ['ajuda']);
+    assert.deepEqual(catalog.commands.filter(entry => ['reiniciar', 'ajuda'].includes(entry.command)).map(entry => entry.command), ['ajuda']);
     assert.equal(result.menu.commands, !['reject-commands','bad-command-response'].includes(mode));
     assert.equal(result.menu.menuButton, mode !== 'reject-button');
     assert.equal(result.message === 'Webhook e menu do bot atualizados.', mode === 'success', mode);
