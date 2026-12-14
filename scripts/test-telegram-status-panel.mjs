@@ -50,6 +50,7 @@ test('private status opens, refresh edits that same message, and a changed owner
   let snapshot = { roster:{} };
   let rotate = false;
   const menu = createTelegramMenu({
+    pilot: () => true,
     profile: async () => current,
     snapshot: async () => { if (rotate) current = {...current, accessKeyHash:'example-v2'}; return snapshot; },
     status: (profile, s, date) => telegramStatusFromRoster(profile, s, date, { accessMatches: () => true, selectProgram: () => s.record }),
@@ -125,6 +126,7 @@ test('reset in a guided question opens help; expired menus can recover by comman
   const sent = [];
   const profile = {linked:true,channel:'telegram',chatType:'private',chatId:'100',email:'test@example.test',accessKeyHash:'test'};
   const menu = createTelegramMenu({
+    pilot: () => true,
     profile: async () => profile,
     snapshot: async () => { reads++; return null; },
     reply: async () => { replies++; return 'unexpected'; },
@@ -161,4 +163,56 @@ test('reset in a guided question opens help; expired menus can recover by comman
   assert.match(sent.at(-1).text,/Consulta reiniciada/);
   assert.equal(reads,scopeBefore);
   assert.equal(await menu.text(msg('/reiniciar',{chat:{id:100,type:'group'}})),false);
+});
+
+test('pilot is off by default, scoped to one linked private account, and revocable', async () => {
+  let enabled = false, reads = 0, replacement = false;
+  const sends = [], answers = [];
+  const info = id => ({ chat:{id,type:'private'}, from:{id} });
+  const statusButtons = keyboard => keyboard.inline_keyboard.flat().filter(b => /:(status|status_refresh|reset)$/.test(b.callback_data || ''));
+  const menu = createTelegramMenu({
+    profile: async ({chat}) => ({ chatId:chat.id, chatType:chat.type, channel:'telegram', linked:true,
+      email:chat.id === 101 && !replacement ? 'pilot@example.test' : 'other@example.test' }),
+    pilot: p => enabled && p.chatId === 101 && p.email === 'pilot@example.test',
+    snapshot: async () => { reads++; return {}; },
+    answer: async (_id, text) => answers.push(text),
+    send: async (id, text, extra = {}) => {
+      const decorated = await menu.markup(id, extra);
+      if (!decorated) return {ok:false};
+      sends.push({id,text,decorated});
+      return {ok:true,data:{result:{message_id:sends.length,date:100}}};
+    },
+  });
+  const home = async id => menu.markup(id,{reply_markup:menuTemplate()});
+  const old = action => 'cc_nav:v1:0123456789abcdef01234567:' + action;
+  const tap = (id, data) => menu.callback({callback_query:{id:'fixture',message:info(id),from:{id},data}});
+  assert.equal(statusButtons((await home(101)).reply_markup).length,0);
+  await menu.text({...info(101),text:'/status'});
+  assert.equal(reads,0);
+  enabled = true;
+  const [pilotButton] = statusButtons((await home(101)).reply_markup);
+  assert.ok(pilotButton);
+  assert.equal(statusButtons((await home(202)).reply_markup).length,0);
+  assert.ok((await home(202)).reply_markup.inline_keyboard.flat().some(b=> b.text === '📅 Programação'));
+  for (const input of ['/status','/Reiniciar@CrewBot']) {
+    assert.equal(await menu.text({...info(202),text:input}),true);
+    assert.match(sends.at(-1).text,/\/ajuda/);
+  }
+  for (const cb of [pilotButton.callback_data, ...['status','status_refresh','reset'].map(old)]) {
+    await tap(202, cb);
+    assert.match(answers.at(-1),/teste/);
+  }
+  assert.equal(reads,0);
+  await tap(101,pilotButton.callback_data);
+  assert.equal(reads,1);
+  await menu.text({...info(101),text:'/reiniciar'});
+  assert.match(sends.at(-1).text,/Consulta reiniciada/);
+  replacement=true;
+  await tap(101,old('status_refresh'));
+  assert.match(answers.at(-1),/teste/);
+  replacement=false;
+  enabled=false;
+  await tap(101,old('reset'));
+  assert.match(answers.at(-1),/teste/);
+  assert.equal(reads,1);
 });
