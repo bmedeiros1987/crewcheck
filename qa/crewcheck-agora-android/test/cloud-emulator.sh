@@ -8,7 +8,18 @@ if [[ ! -c /dev/kvm ]]; then
 fi
 sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
-printf 'no\n' | avdmanager create avd --force --name agora_ci --package "$image"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/agora-avds"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd --force --name agora_ci --path "$ANDROID_AVD_HOME/agora_ci.avd" --package "$image" --device pixel_6 </dev/null
+if [[ ! -s "$ANDROID_AVD_HOME/agora_ci.avd/config.ini" ]]; then
+  echo 'AVD manager did not write the test AVD configuration' >&2
+  avdmanager list avd
+  find "$ANDROID_AVD_HOME" -maxdepth 2 -type f
+  exit 1
+fi
+if [[ ! -s "$ANDROID_AVD_HOME/agora_ci.ini" ]]; then
+  printf 'avd.ini.encoding=UTF-8\npath=%s/agora_ci.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/agora_ci.ini"
+fi
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
 emu="$sdk/emulator/emulator"
 test -x "$emu"
