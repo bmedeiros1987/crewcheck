@@ -57,5 +57,9 @@ mapfile -t test_apks < <(find "$d/build/outputs/apk/androidTest/debug" -maxdepth
 adb install "${main_apks[0]}"
 adb install "${test_apks[0]}"
 adb shell appwidget grantbind --package com.crewcheck.agora.qa
-timeout 150 adb shell am instrument -w com.crewcheck.agora.qa.test/com.crewcheck.agora.AgoraHostSmoke | tee "$RUNNER_TEMP/agora-smoke.log"
-grep -Fq 'AGORA_NATIVE_SMOKE_PASS' "$RUNNER_TEMP/agora-smoke.log"
+adb logcat -c
+if ! timeout 150 adb shell am instrument -w com.crewcheck.agora.qa.test/com.crewcheck.agora.AgoraHostSmoke | tee "$RUNNER_TEMP/agora-smoke.log" ||
+   ! grep -Fq 'AGORA_NATIVE_SMOKE_PASS' "$RUNNER_TEMP/agora-smoke.log"; then
+  adb logcat -d -t 500 -s ActivityTaskManager ActivityManager AppWidgetHost AndroidRuntime chromium || true
+  exit 1
+fi

@@ -1,6 +1,7 @@
 package com.crewcheck.agora;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.Instrumentation;
 import android.appwidget.AppWidgetHost;
 import android.appwidget.AppWidgetHostView;
@@ -9,6 +10,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
@@ -65,9 +67,9 @@ public final class AgoraHostSmoke extends Instrumentation {
             });
             waitForIdleSync();
             checkHost(views[0],views[1]);
-            open(views[0],a,"true","false","true");
-            open(views[1],b,"false","true","false");
-            open(views[0],a,"true","false","true");
+            open(seed,views[0],a,"true","false","true");
+            open(seed,views[1],b,"false","true","false");
+            open(seed,views[0],a,"true","false","true");
         } finally {
             runOnMainSync(host::stopListening);
             host.deleteAppWidgetId(a);
@@ -92,17 +94,49 @@ public final class AgoraHostSmoke extends Instrumentation {
         require(error.get()==null,error.get());
     }
 
-    private void open(AppWidgetHostView host,int id,String wx,String hotel,String gate) throws Exception {
-        var monitor = addMonitor(PreviewActivity.class.getName(), null, false);
+    private void open(Activity seed,AppWidgetHostView host,int id,String wx,String hotel,String gate) throws Exception {
+        var preview = new AtomicReference<Activity>();
+        var resumed = new CountDownLatch(1);
+        var listener = new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(Activity activity) {
+                if (activity != seed && activity instanceof PreviewActivity) {
+                    preview.set(activity);
+                    resumed.countDown();
+                }
+            }
+            @Override public void onActivityCreated(Activity a, Bundle s) {}
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle s) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        };
+        var app = seed.getApplication();
+        app.registerActivityLifecycleCallbacks(listener);
         try {
-            var clicked = new AtomicReference<Boolean>();
-            runOnMainSync(() -> {
-                View card = host.findViewById(R.id.card);
-                clicked.set(card != null && card.performClick());
-            });
-            require(Boolean.TRUE.equals(clicked.get()),"widget card click");
-            var activity = waitForMonitorWithTimeout(monitor,8000);
-            require(activity != null,"preview opened after click");
+            var point = new AtomicReference<int[]>();
+            for (int i=0; i<40 && point.get()==null; i++) {
+                runOnMainSync(() -> {
+                    var card = host.findViewById(R.id.card);
+                    var title = host.findViewById(R.id.title);
+                    if (!seed.hasWindowFocus() || card == null || !card.isClickable()
+                            || title == null || !title.isShown() || title.getWidth() <= 0 || title.getHeight() <= 0) return;
+                    var xy = new int[2];
+                    title.getLocationOnScreen(xy);
+                    xy[0] += title.getWidth() / 2;
+                    xy[1] += title.getHeight() / 2;
+                    point.set(xy);
+                });
+                if (point.get()==null) SystemClock.sleep(100);
+            }
+            require(point.get()!=null,"widget card visible and test host focused");
+            long down = SystemClock.uptimeMillis();
+            for (int action : new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+                var event = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point.get()[0],point.get()[1],0);
+                try { sendPointerSync(event); } finally { event.recycle(); }
+            }
+            require(resumed.await(10,TimeUnit.SECONDS),"preview did not resume after widget tap");
+            var activity = preview.get();
             try {
                 require(activity.getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1)==id,
                     "correct widget ID delivered");
@@ -131,7 +165,7 @@ public final class AgoraHostSmoke extends Instrumentation {
                 runOnMainSync(activity::finish);
                 waitForIdleSync();
             }
-        } finally {removeMonitor(monitor);}
+        } finally {app.unregisterActivityLifecycleCallbacks(listener);}
     }
 
     private static void require(boolean ok,String msg) { if(!ok) throw new AssertionError(msg); }
