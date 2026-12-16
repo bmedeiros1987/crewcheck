@@ -1,0 +1,175 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CrewCheck · Agora</title><style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f5;color:#10242b;font:16px system-ui,sans-serif}main{max-width:570px;margin:auto;padding:28px 20px 36px}header{display:flex;justify-content:space-between;align-items:center}.brand{font-weight:800;letter-spacing:.08em;color:#176355;font-size:.82rem}.demo{font-size:.7rem;font-weight:750;background:#e0ebe9;border-radius:999px;padding:6px 9px}h1{font-size:2.65rem;line-height:1;margin:24px 0 10px;letter-spacing:-.075em}p{line-height:1.46;color:#36535c}h2{margin:6px 0 10px;font-size:1.69rem;letter-spacing:-.045em}.controls{display:flex;flex-wrap:wrap;gap:7px;margin:20px 0 12px}button{cursor:pointer;background:#fff;color:#10332e;border:1px solid #b8ceca;border-radius:12px;padding:9px 12px;font:650 .84rem system-ui}button[aria-pressed=true]{background:#176355;color:white;border-color:#176355}button:focus-visible{outline:3px solid #bd8200;outline-offset:3px}.widget{background:#122c36;color:#f5faff;border-radius:25px;padding:19px 17px 14px;box-shadow:0 14px 39px #18344129}.top{display:flex;justify-content:space-between;align-items:center;gap:8px}.label{font-size:.69rem;letter-spacing:.1em;font-weight:800;color:#a5ddd3}.state{font-size:.71rem;font-weight:800;border-radius:999px;background:#25594d;color:#d9fff1;padding:5px 8px;text-align:center}.state.stale{color:#fff0bb;background:#534720}.lead{font-size:.92rem;color:#c5d7dd;margin:0 0 14px}.rows{display:grid;gap:7px}.row{display:flex;gap:10px;align-items:center;background:#1d3943;padding:9px 10px;border-radius:12px}.row i{font-style:normal;width:23px;text-align:center}.row b{display:block;font-size:.82rem}.row span{display:block;color:#bad1d9;font-size:.74rem;margin-top:2px}.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;color:#bfd4da;font-size:.71rem}.foot button{background:#def5eb;border:0;font-size:.74rem;padding:7px 9px}.compact .rows .row:not(:first-child){display:none}details,article{background:#fff;border-radius:15px;padding:13px 14px;margin-top:12px}summary{cursor:pointer;font-weight:750}article p,details p{font-size:.86rem;margin:8px 0 0}.hint{font-size:.79rem}.tight{margin:14px 0 4px}dialog{width:min(90%,430px);border:0;border-radius:18px;padding:18px;color:#10242b}dialog::backdrop{background:#10242b90}
+</style><style>
+.sky{--top:#0e223d;--bottom:#2a4660;position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:end;justify-content:space-between;min-height:118px;margin:14px 0;border-radius:15px;padding:12px;color:white;background:linear-gradient(155deg,var(--top),var(--bottom));transition:background .5s}
+.sky[data-sky=sol]{--top:#175988;--bottom:#397f9e}.sky[data-sky=nuvens]{--top:#29425a;--bottom:#546981}.sky[data-sky=chuva]{--top:#152e48;--bottom:#3b506a}.sky[data-sky=noite]{--top:#131934;--bottom:#343c60}
+.orb,.clouds,.rain{position:absolute;pointer-events:none;z-index:-1}.orb{width:40px;height:40px;border-radius:50%;right:33px;top:16px;background:#ffe398;box-shadow:0 0 24px #ffeea48c;animation:float 5s ease-in-out infinite}.sky[data-sky=noite] .orb{background:#e2e9ff;box-shadow:0 0 20px #e2e9ff66}.sky[data-sky=chuva] .orb,.sky[data-sky=offline] .orb{display:none}.clouds{opacity:0;inset:39px 8px auto auto;width:110px;height:25px;border-radius:70px;background:#d6e7f982;box-shadow:-28px -8px 0 -2px #d6e7f97c,-68px 14px 0 0 #d6e7f944;animation:float 6s ease-in-out infinite alternate}.sky[data-sky=nuvens] .clouds,.sky[data-sky=chuva] .clouds,.sky[data-sky=sol] .clouds{opacity:.85}.rain{inset:0;opacity:0;background:repeating-linear-gradient(110deg,transparent 0 19px,#c8e9ff42 20px 21px,transparent 22px 29px);mask-image:linear-gradient(transparent,#000a);animation:shower 1.1s linear infinite}.sky[data-sky=chuva] .rain{opacity:.7}.sky small{display:block;text-transform:uppercase;letter-spacing:.09em;font-size:.63rem;font-weight:800;color:#e1f7ff}.sky strong{font-size:1.8rem;line-height:1.04}.sky .metext{font-weight:750;font-size:.8rem;text-align:right;max-width:48%}.sky[data-sky=offline]{--top:#203743;--bottom:#2d4149}.sky[data-sky=offline] .skyval{font-size:1rem}
+@keyframes float{50%{transform:translate(-7px,4px)}} @keyframes shower{from{background-position:0 0}to{background-position:-29px 0}}
+#timeline{margin:14px 0;padding:13px 14px;background:white;border-radius:15px}#timeline .range{width:100%;accent-color:#176355;margin:11px 0 8px}#timeline .timeHead {display:flex;justify-content:space-between;gap:8px;align-items:center}#daytime{color:#176355;font-weight:850;font-variant-numeric:tabular-nums;font-size:1.02rem}.ticks{display:flex;justify-content:space-between;color:#36535c;font-size:.72rem}.upnext{font-size:.85rem;margin:10px 0 0}.mini-cal{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:12px 0}.mini-cal button{padding:8px 2px;font-size:.68rem;border-radius:11px;white-space:normal;overflow-wrap:anywhere}.mini-cal b{display:block;font-size:.96rem}.widget.compact .sky{min-height:66px;margin:10px 0}.widget.compact .orb{width:27px;height:27px;right:20px;top:8px}.widget.compact .clouds{top:25px}.widget.compact .sky strong{font-size:1.15rem}body.motion-off *{animation:none!important;transition:none!important}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style><style>
+.config summary{padding:2px 0}.choices{display:grid;gap:7px;margin:12px 0}.choices label{display:flex;align-items:center;gap:10px;border:1px solid #cfdbdd;border-radius:12px;padding:7px 9px;font-size:.84rem;color:#173540;font-weight:700;min-height:40px}.choices input{width:17px;height:17px;accent-color:#176355;flex:none}.choices small{display:block;font-size:.68rem;font-weight:500;color:#395962}.widget.glow{overflow:hidden;position:relative}.journey{background:#1d3943;height:6px;border-radius:99px;overflow:hidden;margin:12px 0}.journey span{display:block;height:100%;background:linear-gradient(90deg,#87c5bf,#bce9b6);border-radius:99px;transition:width .6s ease}.journey[hidden]{display:none}.changed{animation:cardin .32s ease-out}@keyframes cardin{from{opacity:.42;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}.widget.compact .rows:empty{display:none}
+</style>
+<style>
+.mobility{margin-top:12px;padding:12px;background:#1c4149;border:1px solid #42717a;border-radius:16px}.mobility[hidden]{display:none}.mobhead,.mobcontrols{display:flex;justify-content:space-between;align-items:center;gap:8px}.mobhead strong{font-size:.88rem}.mobhead output{font-size:.73rem;font-weight:800;color:#d6f2e5;text-align:right}.route{margin:15px 12px 9px;position:relative;height:20px;--distance:0%}.route-track{height:3px;position:absolute;top:9px;left:0;right:0;background:repeating-linear-gradient(90deg,#6b9596 0 5px,transparent 5px 8px)}.route-fill{height:3px;position:absolute;top:9px;width:var(--distance);background:#9be5ba;transition:width .75s ease}.route-dot{position:absolute;left:var(--distance);top:0;transform:translateX(-50%);color:#10352a;background:#b8f3d1;border-radius:50%;width:20px;height:20px;display:grid;place-items:center;font-weight:850;font-size:12px;box-shadow:0 0 0 4px #b8f3d126;transition:left .75s ease}.route.in-motion .route-dot{animation:routePulse 1.6s ease-out infinite}.routelabels{display:flex;justify-content:space-between;gap:10px;font-size:.68rem;color:#d0e3e3}.mobcontrols{flex-wrap:wrap;margin-top:10px}.mobcontrols input{max-width:115px;flex:1;accent-color:#a6e6c1}.mobcontrols button{font-size:.7rem;padding:6px 8px}.mobnote{font-size:.68rem;color:#d4e9ec;margin:8px 0 0}.wxpill{display:inline-flex;padding-left:6px;justify-content:center;align-items:center;vertical-align:middle}.wxpill svg{height:1em;width:1em;overflow:visible}.wxsun{transform-origin:center;transform-box:fill-box;animation:sunspin 14s linear infinite}.wxcloud{animation:clouddrift 3.1s ease-in-out infinite}.wxdrop{animation:wxrain 1.35s ease-in infinite}.wxdrop:nth-child(2){animation-delay:.28s}.wxdrop:nth-child(3){animation-delay:.55s}@keyframes routePulse{100%{box-shadow:0 0 0 9px #b8f3d100}}@keyframes sunspin{to{transform:rotate(360deg)}}@keyframes clouddrift{50%{transform:translateX(2px)}}@keyframes wxrain{0%{transform:translateY(-2px);opacity:0}33%{opacity:1}100%{transform:translateY(5px);opacity:0}}
+</style>
+<main><header><div class="brand">CREWCHECK</div><span class="demo">PRÉVIA · DADOS FICTÍCIOS</span></header><h1>Agora</h1><p>Seu dia muda. Você decide o que aparece.</p>
+<div id="controls" class="controls" aria-label="Etapa da jornada"></div><div class="controls tight" aria-label="Tamanho"><button id="medium" aria-pressed="true">Detalhado</button><button id="compact" aria-pressed="false">Compacto</button><button id="offline" aria-pressed="false">Simular sem internet</button></div>
+<details class="config"><summary>Escolher o que exibir</summary><p>Ative só o que quer ver. O cartão reorganiza esses blocos ao longo do dia.</p><div id="choices" class="choices"></div><button id="restore">Restaurar padrão</button></details><section class="widget glow" aria-live="polite"><div class="top"><span class="label">✦ CREWCHECK AGORA</span><span id="state" class="state"></span></div><h2 id="headline"></h2><p id="lead" class="lead"></p><div id="journey" class="journey" hidden aria-hidden="true"><span id="journeyFill"></span></div><div id="rows" class="rows"></div><section class="mobility" id="mobility" hidden aria-label="Deslocamento simulado"><div class="mobhead"><strong id="mobTitle">Deslocamento</strong><output id="mobETA"></output></div><div id="route" class="route"><span class="route-track"></span><span class="route-fill"></span><span class="route-dot" aria-hidden="true">➜</span></div><div class="routelabels"><span id="mobOrigin"></span><span id="mobDest"></span></div><div class="mobcontrols"><button id="mobPlay" aria-pressed="false">▶ Simular trajeto</button><input type="range" min="0" max="100" step="1" value="0" id="mobRange" aria-label="Progresso do deslocamento simulado"></div><p id="mobNote" class="mobnote"></p></section>
+<div class="foot"><span id="fresh">Exemplo atualizado às 07h10</span><button id="open">Ver detalhes ↗</button></div></section><section id="timeline"><div class="timeHead"><strong>Avance o dia</strong><button id="play" aria-pressed="false">▶ Reproduzir</button></div><label for="travel">Horário simulado: <output id="daytime">06h00</output></label><input id="travel" class="range" type="range" min="0" max="5" step="1" value="0"><div class="ticks"><span>06h</span><span>12h</span><span>16h</span><span>20h</span></div><p class="upnext" id="upnext"></p></section><nav class="mini-cal" id="minical" aria-label="Calendário de exemplo"></nav><button id="motion" aria-pressed="false">Pausar movimento</button>
+<article><strong>O que fica fora da tela inicial</strong><p>Nome e endereço do hotel, escala completa, METAR/TAF e regras de jornada ficam a um toque. Por padrão, o widget não expõe esses detalhes.</p></article>
+<details><summary>Como o widget escolhe o que mostrar?</summary><p>Uma ação por vez. Antes da apresentação, destaca saída e tempo no aeroporto. Em jornada, sobe o próximo embarque. No pernoite, prioriza o traslado. Em folga ou férias, só antecipa detalhes a partir de 24 horas da próxima programação.</p></details>
+<p class="hint">Demonstração, não instalável. O botão de detalhes simula a abertura da tela correspondente do CrewCheck.</p>
+<dialog id="dlg"><h2 id="dtitle"></h2><p id="dtext"></p><form method="dialog"><button>Voltar</button></form></dialog>
+</main><script>
+const states=[
+{key:'Antes da APZ',status:'ANTES DA JORNADA',h:'Saia às 07h05',lead:'Apresentação às 08h30 · Brasília, BSB',rows:[['◷','45 min de trajeto','Saída sugerida · exemplo'],['☁','BSB · 23 °C · chuva às 08h','Previsão para o aeroporto'],['↗','BSB → GRU','Primeiro trecho · escala publicada']],detail:'Abriria a Saída Inteligente, com trajeto, margem, previsão do aeroporto e horário de apresentação.'},
+{key:'Em voo',status:'EM JORNADA',h:'Próximo trecho · 11h40',lead:'GRU → REC · 15 dez · horário local',rows:[['↗','Portão 24','Terminal 2 · informação de exemplo'],['☂','REC · 27 °C · chuva na chegada','Previsão para o destino'],['☾','Pernoite em Recife','Após o último trecho']],detail:'Abriria o voo correspondente, com a fonte do portão, previsão no destino e os próximos trechos.'},
+{key:'Pernoite',status:'PERNOITE',h:'Traslado amanhã · 05h30',lead:'Qua, 16 dez · Recife, REC · horário local',rows:[['◷','Apresentação às 06h45','Aeroporto do Recife'],['☁','REC · 25 °C · chuva às 05h','Previsão para o horário do traslado'],['☾','Reserva de hotel','Nome e endereço só dentro do CrewCheck']],detail:'Abriria o pernoite para ver reserva, hotel, endereço, confirmação e horário do traslado.'},
+{key:'Folga',status:'FOLGA HOJE',h:'Hoje é folga',lead:'Próxima programação: qui, 17 dez · 08h30',rows:[['▣','Ainda não começou','Detalhes a partir de 24 h do início'],['☀','24 °C · tempo aberto','Cidade escolhida · opcional']],detail:'Abriria a próxima programação, sem misturar horários de folga e trabalho.'},
+{key:'Férias',status:'FÉRIAS',h:'Você está de férias',lead:'Retorno ao trabalho: seg, 4 jan · 09h00',rows:[['▣','Próxima programação em 4 jan','Detalhes a partir de 24 h do início'],['☀','Previsão da cidade escolhida','Opcional e sem localização em segundo plano']],detail:'Abriria a escala no dia de retorno. Alertas operacionais ficam em silêncio até a janela de retorno.'}
+];
+const nativeContext=/*__AGORA_NATIVE_QA__*/null;
+let idx=nativeContext?.stage??0,small=false,stale=false;
+const el=id=>document.getElementById(id);
+const tile=(ico,title,sub)=>{const row=document.createElement('div');row.className='row';const i=document.createElement('i');i.textContent=ico;const box=document.createElement('div');const b=document.createElement('b');b.textContent=title;const s=document.createElement('span');s.textContent=sub;box.append(b,s);row.append(i,box);return row};
+states.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s.key;b.onclick=()=>{idx=i;render()};el('controls').append(b)});
+function render(){const s=states[idx];[...el('controls').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===idx));el('medium').setAttribute('aria-pressed',!small);el('compact').setAttribute('aria-pressed',small);el('offline').setAttribute('aria-pressed',stale);document.querySelector('.widget').classList.toggle('compact',small);el('state').textContent=stale?'SEM INTERNET':s.status;el('state').classList.toggle('stale',stale);el('headline').textContent=stale&&idx===0?'APZ às 08h30':s.h;el('lead').textContent=stale&&idx<3?'Horários salvos · confirme antes de sair':s.lead;el('fresh').textContent=stale?'Últimos dados salvos às 07h10':'Exemplo atualizado às 07h10';const rows=stale&&idx<3?[['▣','Escala salva no aparelho','Portão, previsão e traslado sem atualização']]:s.rows;el('rows').replaceChildren(...rows.map(x=>tile(...x)))}
+el('medium').onclick=()=>{small=false;render()};el('compact').onclick=()=>{small=true;render()};el('offline').onclick=()=>{stale=!stale;render()};el('open').onclick=()=>{el('dtitle').textContent=states[idx].key;el('dtext').textContent=(stale?'Mostraria os dados salvos e o aviso de desatualização. ':'')+states[idx].detail;el('dlg').showModal()};
+const course=[
+  [360,0,'BSB',21,'sol','Amanhecendo',425,'saída'],
+  [425,0,'BSB',23,'nuvens','Nuvens chegando',510,'apresentação'],
+  [510,1,'BSB',24,'chuva','Chuva no aeroporto',700,'próximo trecho'],
+  [700,1,'GRU',22,'nuvens','Céu encoberto',965,'chegada prevista'],
+  [965,2,'REC',27,'chuva','Chuva na chegada',1770,'traslado de amanhã'],
+  [1200,2,'REC',24,'noite','Noite no pernoite',1770,'traslado de amanhã']
+];
+const week=[['15','Jornada',0],['16','Pernoite',2],['17','Folga',3],['18','Jornada',1],['19','Férias',4]];
+const preset=[0,3,5,2,0]; let pos=preset[idx], day=idx===2?1:idx===3?2:0, timer=null, pauseMotion=false;
+const fmt=n=>String(Math.floor(n/60)%24).padStart(2,'0')+'h'+String(n%60).padStart(2,'0');
+const duration=n=>n<60?n+' min':Math.floor(n/60)+'h'+String(n%60).padStart(2,'0');
+const original=render;
+render=function(){
+  original();
+  const [t,,city,tmp,kind,caption,next,action]=course[pos];
+  const rest=idx>=3;
+  if(!stale&&day===0&&!rest&&pos===1){el('headline').textContent='Hora de sair';el('lead').textContent='Apresentação às 08h30 · Brasília, BSB'}
+  if(!stale&&day===0&&!rest&&pos===2){el('headline').textContent='Apresentação agora';el('lead').textContent='08h30 · Brasília, BSB';el('rows').children[0].replaceWith(tile('◷','Próximo trecho às 11h40','Origem BSB · portão ainda não divulgado'));el('rows').children[1].replaceWith(tile('☂','BSB · 24 °C · chuva','Meteorologia de exemplo'));el('rows').children[2].replaceWith(tile('▣','Ver escala completa','Abra o dia para consultar todos os trechos'))}
+  el('daytime').textContent=fmt(t);el('travel').value=pos;
+  el('travel').setAttribute('aria-valuetext',fmt(t));
+  el('upnext').textContent=day!==0||rest?'Toque em 15 para acompanhar a sequência completa de uma jornada.':stale?'Horários da escala salva · confirme dados operacionais.':'Faltam '+duration(next-t)+' para '+action+'.';
+  [...el('minical').children].forEach((b,i)=>b.setAttribute('aria-pressed',day===i));
+};
+function setPosition(n){pos=n;day=0;idx=course[pos][1];render()}
+function stop(){if(timer!==null){clearInterval(timer);timer=null}el('play').textContent='▶ Reproduzir';el('play').setAttribute('aria-pressed','false')}
+week.forEach(([num,kind,s],i)=>{const b=document.createElement('button');const n=document.createElement('b');n.textContent=num;b.append(n,kind);b.onclick=()=>{stop();day=i;idx=s;pos=preset[idx];render()};el('minical').append(b)});
+[...el('controls').children].forEach((b,i)=>{b.onclick=()=>{stop();idx=i;day=i===2?1:i===3?2:i===4?4:0;pos=preset[i];render()}});
+el('travel').oninput=e=>{stop();setPosition(+e.target.value)};
+el('play').onclick=()=>{if(timer!==null){stop();return}setPosition(0);el('play').textContent='❚❚ Pausar';el('play').setAttribute('aria-pressed','true');timer=setInterval(()=>{if(pos>=course.length-1){stop();return}setPosition(pos+1)},1750)};
+el('motion').onclick=()=>{pauseMotion=!pauseMotion;document.body.classList.toggle('motion-off',pauseMotion);el('motion').setAttribute('aria-pressed',pauseMotion);el('motion').textContent=pauseMotion?'Retomar movimento':'Pausar movimento';if(pauseMotion)stop()};
+render();
+
+const blocks=[
+ ['schedule','Escala e apresentação','Próxima apresentação, voo e retorno da folga.'],
+ ['leave','Saída inteligente','Horário sugerido para sair e margem de deslocamento.'],
+ ['gate','Portão e terminal','Só quando válidos para o trecho selecionado.'],
+ ['stay','Pernoite e traslado','Horário de saída do hotel, sem mostrar o endereço.'],
+ ['weather','Meteorologia','Ícone animado opcional em uma linha.']
+];
+const defaults={schedule:true,leave:true,gate:true,stay:true,weather:false};
+const prefKey='crewcheck-agora-v3-preview';
+let picks={...defaults};
+const pickupConfirmed=nativeContext?.pickup??true;
+try{const saved=nativeContext??JSON.parse(localStorage.getItem(prefKey));for(const [key] of blocks){if(typeof saved?.[key]==='boolean')picks[key]=saved[key]}}catch{}
+const persist=()=>{if(!nativeContext){try{localStorage.setItem(prefKey,JSON.stringify(picks))}catch{}}};
+const boxes={};
+for(const [key,label,desc] of blocks){
+ const row=document.createElement('label'), box=document.createElement('input'), body=document.createElement('span'), help=document.createElement('small');
+ box.type='checkbox';box.checked=picks[key];box.id='cfg-'+key;box.addEventListener('change',()=>{picks[key]=box.checked;persist();render()});boxes[key]=box;
+ help.textContent=desc;body.append(label,help);row.append(box,body);el('choices').append(row);
+}
+el('restore').onclick=()=>{picks={...defaults};for(const [k] of blocks)boxes[k].checked=picks[k];persist();render()};
+const renderV2=render;
+let previous='';
+render=function(){
+ renderV2();
+ const [t,,city,tmp,kind,caption,next,action]=course[pos];
+ const sc=picks.schedule, le=picks.leave, ga=picks.gate, st=picks.stay, we=picks.weather, rest=idx>=3;
+ const agendaHead=el('headline').textContent, agendaLead=el('lead').textContent;
+ const available=[
+  ['schedule','▣',idx===0?'APZ às 08h30':idx===1?'Próximo trecho às 11h40':idx===2?'APZ amanhã às 06h45':'Próxima programação',idx===0?'Brasília · BSB':idx===1?'Horário local':idx===2?'Recife · REC':agendaLead,sc],
+  ['leave','◷',pos===1?'Hora de sair':'Saia às 07h05','Saída sugerida · exemplo',le&&idx===0&&!stale],
+  ['gate','↗','Portão 24 · Terminal 2','Exemplo confirmado para este trecho',ga&&idx===1&&pos>=3&&!stale],
+  ['stay','☾',idx===2?(pickupConfirmed?'Traslado amanhã às 05h30':'Traslado a confirmar'):'Pernoite em Recife',idx===2?(pickupConfirmed?'Horário local · exemplo':'Sem horário confirmado no exemplo'):'Após o último trecho',st&&(idx===1||idx===2)&&!stale],
+  ['weather','☁',(rest?24:tmp)+' °C',rest?'Cidade escolhida · tempo aberto':city+' · '+caption,we&&!stale]
+ ].filter(x=>x[4]);
+ const order=idx===0?['leave','schedule','weather']:idx===1?['schedule','gate','stay','weather']:idx===2?['stay','schedule','weather']:['schedule','weather'];
+ available.sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]));
+ const first=available[0], useAgenda=first?.[0]==='schedule', hasAny=Object.values(picks).some(Boolean);
+ el('headline').textContent=first?(useAgenda&&idx!==2?((idx===0&&!le)?'APZ às 08h30':(idx===0&&stale)?'APZ às 08h30':idx===0?'APZ às 08h30':agendaHead):first[2]):hasAny?'Nada para mostrar agora':'Escolha o que mostrar';
+ el('lead').textContent=first?(stale?'Escala salva no aparelho':useAgenda&&rest?agendaLead:first[3]):hasAny?(stale?'Dados atualizados indisponíveis sem internet.':'Nenhum bloco escolhido se aplica neste momento.'):'Abra a configuração para montar seu widget.';
+ const visible=available.slice(1);
+ el('rows').replaceChildren(...visible.map(([,icon,title,sub])=>tile(icon,title,sub)));
+ el('state').textContent=stale?'SEM INTERNET':first&&['schedule','leave','gate','stay'].includes(first[0])?states[idx].status:'PERSONALIZADO';
+ const canProgress=!!first&&!stale&&day===0&&!rest&&((pos<2&&le)||(pos===2&&sc)||(pos>=4&&st&&pickupConfirmed));
+ el('journey').hidden=!canProgress;
+ el('journeyFill').style.width=(pos+1)*100/6+'%';
+ el('upnext').textContent=canProgress?'Faltam '+duration(next-t)+' para '+action+'.':'Arraste o horário para ver o cartão se reorganizar.';
+ const token=[el('headline').textContent,el('state').textContent].join('|');if(previous!==token){el('headline').classList.remove('changed');void el('headline').offsetWidth;el('headline').classList.add('changed');previous=token}
+ el('open').hidden=!first;el('open').onclick=()=>{const names={schedule:'Escala',leave:'Saída inteligente',gate:'Detalhes do voo',stay:'Pernoite',weather:'Meteorologia'};el('dtitle').textContent=names[first[0]];el('dtext').textContent='A versão Android abriria essa seção diretamente no CrewCheck.';el('dlg').showModal()};
+};
+render();
+let routeProgress=0, routeTimer=null, routeKey='';
+const routeSteps={base:{from:'Ponto de saída',to:'Brasília · BSB',mins:45,start:425},hotel:{from:'Hotel',to:'Recife · REC',mins:55,start:330}};
+function routeStop(){
+ if(routeTimer!==null){clearInterval(routeTimer);routeTimer=null}
+ el('mobPlay').setAttribute('aria-pressed','false');
+ el('mobPlay').textContent=routeProgress>=100?'↻ Simular de novo':routeProgress>0?'▶ Continuar trajeto':'▶ Simular trajeto';
+ el('route').classList.remove('in-motion');
+}
+function drawRoute(){
+ const key=idx===0&&picks.leave?'base':idx===2&&picks.stay&&picks.leave&&pickupConfirmed?'hotel':'';
+ if(key!==routeKey){routeProgress=0;routeStop();routeKey=key}
+ const visible=Boolean(key);el('mobility').hidden=!visible;
+ if(!visible)return;
+ if(stale||pauseMotion)routeStop();
+ const x=routeSteps[key],remaining=Math.ceil(x.mins*(100-routeProgress)/100);
+ el('mobOrigin').textContent=x.from;el('mobDest').textContent=x.to;
+ el('route').style.setProperty('--distance',routeProgress+'%');
+ el('mobRange').value=routeProgress;
+ el('mobRange').setAttribute('aria-valuetext',routeProgress+' por cento do trajeto simulado');
+ el('mobRange').disabled=stale;el('mobPlay').disabled=stale||pauseMotion;
+ el('mobTitle').textContent=stale?'Deslocamento sem atualização':routeProgress>=100?'Chegada ao aeroporto':routeProgress>0?'A caminho do aeroporto':'Deslocamento previsto';
+ el('mobETA').textContent=stale?'Sem previsão atual':routeProgress>=100?'Chegada simulada às '+fmt(x.start+x.mins):'Chegada '+fmt(x.start+x.mins)+' · '+remaining+' min';
+ el('mobNote').textContent=stale?'Mostrando apenas o progresso salvo desta simulação.':'Trajeto fictício · exige autorização de localização na versão real.';
+}
+el('mobPlay').onclick=()=>{
+ if(stale||pauseMotion||!routeKey)return;
+ if(routeTimer!==null){routeStop();return}
+ stop();
+ if(routeProgress>=100)routeProgress=0;
+ el('mobPlay').textContent='❚❚ Pausar trajeto';el('mobPlay').setAttribute('aria-pressed','true');el('route').classList.add('in-motion');
+ routeTimer=setInterval(()=>{routeProgress=Math.min(100,routeProgress+7);drawRoute();if(routeProgress===100)routeStop()},650);
+};
+el('mobRange').oninput=e=>{if(stale)return;routeProgress=+e.target.value;routeStop();drawRoute()};
+function meteoMark(kind){
+ const i=document.createElement('span');i.className='wxpill';i.setAttribute('aria-hidden','true');
+ const sunny='<g class="wxsun" stroke="#ffd786" fill="none" stroke-width="1.3" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10l2 2M19 5l-2 2M7 17l-2 2"/></g>';
+ const cloud='<path class="wxcloud" d="M6 16a3 3 0 1 1 0-6 5 5 0 0 1 9-1 3.5 3.5 0 1 1 2 7Z" fill="#cbeaff"/>';
+ const rain='<g stroke="#8bdcff" stroke-width="1.5" stroke-linecap="round"><path class="wxdrop" d="m8 16-1 3"/><path class="wxdrop" d="m12 16-1 3"/><path class="wxdrop" d="m16 16-1 3"/></g>';
+ const moon='<path class="wxcloud" fill="#dbe4ff" d="M18.5 14.2a7.9 7.9 0 0 1-8.8-9.8 8 8 0 1 0 8.8 9.8Z"/>';
+ i.innerHTML='<svg viewBox="0 0 24 24">'+(kind==='sol'?sunny:kind==='noite'?moon:cloud+(kind==='chuva'?rain:''))+'</svg>';return i;
+}
+const renderCustom=render;
+render=function(){
+ renderCustom();drawRoute();
+ if(!picks.weather||stale)return;
+ const kind=idx>=3?'sol':course[pos][4]; const fields=[el('headline'),...el('rows').querySelectorAll('b')];
+ const item=fields.find(x=>/°C/.test(x.textContent));
+ if(item){const icon=item.closest('.row')?.querySelector('i');if(icon){icon.replaceChildren(meteoMark(kind));icon.setAttribute('aria-hidden','true')}else{item.append(meteoMark(kind))}}
+};
+const setMotionPreference=el('motion').onclick;
+el('motion').onclick=()=>{setMotionPreference();drawRoute()};
+const playSchedule=el('play').onclick;
+el('play').onclick=()=>{routeStop();playSchedule()};
+render();
+</script></html>
