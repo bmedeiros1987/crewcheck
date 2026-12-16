@@ -35,3 +35,6 @@ jobs:
           path: qa/crewcheck-agora-android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Run the real widget and WebView on Android 15
+        timeout-minutes: 12
+        run: bash qa/crewcheck-agora-android/test/cloud-emulator.sh

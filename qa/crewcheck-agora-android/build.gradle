@@ -6,6 +6,7 @@ android {
         applicationId 'com.crewcheck.agora.qa'
         minSdk 26
         targetSdk 36
+        testInstrumentationRunner 'com.crewcheck.agora.AgoraHostSmoke'
         versionCode 2
         versionName '1.1-qa'
     }
