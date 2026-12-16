@@ -1,0 +1,37 @@
+name: CrewCheck Agora Android QA
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'qa/crewcheck-agora-android/**'
+      - '.github/workflows/crewcheck-agora-qa.yml'
+permissions:
+  contents: read
+jobs:
+  widget-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate widget business rules
+        run: |
+          d=qa/crewcheck-agora-android
+          javac -d "$RUNNER_TEMP/widget-fixture" "$d/src/main/java/com/crewcheck/agora/AgoraState.java" "$d/test/AgoraFixture.java"
+          java -cp "$RUNNER_TEMP/widget-fixture" com.crewcheck.agora.AgoraFixture
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-36 build-tools;35.0.0'
+      - run: gradle -p qa/crewcheck-agora-android --no-daemon :assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrewCheck-Agora-Android-QA
+          path: qa/crewcheck-agora-android/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
