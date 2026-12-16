@@ -2,6 +2,7 @@ package com.crewcheck.agora;
 
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
+import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -16,6 +17,17 @@ public final class PreviewActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        showPreview();
+    }
+
+    @Override public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        showPreview();
+    }
+
+    private void showPreview() {
+        disposePreview();
         int widgetId = getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
         AgoraPreview.Context context = null;
         if (AgoraWidget.owns(this, AppWidgetManager.getInstance(this), widgetId)) {
@@ -55,8 +67,11 @@ public final class PreviewActivity extends Activity {
 
     @Override public void onPause() { if (web != null) web.onPause(); super.onPause(); }
     @Override public void onResume() { super.onResume(); if (web != null) web.onResume(); }
-    @Override public void onDestroy() {
+    private void disposePreview() {
         if (web != null) { setContentView(new android.widget.FrameLayout(this)); web.destroy(); web = null; }
+    }
+    @Override public void onDestroy() {
+        disposePreview();
         super.onDestroy();
     }
 }

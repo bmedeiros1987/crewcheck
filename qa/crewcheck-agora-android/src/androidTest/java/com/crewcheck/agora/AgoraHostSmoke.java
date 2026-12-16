@@ -135,8 +135,19 @@ public final class AgoraHostSmoke extends Instrumentation {
                 var event = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point.get()[0],point.get()[1],0);
                 try { sendPointerSync(event); } finally { event.recycle(); }
             }
-            require(resumed.await(10,TimeUnit.SECONDS),"preview did not resume after widget tap");
-            var activity = preview.get();
+            // NEW_TASK may deliver a fresh widget intent to the same top Activity.
+            // A resumed callback only covers the newly started instance.
+            long deadline=SystemClock.uptimeMillis()+10_000;
+            var reused = new AtomicReference<Activity>();
+            while (preview.get()==null && reused.get()==null && SystemClock.uptimeMillis()<deadline) {
+                runOnMainSync(() -> {
+                    if (seed.getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1)==id)
+                        reused.set(seed);
+                });
+                if (preview.get()==null && reused.get()==null) resumed.await(100,TimeUnit.MILLISECONDS);
+            }
+            var activity = preview.get()!=null ? preview.get() : reused.get();
+            require(activity!=null,"preview did not resume or receive new widget intent after tap");
             try {
                 require(activity.getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1)==id,
                     "correct widget ID delivered");
@@ -162,7 +173,15 @@ public final class AgoraHostSmoke extends Instrumentation {
                 }
                 require(want.equals(got),"preview state expected "+want+" but was "+got);
             } finally {
-                runOnMainSync(activity::finish);
+                if (activity==seed) {
+                    // Preview replaces its WebView on a new intent. Reattach the mock
+                    // launcher overlay after inspecting the actual WebView.
+                    runOnMainSync(() -> {
+                        var parent = (ViewGroup) host.getParent();
+                        if (parent.getParent()!=null) ((ViewGroup)parent.getParent()).removeView(parent);
+                        seed.addContentView(parent,new ViewGroup.LayoutParams(-1,-1));
+                    });
+                } else runOnMainSync(activity::finish);
                 waitForIdleSync();
             }
         } finally {app.unregisterActivityLifecycleCallbacks(listener);}

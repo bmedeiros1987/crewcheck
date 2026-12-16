@@ -7,8 +7,8 @@ android {
         minSdk 26
         targetSdk 36
         testInstrumentationRunner 'com.crewcheck.agora.AgoraHostSmoke'
-        versionCode 2
-        versionName '1.1-qa'
+        versionCode 3
+        versionName '1.2-qa'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
