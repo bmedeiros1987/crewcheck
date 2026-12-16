@@ -9,11 +9,25 @@ fi
 sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
 printf 'no\n' | avdmanager create avd --force --name agora_ci --package "$image"
-emulator -avd agora_ci -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on >"$RUNNER_TEMP/agora-emulator.log" 2>&1 &
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+emu="$sdk/emulator/emulator"
+test -x "$emu"
+"$emu" -accel-check
+adb start-server
+"$emu" -avd agora_ci -port 5554 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on >"$RUNNER_TEMP/agora-emulator.log" 2>&1 &
 emu_pid=$!
 trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || kill "$emu_pid" 2>/dev/null || true' EXIT
 export ANDROID_SERIAL=emulator-5554
-timeout 180 adb wait-for-device
+for n in {1..75}; do
+  if ! kill -0 "$emu_pid" 2>/dev/null; then tail -100 "$RUNNER_TEMP/agora-emulator.log"; exit 1; fi
+  [[ "$(adb get-state 2>/dev/null || true)" == device ]] && break
+  sleep 2
+done
+if [[ "$(adb get-state 2>/dev/null || true)" != device ]]; then
+  tail -100 "$RUNNER_TEMP/agora-emulator.log"
+  adb devices -l
+  exit 1
+fi
 for n in {1..70}; do
   [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]] && break
   sleep 2
