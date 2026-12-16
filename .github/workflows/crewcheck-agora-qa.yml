@@ -20,7 +20,7 @@ jobs:
       - name: Validate widget business rules
         run: |
           d=qa/crewcheck-agora-android
-          javac -d "$RUNNER_TEMP/widget-fixture" "$d/src/main/java/com/crewcheck/agora/AgoraState.java" "$d/test/AgoraFixture.java"
+          javac -d "$RUNNER_TEMP/widget-fixture" "$d/src/main/java/com/crewcheck/agora/"{AgoraState,AgoraPreview}.java "$d/test/AgoraFixture.java"
           java -cp "$RUNNER_TEMP/widget-fixture" com.crewcheck.agora.AgoraFixture
       - uses: gradle/actions/setup-gradle@v6
         with:

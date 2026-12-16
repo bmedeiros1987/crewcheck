@@ -38,6 +38,7 @@ public final class ConfigActivity extends Activity {
         var schedule = check(panel, "Escala e apresentação", prefs.getBoolean("schedule", true));
         var mobility = check(panel, "Deslocamento (simulado)", prefs.getBoolean("mobility", true));
         var overnight = check(panel, "Pernoite", prefs.getBoolean("overnight", true));
+        var gate = check(panel, "Portão e terminal (só na prévia)", prefs.getBoolean("gate", true));
         var weather = check(panel, "Meteorologia (opcional)", prefs.getBoolean("weather", false));
         var pickup = check(panel, "Traslado confirmado no exemplo de pernoite", prefs.getBoolean("pickup", true));
         var progressLabel = new TextView(this);
@@ -54,7 +55,7 @@ public final class ConfigActivity extends Activity {
             if (!AgoraWidget.owns(this, manager, id)) { finish(); return; }
             prefs.edit().putInt("stage", stage.getSelectedItemPosition()).putBoolean("schedule", schedule.isChecked())
                 .putBoolean("mobility", mobility.isChecked()).putBoolean("overnight", overnight.isChecked())
-                .putBoolean("weather", weather.isChecked()).putBoolean("pickup", pickup.isChecked())
+                .putBoolean("gate", gate.isChecked()).putBoolean("weather", weather.isChecked()).putBoolean("pickup", pickup.isChecked())
                 .putInt("progress", progress.getProgress()).putLong("start", System.currentTimeMillis()).apply();
             AgoraWidget.render(this, manager, id);
             setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id));

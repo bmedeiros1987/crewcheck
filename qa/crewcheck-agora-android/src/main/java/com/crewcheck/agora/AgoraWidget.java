@@ -7,7 +7,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.SystemClock;
+import android.text.format.DateFormat;
+import java.util.Date;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -22,7 +23,7 @@ public final class AgoraWidget extends AppWidgetProvider {
     }
     @Override public void onReceive(Context c, Intent intent) {
         super.onReceive(c, intent);
-        if (Intent.ACTION_TIME_CHANGED.equals(intent.getAction())) {
+        if (Intent.ACTION_TIME_CHANGED.equals(intent.getAction()) || Intent.ACTION_TIMEZONE_CHANGED.equals(intent.getAction())) {
             AppWidgetManager m = AppWidgetManager.getInstance(c);
             onUpdate(c, m, m.getAppWidgetIds(new ComponentName(c, AgoraWidget.class)));
         }
@@ -56,16 +57,17 @@ public final class AgoraWidget extends AppWidgetProvider {
         v.setTextViewText(R.id.next, model.next());
         v.setViewVisibility(R.id.next, model.next().isEmpty() ? View.GONE : View.VISIBLE);
         boolean detailed = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 172) >= 168;
-        boolean countdown = model.until() > now && model.until() - now < 3600_000;
-        v.setViewVisibility(R.id.countdown, countdown ? View.VISIBLE : View.GONE);
-        v.setChronometerCountDown(R.id.countdown, countdown);
-        v.setChronometer(R.id.countdown, SystemClock.elapsedRealtime() + (countdown ? model.until() - now : 0), "Teste · %s", countdown);
+        long displayTime = AgoraState.displayTime(AgoraState.Stage.values()[ordinal],
+            p.getBoolean("schedule", true), apz, model);
+        v.setTextViewText(R.id.event_clock, displayTime > 0
+            ? "Horário do exemplo · " + DateFormat.getTimeFormat(c).format(new Date(displayTime)) : "");
+        v.setViewVisibility(R.id.event_clock, displayTime > 0 ? View.VISIBLE : View.GONE);
         v.setTextViewText(R.id.weather, model.weather());
         v.setViewVisibility(R.id.weather, model.weather().isEmpty() || !detailed ? View.GONE : View.VISIBLE);
         v.setViewVisibility(R.id.route, model.progress() < 0 || !detailed ? View.GONE : View.VISIBLE);
         v.setProgressBar(R.id.route, 100, Math.max(0, model.progress()), false);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
-        v.setOnClickPendingIntent(R.id.card, PendingIntent.getActivity(c, id, new Intent(c, PreviewActivity.class), flags));
+        v.setOnClickPendingIntent(R.id.card, PendingIntent.getActivity(c, id, new Intent(c, PreviewActivity.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), flags));
         v.setOnClickPendingIntent(R.id.settings, PendingIntent.getActivity(c, id,
             new Intent(c, ConfigActivity.class).setAction(EDIT).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id), flags));
         m.updateAppWidget(id, v);

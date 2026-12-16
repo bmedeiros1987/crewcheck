@@ -28,7 +28,8 @@ const states=[
 {key:'Folga',status:'FOLGA HOJE',h:'Hoje é folga',lead:'Próxima programação: qui, 17 dez · 08h30',rows:[['▣','Ainda não começou','Detalhes a partir de 24 h do início'],['☀','24 °C · tempo aberto','Cidade escolhida · opcional']],detail:'Abriria a próxima programação, sem misturar horários de folga e trabalho.'},
 {key:'Férias',status:'FÉRIAS',h:'Você está de férias',lead:'Retorno ao trabalho: seg, 4 jan · 09h00',rows:[['▣','Próxima programação em 4 jan','Detalhes a partir de 24 h do início'],['☀','Previsão da cidade escolhida','Opcional e sem localização em segundo plano']],detail:'Abriria a escala no dia de retorno. Alertas operacionais ficam em silêncio até a janela de retorno.'}
 ];
-let idx=0,small=false,stale=false;
+const nativeContext=/*__AGORA_NATIVE_QA__*/null;
+let idx=nativeContext?.stage??0,small=false,stale=false;
 const el=id=>document.getElementById(id);
 const tile=(ico,title,sub)=>{const row=document.createElement('div');row.className='row';const i=document.createElement('i');i.textContent=ico;const box=document.createElement('div');const b=document.createElement('b');b.textContent=title;const s=document.createElement('span');s.textContent=sub;box.append(b,s);row.append(i,box);return row};
 states.forEach((s,i)=>{const b=document.createElement('button');b.textContent=s.key;b.onclick=()=>{idx=i;render()};el('controls').append(b)});
@@ -43,7 +44,7 @@ const course=[
   [1200,2,'REC',24,'noite','Noite no pernoite',1770,'traslado de amanhã']
 ];
 const week=[['15','Jornada',0],['16','Pernoite',2],['17','Folga',3],['18','Jornada',1],['19','Férias',4]];
-const preset=[0,3,5,2,0]; let pos=0, day=0, timer=null, pauseMotion=false;
+const preset=[0,3,5,2,0]; let pos=preset[idx], day=idx===2?1:idx===3?2:0, timer=null, pauseMotion=false;
 const fmt=n=>String(Math.floor(n/60)%24).padStart(2,'0')+'h'+String(n%60).padStart(2,'0');
 const duration=n=>n<60?n+' min':Math.floor(n/60)+'h'+String(n%60).padStart(2,'0');
 const original=render;
@@ -77,8 +78,9 @@ const blocks=[
 const defaults={schedule:true,leave:true,gate:true,stay:true,weather:false};
 const prefKey='crewcheck-agora-v3-preview';
 let picks={...defaults};
-try{const saved=JSON.parse(localStorage.getItem(prefKey));for(const [key] of blocks){if(typeof saved?.[key]==='boolean')picks[key]=saved[key]}}catch{}
-const persist=()=>{try{localStorage.setItem(prefKey,JSON.stringify(picks))}catch{}};
+const pickupConfirmed=nativeContext?.pickup??true;
+try{const saved=nativeContext??JSON.parse(localStorage.getItem(prefKey));for(const [key] of blocks){if(typeof saved?.[key]==='boolean')picks[key]=saved[key]}}catch{}
+const persist=()=>{if(!nativeContext){try{localStorage.setItem(prefKey,JSON.stringify(picks))}catch{}}};
 const boxes={};
 for(const [key,label,desc] of blocks){
  const row=document.createElement('label'), box=document.createElement('input'), body=document.createElement('span'), help=document.createElement('small');
@@ -97,7 +99,7 @@ render=function(){
   ['schedule','▣',idx===0?'APZ às 08h30':idx===1?'Próximo trecho às 11h40':idx===2?'APZ amanhã às 06h45':'Próxima programação',idx===0?'Brasília · BSB':idx===1?'Horário local':idx===2?'Recife · REC':agendaLead,sc],
   ['leave','◷',pos===1?'Hora de sair':'Saia às 07h05','Saída sugerida · exemplo',le&&idx===0&&!stale],
   ['gate','↗','Portão 24 · Terminal 2','Exemplo confirmado para este trecho',ga&&idx===1&&pos>=3&&!stale],
-  ['stay','☾',idx===2?'Traslado amanhã às 05h30':'Pernoite em Recife',idx===2?'Horário local · exemplo':'Após o último trecho',st&&(idx===1||idx===2)&&!stale],
+  ['stay','☾',idx===2?(pickupConfirmed?'Traslado amanhã às 05h30':'Traslado a confirmar'):'Pernoite em Recife',idx===2?(pickupConfirmed?'Horário local · exemplo':'Sem horário confirmado no exemplo'):'Após o último trecho',st&&(idx===1||idx===2)&&!stale],
   ['weather','☁',(rest?24:tmp)+' °C',rest?'Cidade escolhida · tempo aberto':city+' · '+caption,we&&!stale]
  ].filter(x=>x[4]);
  const order=idx===0?['leave','schedule','weather']:idx===1?['schedule','gate','stay','weather']:idx===2?['stay','schedule','weather']:['schedule','weather'];
@@ -108,7 +110,7 @@ render=function(){
  const visible=available.slice(1);
  el('rows').replaceChildren(...visible.map(([,icon,title,sub])=>tile(icon,title,sub)));
  el('state').textContent=stale?'SEM INTERNET':first&&['schedule','leave','gate','stay'].includes(first[0])?states[idx].status:'PERSONALIZADO';
- const canProgress=!!first&&!stale&&day===0&&!rest&&((pos<2&&le)||(pos===2&&sc)||(pos>=4&&st));
+ const canProgress=!!first&&!stale&&day===0&&!rest&&((pos<2&&le)||(pos===2&&sc)||(pos>=4&&st&&pickupConfirmed));
  el('journey').hidden=!canProgress;
  el('journeyFill').style.width=(pos+1)*100/6+'%';
  el('upnext').textContent=canProgress?'Faltam '+duration(next-t)+' para '+action+'.':'Arraste o horário para ver o cartão se reorganizar.';
@@ -125,7 +127,7 @@ function routeStop(){
  el('route').classList.remove('in-motion');
 }
 function drawRoute(){
- const key=idx===0&&picks.leave?'base':idx===2&&picks.stay?'hotel':'';
+ const key=idx===0&&picks.leave?'base':idx===2&&picks.stay&&picks.leave&&pickupConfirmed?'hotel':'';
  if(key!==routeKey){routeProgress=0;routeStop();routeKey=key}
  const visible=Boolean(key);el('mobility').hidden=!visible;
  if(!visible)return;
