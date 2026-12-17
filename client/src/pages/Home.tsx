@@ -1248,42 +1248,46 @@ function projectedFlightQuality(event: ZeroLeg): number {
 }
 
 function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
-  const output: ZeroLeg[] = [];
-  const flightIndex = new Map<string, number>();
-  const route = (event: ZeroLeg) => [
-    String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
-    String(event.origin || '').toUpperCase(),
-    String(event.destination || '').toUpperCase(),
-  ].join('|');
-  const publishedKey = (event: ZeroLeg) => [event.canonical?.date || dateChip(event.date), route(event)].join('|');
-  // The canonicalizer can position a departure with a missing clock at 00:00.
-  // Keep the existing daily quality comparison for that ambiguous group.
-  const incomplete = new Set<string>();
-  for (const event of events) {
-    if (event.kind === 'flight' && (!event.canonical?.startDateTime ||
-        !/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(event.leg?.departureTime || '')))) {
-      incomplete.add(publishedKey(event));
+  // Compare intervals only inside this projection. A revised clock must never
+  // become a persistent identity or move a flight's published competence.
+  type Candidate = { index: number; day: string; start: number; end: number; quality: number; timed: boolean };
+  const routes = new Map<string, Candidate[]>();
+  const clock = (value?: string | null) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(value || ''));
+  events.forEach((event, index) => {
+    if (event.kind !== 'flight') return;
+    const key = [
+      String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
+      String(event.origin || '').toUpperCase(),
+      String(event.destination || '').toUpperCase(),
+    ].join('|');
+    const group = routes.get(key) || [];
+    const start = Date.parse(event.canonical?.startDateTime || '');
+    const end = Date.parse(event.canonical?.endDateTime || '');
+    // A canonical midnight placeholder is not evidence of another departure.
+    const timed = end > start && clock(event.leg?.departureTime) && clock(event.leg?.arrivalTime);
+    group.push({ index, day: event.canonical?.date || dateChip(event.date), start, end, timed, quality: projectedFlightQuality(event) });
+    routes.set(key, group);
+  });
+  const selected = new Set<number>();
+  for (const group of routes.values()) {
+    // Prefer the existing quality ranking for overlapping versions. Disjoint
+    // returns on the same route survive, even on the same published day.
+    const coveredDays = new Set(group.filter(item => item.timed).map(item => item.day));
+    const retained: Candidate[] = [];
+    group.sort((a, b) => Number(b.timed) - Number(a.timed) || b.quality - a.quality || (a.timed ? a.start - b.start : 0));
+    for (const item of group) {
+      if (item.timed) {
+        if (retained.some(other => item.start < other.end && other.start < item.end)) continue;
+        retained.push(item);
+      } else {
+        // Preserve at most one incomplete row if this day has no timed source.
+        if (coveredDays.has(item.day)) continue;
+        coveredDays.add(item.day);
+      }
+      selected.add(item.index);
     }
   }
-  for (const event of events) {
-    if (event.kind !== 'flight') {
-      output.push(event);
-      continue;
-    }
-    // Within this projection only. Never persist a clock as an identity across
-    // roster revisions. Nominal competence still uses the published date.
-    const daily = publishedKey(event);
-    const key = !incomplete.has(daily) && event.canonical?.startDateTime
-      ? [event.canonical.startDateTime, route(event)].join('|') : daily;
-    const existingIndex = flightIndex.get(key);
-    if (existingIndex === undefined) {
-      flightIndex.set(key, output.length);
-      output.push(event);
-      continue;
-    }
-    if (projectedFlightQuality(event) > projectedFlightQuality(output[existingIndex])) output[existingIndex] = event;
-  }
-  return output;
+  return events.filter((event, index) => event.kind !== 'flight' || selected.has(index));
 }
 
 function eventStartDateTime(event: ZeroLeg): Date {

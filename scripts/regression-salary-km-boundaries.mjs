@@ -149,6 +149,18 @@ try {
     const same = calculateSalary(buildLegs(overlapping),overlapping);
     assert.equal(same.sectors, 1, 'same physical start repeated under two published dates');
     assert.equal(same.kmTotal, same.rows[0].km);
+    for (const versions of [
+      [{...day,dutyReport:'20:30',legs:[leg('QA1000','POA','GRU','21:30','22:30')]},
+       {...day,dutyReport:'21:00',legs:[leg('QA1000','POA','GRU','21:45','22:45')]}],
+      [overlapping.days[0],{...overlapping.days[1],legs:[leg('QA1000','POA','GRU','00:45','01:45')]}],
+    ]) {
+      for (const days of [versions,versions.toReversed()]) {
+        const revised = {...repeatedRoute,days};
+        const corrected = calculateSalary(buildLegs(revised), revised);
+        assert.equal(corrected.sectors, 1, 'overlapping corrections cannot pay twice');
+        assert.equal(corrected.kmTotal, same.kmTotal);
+      }
+    }
     const [known] = buildLegs({...repeatedRoute, days:[day]});
     const incomplete = structuredClone(known);
     incomplete.leg.departureTime = '';
@@ -159,6 +171,18 @@ try {
       const partial = calculateSalary(pair, repeatedRoute);
       assert.equal(partial.sectors, 1, 'an unproven midnight fallback cannot invent another sector');
       assert.equal(partial.rows[0].timeKnown, true, 'retain the existing higher-quality record');
+    }
+    const late = structuredClone(known);
+    late.canonical.startDateTime='2026-01-29T04:00:00.000Z';
+    late.canonical.endDateTime='2026-01-29T05:00:00.000Z';
+    late.leg.departureTime = late.departure = '01:00';
+    late.leg.arrivalTime = late.arrival = '02:00';
+    late.date = new Date(late.canonical.startDateTime);
+    late.id = late.canonical.id = 'synthetic-second-turn';
+    for (const triplet of [[known,incomplete,late],[late,known,incomplete]]) {
+      const mixed = calculateSalary(triplet, repeatedRoute);
+      assert.equal(mixed.sectors, 2, 'one unproven duplicate cannot erase two complete rotations');
+      assert.equal(mixed.kmTotal, 2 * same.kmTotal);
     }
     console.log('PASS', tz, 'two rotations on one duty, overlapping publications and retries');
   }
