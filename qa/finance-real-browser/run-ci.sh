@@ -7,16 +7,24 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$here/../.."
 mode=${1:---preflight}
 case "$mode" in --preflight|--prepare-only|--run|--ci) ;; *) exit 64;; esac
-candidate=3006d8b70cdf111d85ceda9099e448fb479939d2
-raw=01ff16ab68025f3193e0b5408396157b8e50e472
+candidate=68b12448a39f4706dcf4e812f72f294cd8c0d418
+raw=74da4d7129f55acc27c39580bbdaed90edf54886
+previous=3083f0373d40312359fc58983d3c5c02763c10a5
+prior=3006d8b70cdf111d85ceda9099e448fb479939d2
+prior_tree=01ff16ab68025f3193e0b5408396157b8e50e472
 base=53f4fceef90eeeeaf99f8a8097b8829ec86d5b6d
 image=sha256:0f1a0ccadda3a1734d1db557e203ec58621d56fa248525016e85fe4f631311ec
 repo_digest=mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
-test "$(git rev-parse "$candidate^{tree}")" = "$raw"
-test "$(git rev-parse "$candidate^")" = "$base"
+test "$(git rev-parse "$candidate^")" = "$previous"
+test "$(git rev-parse "$previous^")" = "$prior"
+test "$(git rev-parse "$prior^{tree}")" = "$prior_tree"
+test "$(git rev-parse "$prior^")" = "$base"
 test "$(git rev-parse "$base^{tree}")" = 582f3148e5e77ffac1a17f005c938022adddcfe5
-git diff --quiet "$base" "$candidate" -- .github/workflows
-node -e 'const s=require(process.argv[1]);require("node:assert/strict").deepEqual([s.sourceSha,s.rawTree,s.base],process.argv.slice(2))' "$here/source.json" "$candidate" "$raw" "$base"
+git diff --quiet "$base" "$prior" -- .github/workflows
+git diff --quiet "$previous" "$candidate" -- .github/workflows
+diff -u <(printf '%s\n' scripts/regression-roster-json-roundtrip.mjs scripts/regression-v14-3-76-telegram-platform-roster-sync.mjs scripts/v14376/apply.mjs server/platform.mjs) \
+  <(git diff --name-only "$previous" "$candidate" | LC_ALL=C sort)
+node -e 'const s=require(process.argv[1]);require("node:assert/strict").deepEqual([s.sourceSha,s.rawTree,s.base,s.priorQa,s.priorProduct,s.priorTree],process.argv.slice(2))' "$here/source.json" "$candidate" "$raw" "$base" "$previous" "$prior" "$prior_tree"
 printf 'Frozen product commit %s tree %s\n' "$candidate" "$raw"
 if [[ $mode == --ci ]]; then
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bmedeiros1987/crewcheck ]]
@@ -25,12 +33,24 @@ if [[ $mode == --ci ]]; then
   test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
   test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $candidate"
   test -z "$(git status --porcelain)"
-  diff -u <(printf '%s\n' .github/workflows/qa-finance-acceptance.yml qa/finance-real-browser/{README.md,browser-client.py,fixtures.mjs,prepared-sha256.txt,run-browser-qa.mjs,run-ci.sh,source.json} | LC_ALL=C sort) \
+  diff -u <(printf '%s\n' .github/workflows/qa-finance-acceptance.yml qa/finance-real-browser/{README.md,browser-client.py,prepared-sha256.txt,run-browser-qa.mjs,run-ci.sh,source.json} | LC_ALL=C sort) \
     <(git diff --name-only "$candidate" HEAD | LC_ALL=C sort)
 fi
 dir=$(mktemp -d /tmp/cc-fin.XXXXXXXX)
 trap 'rm -rf -- "$dir"' EXIT
 mkdir "$dir"/{home,config,cache}
+# Exclude the already committed QA files from both product archives.
+# A temporary index leaves the checkout and its index untouched.
+product_tree() (
+  export GIT_INDEX_FILE="$dir/index-$1"
+  git read-tree "$1"
+  git ls-files qa/finance-real-browser .github/workflows/qa-finance-acceptance.yml | git update-index --force-remove --stdin
+  git write-tree
+)
+test "$(product_tree "$previous")" = "$prior_tree"
+test "$(product_tree "$candidate")" = "$raw"
+git diff --quiet "$base" "$raw" -- .github/workflows
+git show "$prior:server/platform.mjs" > "$dir/prior-platform.mjs"
 product="$dir/prepared"
 clean=(env -i PATH="$PATH" HOME="$dir/home" XDG_CONFIG_HOME="$dir/config" XDG_CACHE_HOME="$dir/cache" TZ=America/Sao_Paulo)
 docker_local=("${clean[@]}" docker --host unix:///var/run/docker.sock)
@@ -62,7 +82,7 @@ if [[ $mode != --prepare-only ]]; then
   if [[ $mode == --preflight ]]; then exit 0; fi
 fi
 mkdir "$product"
-git archive "$candidate" | tar -xf - -C "$product"
+git archive "$raw" | tar -xf - -C "$product"
 cp "$here"/{source.json,run-browser-qa.mjs,browser-client.py,prepared-sha256.txt} "$dir/"
 cd "$product"
 if [[ $mode == --ci ]]; then
@@ -88,6 +108,7 @@ NODE
 "${clean[@]}" node scripts/v139/apply.mjs
 sha256sum --quiet -c "$here/prepared-sha256.txt"
 echo 'Prepared source fingerprints matched'
+"${clean[@]}" node scripts/regression-roster-json-roundtrip.mjs
 cp "$here/fixtures.mjs" ./qa-fixtures.mjs
 "${clean[@]}" node qa-fixtures.mjs
 rm qa-fixtures.mjs

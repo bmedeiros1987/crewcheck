@@ -59,6 +59,9 @@ SEP = '01/09/2026 a 30/09/2026'
 FEB = '01/02/2026 a 28/02/2026'
 ROSTER_POST = ('/api/rosters', '/api/platform/rosters/sync')
 WRITES = {owner: {} for owner in config['owners']}
+# Only the generated test roster fields pass back on the private child pipe.
+# Do not forward requests, credentials, headers or file attachments to the log.
+SUBMITTED = {owner: {} for owner in config['owners']}
 CASES = {}
 stage = 'init'
 expect.set_options(timeout=18000)
@@ -169,6 +172,9 @@ def import_pdf(page, owner, number, period):
         assert r['isActive'] and r['id'] and r['checksum']
         saved = {'id': r['id'], 'checksum': r['checksum']}
         assert WRITES[owner].setdefault(period, saved) == saved
+        posted = resp.request.post_data_json['roster']
+        fields = {k: posted[k] for k in ('year','month','crewId','days') if k in posted}
+        assert json.dumps(SUBMITTED[owner].setdefault(period, fields)) == json.dumps(fields)
     page.wait_for_url(re.compile(re.escape(origin)+r'/result(?:[?#].*)?$'))
     page.locator('.cz-app[data-view=roster]').wait_for()
     expect(page.locator('.cc-import-confirm-activate')).to_have_count(0)
@@ -363,7 +369,7 @@ try:
     with sync_playwright() as pw, launch_chromium(pw) as browser:
         check_sandbox(browser)
         run(browser)
-        print(json.dumps(dict(sandbox=True,browser=browser.version,writes=WRITES,cases=CASES,completed=True)))
+        print(json.dumps(dict(sandbox=True,browser=browser.version,writes=WRITES,submitted=SUBMITTED,cases=CASES,completed=True)))
 except Exception as error:
     print('CHECK_FAILED',stage,type(error).__name__,next((f.lineno for f in reversed(traceback.extract_tb(error.__traceback__)) if f.filename==__file__),0),file=sys.stderr)
     sys.exit(1)

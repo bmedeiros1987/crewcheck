@@ -4,7 +4,9 @@ Esta configuração local prepara o teste. Um resultado PREPARED ONLY ou a saíd
 
 ## Identidade
 
-O arquivo source.json fixa a árvore de produto 01ff16ab68025f3193e0b5408396157b8e50e472 em um commit local de composição 3006d8b70cdf111d85ceda9099e448fb479939d2, filho da base 53f4fcee. A árvore é o resultado de aplicar em 3510cb10 apenas o delta de 7fe7f7bc a b790cfdf. O commit seguinte contém exclusivamente o teste e seu roteiro. Não é uma mudança nas tarifas nem uma versão instalada.
+O teste usa o produto `68b12448a39f4706dcf4e812f72f294cd8c0d418`. Ao excluir do índice temporário os arquivos de QA, a árvore de produto é `74da4d7129f55acc27c39580bbdaed90edf54886`. O delta de produto em relação à [primeira rodada](https://github.com/bmedeiros1987/crewcheck/actions/runs/50149197521/job/154641959405) é restrito ao gravador de escalas, seu preparo e duas regressões. O checkout de cinco commits permite conferir a cadeia completa até a base `53f4fcee`, inclusive a composição anterior `3006d8b7` com árvore `01ff16ab`. A branch tem finalidade exclusiva de teste.
+
+Na primeira rodada, o navegador concluiu os 18 passos, mas a verificação final falhou em 52 leituras e nas cinco escalas persistidas. O novo teste preserva a validação de SHA-256 sobre os dados relidos. Para separar conteúdo e representação, compara os campos de identidade dos cinco envios fictícios, tratados pelas funções da versão anterior, com o JSON nativo e com o texto obtido diretamente por SQL. Exige igualdade estrutural, preservação da ordem de arrays e demonstração da divergência com a serialização anterior. O relatório contém apenas contagens e etapas. O teste adicional do gravador usa um adaptador sintético para simular reordenação e mudanças indevidas, com rejeições via `openActiveRoster`. A leitura de versões legadas permanece inalterada. Não há reparo de linhas históricas.
 
 O [ensaio de referência](https://github.com/bmedeiros1987/crewcheck/actions/runs/45307410679/job/138154514869) rodou sobre b60449ae e exercitou exclusão. Este teste adapta apenas o isolamento do servidor e do navegador e o padrão de armazenamento descartável de scripts/regression-financial-ledger-mysql.mjs. Não executa exclusões. Verifica a origem persistida dos cálculos e a recomposição de previsões. O livro financeiro está desligado. Um valor previsto não é comprovante de pagamento.
 
@@ -34,8 +36,6 @@ O navegador autentica contas fictícias com senhas efêmeras, importa PDFs pelo 
 
 Para A, B e C, o teste recarrega o extrato e volta a entrar em outro contexto, sem o armazenamento do primeiro. Exige consultas ao histórico e ao detalhe da escala e confere a identidade das respostas. A leitura SQL deve encontrar cinco escalas, uma ativa por conta. O teste distingue os registros de atividade das datas civis. Também confere os checksums do corpo retornado e do JSON relido. Se a ordem das propriedades mudar, o teste registra a divergência e falha. A aprovação exige resultado PASS na linha de saída, encerramento limpo e código zero. O diagnóstico registra identificadores de etapas e contagens sem corpos, cookies, senhas, dados de operação ou capturas.
 
-## Limites da proposta de CI
+## Limites da execução
 
-O workflow proposto só escuta push para qa/finance-acceptance-01ff16ab no repositório público indicado. Usa um job Ubuntu padrão e checkout de leitura sem persistir credenciais. A preparação no CI baixaria dependências públicas e a imagem oficial fixada por digest. Não há segredo do repositório, envio de artefato, cache de pacotes, disparo manual, acesso a sistemas operacionais, publicação ou preview neste arquivo.
-
-O uso remoto exige revisão prévia de todos os 61 caminhos da composição ainda local, inclusive os que extrapolam o Financeiro, da política de workflows e dos possíveis ganchos de terceiros. Não enviar o recorte por inferência desta instrução. O precedente de outro SHA não satisfaz o aceite.
+O workflow só escuta push para `qa/finance-acceptance-01ff16ab` no repositório público indicado. Usa um job Ubuntu padrão e checkout de leitura sem persistir credenciais. A preparação baixa dependências públicas e uma imagem oficial fixada por digest. A execução não usa segredos do repositório, upload de artefatos, cache de pacotes, disparo manual, dados de contas reais, publicação ou preview. Este aceite não autoriza integração nem implantação.

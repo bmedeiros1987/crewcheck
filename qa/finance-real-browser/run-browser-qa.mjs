@@ -70,6 +70,24 @@ assert.equal(handlers.length,1);
 const {guardStaticHtml} = await import(url('server/static-html-guard.mjs'));
 const staticContext = vm.createContext({guardStaticHtml, fs, path, Buffer, distDir, sendJson});
 vm.runInContext(handlers[0].getText(staticAst)+'\nglobalThis.respond=serveStatic;', staticContext);
+// Independent control: the exact normalization and SHA inputs of the prior
+// writer, never an alternative acceptance path. No client headers or PDF data.
+function priorWriter() {
+  const prior = ts.createSourceFile('prior-platform.mjs', readFileSync(path.join(scratch,'prior-platform.mjs'),'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  function extract(ast,name) {
+    const nodes = ast.statements.filter(n => ts.isFunctionDeclaration(n) && n.name?.text === name);
+    assert.equal(nodes.length,1);
+    return nodes[0].getText(ast);
+  }
+  const current = ts.createSourceFile('current-platform.mjs',readFileSync(path.join(repo,'server/platform.mjs'),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const functions = ['sanitizeRoster','rosterFingerprint','sha256'].map(name => {
+    const text = extract(prior,name);
+    assert.equal(text, extract(current,name));
+    return text;
+  });
+  return vm.runInNewContext(functions.join('\n') + '\n({sanitizeRoster,rosterFingerprint})', {crypto:{createHash}});
+}
+const prior = priorWriter();
 const ddl=[];
 for (const file of ['migrations/20260715_003_aiven_mysql_full_platform.sql', 'migrations/20260715_005_v139_recovery_bids_crewlock.sql']) {
   const migration = readFileSync(path.join(repo, file), 'utf8');
@@ -225,11 +243,12 @@ try {
   report.sandbox=clientResult.sandbox;
   report.cases=clientResult.cases;
   const [rows]=await db.query(
-    "SELECT owner_email,roster_key,id,active,fingerprint,roster,JSON_LENGTH(roster,'$.days') n FROM crewcheck_platform_rosters ORDER BY owner_email,roster_key"
+    "SELECT owner_email,roster_key,id,active,fingerprint,roster,CAST(roster AS CHAR CHARACTER SET utf8mb4) AS stored_text,JSON_LENGTH(roster,'$.days') n FROM crewcheck_platform_rosters ORDER BY owner_email,roster_key"
   );
   const expected={A:['2026-08','2026-09'],B:['2026-09'],C:['2026-02'],D:['2027-06']};
   report.storageBodyMismatches=rows.filter(r=>!checkBody(typeof r.roster==='string'?JSON.parse(r.roster):r.roster,r.fingerprint)).length;
   assert.equal(rows.length,5);
+  const roundtrip = report.roundtrip = {structurallyEqual:0, nativeMatchesText:0, priorDigestMismatch:0, newDigestMatch:0};
   assert.equal(new Set(rows.map(r=>r.id)).size,5);
   for(const [label,keys] of Object.entries(expected)){
     const own=rows.filter(r=>r.owner_email===owners[label]);
@@ -240,7 +259,24 @@ try {
       assert.equal(row.id,witness.id);
       assert.match(row.fingerprint,/^[0-9a-f]{64}$/);
       assert.equal(row.fingerprint,witness.checksum);
-      const records = typeof row.roster==='string' ? JSON.parse(row.roster).days : row.roster.days;
+      const body = typeof row.roster==='string' ? JSON.parse(row.roster) : row.roster;
+      const fields = ({year,month,crewId,days}) => ({year,month,crewId,days});
+      const submitted = clientResult.submitted[label][row.roster_key];
+      const original = fields(JSON.parse(JSON.stringify(prior.sanitizeRoster(submitted))));
+      // Compare content, including types and array order, before comparing
+      // object member order. This is a raw SQL read, independent of HTTP.
+      assert.deepEqual(fields(body), original);
+      roundtrip.structurallyEqual++;
+      assert.equal(JSON.stringify(body), JSON.stringify(JSON.parse(row.stored_text)));
+      roundtrip.nativeMatchesText++;
+      const oldDigest = prior.rosterFingerprint(original);
+      const actualDigest = prior.rosterFingerprint(body);
+      if (oldDigest !== actualDigest) {
+        assert.notEqual(JSON.stringify(original.days), JSON.stringify(body.days));
+        roundtrip.priorDigestMismatch++;
+      }
+      if (actualDigest === row.fingerprint) roundtrip.newDigestMatch++;
+      const records = body.days;
       const [days,entries] = {'2026-08':[31,32],'2026-09':[30,32],'2026-02':[28,28],'2027-06':[30,30]}[row.roster_key];
       // A date can have several roster records, including a rest marker.
       assert.equal(Number(row.n),entries);
@@ -263,6 +299,8 @@ try {
   assert.ok(bodyReads.detail>=4);
   assert.equal(bodyReads.mismatches,0);
   assert.equal(report.storageBodyMismatches,0);
+  assert.equal(roundtrip.priorDigestMismatch,5);
+  assert.equal(roundtrip.newDigestMatch,5);
   report.result='PASS';
   report.db={owners:4,rosters:rows.length,verifiedFingerprints:5,activePerAccount:1};
   report.requests={total:httpRequests,login:count('/api/auth/login','POST'),rosterReads:count('/api/rosters/:id','GET')};
