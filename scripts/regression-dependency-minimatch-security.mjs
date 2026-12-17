@@ -31,7 +31,7 @@ assert(optimized.match('qa/one.txt'));assert(!optimized.match('qa/ignored.txt'))
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'crewcheck-dependency-qa-'));
 try{
  fs.mkdirSync(path.join(dir,'delete'));for(const file of ['one.txt','two.txt'])fs.writeFileSync(path.join(dir,'delete',file),'synthetic');fs.writeFileSync(path.join(dir,'keep.txt'),'synthetic');
- assert.deepEqual((await glob('delete/{one,two}.txt',{cwd:dir})).sort(),['delete/one.txt','delete/two.txt']);
+ assert.deepEqual((await glob('delete/{one,two}.txt',{cwd:dir})).sort(),[path.join('delete','one.txt'),path.join('delete','two.txt')]);
  await assert.rejects(glob('**/*',{cwd:dir,signal:AbortSignal.abort()}));
  await rimraf(path.join(dir,'delete'),{glob:false});assert(!fs.existsSync(path.join(dir,'delete')));assert(fs.existsSync(path.join(dir,'keep.txt')));
  fs.mkdirSync(path.join(dir,'build'));fs.writeFileSync(path.join(dir,'build','asset.txt'),'synthetic');rimraf.sync(path.join(dir,'build'));assert(!fs.existsSync(path.join(dir,'build')));assert(fs.existsSync(path.join(dir,'keep.txt')));
