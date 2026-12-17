@@ -108,6 +108,8 @@ import {
   Search,
 } from 'lucide-react';
 import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getCanonicalWorkHoursTotal, getPublishedDutyLimitSummary, type ComplianceResult } from '@/lib/complianceEngine';
+import { countPublishedRosterDays } from '@/lib/canonicalRoster';
+import { rosterReferencePeriod, rosterReportClock } from '@/lib/rosterReferencePeriod';
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
 import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
 import { captureAuthSession } from '@/lib/authClient';
@@ -871,6 +873,9 @@ function programDateLabel(event: ZeroLeg): string {
 
 
 type ImportGuardianDecision = {
+  confirmLocalTime?: boolean;
+  integrityBlocked?: boolean;
+  integrityIssueCount?: number;
   ok: boolean;
   summaryText: string;
   toastText: string;
@@ -884,6 +889,8 @@ function monthNameBR(month?: number | null): string {
   return names[index] || 'Mês a confirmar';
 }
 function rosterPeriodFromDays(roster: CrewRoster): { month: number; year: number } {
+  const reference = rosterReferencePeriod(roster);
+  if (reference) return reference;
   const days = Array.isArray(roster.days) ? roster.days : [];
   const counts = new Map<string, { month: number; year: number; score: number }>();
   for (const day of days) {
@@ -921,6 +928,15 @@ function chronologicalNextRosterLeg(events: ZeroLeg[], now = new Date()): ZeroLe
 
   return real.find((event) => eventStartDateTime(event).getTime() > now.getTime()) || null;
 }
+function blockedRosterClock(roster: CrewRoster): ImportGuardianDecision | null {
+  const basis = rosterReportClock(roster.rawText);
+  if (basis === 'UTC' || basis === 'conflict') {
+    const reason = basis === 'UTC' ? 'O relatório está em UTC.' : 'O relatório mistura LT e UTC.';
+    const message = reason + ' Exporte novamente em LT (hora local). Sua escala ativa foi preservada.';
+    return { ok: false, integrityBlocked: true, hasFuture: false, periodLabel: '', summaryText: message, toastText: message };
+  }
+  return null;
+}
 function importGuardianSummary(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {
   const events = buildLegs(roster);
   const flights = events.filter((event) => event.kind === 'flight').length;
@@ -929,6 +945,7 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
   const rest = events.filter((event) => event.canonical?.kind === 'rest').length;
   const future = chronologicalNextRosterLeg(events);
   const periodLabel = rosterPeriodLabel(roster);
+  const clock = rosterReportClock(roster.rawText);
   const lines = [
     'CrewCheck detectou esta escala:',
     '',
@@ -936,6 +953,8 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
     `Período: ${periodLabel}`,
     `Tripulante: ${safe(roster.crewName, 'Tripulante')}`,
     `Base: ${safe(roster.base, '—')}`,
+    ...(clock === 'LT' ? ['Horários do relatório em LT (hora local)'] : []),
+    ...(clock === 'unknown' ? ['Fuso não informado no relatório. Ative somente se você confirmou a exportação em LT (hora local).'] : []),
     `Dias publicados: ${days}`,
     `Voos: ${flights}`,
     `Atividades: ${activities}`,
@@ -953,6 +972,7 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
 
   return {
     ok: true,
+    confirmLocalTime: clock === 'unknown',
     summaryText: lines.join('\n'),
     toastText: future ? `Escala ${periodLabel} importada.` : `Escala ${periodLabel} importada sem programação futura.`,
     hasFuture: Boolean(future),
@@ -960,6 +980,8 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
   };
 }
 function confirmRosterImport(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {
+  const blocked = blockedRosterClock(roster);
+  if (blocked) return blocked;
   const decision = importGuardianSummary(roster, sourceFileName);
   const days = Array.isArray(roster.days) ? roster.days.length : 0;
   if (!days) {

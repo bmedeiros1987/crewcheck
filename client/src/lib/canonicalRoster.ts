@@ -875,11 +875,27 @@ export function selectNextRosterEvent(events: CanonicalRosterEvent[], now = new 
   return sorted.find((event) => new Date(event.startDateTime).getTime() > now.getTime()) || null;
 }
 
+/** Count only published civil dates. Inferred stays may share a date with a duty
+ * or fill a gap with no published activity. They remain in the timeline. */
+export function countPublishedRosterDays(days: readonly RosterDay[]): number {
+  const dates = new Set<string>();
+  for (const day of days) {
+    if ((day as RosterDay & { continuityInferred?: boolean }).continuityInferred) continue;
+    if (!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(day.date)) continue;
+    const [d, m, y] = day.date.split('/').map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d));
+    if (date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d) {
+      dates.add(formatDate(d, m, y));
+    }
+  }
+  return dates.size;
+}
+
 export function rosterCounters(roster: CrewRoster) {
   const normalized = normalizeRosterDays(roster);
   const events = buildCanonicalRosterEvents(normalized);
   return {
-    days: normalized.days.length,
+    days: countPublishedRosterDays(normalized.days),
     flights: events.filter((event) => event.kind === 'flight').length,
     activities: events.filter((event) => event.kind === 'duty' || event.kind === 'stay').length,
     rest: events.filter((event) => event.kind === 'rest').length,

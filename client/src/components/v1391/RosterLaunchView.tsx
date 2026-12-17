@@ -10,6 +10,7 @@ import { rosterDayAllowanceSummary } from '@/lib/rosterDayAllowanceSummary';
 import { peekPendingNavigationContext } from '@/lib/navigationContext';
 import { consumePendingRosterFocus } from '@/lib/rosterFocus';
 import { AlertRosterNavigation } from '../alerts/AlertRosterNavigation';
+import { rosterReportClock } from '@/lib/rosterReferencePeriod';
 import type { CrewRoster } from '../../lib/pdfParser';
 import {
   Banknote,
@@ -199,6 +200,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const currencyMoney = (value: number, currency = 'BRL') => privacy.text(formatCurrencyMoney(value, currency));
   const { layout, zoom, choose, chooseZoom, message } = useRosterLayout();
   const categoryFilter = useRosterCategoryFilter(events);
+  const reportClock = useMemo(() => rosterReportClock(roster?.rawText), [roster?.rawText]);
   const allOrdered = useMemo(() => [...events]
     .filter((event) => !event.placeholder && !event.id?.includes('placeholder'))
     .sort(rosterDisplayCompare), [events, categoryFilter.signature]);
@@ -373,7 +375,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     </section>}
 
     {(layout === 'aims' || layout === 'document')
-      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={allOrdered} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
+      ? <AimsDocumentView events={visibleEvents} reportClock={reportClock} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={allOrdered} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
       : layout === 'calendar' && ordered.length
         ? <CalendarRosterView operationalEvents={allOrdered} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== 'all'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>
         : <section className="cc-roster-days-v1397" data-roster-layout={layout}>

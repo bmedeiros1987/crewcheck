@@ -14,7 +14,7 @@ if (!source.includes(importLine)) {
 }
 
 const oldBlock = `function importGuardianSummary(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {\n  const events = buildLegs(roster);\n  const previewRosterCounts = rosterCounters(roster);\n  const scheduleCounts = countScheduleCategories(events);\n  const flights = scheduleCounts.flights;\n  const days = previewRosterCounts.days;`;
-const newBlock = `function importGuardianSummary(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {\n  const normalizedPreviewRoster = normalizeRosterDays(roster);\n  const events = filterEventsToRosterReferencePeriod(buildLegs(roster), normalizedPreviewRoster);\n  const previewDays = filterDaysToRosterReferencePeriod(normalizedPreviewRoster.days, normalizedPreviewRoster);\n  const scheduleCounts = countScheduleCategories(events);\n  const flights = scheduleCounts.flights;\n  const days = previewDays.length;`;
+const newBlock = `function importGuardianSummary(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {\n  const normalizedPreviewRoster = normalizeRosterDays(roster);\n  const events = filterEventsToRosterReferencePeriod(buildLegs(roster), normalizedPreviewRoster);\n  const previewDays = filterDaysToRosterReferencePeriod(normalizedPreviewRoster.days, normalizedPreviewRoster);\n  const scheduleCounts = countScheduleCategories(events);\n  const flights = scheduleCounts.flights;\n  const days = countPublishedRosterDays(previewDays);`;
 if (!source.includes('const normalizedPreviewRoster = normalizeRosterDays(roster);')) {
   if (!source.includes(oldBlock)) throw new Error('[v14387b] bloco de preview v14.3.87 não encontrado.');
   source = source.replace(oldBlock, newBlock);
@@ -25,7 +25,7 @@ for (const required of [
   'const normalizedPreviewRoster = normalizeRosterDays(roster);',
   'filterEventsToRosterReferencePeriod(buildLegs(roster), normalizedPreviewRoster)',
   'filterDaysToRosterReferencePeriod(normalizedPreviewRoster.days, normalizedPreviewRoster)',
-  'const days = previewDays.length;',
+  'const days = countPublishedRosterDays(previewDays);',
 ]) {
   if (!source.includes(required)) throw new Error(`[v14387b] contrato não aplicado: ${required}`);
 }

@@ -62,6 +62,7 @@ const confirmationBlock = `function requestCrewCheckImportConfirmation(decision:
     activate.type = 'button';
     activate.className = 'cc-import-confirm-activate';
     activate.textContent = 'Ativar escala';
+    if (decision.confirmLocalTime) activate.textContent = 'Confirmo LT e quero ativar';
     actions.append(cancel, activate);
 
     dialog.append(header, summary, note, actions);
@@ -95,11 +96,13 @@ const confirmationBlock = `function requestCrewCheckImportConfirmation(decision:
     document.addEventListener('keydown', onKeyDown);
     releaseOverlay = acquireOverlayLifecycle(() => finish(false));
     document.body.append(overlay);
-    queueMicrotask(() => activate.focus());
+    queueMicrotask(() => (decision.confirmLocalTime ? cancel : activate).focus());
   });
 }
 
 async function confirmRosterImport(roster: CrewRoster, sourceFileName: string): Promise<ImportGuardianDecision> {
+  const blocked = blockedRosterClock(roster);
+  if (blocked) return blocked;
   const decision = importGuardianSummary(roster, sourceFileName);
   const days = Array.isArray(roster.days) ? roster.days.length : 0;
   if (!days) {
