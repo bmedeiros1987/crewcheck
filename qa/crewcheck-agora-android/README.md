@@ -20,3 +20,9 @@ Build local com Android SDK 36, AGP 8.11.1, Gradle 8.13 e JDK 17:
 ```sh
 gradle -p qa/crewcheck-agora-android --no-daemon assembleDebug
 ```
+
+### Toque na prévia em Android 15
+
+O teste `AgoraHostSmoke` usa um host privado da variante debug com tarefa própria. Ele deve abrir a prévia pelos cartões A → B → A. Para cada toque, exige criação e retomada de uma nova prévia, confere o ID recebido ao retomar e o ID antes de verificar a WebView. A prévia B deve indicar “Traslado a confirmar” e ocultar o trajeto. A terceira prévia deve recuperar as escolhas de A. A configuração anterior, o host em primeiro plano ou um ID que só foi corrigido depois da retomada não satisfazem o teste.
+
+O teste de modelo em Java e as simulações locais não confirmam o despacho de toque pelo sistema. O aceite no emulador exige o teste instrumentado completo com a saída `AGORA_NATIVE_SMOKE_PASS`. Este ensaio usa apenas conteúdo local fictício, sem leitura da conta ou emissão de avisos.
