@@ -140,6 +140,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   const [apzDate, setApzDate] = useState('');
   const apzDateExplicit = useRef(false);
   const dirty = useRef(false);
+  const dirtyAtCommit = useRef(false);
   const restoringDraft = useRef<StayDraft | null>(null);
   const programPicker = useRef<HTMLSelectElement>(null);
   const owner = useRef(getToken());
@@ -280,8 +281,11 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
 
   // Opening, hydrating or remounting a saved stay is not an edit and must keep its
   // durable alarm authority; only inputs the user changed (dirty) revoke it.
+  // A room edit can arrive after the form is painted but before its hydration
+  // effect runs. Don't let that later input reclassify the preceding render.
+  useLayoutEffect(() => { dirtyAtCommit.current = dirty.current; });
   useEffect(() => {
-    if (dirty.current && !restoringDraft.current && editorSessionCurrent()) void nativeHost.current?.invalidate();
+    if (dirtyAtCommit.current && dirty.current && !restoringDraft.current && editorSessionCurrent()) void nativeHost.current?.invalidate();
   }, [apzDate, draft.presentationTime, apzEpoch, apzConfirmed, hotelTimeZone, alarmChoice, defaultLead, defaultWithoutBreakfast, breakfastPlan, draft.hotelName]);
   // Consume only the restored render. Later edits to time or zone must revoke
   // even when they leave the draft object itself untouched.
