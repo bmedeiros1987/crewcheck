@@ -172,18 +172,26 @@ try {
       assert.equal(partial.sectors, 1, 'an unproven midnight fallback cannot invent another sector');
       assert.equal(partial.rows[0].timeKnown, true, 'retain the existing higher-quality record');
     }
-    const late = structuredClone(known);
-    late.canonical.startDateTime='2026-01-29T04:00:00.000Z';
-    late.canonical.endDateTime='2026-01-29T05:00:00.000Z';
-    late.leg.departureTime = late.departure = '01:00';
-    late.leg.arrivalTime = late.arrival = '02:00';
-    late.date = new Date(late.canonical.startDateTime);
-    late.id = late.canonical.id = 'synthetic-second-turn';
-    for (const triplet of [[known,incomplete,late],[late,known,incomplete]]) {
-      const mixed = calculateSalary(triplet, repeatedRoute);
-      assert.equal(mixed.sectors, 2, 'one unproven duplicate cannot erase two complete rotations');
-      assert.equal(mixed.kmTotal, 2 * same.kmTotal);
+    const turns = {...repeatedRoute,days:[{...day, legs:[
+      leg('QA1000','POA','GRU','21:30','22:30'),leg('QA1001','GRU','POA','23:00','00:00'),
+      leg('QA1000','POA','GRU','00:30','01:30'),
+    ]}]};
+    const rotations = buildLegs(turns).filter(e => e.kind === 'flight');
+    for (const group of [[...rotations,incomplete],[incomplete,...rotations.toReversed()]]) {
+      const mixed = calculateSalary(group, turns);
+      assert.equal(mixed.sectors, 3, 'one unproven duplicate cannot erase two complete rotations');
+      assert.equal(mixed.kmTotal, 3 * same.kmTotal);
     }
+    const withoutReturn = {...repeatedRoute,days:[
+      {...day,dutyReport:'20:30',legs:[leg('QA1000','POA','GRU','21:30','22:30')]},
+      {...day,dutyReport:'22:00',legs:[leg('QA1000','POA','GRU','23:30','00:30')]},
+    ]};
+    assert.equal(calculateSalary(buildLegs(withoutReturn), withoutReturn).sectors, 1,
+      'different clocks alone cannot prove a second rotation on the same published day');
+    const missing = structuredClone(overlapping);
+    missing.days[1].legs[0] = {...outbound, departureTime:''};
+    assert.equal(calculateSalary(buildLegs(missing), missing).sectors, 1,
+      'a missing departure with the same published arrival is not a new rotation');
     console.log('PASS', tz, 'two rotations on one duty, overlapping publications and retries');
   }
 } finally {

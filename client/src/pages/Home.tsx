@@ -1252,6 +1252,7 @@ function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
   // become a persistent identity or move a flight's published competence.
   type Candidate = { index: number; day: string; start: number; end: number; quality: number; timed: boolean };
   const routes = new Map<string, Candidate[]>();
+  const arrivals = new Map<string, Candidate[]>();
   const clock = (value?: string | null) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(value || ''));
   events.forEach((event, index) => {
     if (event.kind !== 'flight') return;
@@ -1265,23 +1266,42 @@ function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
     const end = Date.parse(event.canonical?.endDateTime || '');
     // A canonical midnight placeholder is not evidence of another departure.
     const timed = end > start && clock(event.leg?.departureTime) && clock(event.leg?.arrivalTime);
-    group.push({ index, day: event.canonical?.date || dateChip(event.date), start, end, timed, quality: projectedFlightQuality(event) });
+    const candidate = { index, day: event.canonical?.date || dateChip(event.date), start, end, timed, quality: projectedFlightQuality(event) };
+    group.push(candidate);
+    if (timed && event.destination && event.origin && event.origin !== event.destination) {
+      const incoming = arrivals.get(event.destination) || [];
+      incoming.push(candidate);
+      arrivals.set(event.destination, incoming);
+    }
     routes.set(key, group);
   });
   const selected = new Set<number>();
   for (const group of routes.values()) {
     // Prefer the existing quality ranking for overlapping versions. Disjoint
     // returns on the same route survive, even on the same published day.
-    const coveredDays = new Set(group.filter(item => item.timed).map(item => item.day));
+    const timedRows = group.filter(item => item.timed);
+    const coveredDays = new Set(timedRows.map(item => item.day));
     const retained: Candidate[] = [];
     group.sort((a, b) => Number(b.timed) - Number(a.timed) || b.quality - a.quality || (a.timed ? a.start - b.start : 0));
     for (const item of group) {
       if (item.timed) {
-        if (retained.some(other => item.start < other.end && other.start < item.end)) continue;
+        const returns = arrivals.get(events[item.index].origin);
+        const duplicate = retained.some(other => {
+          if (item.start < other.end && other.start < item.end) return true;
+          if (item.day !== other.day) return false;
+          // Two clocks on one published day may be revisions. Keep the
+          // previous single count unless a return to origin separates them.
+          const [first, last] = item.start < other.start ? [item, other] : [other, item];
+          return !returns?.some(leg => leg.start >= first.end && leg.end <= last.start);
+        });
+        if (duplicate) continue;
         retained.push(item);
       } else {
         // Preserve at most one incomplete row if this day has no timed source.
         if (coveredDays.has(item.day)) continue;
+        const leg = events[item.index].leg;
+        if (timedRows.some(flight => (clock(leg?.departureTime) && flight.start === item.start) ||
+          (clock(leg?.arrivalTime) && flight.end === item.end))) continue;
         coveredDays.add(item.day);
       }
       selected.add(item.index);
