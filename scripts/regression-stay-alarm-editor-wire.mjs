@@ -451,3 +451,71 @@ for (const cached of [false, true]) for (const input of ['none', 'room', 'time']
     assert.equal((await h.probe({ due: 'first' })).attempts, input === 'time' ? 0 : 1);
   });
 }
+
+// Returning through the blank picker used to render the new ID alongside the
+// previous hotel's draft. Do not wait for a matching date before acting: that
+// would skip the first commit in which the UI actually accepts a command.
+for (const cached of [false, true]) for (const action of ['room', 'save', 'program']) {
+  test('second -> blank -> ' + (cached ? 'draft' : 'saved') + ' first: early ' + action, async t => {
+    const h = await open(t), w = h.w, doc = w.document;
+    const store = () => readStayEditor(w.localStorage, 'A');
+    const prefs = store();
+    Object.assign(prefs.stays.second.draft, { hotelName: 'Hotel QA 2', room: '202', presentationTime: '08:30' });
+    writeStayEditor(w.localStorage, 'A', prefs);
+    const before = store().stays;
+    const room = () => doc.querySelector('.cc139-form input[placeholder="Opcional e protegido"]');
+    const date = () => doc.querySelector('.cc139-form input[type=date]');
+    const picker = () => doc.querySelector('option[value="first"]').parentElement;
+    const pick = id => {
+      const el = picker();
+      el.value = id;
+      el.dispatchEvent(new w.Event('change', { bubbles: true }));
+    };
+    const edit = value => {
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(room(), value);
+      room().dispatchEvent(new w.Event('input', { bubbles: true }));
+    };
+    if (cached) {
+      edit('101');
+      await wait(15);
+      assert.equal(room().value, '101');
+    }
+    await h.select('second');
+    assert.equal(room().value, '202');
+    pick('');
+    await h.until(() => !date(), 'picker did not clear');
+    const save = 'Salvar alterações do pernoite';
+    let fired = false;
+    const observer = new w.MutationObserver(() => {
+      if (picker().value !== 'first' || !date()) return;
+      const target = action === 'room' ? room() : h.button(action === 'program' ? confirm : save);
+      if (!target || target.matches(':disabled') || target.readOnly || target.closest('[inert]')) return;
+      observer.disconnect();
+      if (action === 'room') edit('111');
+      else target.click();
+      fired = true;
+    });
+    observer.observe(doc.querySelector('main'), { subtree: true, childList: true, attributes: true });
+    pick('first');
+    await h.until(() => fired, 'first action never became available');
+    if (action === 'room') {
+      await h.until(() => date()?.value === '2030-03-18', 'first APZ date not restored');
+      await h.click(save);
+    } else await h.until(() => w.messages.length, 'no action feedback');
+    const current = store().stays;
+    assert.deepEqual(current.second, before.second);
+    const replacements = h.calls.filter(c => c.action === 'replace');
+    if (action === 'program') {
+      assert.deepEqual(replacements.map(c => [c.key, c.hotelReportAt, c.alarmAt]),
+        [[first, '2030-03-18T03:30:00.000Z', '2030-03-18T02:00:00.000Z']]);
+      assert.deepEqual(current.first, before.first);
+      assert.equal((await h.probe({ due: 'first' })).attempts, 1);
+    } else {
+      assert.deepEqual(replacements, []);
+      assert.deepEqual(current.first.draft, { ...before.first.draft, room: action === 'room' ? '111' : cached ? '101' : '' });
+      assert.equal(current.first.apzDate, before.first.apzDate);
+      assert.equal(current.first.signature, before.first.signature);
+      assert.deepEqual(current.first.transport, before.first.transport);
+    }
+  });
+}

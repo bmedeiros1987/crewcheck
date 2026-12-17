@@ -212,7 +212,9 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     return () => { editSession.current++; window.removeEventListener('crewcheck:auth-changed', reset); window.removeEventListener('crewcheck:auth-expired', reset); window.removeEventListener('storage', onStorage); };
   }, []);
 
-  useEffect(() => {
+  // Restore the whole form before the new selection can receive input.
+  // Otherwise save and alarm handlers can use the previous stay's fields.
+  useLayoutEffect(() => {
     setRemoved(Boolean(selectedId && !selected));
     if (!selected || owner.current !== getToken()) return;
     const signature = stayEventSignature(selected);
