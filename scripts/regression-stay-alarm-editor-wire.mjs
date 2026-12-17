@@ -4,6 +4,7 @@
 import { strict as assert } from 'node:assert';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,7 +25,13 @@ const cp = [out, STAY_ANDROID_API_JAR, STAY_WEBKIT_JAR].join(path.delimiter);
 const android = 'android-wrapper/app/src/main/java/com/crewcheck/app/';
 execFileSync('javac', ['-cp', cp, '-d', out, '-sourcepath', 'android-wrapper/app/src/main/java',
   android + 'StayAlarmHostAndroid.java', 'scripts/fixtures/StayAlarmHostAdmissionFixture.java',
-  'scripts/fixtures/StayAlarmEditorWireFixture.java'], { stdio: 'inherit' });
+  'scripts/fixtures/StayAlarmEditorWireFixture.java', 'scripts/fixtures/StayAlarmDiskRecoveryFixture.java'], { stdio: 'inherit' });
+
+// Compile production classes against the intact Android jar. Only disk-test
+// JVMs need a local clock for ApplicationInfo, which otherwise calls JNI.
+const clockDir = path.join(out, 'clock');
+execFileSync('javac', ['-d',clockDir,'scripts/fixtures/stay-jvm/SystemClock.java'], {stdio:'inherit'});
+const diskCp = [clockDir,cp].join(path.delimiter);
 
 const entry = `
   import { createRoot } from 'react-dom/client';
@@ -46,11 +53,11 @@ const first = stayAlarmIdentity('A', 'first'), second = stayAlarmIdentity('A', '
 const confirm = 'Confirmar tentativa de notificação neste aparelho';
 const cancel = 'Cancelar despertador deste pernoite';
 
-async function open(t, { host = true, holdCancel = false, missingAck = false } = {}) {
+async function open(t, { host = true, holdCancel = false, missingAck = false, disk } = {}) {
   // Inert origin metadata for the real editor's origin check. No page or subresource is loaded.
   const dom = new JSDOM('<main></main>', { url: 'https://crewcheck.online/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, calls = [], unexpected = [], errors = [];
-  const child = spawn('java', ['-cp', cp, 'com.crewcheck.app.StayAlarmEditorWireFixture'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn('java', ['-cp', disk ? diskCp : cp, 'com.crewcheck.app.StayAlarmEditorWireFixture', ...(disk ? [disk] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
   const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   t.after(() => { w.close(); child.stdin.end(); child.kill(); assert.deepEqual(unexpected, []); assert.deepEqual(errors, []); });
   let tail = Promise.resolve();
@@ -138,6 +145,15 @@ async function open(t, { host = true, holdCancel = false, missingAck = false } =
   };
   const program = async () => assert.match(await click(confirm), /programada; entrega não confirmada/);
   return { w, calls, button, click, program, select, selectOwner, until,
+    async shutdown() {
+      w.dispatchEvent(new w.Event('pagehide'));
+      const result=await exchange({id:'restart',action:'fixture',callbacks:true});
+      w.close();
+      const stopped=once(child,'close');
+      child.stdin.end();
+      assert.deepEqual(await stopped,[0,null]);
+      return result.callbacks.sort((a,b)=>a.alarm-b.alarm);
+    },
     async pauseCancellation() {
       button(cancel).closest('details').open = true;
       button(cancel).click();
@@ -261,4 +277,91 @@ test('suspension requires explicit revalidation before cancelling exactly one st
   await h.until(() => h.button(confirm), 'session not restored');
   assert.equal(await h.click(cancel), 'Cancelamento confirmado.');
   assert.deepEqual((await h.probe()).states, { [first]: 'cancelled', [second]: 'scheduled' });
+});
+
+// Real editor -> host -> on-disk journal -> a new JVM per simulated boot.
+// There is no Android OS, WebView, lock screen, notification service or remote session.
+for (const [removed,scenario] of [['first','normal'],['second','normal'],['first','revoked'],['first','denied']]) {
+  test('disk recovery after editor exit, cancelled '+removed+' / '+scenario, async t=>{
+    const disk=mkdtempSync(path.join(tmpdir(),'stay-process-'));
+    t.after(()=>rmSync(disk,{recursive:true,force:true}));
+    const h=await open(t,{disk});
+    const enabled=label=>h.until(()=>h.button(label) && !h.button(label).disabled, 'missing enabled '+label);
+    for (const step of ['second','first']) {
+      await h.select(step);
+      await enabled(confirm);
+      await h.program();
+    }
+    if (removed==='second') await h.select('second');
+    await enabled(cancel);
+    assert.equal(await h.click(cancel),'Cancelamento confirmado.');
+    assert.deepEqual(h.calls.filter(c=>c.action==='cancel').map(c=>c.key),[removed==='first'?first:second]);
+    const callbacks=await h.shutdown();
+    assert.deepEqual(callbacks.map(c=>c.key),[first,second]);
+    assert.deepEqual(callbacks.map(c=>new Date(c.alarm).toISOString()),['2030-03-18T02:00:00.000Z','2030-03-19T02:00:00.000Z']);
+    const run=(patch={})=>JSON.parse(execFileSync('java',['-cp',diskCp,'com.crewcheck.app.StayAlarmDiskRecoveryFixture',disk],
+      {encoding:'utf8',input:JSON.stringify({callbacks,...patch}),timeout:15000}));
+    const keep=removed==='first'?'second':'first';
+    const allowed=scenario==='normal';
+    // No fresh session is registered in either new process. Revisit the old envelope at its original time.
+    const recovered=run({revoke:scenario==='revoked',permitted:scenario!=='denied'});
+    const retainedApz=Date.parse(keep==='second'?'2030-03-19T03:30:00Z':'2030-03-18T03:30:00Z');
+    assert.ok(recovered.restoredDeadline>=retainedApz,'saved authority did not cover the retained stay before recovery');
+    assert.deepEqual(recovered.replacements,allowed?[keep]:[]);
+    assert.deepEqual(recovered.attempts,allowed?[keep]:[]);
+    assert.equal(recovered.states[removed],'cancelled');
+    assert.equal(recovered.states[keep],allowed?'attempted':'blocked');
+    const replay=run();
+    assert.deepEqual(replay.replacements,[]);
+    assert.deepEqual(replay.attempts,[]);
+    assert.deepEqual(replay.states,recovered.states);
+  });
+}
+
+test('switching does not revoke, but editing the hotel report time still stops the old alarm',async t=>{
+  const h=await open(t);
+  await h.program();
+  await h.select('second');
+  await h.select('first');
+  assert.equal(h.w.ready(),true);
+  assert.equal(h.calls.some(c=>c.action==='revoke'),false);
+  const time=h.w.document.querySelector('.cc139-form input[type=time]');
+  assert.equal(time.value,'00:30');
+  Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype,'value').set.call(time,'01:10');
+  time.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+  await h.until(()=>h.calls.some(c=>c.action==='revoke'),'the APZ change did not invalidate the old session');
+  assert.equal((await h.probe({due:'first'})).attempts,0);
+  assert.equal(h.calls.filter(c=>c.action==='replace').length,1,'an edit must not schedule another alert');
+});
+
+for (const via of ['second','empty','second-then-edit','second-empty']) test('restore room draft via '+via, async t=>{
+  const editDate = via !== 'second';
+  const h=await open(t);
+  await h.program();
+  const room=()=>h.w.document.querySelector('.cc139-form input[placeholder="Opcional e protegido"]');
+  assert.ok(room());
+  Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype,'value').set.call(room(),'QA');
+  room().dispatchEvent(new h.w.Event('input',{bubbles:true}));
+  await wait(15);
+  assert.equal(h.w.ready(),true);
+  if (via==='second-empty') await h.select('second');
+  if (via.endsWith('empty')) {
+    const picker=h.w.document.querySelector('option[value="first"]').parentElement;
+    picker.value='';
+    picker.dispatchEvent(new h.w.Event('change',{bubbles:true}));
+    await h.until(()=>!h.w.document.querySelector('.cc139-form input[type=date]'),'picker did not clear');
+  } else await h.select('second');
+  await h.select('first');
+  assert.equal(room().value,'QA');
+  assert.equal(h.calls.some(c=>['revoke','cancel'].includes(c.action)),false);
+  assert.equal(h.w.ready(),true);
+  if (editDate) {
+    const field=h.w.document.querySelector('.cc139-form input[type=date]');
+    assert.equal(field.value,'2030-03-18');
+    Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype,'value').set.call(field,'2030-03-20');
+    field.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+    await h.until(()=>h.calls.some(c=>c.action==='revoke'),'date edit after draft restore must still invalidate');
+  }
+  h.w.dispatchEvent(new h.w.Event('pagehide'));
+  assert.equal((await h.probe({due:'first'})).attempts,editDate?0:1);
 });
