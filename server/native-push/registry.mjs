@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {createMysqlWatchAuthorityProducer, REGISTRY_SQL} from '../watch-authority/mysql-authority-producer.mjs';
 
 // Unmounted primitives only. No server route, scheduler or environment activation.
 export const NATIVE_REGISTRY_ENABLED = false;
@@ -11,6 +12,7 @@ export const NATIVE_PACKAGE = 'com.crewcheck.app';
 export function createNativeRegistryPlatformAdapter(platformDb) {
   if (platformDb?.dialect !== 'mysql' || typeof platformDb.connect !== 'function') fail('NATIVE_PLATFORM_DB_REQUIRED',503);
   const statements = new Set([
+    REGISTRY_SQL.lock,
     'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES(?,?,NOW(3)) ON DUPLICATE KEY UPDATE state_key=state_key',
     'SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE',
     'UPDATE crewcheck_telegram_state SET payload=?,updated_at=NOW(3) WHERE state_key=?',
@@ -186,7 +188,18 @@ export async function withNativeDeliveryState(db, {identity, installationId, eve
     // row FOR UPDATE before inserting can deadlock concurrent InnoDB enqueues.
     const allowCreate = binding?.active === true && canEnqueue() === true;
     const job = allowCreate ? await lockState(connection,jobKey) : await readLockedState(connection,jobKey);
-    const result = await work({binding,job,allowCreate,readSourceState: key => readLockedState(connection,key),async save(value) {
+    // Only the existing authority SELECT can run here. Never issue a session,
+    // open another pool connection, or expose the SQL client to the reader.
+    async function lockSession(session, clock) {
+      const authority = createMysqlWatchAuthorityProducer({
+        clock, verifyCurrentGetMe: async () => null, verifySessionInvalidation: async () => null,
+      });
+      return authority.lockCurrentSession({execute(statement, params) {
+        if (statement !== REGISTRY_SQL.lock) fail('NATIVE_PLATFORM_SQL_INVALID',503);
+        return connection.query(statement, params);
+      }}, {owner: identity.ownerId, session});
+    }
+    const result = await work({binding,job,allowCreate,lockSession,readSourceState: key => readLockedState(connection,key),async save(value) {
       if (job === null && !allowCreate) fail('NATIVE_INVALID_DELIVERY_STATE',503);
       await write(connection,jobKey,value);
     },openToken(protection) {
