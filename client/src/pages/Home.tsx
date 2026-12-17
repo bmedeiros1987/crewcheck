@@ -1280,7 +1280,7 @@ function projectedFlightQuality(event: ZeroLeg): number {
   return plausibleDuration + hasTimes + hasRoute;
 }
 
-function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
+function dedupeProjectedLegs(events: ZeroLeg[], pendingRotations?: Set<ZeroLeg>): ZeroLeg[] {
   // Compare intervals only inside this projection. A revised clock must never
   // become a persistent identity or move a flight's published competence.
   type Candidate = { index: number; day: string; start: number; end: number; quality: number; timed: boolean };
@@ -1308,6 +1308,28 @@ function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
     }
     routes.set(key, group);
   });
+  // Only the payroll projection narrows the estimate. Keep the original
+  // schedule (including both published days) available to other consumers.
+  const connections = pendingRotations ? [...arrivals.values()].flat()
+    .filter(leg => events[leg.index].salaryClockKnown !== false)
+    .sort((a, b) => a.start - b.start) : [];
+  const departureDay = (candidate: Candidate) => {
+    const event = events[candidate.index];
+    return rosterInstantIso(new Date(candidate.start), (event as any).operationalTimeZone ?? ROSTER_DISPLAY_TIME_ZONE);
+  };
+  const connectedReturn = (first: Candidate, last: Candidate) => {
+    // Reach the next origin from the previous destination in time order.
+    // An unrelated inbound leg alone cannot establish a second rotation.
+    const reached = new Map([[events[first.index].destination, first.end]]);
+    for (const leg of connections) {
+      if (leg.start >= last.start) break;
+      const { origin, destination } = events[leg.index];
+      if (leg.end > last.start || leg.start < (reached.get(origin) ?? Infinity)) continue;
+      if (destination === events[last.index].origin) return true;
+      reached.set(destination, Math.min(leg.end, reached.get(destination) ?? Infinity));
+    }
+    return false;
+  };
   const selected = new Set<number>();
   for (const group of routes.values()) {
     // Prefer the existing quality ranking for overlapping versions. Disjoint
@@ -1321,11 +1343,16 @@ function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
         const returns = arrivals.get(events[item.index].origin);
         const duplicate = retained.some(other => {
           if (item.start < other.end && other.start < item.end) return true;
-          if (item.day !== other.day) return false;
-          // Two clocks on one published day may be revisions. Keep the
-          // previous single count unless a return to origin separates them.
           const [first, last] = item.start < other.start ? [item, other] : [other, item];
-          return !returns?.some(leg => leg.start >= first.end && leg.end <= last.start);
+          if (!pendingRotations) {
+            return item.day === other.day && !returns?.some(leg => leg.start >= first.end && leg.end <= last.start);
+          }
+          // APZ before midnight can put two different publication dates on
+          // the same operational departure day. Never compare UTC slices.
+          if (item.day !== other.day && departureDay(item) !== departureDay(other)) return false;
+          if (connectedReturn(first, last)) return false;
+          pendingRotations.add(events[other.index]);
+          return true;
         });
         if (duplicate) continue;
         retained.push(item);
@@ -3823,6 +3850,7 @@ type FlightEarningRow = {
   workType: string;
   km: number;
   distanceKnown: boolean;
+  rotationPending?: boolean;
   distanceBasis?: 'geographic_estimate' | 'unavailable';
   confirmedRemunerableKm?: null;
   estimatedKmBands: ReturnType<typeof estimatedFlightKmBands>;
@@ -4379,7 +4407,8 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
   events = events.filter(event => Boolean(competencePrefix && rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE })?.startsWith(competencePrefix + '-')));
   const dsrFence = captureAuthSession();
   const cfg = loadActCompensationConfig(roster);
-  const flightEvents = dedupeProjectedLegs(events.filter((event) => event.kind === 'flight' && !event.placeholder));
+  const pendingRotations = new Set<ZeroLeg>();
+  const flightEvents = dedupeProjectedLegs(events.filter((event) => event.kind === 'flight' && !event.placeholder), pendingRotations);
   const instructor = storage.get('crewcheck_instructor', '0') !== '0';
   const rows: FlightEarningRow[] = flightEvents.map((event) => {
     const km = event.origin && event.destination && event.origin !== event.destination ? flightDistanceKmFromEvent(event) : 0;
@@ -4422,6 +4451,7 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
       workType,
       km,
       distanceKnown: Number.isFinite(km) && km > 0,
+      ...(pendingRotations.has(event) && { rotationPending: true }),
       distanceBasis: Number.isFinite(km) && km > 0 ? 'geographic_estimate' : 'unavailable',
       confirmedRemunerableKm: null,
       estimatedKmBands,
@@ -4794,6 +4824,7 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
             {estimatedProduction !== null && <p>Parcela de KM estimada em {priced.length} de {rows.length} {legLabel} · <strong>{moneyBRL(estimatedProduction)}</strong></p>}
             {priced.length > 0 && estimatedProduction === null && <p>Parcela de KM pendente. Confira os valores de cada competência.</p>}
             {distances.length < rows.length && <p>Há trechos sem distância válida entre aeroportos.</p>}
+            {rows.some(row => row.rotationPending) && <p>Há horários diferentes para o mesmo voo. Sem retorno comprovado, a possível segunda saída fica fora da soma de KM.</p>}
             {timed.length < distances.length && <p>Confira os horários e o fuso da escala.</p>}
             {timed.length > priced.length && <p>Confira a função e a tarifa da competência para estimar o valor.</p>}
             {missing.length > 0 && <p>Há meses sem escala no intervalo.</p>}

@@ -15,8 +15,8 @@ export function repairRosterListSession(source) {
   replace('    if (strictHistory &&', '    assertListSession();\n    if (strictHistory &&');
   replace('      try {\n        const active', '      try {\n        assertListSession();\n        const active');
   replace('        if (active?.roster?.id)', '        assertListSession();\n        if (active?.roster?.id)');
-  replace('      } catch {\n        //', '      } catch {\n        assertListSession();\n        //');
-  replace('    const seen =', '    assertListSession();\n    const seen =');
+  replace('      } catch {\n        //', '      } catch (error: any) {\n        assertListSession();\n        if ([401,403,409].includes(error?.status)) throw error;\n        //');
+  replace('    online = online.map', '    assertListSession();\n    online = online.map');
   replace('  } catch (error) {\n    if (strictHistory)', '  } catch (error) {\n    assertListSession();\n    if (strictHistory)');
   return source.slice(0, start) + body + source.slice(end);
 }

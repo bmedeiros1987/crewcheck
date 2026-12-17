@@ -1,4 +1,5 @@
 import { authFetch, getStoredUser, getToken } from './authClient';
+import { verifySavedRosterRevision, type SavedRosterSummary } from './databaseClient';
 import type { CrewRoster } from './pdfParser';
 import { newestImports } from '@shared/rosterStartup.mjs';
 
@@ -42,10 +43,12 @@ export async function restoreLatestImport(): Promise<{ roster: CrewRoster; sourc
   if (!history.ok || !Array.isArray(history.rosters)) throw new Error('Resposta de histórico inválida.');
   const candidates = newestImports(history.rosters);
   for (const item of candidates) {
-    const opened = await authFetch<{ ok: boolean; data?: { roster?: CrewRoster } }>(`/api/rosters/${encodeURIComponent(item.id)}`, { cache: 'no-store' });
+    const opened = await authFetch<{ ok: boolean; roster?: SavedRosterSummary; data?: { roster?: CrewRoster } }>(`/api/rosters/${encodeURIComponent(item.id)}`, { cache: 'no-store' });
     assertSession();
     if (!opened.ok) throw new Error('Não foi possível abrir o histórico.');
     if (Array.isArray(opened.data?.roster?.days) && opened.data.roster.days.length) {
+      await verifySavedRosterRevision(item.id, opened.data.roster, item, opened.roster);
+      assertSession();
       return { roster: opened.data.roster, source: item.sourceFileName || 'Última escala enviada' };
     }
   }

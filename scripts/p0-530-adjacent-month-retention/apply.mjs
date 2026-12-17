@@ -117,7 +117,9 @@ function newestDisplaySummaryByCompetence(
     const ordinal = rosterPeriodOrdinal(item);
     if (ordinal === null || ordinal === primaryOrdinal) continue;
     const previous = byPeriod.get(ordinal);
-    if (!previous || String(item.createdAt || '').localeCompare(String(previous.createdAt || '')) > 0) {
+    const authoritative = (row: SavedRosterSummary) => row.inventorySource === 'server' && /^[a-f0-9]{64}$/i.test(row.checksum || '');
+    if (!previous || (authoritative(item) !== authoritative(previous) ? authoritative(item) :
+        String(item.createdAt || '').localeCompare(String(previous.createdAt || '')) > 0)) {
       byPeriod.set(ordinal, item);
     }
   }

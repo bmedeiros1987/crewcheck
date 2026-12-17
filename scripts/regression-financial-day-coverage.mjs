@@ -1,5 +1,6 @@
 import {closedDutyCycleFixture} from './fixtures/allowance-closed-duty-cycle.mjs';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +19,11 @@ globalThis.fetch=async(url,init={})=>{
  requests.push(u.pathname);if(failInventoryRead&&u.pathname==='/api/rosters')throw new Error('Synthetic inventory transport failed');if(failRosterRead&&['/api/rosters/oct','/api/rosters/open'].includes(u.pathname)){throw new Error('Synthetic transport failed');}const authorized=new Headers(init.headers).get('authorization')==='Bearer synthetic-synthetic-finance-A';
  if(defer){const d=defer;defer=null;await d;}
  const payload=u.pathname==='/api/rosters'?{ok:true,rosters:authorized?inventory:[]}:u.pathname==='/api/rosters/active'?{ok:true,roster:null}:u.pathname.startsWith('/api/rosters/')?{ok:true,data:{roster:authorized?documents[decodeURIComponent(u.pathname.slice('/api/rosters/'.length))]:null,compliance:null,gym:[]}}:assert.fail('Unadmitted synthetic route '+u.pathname);
+ if(payload.data?.roster){
+  const {year,month,crewId,days}=payload.data.roster;
+  const checksum=createHash('sha256').update(JSON.stringify({year,month,crewId,days})).digest('hex');
+  payload.roster={id:decodeURIComponent(u.pathname.slice('/api/rosters/'.length)),year,month,crewId,checksum};
+ }
  return new Response(JSON.stringify(payload),{status:200,headers:{'content-type':'application/json'}});
 };
 const modules=['authClient','aimsParser','databaseClient','financialHistoryPeriods','financialComparisonPeriods','financialForecastPeriods','financialActApplicability','sharedAllowanceResolution','latamAllowanceCatalog','financialStatementLearning','financialAmounts','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialRules','financialFxReference','financialSettingStore','nextFinancialPayment','canonicalRoster','financialAllowanceCycleSources'];
@@ -395,6 +401,12 @@ try{
  const inventoryRows=await libs.listSavedRosters(72,false,{preserveRevisions:true});
  const explorerSource=fs.readFileSync(process.env.FINANCIAL_EXPLORER_SOURCE||path.join(root,'client/src/components/finance/FinancialHistoryExplorer.tsx'),'utf8');
  const explorerAst=ts.createSourceFile('FinancialHistoryExplorer.tsx',explorerSource,99,true,ts.ScriptKind.TSX);
+ // Digest verification uses WebCrypto. Wait for the actual state change,
+ // not a fixed number of event-loop turns.
+ async function until(done){
+  const deadline=Date.now()+3000;
+  while(!done()){assert(Date.now()<deadline,'source loading did not settle');await new Promise(resolve=>setTimeout(resolve,2));}
+ }
  const explorerNodes=explorerAst.statements.filter(node=>ts.isFunctionDeclaration(node)&&['session','FinancialHistoryExplorer'].includes(node.name?.text)||ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>['monthOf','label','formatMoney'].includes(d.name.getText(explorerAst))));
  async function explorer(mode,available=inventoryRows){
   const callbacks=[],refs=[],loaded=[{roster:nov,source:'synthetic'}];let index=0,refIndex=0,renderState,updatedLoaded=loaded;
@@ -408,9 +420,11 @@ try{
   });
   vm.runInContext(ts.transpileModule(explorerNodes.map(node=>node.getText(explorerAst).replace(/^export default /,'')).join('\n')+'\nglobalThis.Explorer=FinancialHistoryExplorer;',{compilerOptions:{target:99,jsx:ts.JsxEmit.React}}).outputText,scope);
   const render=()=>{index=0;refIndex=0;callbacks.length=0;scope.Explorer({roster:nov,calculate:roster=>({roster}),metric:()=>({}),mode,render:state=>{renderState=state;return null;}});};render();
-  requests.length=0;const load=callbacks.find(fn=>fn.toString().includes('openSavedRoster'));assert(load,'actual source loading effect');load();
-  for(let turn=0;turn<5;turn++)await new Promise(setImmediate);
-  return{requests:[...requests],state:renderState,loaded:updatedLoaded,load,render,controls:()=>renderState.controls,loadedNow:()=>updatedLoaded};
+  const held=Boolean(defer);requests.length=0;const load=callbacks.find(fn=>fn.toString().includes('openSavedRoster'));assert(load,'actual source loading effect');load();
+  if(!held)await until(()=>!states[7]);
+  return{requests:[...requests],state:renderState,loaded:updatedLoaded,load,render,controls:()=>renderState.controls,loadedNow:()=>updatedLoaded,settled:()=>!states[7],inventoryRevision:()=>states[0],
+    refresh:()=>callbacks.find(fn=>fn.toString().includes('listSavedRosters'))(),
+    reload:()=>callbacks.find(fn=>fn.toString().includes('openSavedRoster'))()};
  }
  let lookup=await explorer('allowance');assert.deepEqual(lookup.requests,['/api/rosters/oct']);assert(lookup.loaded.some(item=>item.roster.month===10));assert.deepEqual(Array.from(lookup.state.missing),['2026-10']);
  lookup=await explorer('salary');assert.deepEqual(lookup.requests,['/api/rosters/oct'],'salary credit projection reads its adjacent publication exactly once');assert(lookup.loaded.some(item=>item.roster.month===10));assert.deepEqual(Array.from(lookup.state.missing),[],'loading payment origins does not change the selected reference scope');
@@ -420,10 +434,20 @@ try{
  const findRetry=node=>!node||typeof node!=='object'?null:node.type==='button'&&node.props.children==='Tentar leitura novamente'?node:React.Children.toArray(node.props?.children).map(findRetry).find(Boolean);
  reset();failRosterRead=true;lookup=await explorer('allowance');
  assert.equal(lookup.requests.filter(p=>p==='/api/rosters/oct').length,1);failRosterRead=false;assert(!lookup.loadedNow().some(item=>item.roster.month===10));
- lookup.load();await settle();assert.equal(requests.filter(p=>p==='/api/rosters/oct').length,1,'failed requests do not loop automatically');
+ lookup.load();await until(lookup.settled);assert.equal(requests.filter(p=>p==='/api/rosters/oct').length,1,'failed requests do not loop automatically');
  lookup.render();const retry=findRetry(lookup.controls());assert(retry,'read failure exposes an actual recovery button');retry.props.onClick();
- lookup.load();await settle();assert.equal(requests.filter(p=>p==='/api/rosters/oct').length,2);assert(lookup.loadedNow().some(item=>item.roster.month===10),'same mounted context recovers without logout/remount');
+ lookup.load();await until(lookup.settled);assert.equal(requests.filter(p=>p==='/api/rosters/oct').length,2);assert(lookup.loadedNow().some(item=>item.roster.month===10),'same mounted context recovers without logout/remount');
  lookup.render();assert(!findRetry(lookup.controls()),'successful recovery removes retry action');
+ // A changed digest requires an explicit inventory refresh, not a loop
+ // retrying a detail with the same obsolete expectation.
+ reset();lookup=await explorer('allowance',inventoryRows.map(item=>item.id==='oct'?{...item,checksum:'0'.repeat(64)}:item));
+ assert.deepEqual(lookup.requests,['/api/rosters/oct']);assert(!lookup.loadedNow().some(item=>item.roster.month===10));
+ lookup.render();const refresh=findRetry(lookup.controls());assert(refresh);refresh.props.onClick();
+ assert.equal(lookup.inventoryRevision(),1,'refresh the stale listing on manual retry');
+ lookup.render();lookup.refresh();await until(lookup.settled);lookup.render();lookup.reload();await until(lookup.settled);
+ assert.equal(requests.filter(p=>p==='/api/rosters').length,1);
+ assert.equal(requests.filter(p=>p==='/api/rosters/oct').length,2);
+ assert(lookup.loadedNow().some(item=>item.roster.month===10));
  reset();let finish;defer=new Promise(resolve=>finish=resolve);const old=explorer('allowance');await settle();login('synthetic-finance-B');finish();const stale=await old;await settle();assert(!stale.loadedNow().some(item=>item.roster.month===10),'late A result never enters B');
  reset();
  evidence.push({name:'actual Explorer allowance source lookup',priorSourceRequested:true,salaryUnchanged:true,missingPriorUnknown:true,apiWrites:0});

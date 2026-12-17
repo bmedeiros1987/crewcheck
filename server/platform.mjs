@@ -1525,6 +1525,13 @@ function meaningfulComplianceAlerts(compliance = {}) {
   });
 }
 
+// Existing rows are never re-signed on read. Only the verified writer
+// can produce a new revision, including during inactive legacy recovery.
+function validStoredRoster(row) {
+  return !!row?.roster?.days?.length && typeof row.fingerprint === 'string' &&
+    rosterFingerprint(row.roster) === row.fingerprint;
+}
+
 function rosterSummary(row) {
   if (!row) return null;
   const roster = row.roster || {};
@@ -1675,10 +1682,16 @@ async function handleRosterSync(req, res) {
 async function handleRosterActive(req, res) {
   const context = await requireMain(req, res);
   if (!context) return;
-  const result = await context.db.query('SELECT id,roster_key,roster,compliance,gym,source_name,updated_at FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
-  return sendJson(res, 200, { ok: true, roster: result.rows[0] || null, databasePrimary: true });
+  const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1', [context.identity.email]);
+  const row = result.rows[0] || null;
+  if (row && !validStoredRoster(row)) return sendJson(res, 409, { ok: false, code: 'ACTIVE_ROSTER_BODY_MISMATCH', message: 'Revisão da escala não confirmada.' });
+  return sendJson(res, 200, {
+    ok: true,
+    roster: rosterSummary(row),
+    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,
+    databasePrimary: true,
+  });
 }
-
 
 async function handleStays(req, res) {
   const body = req.method === 'POST' || req.method === 'PATCH' ? await readBody(req, 500_000) : {};
@@ -2388,25 +2401,31 @@ async function handleLegacyDatabase(req, res, url) {
   if (url.pathname === '/api/rosters/active') {
     const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
     const row = result.rows[0] || null;
+    if (row && !validStoredRoster(row)) return sendJson(res, 409, { ok: false, code: 'ACTIVE_ROSTER_BODY_MISMATCH', message: 'Revisão da escala não confirmada.' });
     return sendJson(res, 200, { ok: true, roster: rosterSummary(row), data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null });
   }
   const activate = url.pathname.match(/^\/api\/rosters\/([^/]+)\/activate$/);
   if (activate && req.method === 'POST') {
     const target = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE id=$1 AND owner_email=$2 LIMIT 1', [activate[1], context.identity.email]);
     if (!target.rows[0]) return sendJson(res, 404, { ok: false, message: 'Escala não localizada.' });
+    if (!validStoredRoster(target.rows[0])) return sendJson(res, 409, { ok: false, code: 'ACTIVE_ROSTER_BODY_MISMATCH', message: 'Revisão da escala não confirmada.' });
     await context.db.query('UPDATE crewcheck_platform_rosters SET active=(id=$2),updated_at=CASE WHEN id=$2 THEN NOW() ELSE updated_at END WHERE owner_email=$1', [context.identity.email, activate[1]]);
     return sendJson(res, 200, { ok: true, roster: rosterSummary({ ...target.rows[0], active: true, updated_at: new Date() }) });
   }
   const byId = url.pathname.match(/^\/api\/rosters\/([^/]+)$/);
   const openId = url.pathname === '/api/rosters/open' ? normalizeText(url.searchParams.get('id'), 100) : '';
-  const id = byId?.[1] || openId;
+  // The query alias is read-only. Never route it to the literal id "open".
+  const id = url.pathname === '/api/rosters/open' ? (req.method === 'GET' ? openId : '') : byId?.[1];
   if (id && req.method === 'DELETE') {
     const current = await context.db.query('SELECT active FROM crewcheck_platform_rosters WHERE id=$1 AND owner_email=$2 LIMIT 1', [id, context.identity.email]);
     const wasActive = Boolean(current.rows[0]?.active);
     const removed = await context.db.query('DELETE FROM crewcheck_platform_rosters WHERE id=$1 AND owner_email=$2', [id, context.identity.email]);
     if (wasActive) {
-      const next = await context.db.query('SELECT id FROM crewcheck_platform_rosters WHERE owner_email=$1 ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
-      if (next.rows[0]?.id) await context.db.query('UPDATE crewcheck_platform_rosters SET active=TRUE,updated_at=NOW() WHERE id=$1', [next.rows[0].id]);
+      const next = await context.db.query('SELECT id,roster,fingerprint FROM crewcheck_platform_rosters WHERE owner_email=$1 ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
+      const candidate = next.rows[0];
+      if (candidate?.id && validStoredRoster(candidate)) {
+        await context.db.query('UPDATE crewcheck_platform_rosters SET active=TRUE,updated_at=NOW() WHERE id=$1 AND owner_email=$2 AND fingerprint=$3', [candidate.id, context.identity.email, candidate.fingerprint]);
+      }
     }
     return sendJson(res, 200, { ok: Boolean(removed.rowCount), message: removed.rowCount ? 'Escala excluída.' : 'Escala não localizada.' });
   }
@@ -2414,6 +2433,7 @@ async function handleLegacyDatabase(req, res, url) {
     const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE id=$1 AND owner_email=$2 LIMIT 1', [id, context.identity.email]);
     const row = result.rows[0];
     if (!row) return sendJson(res, 404, { ok: false, message: 'Escala não localizada.' });
+    if (row && !validStoredRoster(row)) return sendJson(res, 409, { ok: false, code: 'ACTIVE_ROSTER_BODY_MISMATCH', message: 'Revisão da escala não confirmada.' });
     return sendJson(res, 200, { ok: true, roster: rosterSummary(row), data: { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } });
   }
   return sendJson(res, 404, { ok: false, message: 'Recurso de banco não localizado.' });

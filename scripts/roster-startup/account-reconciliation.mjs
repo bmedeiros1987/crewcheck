@@ -29,7 +29,7 @@ if (!database.includes(marker)) {
     ["    if (payload?.data?.roster?.days?.length) {", "    if (options.requireRemote && payload?.ok !== true) throw new Error('ACTIVE_ROSTER_REMOTE_REQUIRED');\n    if (payload?.data?.roster?.days?.length) {"],
     ["      if (reconciliation.decision === 'use-local' && local?.id) {", "      if (reconciliation.decision === 'use-local' && local?.id) {\n        if (options.requireRemote) throw new Error('ACTIVE_ROSTER_REMOTE_REQUIRED');"],
     ['      const reconciled = remoteSummary', '      if (options.requireRemote) return { ...remoteData, summary: payload.roster || remoteSummary };\n      const reconciled = remoteSummary'],
-    ['  } catch (error: any) {', '  } catch (error: any) {\n    if (options.requireRemote) throw error;'],
+    ['  } catch (error: any) {', '  } catch (error: any) {\n    if (options.requireRemote) throw error;\n    if ([401,403,409].includes(error?.status)) throw error;'],
   ];
   for (const [before, after] of anchors) {
     if (!reader.includes(before)) throw Error('Account reconciliation: verified reader anchor missing: ' + before);

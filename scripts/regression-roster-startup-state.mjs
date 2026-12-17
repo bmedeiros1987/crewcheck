@@ -28,12 +28,21 @@ const auth = { getStoredUser: () => user, getToken: () => token, authFetch: asyn
   if (response instanceof Error) throw response;
   return response;
 } };
+// This VM isolates startup scheduling. The bundled integrity suite tests
+// the same call using the real verifier and responses with revision hashes.
+const verified=[];
+function verifySavedRosterRevision(id, roster, item) {
+  assert.equal(id, item.id);
+  assert.ok(roster.days.length);
+  verified.push(id);
+}
 const exports = {};
 const source = ts.transpileModule(fs.readFileSync('client/src/lib/rosterStartup.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-vm.runInNewContext(source, { exports, require: name => name === './authClient' ? auth : { newestImports }, localStorage: { getItem: key => local.get(key), setItem: (key, value) => local.set(key, value) }, crypto: { randomUUID: () => 'synthetic-clear-' + (++syntheticClearId) }, window: { dispatchEvent() {} }, CustomEvent: class {} });
+vm.runInNewContext(source, { exports, require: name => name === './authClient' ? auth : { newestImports, verifySavedRosterRevision }, localStorage: { getItem: key => local.get(key), setItem: (key, value) => local.set(key, value) }, crypto: { randomUUID: () => 'synthetic-clear-' + (++syntheticClearId) }, window: { dispatchEvent() {} }, CustomEvent: class {} });
 responses = [{ ok: true, rosters: imports }, { ok: true, data: { roster: { days: [{}], month: 7, year: 2026 } } }];
 assert.equal((await exports.restoreLatestImport()).roster.month, 7);
 assert.equal(calls.at(-1), '/api/rosters/latest-v2');
+assert.deepEqual(verified,['latest-v2']);
 responses = [{ ok: true, rosters: [] }];
 assert.equal(await exports.restoreLatestImport(), null);
 for (const status of [401, 403, 500]) {

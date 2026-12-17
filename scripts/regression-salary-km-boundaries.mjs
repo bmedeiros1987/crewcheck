@@ -149,6 +149,49 @@ try {
     const same = calculateSalary(buildLegs(overlapping),overlapping);
     assert.equal(same.sectors, 1, 'same physical start repeated under two published dates');
     assert.equal(same.kmTotal, same.rows[0].km);
+    // A late APZ and a new report date can describe the same local departure
+    // day. A different clock alone cannot establish a second rotation.
+    const stage = (report, flight, from, to, dep, arr) => ({
+      ...day, date:'29/01/2026', dutyReport:report, dutyDebrief:arr,
+      legs:[leg(flight,from,to,dep,arr)],
+    });
+    const later = stage('10:30','QA1000','POA','GRU','11:00','12:00');
+    const back = stage('01:45','QA1001','GRU','POA','02:15','03:45');
+    const unrelated = stage('05:30','QA1002','FOR','POA','06:00','10:00');
+    const via = stage('01:45','QA1003','GRU','FOR','02:00','05:00');
+    const sameDay = stage('00:00','QA1000','POA','GRU','00:30','01:30');
+    for (const [name, first, connections, count] of [
+      ['adjacent publications', overlapping.days[0], [], 1],
+      ['unrelated inbound', sameDay, [unrelated], 1],
+      ['direct return', overlapping.days[0], [back], 2],
+      ['connected return', sameDay, [via, unrelated], 2],
+      ['distinct local days', day, [], 2],
+    ]) {
+      const ordered = [first, ...connections, later];
+      for (const days of [ordered, ordered.toReversed()]) {
+        const input = {...repeatedRoute, days};
+        const projection = buildLegs(input).filter(event => event.kind === 'flight');
+        assert.equal(projection.length, ordered.length, 'preserve the original schedule projection');
+        const before = JSON.stringify(projection);
+        const forecast = calculateSalary([...projection, ...structuredClone(projection)], input);
+        const outboundRows = forecast.rows.filter(row => row.flight === 'QA1000');
+        assert.equal(outboundRows.reduce((km,row) => km + row.km, 0), count * same.kmTotal, name);
+        assert.equal(forecast.sectors, count + connections.length, name);
+        assert.equal(forecast.dayKmTotal + forecast.nightKmTotal, forecast.kmTotal, name);
+        assert.equal(forecast.rows.filter(row => row.rotationPending).length, count === 1 ? 1 : 0, name);
+        assert.equal(JSON.stringify(projection), before, 'payroll leaves the source events intact');
+      }
+    }
+    const unproven = {...repeatedRoute, days:[overlapping.days[0],back,later]};
+    const clocks = buildLegs(unproven).map(event => event.flightNumber === 'QA1001'
+      ? {...event, salaryClockKnown:false} : event);
+    const partial = calculateSalary(clocks, unproven);
+    assert.equal(partial.sectors, 2, 'an unconfirmed connection clock cannot prove a second outbound');
+    assert.equal(partial.rows.find(row => row.flight === 'QA1001').timeKnown, false,
+      'the connecting flight remains in the statement with its own missing time');
+    assert.equal(partial.rows.find(row => row.flight === 'QA1000').rotationPending, true);
+    assert.ok(!same.rows[0].rotationPending, 'an identical replay is not a conflicting clock');
+    console.log('PASS', tz, 'operational date, unrelated inbound, direct and connected returns, replay');
     for (const versions of [
       [{...day,dutyReport:'20:30',legs:[leg('QA1000','POA','GRU','21:30','22:30')]},
        {...day,dutyReport:'21:00',legs:[leg('QA1000','POA','GRU','21:45','22:45')]}],

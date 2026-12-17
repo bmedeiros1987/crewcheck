@@ -41,10 +41,17 @@ export function repairHistoryReadSession(source) {
   for (const [before, after] of [
     ["import { authFetch, getStoredUser, getToken } from './authClient';", "import { authFetch, getStoredUser, getToken, captureAuthSession } from './authClient';"],
     ['export async function openRosterDisplayWindow(primary: CrewRoster): Promise<CrewRoster> {', 'export async function openRosterDisplayWindow(primary: CrewRoster): Promise<CrewRoster> {\n  const session = captureAuthSession();'],
-    ['const summaries = await listSavedRosters(72).catch(() => getLocalRosterSummaries(72));', 'const summaries = await listSavedRosters(72, true).catch(() => session.isCurrent() ? getLocalRosterSummaries(72) : []);\n  if (!session.isCurrent()) return primary;'],
+    ['const summaries = await listSavedRosters(72).catch(() => getLocalRosterSummaries(72));', 'const summaries = await listSavedRosters(72, true).catch((error: any) => session.isCurrent() && ![401,403,409].includes(error?.status) ? getLocalRosterSummaries(72) : []);\n  if (!session.isCurrent()) return primary;'],
     ['const competence = await openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew);', 'if (!session.isCurrent()) return primary;\n    const competence = await openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew, session.isCurrent);\n    if (!session.isCurrent()) return primary;'],
     ['  primaryCrew: string,\n): Promise<CrewRoster | null> {', '  primaryCrew: string,\n  isCurrent: () => boolean,\n): Promise<CrewRoster | null> {'],
-    ['  const preferredOpened = await openSavedRoster(preferred.id, preferred).catch(() => null);', '  const preferredOpened = await openSavedRoster(preferred.id, preferred).catch(() => null);\n  if (!isCurrent()) return null;'],
+    ['  const preferredOpened = await openSavedRoster(preferred.id, preferred).catch(() => null);', `  let preferredOpened;
+  try {
+    preferredOpened = await openSavedRoster(preferred.id, preferred);
+  } catch (error: any) {
+    if (['ACTIVE_ROSTER_BODY_MISMATCH','ROSTER_PERIOD_MISMATCH','ROSTER_IDENTITY_MISMATCH','STALE_SESSION'].includes(error?.code) ||
+        [401,403,409].includes(error?.status)) return null;
+  }
+  if (!isCurrent()) return null;`],
     ['  if (!localFallback) return null;', '  if (!isCurrent() || !localFallback) return null;'],
     ['  const localOpened = await openSavedRoster(localFallback.id, localFallback).catch(() => null);', '  const localOpened = await openSavedRoster(localFallback.id, localFallback).catch(() => null);\n  if (!isCurrent()) return null;'],
   ]) source = replaceOne(source, before, after);

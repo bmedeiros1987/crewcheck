@@ -108,7 +108,13 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
         token.state=valid?'complete':'failed';return valid&&result.status==='fulfilled'?[result.value]:[];
       });
       setLoaded(previous=>[...previous,...accepted]);
-      if(attempts.some(({token})=>token.state==='failed')){setRecovery(value=>({...value,source:true}));setNotice('Algumas escalas não estão disponíveis. Seus totais não foram presumidos.');}
+      if(attempts.some(({token})=>token.state==='failed')){
+        const changed=results.some(result=>result.status==='rejected' &&
+          (result.reason?.code==='ACTIVE_ROSTER_BODY_MISMATCH'||result.reason?.status===409));
+        setRecovery(value=>({...value,source:true,inventory:value.inventory||changed}));
+        setNotice(changed?'Não foi possível confirmar a revisão da escala. Tente ler o histórico novamente.':
+          'Algumas escalas não estão disponíveis. Seus totais não foram presumidos.');
+      }
     }).finally(()=>{if(version===epoch.current&&session()===owner)setBusy([...fetching.current.values()].some(token=>token.epoch===version&&token.state==='pending'));});
   },[owner,crew,inventory,expanded,kind,month,day,from,to,initialMonth,loaded,requestedPeriods,comparisonRange,mode,recovery.revision]);
   const retryHistory=()=>{

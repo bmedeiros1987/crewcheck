@@ -37,6 +37,8 @@ export interface DatabaseStatus {
 }
 
 export interface SavedRosterSummary {
+  // Added by the inventory reader, never inferred from a persisted id.
+  inventorySource?: 'server' | 'device';
   id: string;
   createdAt: string;
   crewName: string | null;
@@ -133,7 +135,8 @@ export async function listSavedRosters(limit = 72, strictHistory = false, option
   const assertListSession = () => {
     if (!session.isCurrent()) throw Object.assign(new Error('A sessão mudou durante a leitura do histórico.'), { code: 'STALE_SESSION' });
   };
-  const local = getLocalRosterSummaries(limit, options.preserveRevisions);
+  const local = getLocalRosterSummaries(limit, options.preserveRevisions)
+    .map(item => ({ ...item, inventorySource: 'device' as const }));
   assertListSession();
   if (!hasCrewCheckAuthToken()) return normalizeSingleActiveSummary(local);
   try {
@@ -153,12 +156,14 @@ export async function listSavedRosters(limit = 72, strictHistory = false, option
         const active = await jsonFetch<{ ok: boolean; roster?: SavedRosterSummary | null }>(`/api/rosters/active`, { cache: 'no-store' });
         assertListSession();
         if (active?.roster?.id) online = [active.roster, ...online];
-      } catch {
+      } catch (error: any) {
         assertListSession();
+        if ([401,403,409].includes(error?.status)) throw error;
         // Alguns backends antigos ainda não expõem /active; o histórico local cobre o iOS.
       }
     }
     assertListSession();
+    online = online.map(item => ({ ...item, inventorySource: 'server' }));
     const seen = new Set<string>();
     const merged: SavedRosterSummary[] = [];
     for (const item of [...online, ...local]) {
@@ -172,6 +177,9 @@ export async function listSavedRosters(limit = 72, strictHistory = false, option
   } catch (error) {
     assertListSession();
     if (strictHistory) throw error;
+    // Revision-sensitive consumers must not substitute an old inventory
+    // when the server has explicitly refused this read.
+    if (options.preserveRevisions && [401,403,409].includes((error as any)?.status)) throw error;
     // Opt-in read status: preserve local history without presenting an offline
     // fallback as a successful remote inventory. Never expose transport payloads.
     options.onUnavailable?.();
@@ -240,7 +248,45 @@ function assertExpectedRosterCrew(roster: CrewRoster, expected?: Pick<SavedRoste
   });
 }
 
-export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSummary, 'year' | 'month' | 'crewId' | 'crewName'>): Promise<{ roster: CrewRoster; compliance: ComplianceResult; gym: GymRecommendation[] }> {
+type RosterExpectation = Pick<SavedRosterSummary, 'year' | 'month' | 'crewId' | 'crewName'> &
+  Partial<Pick<SavedRosterSummary, 'id' | 'checksum'>>;
+
+export async function verifySavedRosterRevision(id: string, roster: CrewRoster,
+  expected?: RosterExpectation, detail?: SavedRosterSummary | null): Promise<void> {
+  assertExpectedRosterPeriod(roster, expected);
+  assertExpectedRosterCrew(roster, expected);
+  if (detail) {
+    assertExpectedRosterPeriod(roster, detail);
+    assertExpectedRosterCrew(roster, detail);
+  }
+  const listed = String(expected?.checksum || '').trim();
+  const returned = String(detail?.checksum || '').trim();
+  if ((expected?.id && expected.id !== id) || (detail && detail.id !== id) ||
+      (listed && detail && listed !== returned) || (!listed && !returned)) {
+    throw activeRosterBodyMismatch('A revisão da escala mudou ou não pôde ser confirmada.');
+  }
+  // Older detail responses can omit the summary. Bind those to the digest
+  // announced in the inventory, never to a digest derived from this answer.
+  await assertActiveRosterBodyIdentity(detail || { id, checksum: listed } as SavedRosterSummary, roster, null);
+}
+
+async function verifyLocalRosterRevision(local: LocalHistoryItem, expected?: RosterExpectation) {
+  const checksum = String(local.checksum || '').trim();
+  if (expected?.checksum && expected.checksum !== checksum) {
+    throw activeRosterBodyMismatch('A escala salva mudou desde a consulta.');
+  }
+  if (/^[a-f0-9]{64}$/i.test(checksum)) {
+    await assertActiveRosterBodyIdentity(localRosterHistorySummary(local), local.roster, null);
+  } else {
+    const identity = localRosterPeriodIdentity(local.roster);
+    if (identity && checksum.startsWith(identity + ':') &&
+        checksum !== localRosterRevisionChecksum(local.roster, identity)) {
+      throw activeRosterBodyMismatch('O conteúdo da escala local diverge da revisão salva.');
+    }
+  }
+}
+
+export async function openSavedRoster(id: string, expected?: RosterExpectation): Promise<{ roster: CrewRoster; compliance: ComplianceResult; gym: GymRecommendation[] }> {
   const session = captureRosterReadSession();
   const assertReadSession = () => {
     if (!session.isCurrent()) throw Object.assign(new Error('A sessão mudou durante a leitura da escala.'), { code: 'STALE_SESSION' });
@@ -250,6 +296,8 @@ export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSum
     if (local) {
       assertExpectedRosterPeriod(local.roster, expected);
       assertExpectedRosterCrew(local.roster, expected);
+      await verifyLocalRosterRevision(local, expected);
+      assertReadSession();
       return { roster: local.roster, compliance: local.compliance, gym: local.gym || [] };
     }
     // Entries answer to this id but none of them belongs to the crew member we were
@@ -275,15 +323,17 @@ export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSum
   for (const endpoint of attempts) {
     assertReadSession();
     try {
-      const payload = await jsonFetch<{ ok: boolean; data: { roster: CrewRoster; compliance: ComplianceResult; gym: GymRecommendation[] } }>(endpoint);
+      const payload = await jsonFetch<{ ok: boolean; roster?: SavedRosterSummary | null; data: { roster: CrewRoster; compliance: ComplianceResult; gym: GymRecommendation[] } }>(endpoint, { cache: 'no-store' });
       assertReadSession();
       if (payload?.data?.roster?.days?.length) {
-        assertExpectedRosterPeriod(payload.data.roster, expected);
-        assertExpectedRosterCrew(payload.data.roster, expected);
+        await verifySavedRosterRevision(id, payload.data.roster, expected, payload.roster);
+        assertReadSession();
         return payload.data;
       }
     } catch (error) {
       assertReadSession();
+      if ((error as any)?.code === 'ACTIVE_ROSTER_BODY_MISMATCH' ||
+          [401, 403, 409].includes((error as any)?.status)) throw error;
       if ((error as any)?.code === 'ROSTER_PERIOD_MISMATCH') throw error;
       // An identity mismatch is a wrong-crew answer, never a reason to keep trying
       // the next endpoint and fall back to whatever the device happens to hold.
@@ -296,6 +346,8 @@ export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSum
   if (local) {
     assertExpectedRosterPeriod(local.roster, expected);
     assertExpectedRosterCrew(local.roster, expected);
+    await verifyLocalRosterRevision(local, expected);
+    assertReadSession();
     return { roster: local.roster, compliance: local.compliance, gym: local.gym || [] };
   }
 

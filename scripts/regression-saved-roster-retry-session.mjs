@@ -30,7 +30,9 @@ globalThis.window=Object.assign(new EventTarget(),{location:{origin:'https://syn
 globalThis.fetch=async()=>{throw Error('No external transport allowed');};
 function account(owner){localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:`synthetic-${owner}`,email:`${owner}@example.invalid`,role:'user'}));localStorage.setItem('crewcheck_auth_token',`synthetic-only-${owner}`);window.dispatchEvent(new Event('crewcheck:auth-changed'));}
 const roster={crewId:'900001',crewName:'SYNTHETIC',month:10,year:2026,days:[{date:'30/10/2026',type:'DO',legs:[]}]};
-const payload={ok:true,data:{roster,compliance:{score:100,alerts:[]},gym:[]}};
+const {year,month,crewId,days}=roster;
+const summary={id:'synthetic-remote',year,month,crewId,checksum:crypto.createHash('sha256').update(JSON.stringify({year,month,crewId,days})).digest('hex')};
+const payload={ok:true,roster:summary,data:{roster,compliance:{score:100,alerts:[]},gym:[]}};
 const response=(kind)=>kind==='503'?new Response(JSON.stringify({ok:false,code:'SYNTHETIC_UNAVAILABLE'}),{status:503}):new Response(JSON.stringify(kind==='empty'?{ok:true,data:{}}:payload),{status:200});
 const failures=[];
 async function bounded(work,label){let timer;try{return await Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Synthetic retry test timed out: '+label)),5000);})]);}finally{clearTimeout(timer);}}

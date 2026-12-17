@@ -1,5 +1,6 @@
 import { verifiedStayLease } from '../../shared/stay-alarm-lease-policy.mjs';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   authSecret,
   cleanText,
@@ -1255,15 +1256,33 @@ async function legacyRosterRecoveryExecute(req, res, db) {
         const currentRosterId = crypto.randomUUID();
         const logId = crypto.randomUUID();
         const sanitizedRoster = legacySanitizeRoster(entry.rosterForConversion);
+        // Keep the approved plan tied to the original row. Only the stored digest
+        // follows the sanitized native JSON representation used by readers.
+        const [converted] = await connection.query('SELECT CAST(? AS JSON) AS roster', [JSON.stringify(sanitizedRoster)]);
+        const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
+        const normalized = decode(converted[0]?.roster);
+        if (converted.length !== 1 || !isDeepStrictEqual(normalized, sanitizedRoster)) {
+          throw Object.assign(new Error('Invalid roster conversion'), { code: 'ROSTER_STORAGE_MISMATCH' });
+        }
+        const storedDigest = legacyRosterFingerprint(normalized);
         await connection.query(
           `INSERT INTO crewcheck_platform_rosters(id,owner_email,roster_key,roster,compliance,gym,source_name,fingerprint,active)
            VALUES(?,?,?,?,?,?,?,?,FALSE)`,
           [
             currentRosterId, email, entry.rosterKeyValue,
-            JSON.stringify(sanitizedRoster), JSON.stringify({}), JSON.stringify([]),
-            String(entry.row.source_file_name || '').slice(0, 180), entry.fingerprintValue,
+            JSON.stringify(normalized), JSON.stringify({}), JSON.stringify([]),
+            String(entry.row.source_file_name || '').slice(0, 180), storedDigest,
           ],
         );
+        const [rows] = await connection.query(
+          'SELECT roster, fingerprint, active FROM crewcheck_platform_rosters WHERE id=? AND owner_email=? AND roster_key=? LIMIT 1',
+          [currentRosterId, email, entry.rosterKeyValue],
+        );
+        const stored = decode(rows[0]?.roster);
+        if (rows.length !== 1 || ![0, false].includes(rows[0].active) || rows[0].fingerprint !== storedDigest ||
+            !isDeepStrictEqual(stored, normalized) || legacyRosterFingerprint(stored) !== storedDigest) {
+          throw Object.assign(new Error('Invalid stored roster'), { code: 'ROSTER_STORAGE_MISMATCH' });
+        }
         await connection.query(
           `INSERT INTO crewcheck_platform_roster_recovery_log(id,legacy_roster_id,owner_email,roster_key,current_roster_id,status,reason)
            VALUES(?,?,?,?,?,?,?)`,

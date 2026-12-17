@@ -74,7 +74,7 @@ export function financialWeeks(range: FinancialRange): FinancialRange[] {
 export function financialRowsInRange<T extends { iso: string }>(rows: readonly T[], range: FinancialRange): T[] {
   return range.valid ? rows.filter(row => validFinancialDay(row.iso) && row.iso >= range.start && row.iso <= range.end) : [];
 }
-export function latestFinancialPeriods<T extends { id: string; year: number | null; month: number | null; createdAt: string; crewId?: string | null; crewName?: string | null; deletedAt?: string | null }>(items: readonly T[], identity: string, identityOf: (source: T) => string): { items: T[]; conflicts: string[] } {
+export function latestFinancialPeriods<T extends { id: string; year: number | null; month: number | null; createdAt: string; inventorySource?: 'server' | 'device'; checksum?: string | null; crewId?: string | null; crewName?: string | null; deletedAt?: string | null }>(items: readonly T[], identity: string, identityOf: (source: T) => string): { items: T[]; conflicts: string[] } {
   const groups = new Map<string, T[]>();
   if (!identity) return { items: [], conflicts: [] };
   for (const item of items) {
@@ -85,10 +85,17 @@ export function latestFinancialPeriods<T extends { id: string; year: number | nu
   }
   const selected: T[] = [], conflicts: string[] = [];
   for (const [period, group] of groups) {
-    group.sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    const newest = group.filter(item => Date.parse(item.createdAt) === Date.parse(group[0].createdAt));
-    if (new Set(newest.map(item => item.id)).size > 1) conflicts.push(period);
-    else selected.push(group[0]);
+    // A server upsert keeps its original id and createdAt. A device copy
+    // cannot supersede that slot merely because it was cached later.
+    // Activation time is not a publication clock. Verify the selected digest
+    // on detail read, and do not fall back to a stale copy on mismatch.
+    const remote = group.filter(item => item.inventorySource === 'server');
+    const authoritative = remote.some(item => /^[a-f0-9]{64}$/i.test(item.checksum || ''));
+    const eligible = authoritative ? remote : group;
+    eligible.sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const newest = eligible.filter(item => Date.parse(item.createdAt) === Date.parse(eligible[0].createdAt));
+    if (new Set(newest.map(item => JSON.stringify([item.id, item.checksum || '']))).size > 1) conflicts.push(period);
+    else selected.push(eligible[0]);
   }
   return { items: selected, conflicts };
 }
