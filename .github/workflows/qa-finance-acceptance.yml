@@ -1,0 +1,22 @@
+name: Finance UI with private MySQL (one QA ref)
+on:
+  push:
+    branches: ['qa/finance-acceptance-01ff16ab']
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.repository == 'bmedeiros1987/crewcheck' && github.event.repository.private == false && github.event.deleted == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - name: Check exact product, browser sandbox, owner-bound source and estimates
+        run: bash qa/finance-real-browser/run-ci.sh --ci

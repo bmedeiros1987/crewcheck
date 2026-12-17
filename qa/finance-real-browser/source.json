@@ -1,0 +1,12 @@
+{
+  "sourceSha": "3006d8b70cdf111d85ceda9099e448fb479939d2",
+  "rawTree": "01ff16ab68025f3193e0b5408396157b8e50e472",
+  "base": "53f4fceef90eeeeaf99f8a8097b8829ec86d5b6d",
+  "baseTree": "582f3148e5e77ffac1a17f005c938022adddcfe5",
+  "composedFrom": "3510cb1034b12b64978744b9d30a39b0083121b8",
+  "roundingDiff": [
+    "7fe7f7bc3f795265a23efd7e8eeed63bed7d6dfa",
+    "b790cfdf5d3468518af850899e5cd0122c159d8f"
+  ],
+  "adaptedFrom": "d9056ba275f2eb52383687d8aed4690a3fd60dee"
+}
