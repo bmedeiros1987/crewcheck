@@ -408,3 +408,46 @@ for (const via of ['second','empty','second-then-edit','second-empty']) test('re
   h.w.dispatchEvent(new h.w.Event('pagehide'));
   assert.equal((await h.probe({due:'first'})).attempts,editDate?0:1);
 });
+
+// Type during the first commit after returning to an already scheduled stay.
+// The regular select() helper waits a turn, which would miss this interval.
+for (const cached of [false, true]) for (const input of ['none', 'room', 'time']) {
+  test('return to scheduled ' + (cached ? 'draft' : 'saved stay') + ', first input: ' + input, async t => {
+    const h = await open(t), w = h.w;
+    const room = () => w.document.querySelector('.cc139-form input[placeholder="Opcional e protegido"]');
+    const edit = (field, value) => {
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(field, value);
+      field.dispatchEvent(new w.Event('input', { bubbles: true }));
+    };
+    await h.program();
+    if (cached) {
+      edit(room(), 'DEMO');
+      await h.until(() => room().value === 'DEMO', 'initial room edit missing');
+    }
+    await h.select('second');
+    assert.equal(h.w.ready(), true);
+    assert.equal(room().value, '');
+    let restored = false;
+    const observer = new w.MutationObserver(() => {
+      if (w.document.querySelector('.cc139-form input[type=date]')?.value !== '2030-03-18'
+        || room().value !== (cached ? 'DEMO' : '')) return;
+      observer.disconnect();
+      if (input === 'room') edit(room(), 'DEMO2');
+      if (input === 'time') edit(w.document.querySelector('.cc139-form input[type=time]'), '23:59');
+      restored = true;
+    });
+    observer.observe(w.document.querySelector('main'), { subtree: true, childList: true, attributes: true });
+    await h.select('first');
+    assert.equal(restored, true);
+    assert.equal(room().value, input === 'room' ? 'DEMO2' : cached ? 'DEMO' : '');
+    assert.equal(w.document.querySelector('.cc139-form input[type=time]').value, input === 'time' ? '23:59' : '00:30');
+    if (input === 'time') await h.until(() => h.calls.some(c => c.action === 'revoke'), 'APZ did not revoke');
+    await h.probe(); // Drain messages already sent to the Java host.
+    assert.deepEqual(h.calls.filter(c => c.action === 'replace').map(c => c.key), [first]);
+    assert.deepEqual(h.calls.filter(c => c.action === 'cancel').map(c => c.key), input === 'time' ? [first] : []);
+    assert.equal(h.calls.filter(c => c.action === 'revoke').length, input === 'time' ? 1 : 0);
+    assert.equal(h.w.ready(), input !== 'time');
+    w.dispatchEvent(new w.Event('pagehide'));
+    assert.equal((await h.probe({ due: 'first' })).attempts, input === 'time' ? 0 : 1);
+  });
+}
