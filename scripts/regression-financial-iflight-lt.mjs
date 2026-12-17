@@ -111,6 +111,28 @@ assert.equal(unpaid.perdiem.monthly,null);
 assert.equal(unpaid.payment.totals,null);
 assert.ok(unpaid.payment.issues.some(message=>message.includes('índice consolidado')));
 assert.doesNotMatch(unpaid.home+unpaid.card,/R\$/);
+// A bank date alone establishes neither a payable amount nor a zero.
+const cycle=(rows,pending,rosters=[doc])=>libs.nextAllowancePayment(rows,pending,['2026-12'],
+ new Date('2026-12-17T12:00:00Z'),libs.nominalFinancialDays(rosters),rosters);
+const taxiPending=[{iso:'2026-12-09',airport:'GRU',pendingKind:'taxi_rate',reason:'Tarifa de táxi pendente'}];
+const emptyCards=[cycle([],[],[]),cycle([],taxiPending)].map(payment=>{
+ assert.equal(payment.expectedPaymentDates.BRL,'2026-12-17');
+ assert.equal(payment.totals,null);
+ assert.ok(!payment.noEligibleAllowance);
+ const {card}=show(doc,payment);
+ assert.match(card,/Previsão incompleta/);
+ assert.match(card,/09\/12\/2026 a 15\/12\/2026/);
+ return card;
+});
+assert.doesNotMatch(emptyCards.join(' | '),/crédito previsto|17\/12\/2026|R\$/i);
+const portion=cycle([{iso:'2026-12-09',currency:'BRL',label:'Almoço',value:42,convertedBRL:42,source:'fixture'}],taxiPending);
+assert.equal(portion.calculationPartial,true);
+const partialCard=show(doc,portion).card;
+assert.match(partialCard,/R\$ 42,00/);
+assert.match(partialCard,/subtotal estimado/i);
+assert.match(partialCard,/Crédito previsto · 17\/12\/2026/);
+const payroll=libs.nextPayrollPayment([],new Date('2026-12-17T12:00:00Z'));
+assert.ok(show(doc,payroll).card.includes(payroll.timing));
 // A known original-currency subtotal is not a BRL conversion.
 const usd=libs.nextAllowancePayment([11,21].map((value,i)=>({
  iso:'2026-12-09',currency:'USD',label:['Almoço','Jantar'][i],value,convertedBRL:null,source:'fixture',partial:false

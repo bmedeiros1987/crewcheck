@@ -28,7 +28,11 @@ export default function ForecastCurrencyCarousel({payment}:{payment:NextPayment}
     {workPeriod}<p className="cc-payment-timing">Sem diárias previstas no ciclo.</p>
   </div>;
   const pendingTariff=payment.domesticRatePending&&<p className="cc-payment-timing" role="status">Tarifa nacional pendente para o período.</p>;
-  if(!currencies.length)return <div className="cc-forecast-currencies"><div className="cc-payment-value"><strong>Previsão incompleta</strong></div>{workPeriod}{pendingTariff||(!selectedStatement&&<p className="cc-payment-timing">{payment.kind==='allowance'&&payment.expectedPaymentDates?.BRL?`BRL · crédito previsto ${dateLabel(payment.expectedPaymentDates.BRL)}`:payment.timing}</p>)}</div>;
+  if(!currencies.length)return <div className="cc-forecast-currencies">
+    <div className="cc-payment-value"><strong>Previsão incompleta</strong></div>
+    {workPeriod}{pendingTariff}
+    {payment.kind==='payroll'&&<p className="cc-payment-timing">{payment.timing}</p>}
+  </div>;
   return <div className="cc-forecast-currencies">
     {workPeriod}{pendingTariff}
     <div className="cc-forecast-currency-viewport" ref={viewport} role="region" aria-label="Moedas da previsão" aria-roledescription="carrossel" tabIndex={currencies.length>1?0:undefined} onScroll={event=>{const el=event.currentTarget;const next=Math.round(el.scrollLeft/el.clientWidth);if(currencies[next]&&currencies[next]!==selected){internalSelection.current=true;setSelected(currencies[next]);}}} onKeyDown={event=>{if(event.target!==event.currentTarget)return;if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();go(index+(event.key==='ArrowRight'?1:-1));}}}>
