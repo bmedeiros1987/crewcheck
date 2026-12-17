@@ -41,6 +41,9 @@ function createFakeDatabase({ email = 'pilot@example.test' } = {}) {
       for (const row of state.rosters) if (row.owner_email === params[0]) row.active = false;
       return { rows: [], rowCount: 1 };
     }
+    if (normalized === 'SELECT CAST($1 AS JSON) AS roster') {
+      return { rows: [{ roster: JSON.parse(params[0]) }], rowCount: 1 };
+    }
     if (/INSERT INTO crewcheck_platform_rosters/.test(normalized)) {
       state.writeCount += 1;
       const [id, ownerEmail, key, rosterJson, complianceJson, gymJson, sourceName, fingerprint] = params;

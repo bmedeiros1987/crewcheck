@@ -13,6 +13,7 @@ import { amilDocumentaryReferences, AMIL_DOCUMENTARY_NOTICE } from '../shared/am
 import { amilPlanFamily, amilConfirmedProviders, amilUnknownMessage, AMIL_GUIDE_URL } from '../shared/amil-coverage.mjs';
 import { notificationStateDeletionStatements } from './v139/notificationStateDeletion.mjs';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from 'node:fs';
 import { diagnoseCirium, diagnoseCiriumFlight } from './cirium-diagnostic.mjs';
 
@@ -1557,18 +1558,28 @@ function rosterSummary(row) {
   };
 }
 
-async function saveRosterMysql(context, { id, key, roster, compliance, gym, sourceName, fingerprint, stays }) {
+async function saveRosterMysql(context, { id, key, roster, compliance, gym, sourceName, stays }) {
   const client = await context.db.connect();
   try {
     await client.query('BEGIN');
     await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);
+    // Native JSON can reorder object members. Bind the digest to the same
+    // representation readers receive, only after proving the complete input
+    // survived conversion. Arrays, types and values must match exactly.
+    const rosterJson = JSON.stringify(roster);
+    const converted = await client.query('SELECT CAST($1 AS JSON) AS roster', [rosterJson]);
+    const normalized = converted.rows[0]?.roster;
+    if (converted.rows.length !== 1 || !isDeepStrictEqual(normalized, roster)) {
+      throw Object.assign(new Error('A conversão da escala alterou o conteúdo.'), { code: 'ROSTER_STORAGE_MISMATCH' });
+    }
+    const fingerprint = rosterFingerprint(normalized);
     await client.query(`
       INSERT INTO crewcheck_platform_rosters(id,owner_email,roster_key,roster,compliance,gym,source_name,fingerprint,active)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,TRUE)
       ON DUPLICATE KEY UPDATE
         roster=VALUES(roster),compliance=VALUES(compliance),gym=VALUES(gym),
         source_name=VALUES(source_name),fingerprint=VALUES(fingerprint),active=TRUE,updated_at=CURRENT_TIMESTAMP(3)`,
-    [id, context.identity.email, key, JSON.stringify(roster), JSON.stringify(compliance), JSON.stringify(gym), sourceName, fingerprint]);
+    [id, context.identity.email, key, rosterJson, JSON.stringify(compliance), JSON.stringify(gym), sourceName, fingerprint]);
 
     const existing = await client.query(
       'SELECT id,stay_date,hotel_key FROM crewcheck_platform_stays WHERE owner_email=$1 AND roster_key=$2',
@@ -1603,6 +1614,11 @@ async function saveRosterMysql(context, { id, key, roster, compliance, gym, sour
       'SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND roster_key=$2 LIMIT 1',
       [context.identity.email, key],
     );
+    const written = full.rows[0];
+    if (full.rows.length !== 1 || written?.fingerprint !== fingerprint ||
+        !isDeepStrictEqual(written.roster, normalized) || rosterFingerprint(written.roster) !== fingerprint) {
+      throw Object.assign(new Error('Não foi possível confirmar a escala gravada.'), { code: 'ROSTER_STORAGE_MISMATCH' });
+    }
     await client.query('COMMIT');
     return { saved: saved.rows[0], full: full.rows[0] };
   } catch (error) {
@@ -1648,7 +1664,6 @@ async function handleRosterSync(req, res) {
   const saved = await saveRosterMysql(context, {
     id, key, roster, compliance, gym,
     sourceName: normalizeText(body.sourceName || body.sourceFileName, 180),
-    fingerprint: rosterFingerprint(roster),
     stays: [...rosterStaysByKey.values()],
   });
   return sendJson(res, 200, {
