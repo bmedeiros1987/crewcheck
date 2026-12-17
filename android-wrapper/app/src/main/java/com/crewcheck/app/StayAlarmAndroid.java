@@ -30,7 +30,7 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
             && StayAlarmPhysicalFixture.enabled(context);
     }
     private String channelId() {
-        return usesSyntheticAlarmChannel(context)?SYNTHETIC_ALARM_CHANNEL:GENERAL_ALERTS_CHANNEL;
+        return usesSyntheticAlarmChannel(context)?StayAlarmPhysicalFixture.Tone.selected(context).channelId:GENERAL_ALERTS_CHANNEL;
     }
     static final String ACTION="com.crewcheck.app.STAY_HOTEL_ALARM";
     private final Context context;

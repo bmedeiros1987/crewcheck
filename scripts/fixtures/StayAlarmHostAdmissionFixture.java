@@ -91,6 +91,17 @@ public final class StayAlarmHostAdmissionFixture {
   check(f.receive()&&f.displayed==1);
  }
  public static void main(String[] args)throws Exception{
+  java.util.Set<String> alarmChannels=new java.util.HashSet<>();
+  check(StayAlarmPhysicalFixture.Tone.fromPreference(null)==StayAlarmPhysicalFixture.Tone.WAKE);
+  check(StayAlarmPhysicalFixture.Tone.fromPreference("crewcheck_alerts")==StayAlarmPhysicalFixture.Tone.WAKE);
+  check(StayAlarmPhysicalFixture.Tone.WAKE.resource.equals("crewcheck_despertar"));
+  check(StayAlarmPhysicalFixture.Tone.SYSTEM.resource==null);
+  for(StayAlarmPhysicalFixture.Tone tone:StayAlarmPhysicalFixture.Tone.values()){
+   check(StayAlarmPhysicalFixture.Tone.fromPreference(tone.name())==tone);
+   check(alarmChannels.add(tone.channelId));
+   check(!"crewcheck_alerts".equals(tone.channelId));
+  }
+  check(alarmChannels.size()==4);
   check(StayAlarmHostAndroid.admitted(true,"https://crewcheck.online","https://crewcheck.online?app=1"));
   check(!StayAlarmHostAndroid.admitted(false,"https://crewcheck.online","https://crewcheck.online"));
   check(!StayAlarmHostAndroid.admitted(true,"https://evil.invalid","https://crewcheck.online"));
