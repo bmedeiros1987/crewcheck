@@ -42,7 +42,9 @@ const entry = `
   for (const type of ['info','success','error']) toast[type] = text => window.messages.push(text);
   window.ready = () => preparedStayAlarmAdapter()?.ready();
   const events = window.roster.map(row => ({ ...row, date: new Date(row.canonical.startDateTime) }));
-  createRoot(document.querySelector('main')).render(<PresentationStayManagerView events={events} initialStayId="first" embedded/>);
+  const mount = () => createRoot(document.querySelector('main')).render(<PresentationStayManagerView events={events} initialStayId="first" embedded/>);
+  if (window.deferEditor) window.mountEditor = mount;
+  else mount();
 `;
 const built = await build({ stdin: { contents: entry, loader: 'tsx', resolveDir: process.cwd() },
   bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', tsconfig: 'tsconfig.json',
@@ -53,7 +55,7 @@ const first = stayAlarmIdentity('A', 'first'), second = stayAlarmIdentity('A', '
 const confirm = 'Confirmar tentativa de notificação neste aparelho';
 const cancel = 'Cancelar despertador deste pernoite';
 
-async function open(t, { host = true, holdCancel = false, missingAck = false, disk } = {}) {
+async function open(t, { host = true, holdCancel = false, missingAck = false, disk, firstInput } = {}) {
   // Inert origin metadata for the real editor's origin check. No page or subresource is loaded.
   const dom = new JSDOM('<main></main>', { url: 'https://crewcheck.online/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, calls = [], unexpected = [], errors = [];
@@ -114,6 +116,10 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
       transport: { pickupDate: day, pickupTime: '00:20', pickupTimeZone: 'America/Sao_Paulo' } };
     return { id, kind: 'stay', origin: 'BSB', destination: 'BSB', day: { date: day }, canonical: { startDateTime: start, endDateTime: end } };
   });
+  if (firstInput) {
+    prefs.stays.first.choice = { mode: 'relative', leadMinutes: 3 };
+    w.deferEditor = true;
+  }
   writeStayEditor(w.localStorage, 'A', prefs);
   script.runInContext(dom.getInternalVMContext());
   const button = label => [...w.document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
@@ -125,8 +131,26 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
     }
     assert.fail(label + ' ready=' + w.ready() + ' (' + calls.map(c => c.action) + ')');
   };
-  await until(() => w.document.body.textContent.includes('Despertar calculado'), 'actual preview missing');
-  if (host) await until(() => button(confirm), 'host failed to become ready');
+  if (firstInput) {
+    // Open with a verified host. Do not wait for passive hydration effects to finish.
+    await until(() => w.ready(), 'host failed to become ready');
+    let edited = false;
+    const observer = new w.MutationObserver(() => {
+      const field = w.document.querySelector(firstInput === 'room'
+        ? '.cc139-form input[placeholder="Opcional e protegido"]' : '.cc139-form input[type=time]');
+      if (!field || !button(confirm) || button(confirm).disabled) return;
+      observer.disconnect();
+      Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, 'value').set.call(field, firstInput === 'room' ? 'DEMO' : '23:59');
+      field.dispatchEvent(new w.Event('input', { bubbles: true }));
+      edited = true;
+    });
+    observer.observe(w.document.querySelector('main'), { subtree: true, childList: true, attributes: true });
+    w.mountEditor();
+    await until(() => edited, 'missing first actionable render');
+  } else {
+    await until(() => w.document.body.textContent.includes('Despertar calculado'), 'actual preview missing');
+    if (host) await until(() => button(confirm), 'host failed to become ready');
+  }
   const select = async id => {
     const control = w.document.querySelector('option[value="first"]').parentElement;
     control.value = id;
@@ -165,6 +189,25 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
     },
     probe: (patch = {}) => exchange({ id: 'probe', action: 'fixture', ...patch }) };
 }
+
+test('first actionable render: room input keeps the verified session and the relative alarm', async t => {
+  const h = await open(t, { firstInput: 'room' });
+  assert.equal(h.w.document.querySelector('.cc139-form input[placeholder="Opcional e protegido"]').value, 'DEMO');
+  assert.deepEqual(h.calls.filter(c => ['cancel', 'revoke', 'replace'].includes(c.action)), []);
+  assert.equal(h.w.ready(), true);
+  await h.program();
+  assert.deepEqual(h.calls.filter(c => c.action === 'replace').map(c => [c.key, c.alarmAt]), [[first, '2030-03-18T03:27:00.000Z']]);
+  assert.ok(!h.calls.some(c => ['cancel', 'revoke'].includes(c.action)));
+  assert.equal((await h.probe({ due: 'first' })).attempts, 1);
+});
+
+test('first actionable render: changing APZ still revokes without scheduling', async t => {
+  const h = await open(t, { firstInput: 'time' });
+  await h.until(() => h.calls.some(c => c.action === 'revoke'), 'immediate APZ edit did not revoke');
+  assert.equal(h.w.document.querySelector('.cc139-form input[type=time]').value, '23:59');
+  assert.equal(h.w.ready(), false);
+  assert.deepEqual((await h.shutdown()).map(c => c.key), []);
+});
 
 test('ordinary build without native host can only preview', async t => {
   const h = await open(t, { host: false });
