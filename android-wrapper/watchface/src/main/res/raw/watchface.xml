@@ -155,8 +155,8 @@
                 align="CENTER"
                 format="hh:mm"
                 hourFormat="SYNC_TO_DEVICE">
-                <Font family="SYNC_TO_DEVICE" size="88" weight="BOLD" slant="NORMAL" color="#FFFFFFFF" />
                 <Variant mode="AMBIENT" target="alpha" value="0" />
+                <Font family="SYNC_TO_DEVICE" size="88" weight="BOLD" slant="NORMAL" color="#FFFFFFFF" />
             </TimeText>
 
             <TimeText
@@ -168,22 +168,18 @@
                 align="CENTER"
                 format="hh:mm"
                 hourFormat="SYNC_TO_DEVICE">
-                <Font family="SYNC_TO_DEVICE" size="80" weight="THIN" slant="NORMAL" color="#FFDDE3EC" />
                 <Variant mode="AMBIENT" target="alpha" value="255" />
-            </TimeText>
-
-            <TimeText
-                x="0"
-                y="188"
-                width="450"
-                height="24"
-                alpha="255"
-                align="CENTER"
-                format="EEE dd MMM"
-                hourFormat="SYNC_TO_DEVICE">
-                <Font family="SYNC_TO_DEVICE" size="16" weight="BOLD" slant="NORMAL" color="#FFA78BFA" />
+                <Font family="SYNC_TO_DEVICE" size="80" weight="THIN" slant="NORMAL" color="#FFDDE3EC" />
             </TimeText>
         </DigitalClock>
+
+        <PartText x="0" y="188" width="450" height="24" alpha="255">
+            <Text align="CENTER">
+                <Font family="SYNC_TO_DEVICE" size="16" weight="BOLD" slant="NORMAL" color="#FFA78BFA">
+                    <Template>%s %s %s<Parameter expression="[DAY_OF_WEEK_S]" /><Parameter expression="[DAY_Z]" /><Parameter expression="[MONTH_S]" /></Template>
+                </Font>
+            </Text>
+        </PartText>
 
         <!-- ===== Operational hero ===== -->
 
