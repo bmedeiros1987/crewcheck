@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
-import {randomBytes, scryptSync, createHash} from 'node:crypto';
+import {randomBytes, randomUUID, scryptSync, createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {mkdirSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
@@ -70,15 +71,15 @@ assert.equal(handlers.length,1);
 const {guardStaticHtml} = await import(url('server/static-html-guard.mjs'));
 const staticContext = vm.createContext({guardStaticHtml, fs, path, Buffer, distDir, sendJson});
 vm.runInContext(handlers[0].getText(staticAst)+'\nglobalThis.respond=serveStatic;', staticContext);
+function extract(ast,name) {
+  const nodes = ast.statements.filter(n => ts.isFunctionDeclaration(n) && n.name?.text === name);
+  assert.equal(nodes.length,1,name);
+  return nodes[0].getText(ast);
+}
 // Independent control: the exact normalization and SHA inputs of the prior
 // writer, never an alternative acceptance path. No client headers or PDF data.
 function priorWriter() {
   const prior = ts.createSourceFile('prior-platform.mjs', readFileSync(path.join(scratch,'prior-platform.mjs'),'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  function extract(ast,name) {
-    const nodes = ast.statements.filter(n => ts.isFunctionDeclaration(n) && n.name?.text === name);
-    assert.equal(nodes.length,1);
-    return nodes[0].getText(ast);
-  }
   const current = ts.createSourceFile('current-platform.mjs',readFileSync(path.join(repo,'server/platform.mjs'),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   const functions = ['sanitizeRoster','rosterFingerprint','sha256'].map(name => {
     const text = extract(prior,name);
@@ -88,14 +89,122 @@ function priorWriter() {
   return vm.runInNewContext(functions.join('\n') + '\n({sanitizeRoster,rosterFingerprint})', {crypto:{createHash}});
 }
 const prior = priorWriter();
+const rosterSql = "SELECT owner_email,roster_key,id,active,fingerprint,roster,CAST(roster AS CHAR CHARACTER SET utf8mb4) AS stored_text,JSON_LENGTH(roster,'$.days') n FROM crewcheck_platform_rosters ORDER BY owner_email,roster_key";
+
+// SQL-only control after browser acceptance. No admin account, HTTP route,
+// real token or legacy dataset. The synthetic plan is private to this call.
+function legacyWriter() {
+  const file=path.join(repo,'server/v139/auth.mjs');
+  const ast=ts.createSourceFile(file,readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+  const functions=['legacySha256','legacySanitizeRoster','legacyDeriveRosterKey','legacyRosterFingerprint',
+    'classifyLegacyRoster','sanitizedPlanRosters','legacyRosterRecoveryPlanSignature','legacyAuditErrorCode',
+    'legacyRosterRecoveryExecute'].map(name=>extract(ast,name));
+  const request={method:'POST'};
+  const entries=[];
+  const logSql='SELECT owner_email,roster_key,legacy_roster_id,current_roster_id,status FROM crewcheck_platform_roster_recovery_log';
+  // Only the second readback is changed in memory. All SQL, transaction
+  // boundaries and releases go to the real disposable connection.
+  const fault={inserted:0,logged:0,injected:0,rollbacks:0,commits:0};
+  const faultPool={getConnection:async()=>{
+    const connection=await db.getConnection();
+    return {
+      beginTransaction:()=>connection.beginTransaction(),
+      commit:async()=>{await connection.commit();fault.commits++;},
+      rollback:async()=>{await connection.rollback();fault.rollbacks++;},
+      release:()=>connection.release(),
+      query:async(sql,params)=>{
+        const result=await connection.query(sql,params);
+        if(sql.startsWith('INSERT INTO crewcheck_platform_rosters('))fault.inserted++;
+        if(sql.startsWith('INSERT INTO crewcheck_platform_roster_recovery_log('))fault.logged++;
+        if(sql.startsWith('SELECT roster, fingerprint, active FROM crewcheck_platform_rosters') &&
+           params[1]===owners.A && params[2]===entries[1].rosterKeyValue){
+          const [rows,fields]=result;
+          assert.equal(rows.length,1);
+          const stored=typeof rows[0].roster==='string'?JSON.parse(rows[0].roster):rows[0].roster;
+          assert.ok(stored.days.length && checkBody(stored,rows[0].fingerprint));
+          fault.injected++;
+          return [[{...rows[0],roster:{...stored,days:[]}}],fields];
+        }
+        return result;
+      },
+    };
+  }};
+  const scope={
+    crypto:{createHash,randomUUID},isDeepStrictEqual,
+    requestToken:req=>req,verifyJwt:req=>req===request?{admin:true,email:'fixture-only@example.invalid'}:null,
+    safeEmail:value=>value,readBody:()=>({email:owners.A,confirmationToken:'fixture-plan'}),
+    sendJson:(_,status,body)=>({status,body}),
+    legacyRosterRecoveryPlan:(pool,email)=>{
+      assert.ok(pool===db || pool===faultPool);
+      assert.equal(email,owners.A);
+      return {blocked:false,rosters:entries};
+    },
+    legacyRosterRecoveryTokenValid:(marker,email,signature)=>marker==='fixture-plan' && email===owners.A
+      && signature===writer.legacyRosterRecoveryPlanSignature(entries),
+  };
+  // Use the same JS realm as mysql2 for strict object prototype comparisons.
+  const compile=vm.compileFunction(functions.join('\n')+
+    '\nreturn {classifyLegacyRoster,legacyRosterRecoveryPlanSignature,legacyRosterRecoveryExecute}',Object.keys(scope));
+  const writer=compile(...Object.values(scope));
+  assert.equal(typeof writer.legacyRosterRecoveryExecute,'function');
+  return async originalRows=>{
+    for(const month of [4,5]){
+      const date='2031-0'+month+'-07';
+      // One day is already sanitized but ordered differently from MySQL.
+      // The other additionally requires legacy defaults and raw text removal.
+      const day=month===4?{type:'REST',date,rawText:'',legs:[]}:{type:'REST',date,rawText:'fixture'};
+      const row={id:'fixture-2031-0'+month,period_year:2031,period_month:month,roster_json:JSON.stringify({days:[day]})};
+      const entry=await writer.classifyLegacyRoster(db,{row,ordinal:month-3,ownerEmail:owners.A});
+      assert.equal(entry.status,'recoverable');
+      entries.push(entry);
+    }
+    const rejected=await writer.legacyRosterRecoveryExecute(request,{},faultPool);
+    assert.equal(rejected.status,200);
+    assert.equal(rejected.body.ok,false);
+    assert.equal(rejected.body.executed,false);
+    assert.equal(rejected.body.recoveredCount,0);
+    assert.deepEqual(fault,{inserted:2,logged:1,injected:1,rollbacks:1,commits:0});
+    assert.deepEqual((await db.query(rosterSql))[0],originalRows);
+    assert.deepEqual((await db.query(logSql))[0],[]);
+    const {status,body}=await writer.legacyRosterRecoveryExecute(request,{},db);
+    assert.equal(status,200);
+    assert.ok(body.ok && body.executed);
+    assert.equal(body.recoveredCount,2);
+    const [all]=await db.query(rosterSql);
+    const [logs]=await db.query(logSql);
+    assert.equal(all.length,7);
+    assert.equal(logs.length,2);
+    assert.deepEqual(all.filter(row=>originalRows.some(old=>old.id===row.id)),originalRows);
+    for(const entry of entries){
+      const log=logs.find(r=>r.legacy_roster_id===entry.row.id);
+      assert.equal(log.status,'recovered');
+      assert.equal(log.owner_email,owners.A);
+      assert.equal(log.roster_key,entry.rosterKeyValue);
+      const row=all.find(r=>r.id===log.current_roster_id);
+      assert.equal(row.owner_email,owners.A);
+      assert.equal(row.roster_key,entry.rosterKeyValue);
+      assert.equal(row.active,0);
+      const stored=JSON.parse(row.stored_text);
+      const sanitized=JSON.parse(JSON.stringify(prior.sanitizeRoster(entry.rosterForConversion)));
+      assert.deepEqual(stored,sanitized);
+      assert.equal(JSON.stringify(typeof row.roster==='string'?JSON.parse(row.roster):row.roster),JSON.stringify(stored));
+      assert.ok(checkBody(stored,row.fingerprint));
+      assert.notEqual(row.fingerprint,prior.rosterFingerprint(entry.rosterForConversion));
+      assert.notEqual(row.fingerprint,prior.rosterFingerprint(sanitized));
+    }
+    return {rollbackControl:fault,inactive:2,verifiedFingerprints:2,logs:logs.length,originalRowsUnchanged:originalRows.length,total:all.length};
+  };
+}
+const verifyLegacy=legacyWriter();
 const ddl=[];
-for (const file of ['migrations/20260715_003_aiven_mysql_full_platform.sql', 'migrations/20260715_005_v139_recovery_bids_crewlock.sql']) {
+for (const file of ['migrations/20260715_003_aiven_mysql_full_platform.sql', 'migrations/20260715_005_v139_recovery_bids_crewlock.sql',
+  'migrations/20260816_018_p0_legacy_roster_recovery_log.sql']) {
   const migration = readFileSync(path.join(repo, file), 'utf8');
   const statements = migration.match(/CREATE TABLE IF NOT EXISTS \w+\s*\([\s\S]*?ENGINE=InnoDB[^;]*;/g);
   assert(statements?.length, 'canonical disposable DDL');
   ddl.push(...statements);
 }
-for (const table of ['profiles','accounts','rosters','stays','hotel_rules']) {
+for (const table of ['profiles','accounts','rosters','stays','hotel_rules','roster_recovery_log']) {
   assert.ok(ddl.some(sql=>sql.startsWith('CREATE TABLE IF NOT EXISTS crewcheck_platform_'+table+' ')),table);
 }
 assert.equal(typeof staticContext.respond,'function');
@@ -103,7 +212,7 @@ assert.equal(typeof mock.module,'function');
 if(process.argv[2]==='--check-code'){
   // This does not launch MySQL, start a server, or stand in for browser results.
   assert.equal(process.argv.length,3);
-  console.log('Validated static handler extraction and DDL selection:',ddl.length);
+  console.log('Validated static and legacy writer extraction and DDL selection:',ddl.length);
   process.exit(0);
 }
 assert.deepEqual(process.argv.slice(2),['--run']);
@@ -242,9 +351,7 @@ try {
   report.browser=clientResult.browser;
   report.sandbox=clientResult.sandbox;
   report.cases=clientResult.cases;
-  const [rows]=await db.query(
-    "SELECT owner_email,roster_key,id,active,fingerprint,roster,CAST(roster AS CHAR CHARACTER SET utf8mb4) AS stored_text,JSON_LENGTH(roster,'$.days') n FROM crewcheck_platform_rosters ORDER BY owner_email,roster_key"
-  );
+  const [rows]=await db.query(rosterSql);
   const expected={A:['2026-08','2026-09'],B:['2026-09'],C:['2026-02'],D:['2027-06']};
   report.storageBodyMismatches=rows.filter(r=>!checkBody(typeof r.roster==='string'?JSON.parse(r.roster):r.roster,r.fingerprint)).length;
   assert.equal(rows.length,5);
@@ -301,6 +408,9 @@ try {
   assert.equal(report.storageBodyMismatches,0);
   assert.equal(roundtrip.priorDigestMismatch,5);
   assert.equal(roundtrip.newDigestMatch,5);
+  report.legacyStorage=await verifyLegacy(rows);
+  assert.equal(externalFetches,0);
+  assert.deepEqual(hashes(),preparedHashesBefore);
   report.result='PASS';
   report.db={owners:4,rosters:rows.length,verifiedFingerprints:5,activePerAccount:1};
   report.requests={total:httpRequests,login:count('/api/auth/login','POST'),rosterReads:count('/api/rosters/:id','GET')};
