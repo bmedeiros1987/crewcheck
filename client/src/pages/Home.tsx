@@ -2476,7 +2476,13 @@ function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
     const user=getStoredUser(),token=getToken(),owner=financialRateOwner()||'';
     if(!fence.isCurrent()||!owner||!token||['guest','visitor'].includes(user?.role||''))return null;
     const inputs:Record<string,string|null>={};
-    for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key&&/^crewcheck_(financial_|personal_allowance_|act_|salary_|perdiem_|fx_|profile_rank|local_holiday_dates|instructor)/.test(key)&&!key.startsWith('crewcheck_financial_calculation_cache_'))inputs[key]=localStorage.getItem(key);}
+    const ownerSettings = `crewcheck_financial_settings_v1:${encodeURIComponent(owner)}:`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || key.startsWith('crewcheck_financial_calculation_cache_')) continue;
+      if (key.startsWith('crewcheck_financial_settings_v1:') && !key.startsWith(ownerSettings)) continue;
+      if (/^crewcheck_(financial_|personal_allowance_|act_|salary_|perdiem_|fx_|profile_rank|instructor)/.test(key)) inputs[key] = localStorage.getItem(key);
+    }
     return {owner,session:owner+':'+token,period:`${roster.year}-${String(roster.month).padStart(2,'0')}`,scope:salaryScope,
       version:FINANCIAL_CACHE_BUILD,
       signature:financialInputSignature({roster,inputs,profile:{id:user?.id,email:user?.email,name:user?.name,role:user?.role},day:rosterOperationalIso(new Date())})};

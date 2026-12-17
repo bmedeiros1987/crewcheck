@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import os from 'node:os';import path from 'node:path';import {createRequire} from 'node:module';import {build} from 'esbuild';
 const depDir=fs.mkdtempSync(path.join(os.tmpdir(),'salary-clock-deps-')),depFile=path.join(depDir,'deps.cjs');
-await build({stdin:{contents:`export * from './client/src/lib/salaryDsrConsumer';export {salaryDisplaySummary} from './client/src/lib/salaryDisplayBasis';export {captureAuthSession} from './client/src/lib/authClient';export {financialRateOwner,confirmedPayrollDsrContext,confirmedRateAt} from './client/src/lib/financialStatementLearning';export {readMonthlyFinancialSettings} from './client/src/lib/financialMonthlySettings';export {rosterFingerprint} from './client/src/lib/rosterComparison';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'cjs',outfile:depFile});
+await build({stdin:{contents:`export * from './client/src/lib/salaryDsrConsumer';export * from './client/src/lib/financialSettingStore';export {readAccountNotificationSetting} from './client/src/lib/notificationPreferences';export {salaryDisplaySummary} from './client/src/lib/salaryDisplayBasis';export {captureAuthSession} from './client/src/lib/authClient';export {financialRateOwner,confirmedPayrollDsrContext,confirmedRateAt} from './client/src/lib/financialStatementLearning';export {readMonthlyFinancialSettings} from './client/src/lib/financialMonthlySettings';export {rosterFingerprint} from './client/src/lib/rosterComparison';`,resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'cjs',outfile:depFile});
 const syntheticStorage=new Map([['crewcheck_auth_token','synthetic-clock-token'],['crewcheck_auth_user',JSON.stringify({id:'synthetic-clock-owner'})]]);globalThis.localStorage={getItem:key=>syntheticStorage.get(key)??null,setItem:(key,value)=>syntheticStorage.set(key,value),removeItem:key=>syntheticStorage.delete(key)};
 const dependencies=createRequire(import.meta.url)(depFile);
 import assert from 'node:assert/strict';
@@ -25,6 +25,12 @@ try {
    loadAirportPerDiemOverrides:()=>({}),resolvePerDiemRule:origin=>({rateKey:'domestic',airport:origin,reason:'synthetic fixture'}),readOptionalNumberSetting:()=>null});
  vm.runInContext(ts.transpileModule(functions.map(n=>n.getText(home)).join('\n')+'\nglobalThis.subject={buildLegs,calculateSalary,calculatePerDiem,financialFlightRule,eventStartDateTime,eventEndDateTime,nightHoursInsideWindow,isSundayOrConfiguredHoliday,moneyBRL};',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  installAllowanceDependencies(context, {stubConfig:true});
+ const storageNode=home.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(home)==='storage'));
+ assert.ok(storageNode);
+ const homeStorage=vm.runInNewContext(ts.transpileModule(storageNode.getText(home)+'\nstorage;',{
+   compilerOptions:{target:ts.ScriptTarget.ES2022},
+ }).outputText,{...dependencies,localStorage});
+
 
  // Compatibility characterization: metadata never changes existing numeric buckets.
  // These synthetic expectations describe the current estimate, not a certified
@@ -111,6 +117,41 @@ try {
    assert.equal(revised.dayKm,0);assert.equal(revised.production,200,'a shorter revision replaces, never adds, the old estimate');
    context.storage={get:(key,f)=>key==='crewcheck_local_holiday_dates'?'2032-02-03':f};
    const toHoliday=clockFlight('2032-02-02','2032-02-02T21:00:00-03:00','2032-02-03T06:00:00-03:00');
+   // Exercise the actual Home storage adapter through the calculator. The
+   // fixture holds only synthetic account identities and a local calendar.
+   const holidaySetting='crewcheck_local_holiday_dates', holidayDate='2032-02-03';
+   const originalStorage=new Map(syntheticStorage), previousWindow=globalThis.window, getItem=localStorage.getItem;
+   const login=(id,revision='1')=>{
+     syntheticStorage.set('crewcheck_auth_user',JSON.stringify({id,role:'user'}));
+     syntheticStorage.set('crewcheck_auth_token','synthetic-clock-'+id+revision);
+   };
+   const withHoliday=context.storage;
+   try {
+     globalThis.window=new EventTarget();
+     context.storage=homeStorage;
+     login('A');
+     assert.equal(payroll(toHoliday).production,178);
+     syntheticStorage.set(holidaySetting,holidayDate);
+     assert.equal(payroll(toHoliday).production,178,'a holiday with no owner cannot change an estimate');
+     assert.equal(homeStorage.set(holidaySetting,holidayDate),true);
+     assert.equal(payroll(toHoliday).production,189,'A can use the configured date after midnight');
+     login('B');
+     assert.equal(payroll(toHoliday).production,178,'B has no holiday declared for this date');
+     login('A','2');
+     assert.equal(payroll(toHoliday).production,189,'the same owner retains their own holiday after sign-in');
+     localStorage.getItem=key=>{if(key.endsWith(holidaySetting))throw Error('synthetic read failure');return getItem(key);};
+     assert.equal(payroll(toHoliday).production,178,'blocked storage never falls back to another calendar');
+     localStorage.getItem=getItem;
+     assert.equal(payroll(toHoliday).production,189);
+     syntheticStorage.delete('crewcheck_auth_token');
+     assert.equal(homeStorage.get(holidaySetting,''),'','no owner on logout');
+     assert.equal(syntheticStorage.get(holidaySetting),holidayDate,'legacy value is not migrated or erased');
+   } finally {
+     context.storage=withHoliday;
+     localStorage.getItem=getItem;
+     syntheticStorage.clear();for(const [key,value] of originalStorage)syntheticStorage.set(key,value);
+     if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+   }
    const fourBands=payroll(toHoliday).rows[0];
    assert.equal(fourBands.dayKm,11);assert.equal(fourBands.nightKm,89);
    assert.deepEqual({...fourBands.estimatedKmBands},{regularDay:11,regularNight:22,specialDay:11,specialNight:56});
