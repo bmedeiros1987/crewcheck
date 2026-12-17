@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createStayAlarmController } from '../shared/stay-alarm-adapter.mjs';
 import { createStayHostRuntime } from '../shared/stay-alarm-host-runtime.mjs';
 function fixture(){let account='account-a',token='candidate-a';const listeners=new Set(),messages=[],timers=new Map();let timer=0;
  const port={addEventListener:(type,fn)=>listeners.add(fn),removeEventListener:(type,fn)=>listeners.delete(fn),postMessage:raw=>messages.push(JSON.parse(raw))};
@@ -230,4 +231,88 @@ test('missing native capabilities cannot schedule before or after unknown-scope 
   f.reply(request,'rejected',null);assert.deepEqual(await invalidation,{state:'revocation-unknown',cancelConfirmed:false});
   assert.equal((await f.runtime.replace(input)).state,'not-programmed');assert.equal(f.messages.length,2);
  }
+});
+test('retained A cancellation cannot interrupt B while the new authentication is still pending', async () => {
+  const f = fixture();
+  const a = f.runtime.authenticate();
+  f.reply(f.messages[0], 'verified', f.caps());
+  assert.equal(await a, true);
+  const cancellation = f.runtime.cancel({ key: 'stay-hotel-apz:account-a:pending' });
+  await new Promise(resolve => setImmediate(resolve));
+  const oldRequest = f.messages.at(-1);
+  f.switchAccount();
+  const b = f.runtime.authenticate(), challenge = f.messages.at(-1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.messages.at(-1), challenge, 'no stale revoke before B verifies');
+  f.reply(challenge, 'verified', f.caps('account-b', 'epoch-b'));
+  assert.equal(await b, true);
+  f.reply(oldRequest, 'rejected', null);
+  assert.equal((await cancellation).state, 'unknown');
+  assert.equal(f.runtime.ready(), true);
+  assert.match(f.runtime.session(), /epoch-b/);
+});
+
+async function startMenuCancellation() {
+  const f = fixture();
+  const ready = f.runtime.authenticate();
+  f.reply(f.messages.at(-1), 'verified', f.caps());
+  assert.equal(await ready, true);
+  const controller = createStayAlarmController(f.runtime);
+  const input = {accountId:'account-a', eventId:'same-stay'};
+  const result = controller.cancel(input);
+  await new Promise(resolve=>setImmediate(resolve));
+  const inspect = f.messages.at(-1);
+  assert.equal(JSON.parse(inspect.payload).action, 'inspect');
+  return {f,controller,input,result,inspect};
+}
+
+function receipt(f, request, state, revision) {
+  f.reply(request, 'ok', JSON.stringify({...JSON.parse(request.payload), state, revision,
+    deliveryConfirmed:false, acknowledgement:'native-api-and-journal-completed'}));
+}
+
+test('same-account login during inspect survives and a new explicit menu cancellation works', async()=>{
+  const {f,controller,input,result,inspect} = await startMenuCancellation();
+  const login = f.runtime.authenticate(), challenge = f.messages.at(-1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.messages.at(-1), challenge, 'an obsolete inspection issued a revoke');
+  f.reply(challenge,'verified',f.caps('account-a','epoch-2'));
+  assert.equal(await login,true);
+  receipt(f,inspect,'scheduled',1);
+  assert.equal((await result).state,'unknown');
+  assert.deepEqual(f.messages.map(x=>x.action),['authenticate','transact','authenticate']);
+  const next = controller.cancel(input);
+  await new Promise(resolve=>setImmediate(resolve));
+  const fresh = f.messages.at(-1), query = JSON.parse(fresh.payload);
+  assert.equal(query.ownerEpoch,'epoch-2');
+  assert.equal(query.action,'inspect');
+  receipt(f,fresh,'scheduled',2);
+  await new Promise(resolve=>setImmediate(resolve));
+  const write = f.messages.at(-1), command = JSON.parse(write.payload);
+  assert.equal(command.action,'cancel');
+  assert.equal(command.ownerEpoch,'epoch-2');
+  assert.equal(command.expectedRevision,2);
+  receipt(f,write,'cancelled',3);
+  assert.equal((await next).state,'cancelled');
+  assert.equal(f.runtime.ready(),true);
+});
+
+test('same-account login after transmitting an unconfirmed cancellation still fences that scope',async()=>{
+  const {f,result,inspect} = await startMenuCancellation();
+  receipt(f,inspect,'scheduled',1);
+  await new Promise(resolve=>setImmediate(resolve));
+  const write=f.messages.at(-1);
+  assert.equal(JSON.parse(write.payload).action,'cancel');
+  const login=f.runtime.authenticate(),challenge=f.messages.at(-1);
+  await new Promise(resolve=>setImmediate(resolve));
+  const fence=f.messages.at(-1);
+  assert.equal(fence.action,'revoke');
+  assert.equal(fence.ownerId,'account-a');
+  assert.equal(fence.ownerEpoch,'epoch-1');
+  f.reply(fence,'revoked',null);
+  f.reply(challenge,'verified',f.caps('account-a','epoch-2'));
+  receipt(f,write,'cancelled',2);
+  assert.equal((await result).state,'unknown');
+  assert.equal(await login,false);
+  assert.equal(f.runtime.ready(),false);
 });
