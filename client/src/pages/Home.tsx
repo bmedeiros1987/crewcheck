@@ -627,12 +627,23 @@ function saveManualPlaces(places: NearbyPlace[]) {
 function todayRosterKey(now = new Date()) {
   return dateChip(now);
 }
+// Only the authenticated read that produced this batch may authorize its local alerts.
+// Keep the session guard out of the route payload and persistent storage.
+const routeIncidentOwners = new WeakMap<object, () => string | null>();
 async function fetchRoutePreviewInfo(origin: string, destination: string, mode: 'driving' | 'transit' = 'driving'): Promise<RoutePreviewInfo | null> {
   try {
+    const session = captureAuthSession();
+    const owner = getStoredUser()?.id;
     const params = new URLSearchParams({ origin, destination, mode });
     const response = await fetch(`/api/maps/route-preview?${params.toString()}`, { cache: 'no-store' });
     const payload = await response.json().catch(() => null);
-    if (payload && typeof payload === 'object') return payload as RoutePreviewInfo;
+    if (Array.isArray(payload?.incidents) && typeof owner === 'string' && owner.trim() && session.token) {
+      routeIncidentOwners.set(payload.incidents, () => {
+        try { return session.isCurrent() && getStoredUser()?.id === owner ? owner : null; }
+        catch { return null; }
+      });
+    }
+    if (payload && typeof payload === 'object') return payload;
   } catch {}
   return null;
 }
@@ -1432,6 +1443,7 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
   const [originLabel, setOriginLabel] = useState(() => eventRouteOriginLabel(event));
   const [route, setRoute] = useState<RoutePreviewInfo | null>(null);
   const [monitor, setMonitor] = useState<{ message?: string; telegramLinked?: boolean; learning?: { samples?: number; expectedMinutes?: number | null } } | null>(null);
+  const lastAlertedIncidentKeyRef = useRef<string | null>(null);
   const lastAlertedIncidentFingerprintRef = useRef<string | null>(null);
   const destination = eventRouteDestination(event);
   const mapsMode = mode.includes('transit') ? 'transit' : 'driving';
@@ -1464,6 +1476,8 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
     // Pending/failed responses do not establish a new traffic incident.
     if (!route?.ok) return;
     const incidents = route?.incidents || [];
+    const owner = routeIncidentOwners.get(incidents)?.();
+    if (!owner) return;
     // Arrival delay is refreshed independently; a few seconds or a different
     // provider ordering do not turn the same incident into a new alert.
     const fingerprint = incidents.map((item) => JSON.stringify([item.id || item.title, item.category, item.severity, Boolean(item.roadClosure)])).sort().join('|');
@@ -1472,7 +1486,12 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
     // same still-active incident does not re-alert; only a genuine fingerprint change does.
     // The in-memory ref is kept as a fallback for when localStorage is unavailable/quota-full,
     // so a broken storage never causes either total silence or a repeat alert every refresh.
-    const signatureKey = `crewcheck_route_incident_signature_${event.id}`;
+    // Legacy event-only signatures have no reliable owner. Never adopt them.
+    const signatureKey = `crewcheck_route_incident_signature_v2_${JSON.stringify([owner, event.id])}`;
+    if (lastAlertedIncidentKeyRef.current !== signatureKey) {
+      lastAlertedIncidentKeyRef.current = signatureKey;
+      lastAlertedIncidentFingerprintRef.current = null;
+    }
     const previous = lastAlertedIncidentFingerprintRef.current ?? storage.get(signatureKey, '');
     if (previous === fingerprint) return;
     lastAlertedIncidentFingerprintRef.current = fingerprint;
