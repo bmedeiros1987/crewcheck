@@ -39,7 +39,13 @@ public final class AgoraHostSmoke extends Instrumentation {
         var c = getTargetContext();
         var m = AppWidgetManager.getInstance(c);
         var component = new ComponentName(c, AgoraWidget.class);
-        var seed = startActivitySync(new Intent(c, PreviewActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        // A launcher cannot be the same top activity as the widget destination.
+        var seed = startActivitySync(new Intent(c, AgoraHostActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        var pm = c.getPackageManager();
+        var launcher = pm.getActivityInfo(seed.getComponentName(), 0);
+        var target = pm.getActivityInfo(new ComponentName(c, PreviewActivity.class), 0);
+        require(!launcher.exported && !launcher.taskAffinity.equals(target.taskAffinity),
+            "test launcher must be private and have its own task");
         var host = new AppWidgetHost(seed, 9001);
         int a = host.allocateAppWidgetId(), b = host.allocateAppWidgetId();
         try {
@@ -94,25 +100,43 @@ public final class AgoraHostSmoke extends Instrumentation {
         require(error.get()==null,error.get());
     }
 
-    private void open(Activity seed,AppWidgetHostView host,int id,String wx,String hotel,String gate) throws Exception {
-        var preview = new AtomicReference<Activity>();
-        var resumed = new CountDownLatch(1);
-        var listener = new Application.ActivityLifecycleCallbacks() {
-            @Override public void onActivityResumed(Activity activity) {
-                if (activity != seed && activity instanceof PreviewActivity) {
-                    preview.set(activity);
-                    resumed.countDown();
-                }
+    // One listener per tap. Resuming an old preview (including the previous A)
+    // cannot satisfy a new one, even if it still has the expected widget ID.
+    static final class PreviewLaunch implements Application.ActivityLifecycleCallbacks {
+        private final CountDownLatch resumed = new CountDownLatch(1);
+        private PreviewActivity created;
+        private PreviewActivity shown;
+        private int receivedId;
+
+        @Override public void onActivityCreated(Activity activity, Bundle state) {
+            if (activity instanceof PreviewActivity preview) created = preview;
+        }
+        @Override public void onActivityResumed(Activity activity) {
+            if (shown == null && activity == created && !activity.isFinishing() && !activity.isDestroyed()) {
+                shown = created;
+                receivedId = activity.getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1);
+                resumed.countDown();
             }
-            @Override public void onActivityCreated(Activity a, Bundle s) {}
-            @Override public void onActivityStarted(Activity a) {}
-            @Override public void onActivityPaused(Activity a) {}
-            @Override public void onActivityStopped(Activity a) {}
-            @Override public void onActivitySaveInstanceState(Activity a, Bundle s) {}
-            @Override public void onActivityDestroyed(Activity a) {}
-        };
+        }
+        @Override public void onActivityStarted(Activity a) {}
+        @Override public void onActivityPaused(Activity a) {}
+        @Override public void onActivityStopped(Activity a) {}
+        @Override public void onActivitySaveInstanceState(Activity a, Bundle s) {}
+        @Override public void onActivityDestroyed(Activity a) {}
+
+        PreviewActivity await(long timeoutMs) throws InterruptedException {
+            require(resumed.await(timeoutMs, TimeUnit.MILLISECONDS), "tap did not open a fresh preview");
+            return shown;
+        }
+
+        void assertId(int id) {
+            require(receivedId == id, "wrong widget ID at resume: expected " + id + ", received " + receivedId);
+        }
+    }
+
+    private void open(Activity seed,AppWidgetHostView host,int id,String wx,String hotel,String gate) throws Exception {
+        var listener = new PreviewLaunch();
         var app = seed.getApplication();
-        app.registerActivityLifecycleCallbacks(listener);
         try {
             var point = new AtomicReference<int[]>();
             for (int i=0; i<40 && point.get()==null; i++) {
@@ -130,25 +154,16 @@ public final class AgoraHostSmoke extends Instrumentation {
                 if (point.get()==null) SystemClock.sleep(100);
             }
             require(point.get()!=null,"widget card visible and test host focused");
+            // Only a fresh preview created and resumed for this tap can satisfy the check.
+            app.registerActivityLifecycleCallbacks(listener);
             long down = SystemClock.uptimeMillis();
             for (int action : new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
                 var event = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point.get()[0],point.get()[1],0);
                 try { sendPointerSync(event); } finally { event.recycle(); }
             }
-            // NEW_TASK may deliver a fresh widget intent to the same top Activity.
-            // A resumed callback only covers the newly started instance.
-            long deadline=SystemClock.uptimeMillis()+10_000;
-            var reused = new AtomicReference<Activity>();
-            while (preview.get()==null && reused.get()==null && SystemClock.uptimeMillis()<deadline) {
-                runOnMainSync(() -> {
-                    if (seed.getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1)==id)
-                        reused.set(seed);
-                });
-                if (preview.get()==null && reused.get()==null) resumed.await(100,TimeUnit.MILLISECONDS);
-            }
-            var activity = preview.get()!=null ? preview.get() : reused.get();
-            require(activity!=null,"preview did not resume or receive new widget intent after tap");
+            var activity = listener.await(10_000);
             try {
+                listener.assertId(id);
                 require(activity.getIntent().getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,-1)==id,
                     "correct widget ID delivered");
                 String want = "\"" + wx + "|" + hotel + "|" + gate + "|true\"";
@@ -173,15 +188,7 @@ public final class AgoraHostSmoke extends Instrumentation {
                 }
                 require(want.equals(got),"preview state expected "+want+" but was "+got);
             } finally {
-                if (activity==seed) {
-                    // Preview replaces its WebView on a new intent. Reattach the mock
-                    // launcher overlay after inspecting the actual WebView.
-                    runOnMainSync(() -> {
-                        var parent = (ViewGroup) host.getParent();
-                        if (parent.getParent()!=null) ((ViewGroup)parent.getParent()).removeView(parent);
-                        seed.addContentView(parent,new ViewGroup.LayoutParams(-1,-1));
-                    });
-                } else runOnMainSync(activity::finish);
+                runOnMainSync(activity::finish);
                 waitForIdleSync();
             }
         } finally {app.unregisterActivityLifecycleCallbacks(listener);}
