@@ -70,19 +70,29 @@
       return { status: 'display_api_resolved', received: null }; // Not proof the user received/read it.
     } catch { await store.record(key, 'uncertain'); return { status: 'uncertain', received: null }; }
   }
-  async function processClick({ notification, store, clients, origin, now = Date.now() }) {
+  async function processClick({ notification, store, clients, origin, now, exclusive = run => run() }) {
     notification.close();
-    if (notification.data?.route !== '/app' || !sameBinding(await store.binding(), notification.data.binding) || !await gateCurrent(store, notification.data.envelope)) return { opened: false };
-    if(store.report&&valid(notification.data.envelope))await store.report(JSON.stringify([notification.data.envelope.ownerId,notification.data.envelope.eventKey,notification.data.envelope.installationId,notification.data.envelope.consentRevision]),notification.data.envelope,'clicked');
-    const target = new URL('/app', origin);
-    const envelope = notification.data.envelope;
-    // Navigation carries a digest only, never a flight, account or gate. The
-    // authenticated app must obtain the target from the server.
-    if (gate(envelope) && valid(envelope) && Date.parse(envelope.expiresAt) > now
-      && sameBinding(notification.data.binding, envelope)) target.hash = 'cc-gate=' + envelope.eventKey.slice('gate-change-v1:'.length);
+    const { route, binding, envelope } = notification.data || {};
+    const current = async () => sameBinding(await store.binding(), binding) && await gateCurrent(store, envelope);
+    if (route !== '/app' || !await current()) return { opened: false };
+    if (store.report && valid(envelope)) await store.report(JSON.stringify([envelope.ownerId, envelope.eventKey, envelope.installationId, envelope.consentRevision]), envelope, 'clicked');
     const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
     const own = windows.find(client => { try { return new URL(client.url).origin === origin; } catch { return false; } });
-    if (own) { await own.navigate(target.href); await own.focus(); } else await clients.openWindow(target.href);
+    // Enumeration and receipt storage can outlive a session, consent or deadline.
+    // Serialize just the decision and dispatch with local cancellation. Never
+    // hold the notice lock while a newly opened app waits for the worker.
+    const started = await exclusive(async () => {
+      if (!await current()) return null;
+      const target = new URL('/app', origin);
+      if (gate(envelope) && valid(envelope) && sameBinding(binding, envelope)
+        && Date.parse(envelope.expiresAt) > (now ?? Date.now())) {
+        target.hash = 'cc-gate=' + envelope.eventKey.slice('gate-change-v1:'.length);
+      }
+      const navigation = own ? own.navigate(target.href) : clients.openWindow(target.href);
+      return { completed: Promise.resolve(navigation).then(() => true, () => false) };
+    });
+    if (!started || !await started.completed) return { opened: false };
+    if (own && await current()) await own.focus();
     return { opened: true }; // Opening does not declare BIDS complete or acknowledge reading.
   }
   root.CrewCheckPushOffline = { indexedStore, processPush, processClick };
@@ -122,5 +132,5 @@ if(typeof ServiceWorkerGlobalScope!=='undefined'&&self instanceof ServiceWorkerG
      for(const client of await self.clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage({crewcheckPush:true,action:'subscription-recheck',changed});
    }catch{}
  })()));
- self.addEventListener('notificationclick',event=>event.waitUntil(self.CrewCheckPushOffline.processClick({notification:event.notification,store,clients:self.clients,origin:self.location.origin})));
+ self.addEventListener('notificationclick',event=>event.waitUntil(self.CrewCheckPushOffline.processClick({notification:event.notification,store,clients:self.clients,origin:self.location.origin,exclusive:gateExclusive})));
 }
