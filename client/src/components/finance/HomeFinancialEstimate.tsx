@@ -4,7 +4,7 @@ import type {CrewRoster} from '@/lib/pdfParser';
 import type {NextPayment} from '@/lib/nextFinancialPayment';
 import {getStoredUser,getToken} from '@/lib/authClient';
 import {readFinancialFxReferences} from '@/lib/financialFxReference';
-import {estimateAllowanceBrl} from '@shared/financialFx.mjs';
+import {estimateAllowanceBrl,majorNumberToMinor} from '@shared/financialFx.mjs';
 import {formatFinancialMinor} from '@shared/financialMoney.mjs';
 import {Calculator} from 'lucide-react';
 import './financial-summary-clarity.css';
@@ -33,14 +33,22 @@ export default function HomeFinancialEstimate(){
   ? {state:'available',amountMinor:0,items:[]}
   : estimateAllowanceBrl({lines,quotes,today,incomplete:payment.issues.length>0});
  const foreign=estimate.items.filter((item:any)=>item.currency!=='BRL');
- const pendingCurrencies=[...new Set(foreign.filter((item:any)=>item.originalMinor!==null&&item.convertedMinor===null&&item.state!=='invalid').map((item:any)=>item.currency))];
+ const pendingCurrencies=[...new Set<string>(foreign.filter((item:any)=>item.originalMinor!==null&&item.convertedMinor===null&&item.state!=='invalid').map((item:any)=>item.currency))];
  const dateLabel=(value?:string)=>value&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):'a confirmar';
  const incomplete=estimate.state!=='available';
  return <div className="cc-home-brl-estimate" data-estimate-state={estimate.state}>
    <div className="cc-home-estimate-heading"><p>{estimate.state==='available'?'Diárias estimadas':estimate.state==='no_data'?'Diárias a calcular':estimate.amountMinor===null?'Diárias pendentes':'Subtotal conhecido'}</p><FinancialPrivacyToggle iconOnly/></div>
    <strong>{estimate.amountMinor===null?'Não calculável':privacy.amount(formatFinancialMinor(estimate.amountMinor,'BRL'))}</strong>
    {payment.noEligibleAllowance&&<small>Sem diárias previstas no ciclo.</small>}
-   {estimate.state==='no_data'?<small role="status">Sem diárias calculadas no período.</small>:pendingCurrencies.length>0?<small role="status">{fx.mode==='automatic'&&fx.state==='loading'?'Consultando câmbio…':`Câmbio pendente: ${pendingCurrencies.join(', ')}.`}</small>:incomplete?<small role="status">Há dados pendentes.</small>:foreign.length>0&&fx.state==='stale'?<small role="status">Cotação em cache · confira a data.</small>:null}
+   {pendingCurrencies.map(currency=>{
+     const native=(payment.calculationTotals??payment.totals)?.[currency];
+     const minor=majorNumberToMinor(native,currency);
+     if(minor===null||minor<0||foreign.some((item:any)=>item.currency===currency&&item.state==='invalid'))return null;
+     return <small key={currency}>Subtotal em {currency} · {privacy.amount(formatFinancialMinor(minor,currency))}</small>;
+   })}
+   {payment.domesticRatePending&&<small role="status">Tarifa nacional pendente para o período.</small>}
+   {estimate.state==='no_data'&&!payment.domesticRatePending&&<small role="status">Sem diárias calculadas no período.</small>}
+   {pendingCurrencies.length>0?<small role="status">{fx.mode==='automatic'&&fx.state==='loading'?'Consultando câmbio…':`Câmbio pendente: ${pendingCurrencies.join(', ')}.`}</small>:incomplete&&estimate.state!=='no_data'?<small role="status">Há dados pendentes.</small>:foreign.length>0&&fx.state==='stale'?<small role="status">Cotação em cache · confira a data.</small>:null}
    <small>Diárias · {dateLabel(payment.range?.start)} a {dateLabel(payment.range?.end)} · estimativa · recebimento não confirmado</small>
    <details><summary><Calculator size={18} aria-hidden="true"/>Ver cálculo</summary>
      {foreign.length>0&&<FinancialFxSourceControl/>}
