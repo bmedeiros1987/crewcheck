@@ -35,7 +35,7 @@ import {FreeDaySourceConsent} from '@/components/FreeDaySourceConsent';
 import { FreeDayPostponementAlerts } from '@/components/FreeDayPostponementAlerts';
 import { beginOwnedPlannedImport, loadOwnedPlannedRoster, saveOwnedPlannedRoster, clearOwnedPlannedRoster, isCurrentPlannedRoster, type OwnedPlannedRoster } from '@/lib/plannedRosterStore';
 import { payableReserveHours } from '@/lib/financialReserveCredits';
-import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
+import { assessSalaryActivities, estimatedFlightKmBands } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
 import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
@@ -108,6 +108,8 @@ import {
   Search,
 } from 'lucide-react';
 import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getCanonicalWorkHoursTotal, getPublishedDutyLimitSummary, type ComplianceResult } from '@/lib/complianceEngine';
+import { countPublishedRosterDays } from '@/lib/canonicalRoster';
+import { rosterReferencePeriod, rosterReportClock } from '@/lib/rosterReferencePeriod';
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
 import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
 import { captureAuthSession } from '@/lib/authClient';
@@ -131,7 +133,7 @@ import FinancialHistoryExplorer from '@/components/finance/FinancialHistoryExplo
 import NextPaymentCard from '@/components/finance/NextPaymentCard';
 import {useSalaryDisplayBasis} from '@/components/finance/SalaryDisplayBasis';
 import { consumeSalaryDsr, salaryDsrReceipt, invalidateSalaryDsrReceipt, observedSalaryFlightSubtotal } from '@/lib/salaryDsrConsumer';
-import {payrollOperationalCoverage} from '@/lib/payrollPaymentComposition';
+import {observedPayrollPart, payrollOperationalCoverage} from '@/lib/payrollPaymentComposition';
 import {salaryDisplaySummary,sumSalaryDisplaySummaries} from '@/lib/salaryDisplayBasis';
 import PayrollPaymentCard from '@/components/finance/PayrollPaymentCard';
 import VacationForecast from '@/components/finance/VacationForecast';
@@ -627,12 +629,23 @@ function saveManualPlaces(places: NearbyPlace[]) {
 function todayRosterKey(now = new Date()) {
   return dateChip(now);
 }
+// Only the authenticated read that produced this batch may authorize its local alerts.
+// Keep the session guard out of the route payload and persistent storage.
+const routeIncidentOwners = new WeakMap<object, () => string | null>();
 async function fetchRoutePreviewInfo(origin: string, destination: string, mode: 'driving' | 'transit' = 'driving'): Promise<RoutePreviewInfo | null> {
   try {
+    const session = captureAuthSession();
+    const owner = getStoredUser()?.id;
     const params = new URLSearchParams({ origin, destination, mode });
     const response = await fetch(`/api/maps/route-preview?${params.toString()}`, { cache: 'no-store' });
     const payload = await response.json().catch(() => null);
-    if (payload && typeof payload === 'object') return payload as RoutePreviewInfo;
+    if (Array.isArray(payload?.incidents) && typeof owner === 'string' && owner.trim() && session.token) {
+      routeIncidentOwners.set(payload.incidents, () => {
+        try { return session.isCurrent() && getStoredUser()?.id === owner ? owner : null; }
+        catch { return null; }
+      });
+    }
+    if (payload && typeof payload === 'object') return payload;
   } catch {}
   return null;
 }
@@ -871,6 +884,9 @@ function programDateLabel(event: ZeroLeg): string {
 
 
 type ImportGuardianDecision = {
+  confirmLocalTime?: boolean;
+  integrityBlocked?: boolean;
+  integrityIssueCount?: number;
   ok: boolean;
   summaryText: string;
   toastText: string;
@@ -884,6 +900,8 @@ function monthNameBR(month?: number | null): string {
   return names[index] || 'Mês a confirmar';
 }
 function rosterPeriodFromDays(roster: CrewRoster): { month: number; year: number } {
+  const reference = rosterReferencePeriod(roster);
+  if (reference) return reference;
   const days = Array.isArray(roster.days) ? roster.days : [];
   const counts = new Map<string, { month: number; year: number; score: number }>();
   for (const day of days) {
@@ -921,6 +939,15 @@ function chronologicalNextRosterLeg(events: ZeroLeg[], now = new Date()): ZeroLe
 
   return real.find((event) => eventStartDateTime(event).getTime() > now.getTime()) || null;
 }
+function blockedRosterClock(roster: CrewRoster): ImportGuardianDecision | null {
+  const basis = rosterReportClock(roster.rawText);
+  if (basis === 'UTC' || basis === 'conflict') {
+    const reason = basis === 'UTC' ? 'O relatório está em UTC.' : 'O relatório mistura LT e UTC.';
+    const message = reason + ' Exporte novamente em LT (hora local). Sua escala ativa foi preservada.';
+    return { ok: false, integrityBlocked: true, hasFuture: false, periodLabel: '', summaryText: message, toastText: message };
+  }
+  return null;
+}
 function importGuardianSummary(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {
   const events = buildLegs(roster);
   const flights = events.filter((event) => event.kind === 'flight').length;
@@ -929,6 +956,7 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
   const rest = events.filter((event) => event.canonical?.kind === 'rest').length;
   const future = chronologicalNextRosterLeg(events);
   const periodLabel = rosterPeriodLabel(roster);
+  const clock = rosterReportClock(roster.rawText);
   const lines = [
     'CrewCheck detectou esta escala:',
     '',
@@ -936,6 +964,8 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
     `Período: ${periodLabel}`,
     `Tripulante: ${safe(roster.crewName, 'Tripulante')}`,
     `Base: ${safe(roster.base, '—')}`,
+    ...(clock === 'LT' ? ['Horários do relatório em LT (hora local)'] : []),
+    ...(clock === 'unknown' ? ['Fuso não informado no relatório. Ative somente se você confirmou a exportação em LT (hora local).'] : []),
     `Dias publicados: ${days}`,
     `Voos: ${flights}`,
     `Atividades: ${activities}`,
@@ -953,6 +983,7 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
 
   return {
     ok: true,
+    confirmLocalTime: clock === 'unknown',
     summaryText: lines.join('\n'),
     toastText: future ? `Escala ${periodLabel} importada.` : `Escala ${periodLabel} importada sem programação futura.`,
     hasFuture: Boolean(future),
@@ -960,6 +991,8 @@ function importGuardianSummary(roster: CrewRoster, sourceFileName: string): Impo
   };
 }
 function confirmRosterImport(roster: CrewRoster, sourceFileName: string): ImportGuardianDecision {
+  const blocked = blockedRosterClock(roster);
+  if (blocked) return blocked;
   const decision = importGuardianSummary(roster, sourceFileName);
   const days = Array.isArray(roster.days) ? roster.days.length : 0;
   if (!days) {
@@ -1248,28 +1281,66 @@ function projectedFlightQuality(event: ZeroLeg): number {
 }
 
 function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
-  const output: ZeroLeg[] = [];
-  const flightIndex = new Map<string, number>();
-  for (const event of events) {
-    if (event.kind !== 'flight') {
-      output.push(event);
-      continue;
-    }
+  // Compare intervals only inside this projection. A revised clock must never
+  // become a persistent identity or move a flight's published competence.
+  type Candidate = { index: number; day: string; start: number; end: number; quality: number; timed: boolean };
+  const routes = new Map<string, Candidate[]>();
+  const arrivals = new Map<string, Candidate[]>();
+  const clock = (value?: string | null) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(value || ''));
+  events.forEach((event, index) => {
+    if (event.kind !== 'flight') return;
     const key = [
-      dateChip(event.date),
       String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
       String(event.origin || '').toUpperCase(),
       String(event.destination || '').toUpperCase(),
     ].join('|');
-    const existingIndex = flightIndex.get(key);
-    if (existingIndex === undefined) {
-      flightIndex.set(key, output.length);
-      output.push(event);
-      continue;
+    const group = routes.get(key) || [];
+    const start = Date.parse(event.canonical?.startDateTime || '');
+    const end = Date.parse(event.canonical?.endDateTime || '');
+    // A canonical midnight placeholder is not evidence of another departure.
+    const timed = end > start && clock(event.leg?.departureTime) && clock(event.leg?.arrivalTime);
+    const candidate = { index, day: event.canonical?.date || dateChip(event.date), start, end, timed, quality: projectedFlightQuality(event) };
+    group.push(candidate);
+    if (timed && event.destination && event.origin && event.origin !== event.destination) {
+      const incoming = arrivals.get(event.destination) || [];
+      incoming.push(candidate);
+      arrivals.set(event.destination, incoming);
     }
-    if (projectedFlightQuality(event) > projectedFlightQuality(output[existingIndex])) output[existingIndex] = event;
+    routes.set(key, group);
+  });
+  const selected = new Set<number>();
+  for (const group of routes.values()) {
+    // Prefer the existing quality ranking for overlapping versions. Disjoint
+    // returns on the same route survive, even on the same published day.
+    const timedRows = group.filter(item => item.timed);
+    const coveredDays = new Set(timedRows.map(item => item.day));
+    const retained: Candidate[] = [];
+    group.sort((a, b) => Number(b.timed) - Number(a.timed) || b.quality - a.quality || (a.timed ? a.start - b.start : 0));
+    for (const item of group) {
+      if (item.timed) {
+        const returns = arrivals.get(events[item.index].origin);
+        const duplicate = retained.some(other => {
+          if (item.start < other.end && other.start < item.end) return true;
+          if (item.day !== other.day) return false;
+          // Two clocks on one published day may be revisions. Keep the
+          // previous single count unless a return to origin separates them.
+          const [first, last] = item.start < other.start ? [item, other] : [other, item];
+          return !returns?.some(leg => leg.start >= first.end && leg.end <= last.start);
+        });
+        if (duplicate) continue;
+        retained.push(item);
+      } else {
+        // Preserve at most one incomplete row if this day has no timed source.
+        if (coveredDays.has(item.day)) continue;
+        const leg = events[item.index].leg;
+        if (timedRows.some(flight => (clock(leg?.departureTime) && flight.start === item.start) ||
+          (clock(leg?.arrivalTime) && flight.end === item.end))) continue;
+        coveredDays.add(item.day);
+      }
+      selected.add(item.index);
+    }
   }
-  return output;
+  return events.filter((event, index) => event.kind !== 'flight' || selected.has(index));
 }
 
 function eventStartDateTime(event: ZeroLeg): Date {
@@ -1432,6 +1503,7 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
   const [originLabel, setOriginLabel] = useState(() => eventRouteOriginLabel(event));
   const [route, setRoute] = useState<RoutePreviewInfo | null>(null);
   const [monitor, setMonitor] = useState<{ message?: string; telegramLinked?: boolean; learning?: { samples?: number; expectedMinutes?: number | null } } | null>(null);
+  const lastAlertedIncidentKeyRef = useRef<string | null>(null);
   const lastAlertedIncidentFingerprintRef = useRef<string | null>(null);
   const destination = eventRouteDestination(event);
   const mapsMode = mode.includes('transit') ? 'transit' : 'driving';
@@ -1464,6 +1536,8 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
     // Pending/failed responses do not establish a new traffic incident.
     if (!route?.ok) return;
     const incidents = route?.incidents || [];
+    const owner = routeIncidentOwners.get(incidents)?.();
+    if (!owner) return;
     // Arrival delay is refreshed independently; a few seconds or a different
     // provider ordering do not turn the same incident into a new alert.
     const fingerprint = incidents.map((item) => JSON.stringify([item.id || item.title, item.category, item.severity, Boolean(item.roadClosure)])).sort().join('|');
@@ -1472,7 +1546,12 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
     // same still-active incident does not re-alert; only a genuine fingerprint change does.
     // The in-memory ref is kept as a fallback for when localStorage is unavailable/quota-full,
     // so a broken storage never causes either total silence or a repeat alert every refresh.
-    const signatureKey = `crewcheck_route_incident_signature_${event.id}`;
+    // Legacy event-only signatures have no reliable owner. Never adopt them.
+    const signatureKey = `crewcheck_route_incident_signature_v2_${JSON.stringify([owner, event.id])}`;
+    if (lastAlertedIncidentKeyRef.current !== signatureKey) {
+      lastAlertedIncidentKeyRef.current = signatureKey;
+      lastAlertedIncidentFingerprintRef.current = null;
+    }
     const previous = lastAlertedIncidentFingerprintRef.current ?? storage.get(signatureKey, '');
     if (previous === fingerprint) return;
     lastAlertedIncidentFingerprintRef.current = fingerprint;
@@ -2456,11 +2535,10 @@ function timelineStateClass(event: ZeroLeg): string {
   if (start > now) return 'future';
   return 'past';
 }
-function homeAllowancePayment(roster: CrewRoster) {
-  if(!roster.days?.length)return null;
-  const snapshot=financeSnapshot(roster),month=String(roster.year)+'-'+String(roster.month).padStart(2,'0');
-  const evidence=aggregateAllowanceEvidence([snapshot]);
-  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,[month],new Date(),nominalFinancialDays([roster]),[roster]);
+function homeAllowancePayment(sources: readonly CrewRoster[], now: Date) {
+  const evidence = aggregateAllowanceEvidence(sources.map(roster => financeSnapshot(roster)));
+  const months = sources.map(roster => `${roster.year}-${String(roster.month).padStart(2,'0')}`);
+  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,months,now,nominalFinancialDays(sources),sources);
 }
 const FINANCIAL_CACHE_BUILD=import.meta.env.VITE_CREWCHECK_BUILD_COMMIT||'local';
 const financialCalculationCache=createFinancialCalculationCache();
@@ -2476,7 +2554,13 @@ function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
     const user=getStoredUser(),token=getToken(),owner=financialRateOwner()||'';
     if(!fence.isCurrent()||!owner||!token||['guest','visitor'].includes(user?.role||''))return null;
     const inputs:Record<string,string|null>={};
-    for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key&&/^crewcheck_(financial_|personal_allowance_|act_|salary_|perdiem_|fx_|profile_rank|local_holiday_dates|instructor)/.test(key)&&!key.startsWith('crewcheck_financial_calculation_cache_'))inputs[key]=localStorage.getItem(key);}
+    const ownerSettings = `crewcheck_financial_settings_v1:${encodeURIComponent(owner)}:`;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || key.startsWith('crewcheck_financial_calculation_cache_')) continue;
+      if (key.startsWith('crewcheck_financial_settings_v1:') && !key.startsWith(ownerSettings)) continue;
+      if (/^crewcheck_(financial_|personal_allowance_|act_|salary_|perdiem_|fx_|profile_rank|instructor)/.test(key)) inputs[key] = localStorage.getItem(key);
+    }
     return {owner,session:owner+':'+token,period:`${roster.year}-${String(roster.month).padStart(2,'0')}`,scope:salaryScope,
       version:FINANCIAL_CACHE_BUILD,
       signature:financialInputSignature({roster,inputs,profile:{id:user?.id,email:user?.email,name:user?.name,role:user?.role},day:rosterOperationalIso(new Date())})};
@@ -3741,6 +3825,8 @@ type FlightEarningRow = {
   distanceKnown: boolean;
   distanceBasis?: 'geographic_estimate' | 'unavailable';
   confirmedRemunerableKm?: null;
+  estimatedKmBands: ReturnType<typeof estimatedFlightKmBands>;
+  operationalNightHours: number;
   // Legacy numeric buckets select tariffs; they do not measure physical night KM.
   kmGrouping?: 'base_and_premium_tariff';
   timeKnown: boolean;
@@ -3967,7 +4053,7 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
   const seen = new Set<string>();
   const taxiDepartures = new Map<string, { iso: string; window: string; event: ZeroLeg; start: Date; end: Date }>();
   const pendingAirports = new Set<string>();
-  const unclassifiedItems: Array<{ iso: string; airport: string; reason?: string; pendingKind?: 'taxi_rate' | 'source_coverage' | 'allowance_reference'; sourceIssueId?: string; actCause?: FinancialActPendingCause; originIso?: string }> = aimsFlightSourceCoveragePending(roster, events);
+  const unclassifiedItems: Array<{ iso: string; airport: string; reason?: string; pendingKind?: 'taxi_rate' | 'source_coverage' | 'allowance_reference' | 'domestic_index'; sourceIssueId?: string; actCause?: FinancialActPendingCause; originIso?: string }> = aimsFlightSourceCoveragePending(roster, events);
   const usedRateKeys = new Set<PerDiemRateKey>();
   const add = (event: ZeroLeg, iso: string, slot: string, label: string, source: string, calculationStart: Date, calculationEnd: Date, partial = false) => {
     const geography = resolveAllowanceOccurrenceGeography({ origin: event.origin, destination: event.destination, base: roster.base || '',
@@ -3996,7 +4082,7 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
     const rate = cfg.rates[classification.rateKey];
     const selected = cfg.resolveSlot(classification.rateKey, slot === 'breakfast' ? 'breakfast' : 'mainMeal');
     if (selected.kind === 'pending' || selected.value === null || !selected.currency) {
-      unclassifiedItems.push({ iso, originIso:rosterOperationalIso(calculationStart), airport: classification.airport, pendingKind: 'allowance_reference', reason: selected.reason, ...(selected.actCause ? { actCause: selected.actCause } : {}) });
+      unclassifiedItems.push({ iso, originIso:rosterOperationalIso(calculationStart), airport: classification.airport, pendingKind: selected.reference?.state === 'unresolved_index' ? 'domestic_index' : 'allowance_reference', reason: selected.reason, ...(selected.actCause ? { actCause: selected.actCause } : {}) });
       if (selected.reference?.state === 'unresolved_scope' && selected.reference.publishedFloorMinor !== null && selected.reference.currency) {
         referenceInspections.push({ iso, currency: selected.reference.currency, publishedFloorMinor: selected.reference.publishedFloorMinor, reason: selected.reason });
       }
@@ -4022,7 +4108,7 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       currency: currency,
       // FX is projected separately from native entitlements using dated quotes.
       convertedBRL: currency === 'BRL' ? value : null,
-      source: source + (reference.occurrenceIso ? ` · ceia ocorrida em ${reference.occurrenceIso}; referência observada no demonstrativo para trecho de terça: ${reference.iso}; não é regra geral de data de apresentação` : '') + ' · relógio da escala BRT (UTC-03) · ' + rate.label + ' · ' + (classification !== geography ? classification.reason : selected.reference ? classification.reason : 'Categoria geográfica da ocorrência; sem declaração de aplicabilidade do ACT por esta classificação.') + ' · ' + selected.reason + ' · vigência consultada em ' + iso
+      source: source + (reference.occurrenceIso ? ` · janela prevista pela escala em ${reference.occurrenceIso} · data de referência da previsão em ${reference.iso} · padrão observado em demonstrativo para trecho de terça` : '') + ' · relógio da escala BRT (UTC-03) · ' + rate.label + ' · ' + (classification !== geography ? classification.reason : selected.reference ? classification.reason : 'Categoria geográfica da ocorrência; sem declaração de aplicabilidade do ACT por esta classificação.') + ' · ' + selected.reason + ' · vigência consultada em ' + iso
         + ' · versão ' + selected.version + (selected.reference?.sourceUrls.length ? ' · fontes: ' + selected.reference.sourceUrls.join(' ; ') : '')
         + (classification.rateKey==='domestic'&&(slot==='breakfast'?cfg.personalReferences?.breakfast:cfg.personalReferences?.mainMeal)?' · premissa pessoal recorrente para previsão; tarifa empresarial e pagamento não confirmados':''),
       airport: classification.airport,
@@ -4072,7 +4158,9 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       activityKind = 'training';
     }
 
-    const evidenceIssue = financialIntervalEvidenceIssue(dutyFlights);
+    // Calendar bounds keep a published stay visible, but cannot prove service
+    // or availability during a meal window outside the contractual base.
+    const evidenceIssue = financialIntervalEvidenceIssue(dutyFlights, { requireStayIntervalEvidence: activityKind === 'stay_external' });
     if (evidenceIssue || allowanceIntervalState(start, end) !== 'available') {
       const iso = rosterOperationalIso(eventStartDateTime(representative));
       unclassifiedItems.push({ iso, airport: String(representative.origin || ''), pendingKind:'source_coverage', reason: `Intervalo operacional incompleto: ${evidenceIssue || 'apresentação ou fim inválido'}. Relógio da escala BRT (UTC-03).` });
@@ -4234,19 +4322,25 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
     configured: rows.length > 0,
   };
 }
-function nightHoursInsideWindow(start: Date | string, end: Date | string, operationalTimeZone = ROSTER_DISPLAY_TIME_ZONE): number {
+function nightHoursInsideWindow(start: Date | string, end: Date | string, operationalTimeZone = ROSTER_DISPLAY_TIME_ZONE,
+  onInterval?: (localIso: string, night: boolean, elapsedMs: number) => void): number {
   const from = rosterStrictInstant(start), until = rosterStrictInstant(end);
   if (!from || !until || until < from || !operationalTimeZone) return NaN;
   let clock: Intl.DateTimeFormat;
-  try { clock = new Intl.DateTimeFormat('en-GB', { timeZone: operationalTimeZone, hour: '2-digit', hourCycle: 'h23' }); }
+  try { clock = new Intl.DateTimeFormat('en-GB', { timeZone: operationalTimeZone, hour: '2-digit', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit' }); }
   catch { return NaN; }
   // Canonical instants retain elapsed time through DST folds/gaps. Classify
   // each minute in the explicitly supplied operational clock, never device TZ.
   let cursor = from.getTime(), total = 0;
   while (cursor < until.getTime()) {
-    const hour = Number(clock.formatToParts(new Date(cursor)).find(part => part.type === 'hour')?.value);
+    const parts = clock.formatToParts(new Date(cursor));
+    const part = (type: string) => parts.find(value => value.type === type)?.value;
+    const hour = Number(part('hour'));
+    const night = hour >= 22 || hour < 5;
     const next = Math.min(until.getTime(), (Math.floor(cursor / 60000) + 1) * 60000);
-    if (hour >= 22 || hour < 5) total += next - cursor;
+    if (night) total += next - cursor;
+    onInterval?.(`${part('year')}-${part('month')}-${part('day')}`, night, next - cursor);
     cursor = next;
   }
   return total / 36e5;
@@ -4272,8 +4366,8 @@ function financialFlightRule(event: ZeroLeg): { extra: boolean; reason: string }
     : 'tarifa regular' };
 }
 
-function isSundayOrConfiguredHoliday(event: ZeroLeg): boolean | null {
-  const iso = rosterInstantIso(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
+function isSundayOrConfiguredHoliday(event: ZeroLeg, localIso?: string): boolean | null {
+  const iso = localIso ?? rosterInstantIso(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
   if (!iso) return null;
   if (new Date(iso + 'T00:00:00Z').getUTCDay() === 0) return true;
   const configured = storage.get('crewcheck_local_holiday_dates', '').split(',').map(value => value.trim()).filter(Boolean);
@@ -4289,15 +4383,27 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
   const instructor = storage.get('crewcheck_instructor', '0') !== '0';
   const rows: FlightEarningRow[] = flightEvents.map((event) => {
     const km = event.origin && event.destination && event.origin !== event.destination ? flightDistanceKmFromEvent(event) : 0;
-    const block = Math.max(0, durationHours(event));
-    const nightHours = event.salaryClockKnown === false ? NaN : nightHoursInsideWindow(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
-    const nightFraction = block > 0 ? Math.min(1, nightHours / block) : 0;
+    // Keep nominal competence on the published flight. Only the operational
+    // estimate uses elapsed time on each side of a local midnight.
+    const elapsed = { regularDay: 0, regularNight: 0, specialDay: 0, specialNight: 0 };
+    let lastDate = '', special = false;
+    const nightHours = event.salaryClockKnown === false ? NaN : nightHoursInsideWindow(
+      event.canonical ? event.canonical.startDateTime : eventStartDateTime(event),
+      event.canonical ? event.canonical.endDateTime : eventEndDateTime(event),
+      (event as any).operationalTimeZone,
+      (iso, night, ms) => {
+        if (iso !== lastDate) {
+          special = isSundayOrConfiguredHoliday(event, iso) === true;
+          lastDate = iso;
+        }
+        const band = special ? (night ? 'specialNight' : 'specialDay') : (night ? 'regularNight' : 'regularDay');
+        elapsed[band] += ms;
+      });
+    const timeKnown = Number.isFinite(nightHours) && Boolean(lastDate);
+    const estimatedKmBands = timeKnown ? estimatedFlightKmBands(km, elapsed) : null;
     const payRule = financialFlightRule(event);
-    const holiday = isSundayOrConfiguredHoliday(event);
-    const timeKnown = event.salaryClockKnown !== false && Number.isFinite(nightHours) && holiday !== null;
-    const premiumAllKm = payRule.extra || holiday === true;
-    const nightKm = premiumAllKm ? km : Math.min(km, Math.max(0, Math.round(km * nightFraction)));
-    const dayKm = Math.max(0, km - nightKm);
+    const dayKm = payRule.extra ? 0 : estimatedKmBands?.regularDay ?? 0;
+    const nightKm = estimatedKmBands ? km - dayKm : 0;
     const dayRateApplied = payRule.extra ? cfg.nightKmMetric : cfg.dayKmMetric;
     const nightRateApplied = cfg.nightKmMetric;
     const dayProduction = dayKm === 0 ? 0 : dayKm * dayRateApplied;
@@ -4318,6 +4424,8 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
       distanceKnown: Number.isFinite(km) && km > 0,
       distanceBasis: Number.isFinite(km) && km > 0 ? 'geographic_estimate' : 'unavailable',
       confirmedRemunerableKm: null,
+      estimatedKmBands,
+      operationalNightHours: timeKnown ? nightHours : NaN,
       kmGrouping: 'base_and_premium_tariff',
       timeKnown,
       dayKm,
@@ -4333,7 +4441,7 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
       chiefEligible,
       dayRateApplied,
       nightRateApplied,
-      payRule: isSundayOrConfiguredHoliday(event) ? `${payRule.reason} · domingo/feriado na tarifa dobrada` : payRule.reason,
+      payRule: elapsed.specialDay + elapsed.specialNight > 0 ? `${payRule.reason} · domingo/feriado na tarifa majorada pelo tempo correspondente` : payRule.reason,
       extraFlight: payRule.extra,
       source: cfg.source,
     };
@@ -4354,7 +4462,7 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
   const nightKmTotal = rows.reduce((sum, row) => sum + row.nightKm, 0);
   const blockHours = flightEvents.reduce((sum, event) => sum + durationHours(event), 0);
   const chiefSectors = rows.filter((row) => row.chiefEligible).length;
-  const nightHours = flightEvents.reduce((sum, event) => sum + (event.salaryClockKnown === false ? NaN : nightHoursInsideWindow(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone)), 0);
+  const nightHours = rows.reduce((sum, row) => sum + row.operationalNightHours, 0);
   const dayProduction = rows.reduce((sum, row) => sum + row.dayProduction, 0);
   const nightProduction = rows.reduce((sum, row) => sum + row.nightProduction, 0);
   const production = rows.reduce((sum, row) => sum + row.production, 0);
@@ -4567,7 +4675,7 @@ function PerDiemView({ bundle,freeDayEvaluation }: { bundle: BundleState;freeDay
       const auditRows = projectAllowanceFxRows(evidence.rows,fx.quotes,new Date().toISOString().slice(0,10));
       const payment = nextAllowancePayment(auditRows, evidence.unclassifiedItems, coverageReady?[...knownPeriods]:[], new Date(), coveredDays, rosters);
       // The statement summarizes its selected scope, independently of today's next cycle.
-      const statementPayment:NextPayment = {kind:'allowance',range,lines:forecast.monthlyRows,totals:forecast.nativeSummary.complete?forecast.nativeSummary.totalsByCurrency:null,calculationTotals:Object.keys(forecast.nativeSummary.knownTotalsByCurrency).length?forecast.nativeSummary.knownTotalsByCurrency:null,calculationPartial:!forecast.nativeSummary.complete,issues:forecast.monthlyUnclassifiedItems.map(item=>item.reason||'Dados do período pendentes.'),timing:'Crédito a confirmar para este período.',source:'Previsão da escala para o período selecionado; não confirma recebimento.',caption:'Diárias · período selecionado'};
+      const statementPayment:NextPayment = {kind:'allowance',range,domesticRatePending:forecast.monthlyUnclassifiedItems.some(item=>item.pendingKind==='domestic_index'),lines:forecast.monthlyRows,totals:forecast.nativeSummary.complete?forecast.nativeSummary.totalsByCurrency:null,calculationTotals:Object.keys(forecast.nativeSummary.knownTotalsByCurrency).length?forecast.nativeSummary.knownTotalsByCurrency:null,calculationPartial:!forecast.nativeSummary.complete,issues:forecast.monthlyUnclassifiedItems.map(item=>item.reason||'Dados do período pendentes.'),timing:'Crédito a confirmar para este período.',source:'Previsão da escala para o período selecionado; não confirma recebimento.',caption:'Diárias · período selecionado'};
       const captureFlights = [...new Map(snapshots.flatMap(item=>buildLegs(item.roster).filter(event=>event.kind==='flight'&&event.salaryClockKnown===true&&item.roster.days.some(day=>day.date===event.day.date&&(day.legs||[]).some(leg=>leg.flightNumber===event.flightNumber&&leg.origin===event.origin&&leg.destination===event.destination&&leg.departureTime===event.leg?.departureTime&&leg.arrivalTime===event.leg?.arrivalTime))&&/^\d{2}\/\d{2}\/\d{4}$/.test(event.day.date)).map(event=>({id:event.id,published:true,localDate:event.day.date.split('/').reverse().join('-'),timezone:'America/Sao_Paulo',airport:event.origin,label:`${event.day.date} · ${event.flightNumber} · ${event.origin} → ${event.destination} · ${event.departure} BRT`}))).map(flight=>[flight.id,flight])).values()];
       return <><CanonicalForecastCapture key={JSON.stringify([getStoredUser()?.email,range,captureRows,captureFlights,forecast.nativeSummary.complete&&!forecast.scopeIncomplete])} flights={captureFlights} rows={captureRows} range={range} complete={forecast.nativeSummary.complete&&!forecast.scopeIncomplete} crewId={selected.roster.crewId} airline={selected.roster.airline||''} coveredDays={coveredDays}/><PerDiemMonthView bundle={{...bundle,roster:selected.roster,source:selected.source}} forecastOverride={forecast} fxControl={<FinancialFxSourceControl/>} onExchangeConfigured={()=>fx.setMode('manual')} nextPayment={<NextPaymentCard payment={payment} statementPayment={statementPayment} requestRange={requestRange} extraDetails={graph}/>} rangeLabel={`Trabalho: ${range.start} até ${range.end}`} controls={controls} graph={<><FinancialStatementReconciliation requestRange={requestRange} coveredMonths={coverageReady?[...knownPeriods]:[]} coveredDays={coverageReady?coveredDays:[]} quotes={fx.quotes} today={new Date().toISOString().slice(0,10)} rows={evidence.rows} unclassified={evidence.unclassifiedItems}/></>}/></>;
     }}/>
@@ -4617,19 +4725,81 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
       // over a partial month or reuse a revoked/different account projection.
       const observed = selected.map(item=>item.snapshot.salary.dsr);
       const observedOwner = financialRateOwner();
-      const observedMinor = fullMonths && observed.length>0 && new Set(selected.map(item=>`${item.roster.year}-${item.roster.month}`)).size===selected.length && observed.every((dsr,index)=>dsr.isCurrent()&&dsr.composition.ownerId===observedOwner&&dsr.composition.competence===`${selected[index].roster.year}-${String(selected[index].roster.month).padStart(2,'0')}`) ? observed.flatMap(dsr=>dsr.observedSubtotalMinor===null?[]:[dsr.observedSubtotalMinor]) : [];
+      // History can outlive a session or roster revision while a new month loads.
+      const ownCurrentScope = range.valid && observedOwner && selected.length > 0
+        && new Set(selected.map(item => `${item.roster.year}-${item.roster.month}`)).size === selected.length
+        && observed.every((dsr, index) => dsr.isCurrent() && dsr.composition.ownerId === observedOwner
+          && dsr.composition.competence === `${selected[index].roster.year}-${String(selected[index].roster.month).padStart(2,'0')}`);
+      const observedMinor = fullMonths && ownCurrentScope
+        ? observed.flatMap(dsr => dsr.observedSubtotalMinor === null ? [] : [dsr.observedSubtotalMinor]) : [];
       const observedSum = observedMinor.reduce((sum,value)=>sum+value,0);
       const statementGross = gross ?? (observedMinor.length>0&&observedMinor.every(value=>Number.isSafeInteger(value)&&value>=0)&&Number.isSafeInteger(observedSum)?observedSum/100:null);
       const completeNetScope=available&&fullMonths&&selected.length>0&&selected.every(item=>payrollOperationalCoverage(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,item.roster.days.map(day=>day.date)).complete);
       const displaySummary=basis==='gross'?salaryDisplaySummary(basis,statementGross,available&&fullMonths,[],[]):sumSalaryDisplaySummaries(basis,selected.map(item=>summaryForMonth(item.snapshot,item.snapshot.salary.gross,available&&fullMonths)));
-      const rows = financialRowsInRange(snapshots.flatMap(item=>item.snapshot.salary.rows),range);
-      const rowAvailable = (row: FlightEarningRow) => row.distanceKnown && row.timeKnown && Number.isFinite(row.total) && selected.some(item=>item.snapshot.salary.rows.includes(row) && item.snapshot.salary.configured && !item.snapshot.salary.config.requiresManualFunction);
+      const rows = ownCurrentScope ? financialRowsInRange(selected.flatMap(item => item.snapshot.salary.rows), range) : [];
+      const distances = rows.filter(row => row.distanceKnown);
+      const eligibleRows = new Set(selected.flatMap(({ snapshot: { salary } }) =>
+        salary.configured && !salary.config.requiresManualFunction ? salary.rows : []));
+      const timed = distances.filter(row => row.timeKnown);
+      const priced = timed.filter(row => eligibleRows.has(row) && Number.isFinite(row.production) && row.production >= 0);
+      const estimatedKm = distances.reduce((sum, row) => sum + row.km, 0);
+      // A partial range contains selected flights only. Whole months already
+      // have a component in cents, independent of the base and sector additions.
+      const estimatedProduction = (() => {
+        if (!priced.length) return null;
+        if (!fullMonths) return observedSalaryFlightSubtotal(priced, 'production');
+        const included = new Set(priced);
+        let cents = 0;
+        for (const { snapshot: { salary } } of selected) {
+          if (!salary.rows.some(row => included.has(row))) continue;
+          const month = salary.dsr.composition.competence;
+          const { amountMinor, revision } = observedPayrollPart(salary.dsr, month, 'production');
+          if (amountMinor === null || revision !== salary.dsr.composition.revision
+              || revision !== salary.dsr.ephemeralCalculationRevision || !Number.isSafeInteger(cents + amountMinor)) return null;
+          cents += amountMinor;
+        }
+        return cents / 100;
+      })();
+      const rowAvailable = (row: FlightEarningRow) => row.distanceKnown && row.timeKnown && Number.isFinite(row.total) && eligibleRows.has(row);
+      const dateLabel = (iso: string) => iso.split('-').reverse().join('/');
+      const legLabel = rows.length === 1 ? 'trecho' : 'trechos';
+      const estimatedBands = (row: FlightEarningRow) => {
+        const bands = row.estimatedKmBands;
+        if (!bands || privacy.hidden) return null;
+        return <span data-estimated-km-bands> Rateio estimado por duração · {row.km} km em linha reta.
+          Dias comuns · dia {bands.regularDay} km, noite {bands.regularNight} km.
+          Domingo ou feriado configurado · dia {bands.specialDay} km, noite {bands.specialNight} km. </span>;
+      };
+      const tariffDetails = (row: FlightEarningRow) => {
+        if (!rowAvailable(row)) return 'Parcela indisponível. Confira a distância, a tarifa e a função profissional.';
+        if (privacy.hidden) return hiddenValue;
+        const format = (rate: number) => rate.toLocaleString('pt-BR', { maximumFractionDigits: 10 });
+        return [
+          row.dayKm > 0 && `${row.dayKm} km à tarifa base × R$ ${format(row.dayRateApplied)}`,
+          row.nightKm > 0 && `${row.nightKm} km no grupo de tarifa majorada × R$ ${format(row.nightRateApplied)}`,
+        ].filter(Boolean).join(' · ');
+      };
       return <><Brand back/><section className="cc-per-diem-content cc-salary-history" aria-label="Previsão salarial">
         <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact"><h1>Salário</h1><p>Estimativa do próximo ciclo</p></section></FinancialScreen>
         <PayrollPaymentCard basis={basis} chooseBasis={chooseBasis} availableMonths={availableMonths} selectReferenceMonth={selectReferenceMonth} snapshots={snapshots.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary:item.snapshot.salary,publishedDays:item.roster.days.map(day=>day.date),presetScope:financialPresetScope(item.roster,readFinancialActApplicability())}))} requestRange={requestRange} extraDetails={<><SalaryBreakdownChart gross={gross} deductions={deductionScopeReady?selected.reduce((sum,item)=>sum+item.snapshot.salary.inss+item.snapshot.salary.irrf+item.snapshot.salary.otherDeductions,0):null} net={completeNetScope?selected.reduce((sum,item)=>sum+item.snapshot.salary.net,0):null} period={`${range.start} a ${range.end}`} entries={deductionScopeReady?selected.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,inss:item.snapshot.salary.inss,irrf:item.snapshot.salary.irrf,otherDeductions:item.snapshot.salary.otherDeductions})):[]}/>{graph}</>}/>
-        <FinancialScreen names={['overview','payment']}><VacationForecast/></FinancialScreen>
+        <FinancialScreen names={['overview','payment']}><VacationForecast rosterRange={range} rosterSources={selected.map(({roster,snapshot:{salary:{dsr}}})=>({
+          roster,ownerId:dsr.composition.ownerId||'',competence:dsr.composition.competence||'',isCurrent:dsr.isCurrent,
+        }))}/></FinancialScreen>
         <FinancialScreen names={['overview','payment']}><ThirteenthForecast/></FinancialScreen>
-        <FinancialScreen names={['overview']}><section data-salary-known-subtotal aria-label="Subtotal salarial estimado">{selected.map(item=>{const dsr=item.snapshot.salary.dsr;return dsr.isCurrent()?<p key={`${item.roster.year}-${item.roster.month}`}><strong>Subtotal estimado · {item.roster.month}/{item.roster.year}: {moneyBRL(dsr.observedSubtotalMinor===null?null:dsr.observedSubtotalMinor/100)}</strong> · DSR pendente</p>:null;})}</section></FinancialScreen>
+        <FinancialScreen names={['overview']}><section data-salary-known-subtotal aria-label="Subtotal salarial estimado">{ownCurrentScope && selected.map(item=>{const dsr=item.snapshot.salary.dsr;return dsr.isCurrent()?<p key={`${item.roster.year}-${item.roster.month}`}><strong>Subtotal estimado · {item.roster.month}/{item.roster.year}: {moneyBRL(dsr.observedSubtotalMinor===null?null:dsr.observedSubtotalMinor/100)}</strong> · DSR pendente</p>:null;})}</section></FinancialScreen>
+        {rows.length > 0 && <FinancialScreen names={['overview','statement']}>
+          <section className="cz-toolbox" data-salary-km-estimate aria-label="Produção por quilômetro estimada">
+            <strong>Produção por KM · previsão parcial</strong>
+            <p>{dateLabel(range.start)} a {dateLabel(range.end)} · {distances.length ? (privacy.hidden ? '••• km' : `${estimatedKm.toLocaleString('pt-BR')} km em linha reta`) : 'Distância pendente'} · {distances.length} de {rows.length} {legLabel}</p>
+            {estimatedProduction !== null && <p>Parcela de KM estimada em {priced.length} de {rows.length} {legLabel} · <strong>{moneyBRL(estimatedProduction)}</strong></p>}
+            {priced.length > 0 && estimatedProduction === null && <p>Parcela de KM pendente. Confira os valores de cada competência.</p>}
+            {distances.length < rows.length && <p>Há trechos sem distância válida entre aeroportos.</p>}
+            {timed.length < distances.length && <p>Confira os horários e o fuso da escala.</p>}
+            {timed.length > priced.length && <p>Confira a função e a tarifa da competência para estimar o valor.</p>}
+            {missing.length > 0 && <p>Há meses sem escala no intervalo.</p>}
+            <small>Estimativa em linha reta, dividida pelo tempo em cada faixa. A escala não confirma os KM realizados ou pagos.</small>
+          </section>
+        </FinancialScreen>}
         <FinancialScreen names={['statement']}><section className="cz-finance-grid cc-per-diem-summary"><KpiCard icon={DollarSign} title={basis==='gross'?(displaySummary.complete?'Bruto previsto no período':'Subtotal bruto estimado no período'):'Líquido previsto no período'} value={moneyBRL(displaySummary.amount)} detail={basis==='gross'&&!displaySummary.complete?'Parcelas observadas, sem DSR. Inventário integral ainda não comprovado.':displaySummary.reason||(fullMonths?'Salário-base exige fonte ou calibração; somente competências completas são somadas.':'A fonte mensal não permite distribuir salário-base e descontos por semana.')}/></section>
         </FinancialScreen>
         <FinancialScreen names={['payment']}>
@@ -4637,7 +4807,7 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
         <section data-salary-dsr aria-label="DSR e parcelas conhecidas">{selected.map(item=>{const dsr=item.snapshot.salary.dsr;if(!dsr.isCurrent())return null;return <div key={`${item.roster.year}-${item.roster.month}`}><strong>{item.roster.month}/{item.roster.year} · DSR {dsr.composition.dsr.amountMinor===null?'pendente':moneyBRL(dsr.composition.dsr.amountMinor/100)}</strong><p>Subtotal conhecido, sem DSR: {moneyBRL(dsr.observedSubtotalMinor===null?null:dsr.observedSubtotalMinor/100)}</p><details><summary>Detalhes do DSR</summary><p>Inventário de atividades incompleto; ausência de registro não confirma zero. Bruto e líquido completos permanecem pendentes.</p>{dsr.composition.reportedDsrMinor!==null&&<p data-reported-dsr>DSR informado no demonstrativo: {moneyBRL(dsr.composition.reportedDsrMinor/100)} · folha {dsr.sourcePayrollMonth} · trabalho {dsr.sourceOperationalMonth}. Separado desta previsão.</p>}</details></div>;})}</section>
         <details className="cz-toolbox"><summary>Composição mensal e descontos informados</summary>{selected.length?selected.map(item=>{const salary=item.snapshot.salary, itemDiagnostic=salaryCalculationDiagnostic([salaryDiagnosticItem(item.snapshot)],financialRange('month',`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,'','',''),[]), cycle=reviewedPayrollCycleForOperationalMonth(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`), deductionsKnown=salaryDeductionEvidence(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary), observedPart=(key:string)=>{const value=salary.dsr.observedParts.find(part=>part.key===key)?.amountMinor;return salary.dsr.isCurrent()&&value!==null&&value!==undefined?moneyBRL(value/100):'Não informado';};return <article key={`${item.roster.year}-${item.roster.month}`}><h2>{item.roster.month}/{item.roster.year}</h2>{cycle && <p data-payroll-competences="reviewed-company-cycle">Variáveis operacionais: {cycle.operationalVariableMonth}. Fixos e competência da folha: {cycle.fixedMonth}. Mês esperado de crédito: {cycle.expectedCreditMonth}; data exata e liquidação não confirmadas. Origem: orientação empresarial fornecida pelo usuário e revisada nesta conta.</p>}<p>Fonte operacional: {item.source}. {privacy.text(salary.config.source)}</p><p>{salary.config.baseLabel||'Salário-base'}: {salary.config.baseConfigured?moneyBRL(salary.config.basePay):'Não informado'}. Fixos informados: {salary.config.fixedAdditionsConfigured?moneyBRL(salary.config.fixedAdditions):'Não informado'}.</p>{itemDiagnostic.variable===null&&<p>Variáveis e total: não calculáveis; há dados ou função profissional pendentes.</p>}<p data-salary-observed-parts>Parcelas observadas: voos {observedPart('production')}, chefe {observedPart('chief')}, instrutor {observedPart('instructor')}, reserva {observedPart('reserve')}, sobreaviso {observedPart('standby')}.</p>{[salary.reserveAssessment,salary.standbyAssessment].map((assessment,index)=>assessment.pendingCount>0&&<p key={index} data-salary-activity-pending={index===0?'reserve':'standby'}>{index===0?'Reserva':'Sobreaviso'}: {assessment.knownCount>0?`subtotal com horários comprovados ${moneyBRL(assessment.knownAmount)}; `:''}{assessment.pendingCount} intervalo(s) sem horários publicados comprovados. O subtotal não representa a parcela completa.</p>)}{(salary.reserveAssessment.rows.length>0||salary.standbyAssessment.rows.length>0)&&<details className="cc-per-diem-source"><summary>Horários de reservas e sobreaviso</summary>{[...salary.reserveAssessment.rows,...salary.standbyAssessment.rows].map(row=><p key={row.id}>{row.date} · {row.code} · {row.timeKnown?moneyBRL(row.value!):'Não calculável'}<small>{row.report||'Início ausente'} até {row.release||'Fim ausente'} · {row.issue||'Intervalo publicado; previsão sem confirmação de pagamento.'}</small></p>)}</details>}<p>Descontos informados: INSS {deductionsKnown.inss?moneyBRL(salary.inss):'Não informado'}, IRRF {deductionsKnown.irrf?moneyBRL(salary.irrf):'Não informado'}, outros {deductionsKnown.otherDeductions?moneyBRL(salary.otherDeductions):'Não informado'}. Líquido simulado da competência: {itemDiagnostic.ready&&deductionsKnown.complete&&payrollOperationalCoverage(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,item.roster.days.map(day=>day.date)).complete?moneyBRL(salary.net):'Não calculável'}.</p><p>Valores integrais da competência, sem rateio pelo filtro de dias.</p></article>}):<p>Nenhuma competência disponível.</p>}</details>
         </FinancialScreen>
-        <FinancialScreen names={['statement']}><section className="cz-finance-table cc-per-diem-items" data-salary-items><h3>Extrato previsto · Componentes por voo · {rows.length} itens</h3><details className="cc-per-diem-source"><summary aria-label="Entender os KM da previsão salarial">?</summary><p data-km-source="operational-estimate">KM exibido nesta previsão é uma estimativa operacional pela distância entre aeroportos. Distância geográfica estimada não confirma KM remunerável. A quilometragem remunerável da folha pode usar a tabela corporativa por trecho. Confira o demonstrativo da empresa.</p><p>O grupo de tarifa majorada pode incluir noturno estimado, extra e domingo/feriado. Não representa KM noturno físico.</p></details><p>Somente as parcelas com vínculo a um voo. Salário-base, reserva, sobreaviso e descontos mensais não são rateados.</p>{rows.length?[...rows].sort((a,b)=>a.iso.localeCompare(b.iso)).map(row=><div className="cz-finance-row" key={row.id}><span>{row.iso}</span><strong>{row.flight} · {row.route}</strong><b><MoneyText value={rowAvailable(row)?moneyBRL(row.total):'Não calculável'}/></b><details className="cc-per-diem-source"><summary>Origem e regra</summary><small><span data-salary-distance-basis={row.distanceBasis || 'unavailable'}>{row.distanceKnown?'Distância geográfica estimada entre aeroportos; KM remunerável não confirmado. ':'KM remunerável não confirmado. '}Grupos de tarifa base/majorada: o grupo majorado inclui noturno estimado, extra e domingo/feriado; não representa KM noturno físico.</span>{!row.timeKnown?'Horários ou fuso operacional ausentes ou ambíguos; parcela não calculável. ':''}{!row.distanceKnown?'Distância operacional desconhecida; os zeros internos do motor não são valores confirmados. ':''}{rowAvailable(row)?(privacy.hidden?hiddenValue:`${row.dayKm} km à tarifa base × R$ ${row.dayRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})} · ${row.nightKm} km no grupo de tarifa majorada × R$ ${row.nightRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})}`):'Parcela indisponível; distância, tarifas ou função profissional pendentes.'} · {privacy.text(row.payRule)} · {privacy.text(row.source)}</small></details></div>):<p>Sem parcelas por voo disponíveis no intervalo.</p>}</section></FinancialScreen>
+        <FinancialScreen names={['statement']}><section className="cz-finance-table cc-per-diem-items" data-salary-items><h3>Extrato previsto · Componentes por voo · {rows.length} itens</h3><details className="cc-per-diem-source"><summary aria-label="Entender os KM da previsão salarial">?</summary><p data-km-source="operational-estimate">KM exibido nesta previsão é uma estimativa operacional pela distância entre aeroportos. Distância geográfica estimada não confirma KM remunerável. A quilometragem remunerável da folha pode usar a tabela corporativa por trecho. Confira o demonstrativo da empresa.</p><p>O grupo de tarifa majorada pode incluir noturno estimado, extra e domingo/feriado. Não representa KM noturno físico.</p></details><p>Somente as parcelas com vínculo a um voo. Salário-base, reserva, sobreaviso e descontos mensais não são rateados.</p>{rows.length?[...rows].sort((a,b)=>a.iso.localeCompare(b.iso)).map(row=><div className="cz-finance-row" key={row.id}><span>{row.iso}</span><strong>{row.flight} · {row.route}</strong><b><MoneyText value={rowAvailable(row)?moneyBRL(row.total):'Não calculável'}/></b><details className="cc-per-diem-source"><summary>Origem e regra</summary><small><span data-salary-distance-basis={row.distanceBasis || 'unavailable'}>{row.distanceKnown?'Distância geográfica estimada entre aeroportos; KM remunerável não confirmado. ':'KM remunerável não confirmado. '}Grupos de tarifa base/majorada: o grupo majorado inclui noturno estimado, extra e domingo/feriado; não representa KM noturno físico.</span>{estimatedBands(row)}{!row.timeKnown?'Horários ou fuso operacional ausentes ou ambíguos; parcela não calculável. ':''}{!row.distanceKnown?'Distância operacional desconhecida; os zeros internos do motor não são valores confirmados. ':''}{tariffDetails(row)} · {privacy.text(row.payRule)} · {privacy.text(row.source)}</small></details></div>):<p>Sem parcelas por voo disponíveis no intervalo.</p>}</section></FinancialScreen>
       </section></>;
     }}/>
 }

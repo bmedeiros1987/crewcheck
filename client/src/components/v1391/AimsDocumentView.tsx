@@ -14,7 +14,8 @@ const code = (event: Event) => rosterCardPresentation(event).title;
 
 /** Read-only document projection. Array positions identify duplicate IDs without
  * guessing a match, creating events, or using coordinates from a private PDF. */
-export function AimsDocumentView({ events, periodEvents = events, filtered = false, operationalEvents = events, month, day, describe, focusEventId, onReturnToMonth }: {
+export function AimsDocumentView({ events, reportClock, periodEvents = events, filtered = false, operationalEvents = events, month, day, describe, focusEventId, onReturnToMonth }: {
+  reportClock?: 'LT' | 'UTC' | 'conflict' | 'unknown' | null;
   events: Event[]; periodEvents?: Event[]; filtered?: boolean; operationalEvents?: Event[]; month: string; day?: string; describe: (event: Event) => Description; focusEventId?: string; onReturnToMonth?: () => void;
 }) {
   const id = useId(), viewport = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null);
@@ -92,7 +93,7 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
   }
   function touchDistance(list: React.TouchList) { return Math.hypot(list[0].clientX - list[1].clientX, list[0].clientY - list[1].clientY); }
   return <section className="cc-aims-document" data-document-scope={day ? 'day' : 'month'} aria-label="CrewCheck AIMS da escala">
-    <header><h2>CrewCheck AIMS</h2><small className="cc-doc-zone">Fuso: {zones.join(', ') || 'não informado'}</small></header>
+    <header><h2>CrewCheck AIMS</h2><small className="cc-doc-zone">Fuso: {reportClock === 'LT' ? 'LT (hora local do relatório)' : zones.join(', ') || 'não informado'}</small></header>
     <div hidden={!!selected} className="cc-doc-overview">
     <div className="cc-doc-toolbar" role="group" aria-label="Ampliar escala">
       <button type="button" aria-label="Diminuir escala" disabled={zoom <= MIN_ZOOM} onClick={() => changeZoom(zoom - .25)}>−</button>

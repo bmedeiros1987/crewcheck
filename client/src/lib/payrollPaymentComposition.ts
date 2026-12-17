@@ -38,6 +38,21 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
 }
 
 
+// The statement and KM panel share the same monthly monetary boundary.
+export function observedPayrollPart(d: SalaryProjection, month: string, key: string) {
+ const parts = d.observedParts.filter(part => part.key === key);
+ const sources = d.components.filter(part => part.key === key);
+ const amount = parts.length === 1 ? parts[0].amountMinor : null;
+ const current = d.current && d.isCurrent() && Boolean(d.composition?.ownerId) && d.composition.competence === month;
+ const valid = current && sources.length === 1 && componentSourceValid(sources[0], d.composition.ownerId, month)
+   && amount !== null && Number.isSafeInteger(amount) && amount >= 0;
+ return {
+   amountMinor: valid ? amount : null,
+   revision: valid ? sources[0].revision : null,
+   source: current ? sources[0]?.sourceId || 'Origem pendente' : 'Contexto financeiro alterado',
+ };
+}
+
 /** Observations have their own amounts: never recover unproven instructor pay
  * from row.total or turn an empty category into zero. Detail by flight remains
  * in the existing statement; payment composition follows canonical rubrics. */
@@ -45,9 +60,9 @@ function observedProjection(s:PayrollSalary|undefined,month:string){
  const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefia',instructor:'Instrutoria'};
  if(!d)return null;
  const current=d.current&&d.isCurrent()&&Boolean(c?.ownerId)&&c?.competence===month;
- const lines:SalaryLine[]=Object.keys(labels).map(key=>{const parts=d.observedParts.filter(part=>part.key===key),sources=d.components.filter(part=>part.key===key);const amount=parts.length===1?parts[0].amountMinor:null;
-  const valid=current&&sources.length===1&&componentSourceValid(sources[0],c.ownerId,month)&&Number.isSafeInteger(amount)&&Number(amount)>=0&&amount!==null;
-  return {iso:month,label:labels[key],currency:'BRL',value:valid?Number(amount)/100:null,amountMinor:valid?amount:null,partial:true,pendingReason:valid?'Parcela observada; inventário integral ainda não comprovado.':'Rubrica sem valor observado comprovado nesta conta e competência.',source:current?sources[0]?.sourceId||'Origem pendente':'Contexto financeiro alterado'};
+ const lines:SalaryLine[]=Object.keys(labels).map(key=>{
+  const {amountMinor,source}=observedPayrollPart(d,month,key);
+  return {iso:month,label:labels[key],currency:'BRL',value:amountMinor===null?null:amountMinor/100,amountMinor,partial:true,pendingReason:amountMinor===null?'Rubrica sem valor observado comprovado nesta conta e competência.':'Parcela observada; inventário integral ainda não comprovado.',source};
  });
  return {owner:current?c.ownerId:null,lines};
 }

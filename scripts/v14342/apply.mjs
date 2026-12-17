@@ -67,12 +67,18 @@ update('client/src/pages/Home.tsx', (source) => {
   }
 
   const legacyRouteFetch = `    const response = await fetch(\`/api/maps/route-preview?\${params.toString()}\`, { cache: 'no-store' });
-    const payload = await response.json().catch(() => null);
-    if (payload && typeof payload === 'object') return payload as RoutePreviewInfo;`;
-  const authenticatedRouteFetch = `    const payload = await authFetch<RoutePreviewInfo>(\`/api/maps/route-preview?\${params.toString()}\`, { cache: 'no-store' });
-    if (payload && typeof payload === 'object') return payload;`;
-  if (!next.includes(authenticatedRouteFetch)) {
-    if (!next.includes(legacyRouteFetch)) throw new Error('[v14342] Cliente da prévia de rota não localizado para aplicar autenticação.');
+    const payload = await response.json().catch(() => null);`;
+  const authenticatedRouteFetch = `    const payload = await authFetch<RoutePreviewInfo>(\`/api/maps/route-preview?\${params.toString()}\`, { cache: 'no-store' });`;
+  // Replace only the request. The local session binding between response and return must survive preparation.
+  const start = next.indexOf('async function fetchRoutePreviewInfo(');
+  const end = next.indexOf('async function fetchNearbyPlaces(', start);
+  const reader = next.slice(start, end);
+  if (start < 0 || end < start || !reader.includes('routeIncidentOwners.set(payload.incidents,') ||
+      !reader.includes("if (payload && typeof payload === 'object') return ")) {
+    throw new Error('[v14342] Vínculo local da leitura de incidentes de rota não localizado.');
+  }
+  if (!reader.includes(authenticatedRouteFetch)) {
+    if (!reader.includes(legacyRouteFetch)) throw new Error('[v14342] Cliente da prévia de rota não localizado para aplicar autenticação.');
     next = next.replace(legacyRouteFetch, authenticatedRouteFetch);
   }
   return next;

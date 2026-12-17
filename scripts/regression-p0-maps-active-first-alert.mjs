@@ -7,7 +7,7 @@ const end = home.indexOf("}, [route?.updatedAt, event.id]);", start);
 assert.ok(start >= 0 && end > start, 'effect de alerta de incidente de rota deve existir');
 const alertBlock = home.slice(start, end);
 
-assert.ok(alertBlock.includes("const signatureKey = `crewcheck_route_incident_signature_${event.id}`;"), 'dedupe persistida por evento deve permanecer');
+assert.ok(alertBlock.includes("const signatureKey = `crewcheck_route_incident_signature_v2_${JSON.stringify([owner, event.id])}`;"), 'dedupe persistida por conta e evento deve permanecer');
 assert.ok(alertBlock.includes("const previous = lastAlertedIncidentFingerprintRef.current ?? storage.get(signatureKey, '');"), 'estado persistido deve participar da deduplicação');
 assert.ok(alertBlock.includes('if (previous === fingerprint) return;'), 'mesma ocorrência ativa não deve alertar novamente');
 assert.ok(alertBlock.includes('storage.set(signatureKey, fingerprint);'), 'fingerprint deve ser persistida antes da entrega');

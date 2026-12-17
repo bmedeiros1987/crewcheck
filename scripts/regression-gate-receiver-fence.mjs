@@ -119,4 +119,78 @@ await test('generic worker and click handler cannot admit gate envelopes without
   assert.equal((await context.CrewCheckPushOffline.processClick({notification:n,store:f.store,clients,origin:'https://fixture.test'})).opened,false);
   assert.equal(f.shown,0);
 });
+// A tap may outlive the visible notice while the worker locates a window.
+// Exercise the shipped receiver and click handler together, without network.
+async function pendingClick(change, existingWindow) {
+  const f = fixture(), origin = 'https://fixture.test';
+  if (change === 'generic-owner') {
+    const { authorityEpoch, topicRevision, ...generic } = envelope;
+    const result = await context.CrewCheckPushOffline.processPush({
+      enabled: true, envelope: { ...generic, eventKey: 'generic_fixture_event' }, store: f.store, registration: f.registration, now,
+    });
+    assert.equal(result.status, 'display_api_resolved');
+  } else {
+    assert.equal((await f.create().receive(envelope)).status, 'display_api_resolved');
+  }
+  const notification = f.notifications[0], actions = [];
+  const enumerating = deferred(), resume = deferred();
+  const navigate = async url => {
+    actions.push(url);
+    if (change === 'duringNavigation') await f.create().revoke(request);
+    if (change === 'rejected') throw Error('window unavailable');
+  };
+  const clients = {
+    matchAll: async () => {
+      enumerating.resolve();
+      await resume.promise;
+      return existingWindow ? [{ url: origin + '/app', navigate, focus: async () => actions.push('focus') }] : [];
+    },
+    openWindow: navigate,
+  };
+  let at = now, click, locks = 0;
+  class Scope {}
+  const self = Object.assign(new Scope(), {
+    location: { origin }, registration: f.registration, clients,
+    navigator: { locks: { request(...args) { locks++; return f.locks.request(...args); } } },
+    indexedDB: { open: () => ({}) },
+    CrewCheckGateReceiverOffline: { ...api, withGateStore: () => f.store },
+    addEventListener(name, handler) { if (name === 'notificationclick') this.click = handler; },
+  });
+  vm.runInNewContext(fs.readFileSync('client/public/crewcheck-push-offline.js', 'utf8'), {
+    self, ServiceWorkerGlobalScope: Scope, URL, Date: class extends Date { static now() { return at; } },
+  });
+  self.click({ notification, waitUntil(value) { click = value; } });
+  await enumerating.promise;
+  if (change === 'owner' || change === 'generic-owner') f.global = { ...binding, ownerId: 'owner_fixture_B' };
+  if (change === 'revoked') assert.equal((await f.create().revoke(request)).status, 'local_fence_confirmed');
+  if (change === 'session') f.topic = { ...f.topic, authorityEpoch: 'epoch_fixture_02' };
+  if (change === 'deadline') at = Date.parse(envelope.expiresAt);
+  resume.resolve();
+  const result = await click;
+  assert.equal(notification.closed, true);
+  if (change === 'current') assert.equal(locks, 1, 'one dispatch decision under the same origin lock as revocation');
+  return { opened: result.opened, actions };
+}
+await test('click rechecks owner, session and revocation after enumerating windows', async () => {
+  for (const change of ['owner', 'session', 'revoked', 'generic-owner']) for (const existing of [false, true]) {
+    assert.deepEqual(await pendingClick(change, existing), { opened: false, actions: [] }, change + ' / window=' + existing);
+  }
+});
+await test('deadline during window lookup keeps a generic route, timely gate clicks keep the exact digest', async () => {
+  for (const existing of [false, true]) for (const change of ['deadline', 'current']) {
+    const href = 'https://fixture.test/app' + (change === 'deadline' ? '' : '#cc-gate=' + 'a'.repeat(64));
+    assert.deepEqual(await pendingClick(change, existing), { opened: true, actions: existing ? [href, 'focus'] : [href] });
+  }
+});
+await test('navigation can finish after revocation without focusing the old destination', async () => {
+  const result = await pendingClick('duringNavigation', true);
+  assert.deepEqual(result.actions, ['https://fixture.test/app#cc-gate=' + 'a'.repeat(64)]);
+});
+await test('failed navigation is not reported as opened and cannot focus the window', async () => {
+  for (const existing of [false, true]) {
+    const result = await pendingClick('rejected', existing);
+    assert.equal(result.opened, false);
+    assert.equal(result.actions.length, 1);
+  }
+});
 console.log(JSON.stringify({ passed, externalCalls: 0, physicalDelivery: false, nativeIntegration: false, productionEnabled: false }));

@@ -11,6 +11,7 @@ export type NextPayment = {
   currencyTiming?: Record<string,string>; expectedPaymentDates?:Record<string,string>; upcomingLines?:PaymentLine[]; source: string; lines: PaymentLine[]; totals: Record<string, number> | null;
   issues: string[]; caption: string; calculationTotals?:Record<string,number>|null; calculationPartial?:boolean; estimationBasis?:'operational_month';
   noEligibleAllowance?: true;
+  domesticRatePending?: boolean;
 };
 type AllowanceRow = PaymentLine & { value: number; convertedBRL: number | null };
 export function observedBrlPaymentDate(thursday:string):string|null {
@@ -46,12 +47,17 @@ function datedAllowanceLines(rows:AllowanceRow[],pending:Array<{iso:string;pendi
   const item=cycles.get(start)!;return {...row,expectedPaymentDate:item.date||undefined,expectedPaymentTimezone:item.date?'America/Sao_Paulo':undefined,partial:item.partial||row.partial===true};
  });
 }
-export function nextAllowancePayment(rows: AllowanceRow[], pending: Array<{iso:string;airport:string;reason?:string;pendingKind?:string;sourceIssueId?:string}>, covered: string[], now = new Date(), coveredDays?: string[], rosters: readonly CrewRoster[] = []): NextPayment {
+export function nextAllowanceReference(now: Date) {
   const today = rosterOperationalIso(now), periods = observedAllowancePeriods(now, 'roster_brt');
   // The previous closed week is still the next reference on Wednesday/Thursday.
   // Never substitute the accumulating or selected month for that week's rows.
   const cycle = (observedBrlPaymentDate(rosterOperationalIso(periods.previous.payment))||rosterOperationalIso(periods.previous.payment)) >= today ? periods.previous : periods.accumulation;
   const range: FinancialRange = {start:rosterOperationalIso(cycle.start),end:rosterOperationalIso(cycle.end),kind:'custom',valid:true};
+  return {cycle,range};
+}
+
+export function nextAllowancePayment(rows: AllowanceRow[], pending: Array<{iso:string;airport:string;reason?:string;pendingKind?:string;sourceIssueId?:string}>, covered: string[], now = new Date(), coveredDays?: string[], rosters: readonly CrewRoster[] = []): NextPayment {
+  const {cycle,range} = nextAllowanceReference(now);
   const lines = rowsInObservedCycle(rows, cycle), unknown = allowancePendingInRange(pending,range);
   const missing = financialMonths(range).filter(month=>!covered.includes(month));
   const {missingDays:absentDays} = financialDayCoverage(allowanceSourceRange(range),coveredDays);
@@ -89,7 +95,7 @@ export function nextAllowancePayment(rows: AllowanceRow[], pending: Array<{iso:s
    return [code,dates.length?`Pagamento previsto no dia do voo vinculado: ${dates.map(date=>date!.split('-').reverse().join('/')).join(', ')} · datas publicadas em BRT; não confirma crédito.${items.some(line=>!line.expectedPaymentDate)?' Há itens sem vínculo/data comprovados.':''}`:'Pagamento previsto no dia do voo vinculado; vínculo/data não comprovados nesta seleção.'];
   }));
   const brlTiming=brlDate?`Pagamento previsto em ${brlDate.split('-').reverse().join('/')} · regra informada: quinta-feira, antecipada para quarta se bancos de SP fecharem na quinta. Ciclo estimado; não confirma crédito.`:'Data a confirmar · calendário bancário de SP não verificado para este ciclo BRL.';
-  return {kind:'allowance',range,upcomingLines:datedAllowanceLines(rows,pending,covered,coveredDays),timing:'Data a confirmar',currencyTiming:{BRL:brlTiming,...foreignTiming},expectedPaymentDates:brlDate?{BRL:brlDate}:{},source:'Referência semanal observada do motor atual (quarta a terça). Datas estimadas pela regra informada e calendário bancário de SP; não há comprovação de recebimento.',lines,totals:issues.length ? null : summary.totalsByCurrency,calculationTotals:knownPaymentTotals(lines.filter(line=>validFinancialDay(line.iso))),calculationPartial:issues.length>0,issues,caption:'Diárias · valores na moeda original'};
+  return {kind:'allowance',range,domesticRatePending:unknown.some(item=>item.pendingKind==='domestic_index'),upcomingLines:datedAllowanceLines(rows,pending,covered,coveredDays),timing:'Data a confirmar',currencyTiming:{BRL:brlTiming,...foreignTiming},expectedPaymentDates:brlDate?{BRL:brlDate}:{},source:'Referência semanal observada do motor atual (quarta a terça). Datas estimadas pela regra informada e calendário bancário de SP; não há comprovação de recebimento.',lines,totals:issues.length ? null : summary.totalsByCurrency,calculationTotals:knownPaymentTotals(lines.filter(line=>validFinancialDay(line.iso))),calculationPartial:issues.length>0,issues,caption:'Diárias · valores na moeda original'};
 }
 export type PayrollCandidate = { creditMonth:string; operationalMonth:string; fixedMonth:string; range:FinancialRange; lines:PaymentLine[]; issues:string[];calculationTotals?:Record<string,number>|null;cycleBasis?:'reviewed_company_cycle'|'system_default'|'owner_declaration' };
 export function nextPayrollPayment(candidates: PayrollCandidate[], now = new Date()): NextPayment {

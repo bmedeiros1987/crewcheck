@@ -14,13 +14,26 @@ const dsrAdapter=createRequire(import.meta.url)(adapterFile);
 // dependency graph rather than suppressing the new surfaces with empty mocks.
 const forecastFile=path.join(adapterDir,'forecasts.cjs'),runtimeRequire=createRequire(import.meta.url);
 await build({stdin:{contents:`
+export {observedPayrollPart} from './client/src/lib/payrollPaymentComposition';
 export {default as VacationForecast} from './client/src/components/finance/VacationForecast';
 export {default as ThirteenthForecast} from './client/src/components/finance/ThirteenthForecast';
 export {default as PayrollPaymentCard} from './client/src/components/finance/PayrollPaymentCard';
+export {default as PayrollNetEstimate} from './client/src/components/finance/PayrollNetEstimate';
 export {SalaryBasisAmount} from './client/src/components/finance/SalaryDisplayBasis';
-export {readMonthlyFinancialSettings} from './client/src/lib/financialMonthlySettings';
+export {isMonthlyFinancialSettingsKey,readMonthlyFinancialSettings} from './client/src/lib/financialMonthlySettings';
+export {extractPrivatePayroll} from './client/src/lib/privatePayrollExtraction';
+export {payrollDeductionRows,planReviewedPayrollDeductions} from './client/src/lib/reviewedPayrollDeductions';
 `.trim(),resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',jsx:'automatic',outfile:forecastFile,alias:{'@':path.resolve('client/src')},loader:{'.css':'empty'},plugins:[{name:'same-react-runtime',setup(b){b.onResolve({filter:/^react(?:\/.*)?$/},args=>({path:runtimeRequire.resolve(args.path),external:true}));}}]});
 const forecastViews=runtimeRequire(forecastFile);
+
+const monthlySettingsKey=(owner,month)=>`crewcheck_financial_month_settings_v1:${encodeURIComponent(owner)}:${month}`;
+const keyOwner='synthetic:owner/source';
+for(const month of ['2026-10','2026-11'])assert.equal(forecastViews.isMonthlyFinancialSettingsKey(monthlySettingsKey(keyOwner,month),keyOwner),true);
+for(const key of [null,monthlySettingsKey(`${keyOwner}:other`,'2026-10'),monthlySettingsKey('synthetic','2026-10'),
+ monthlySettingsKey(keyOwner,'2026-00'),monthlySettingsKey(keyOwner,'2026-13'),monthlySettingsKey(keyOwner,'2026-1'),
+ monthlySettingsKey(keyOwner,'2026-10:extra'),monthlySettingsKey(keyOwner,'2026-10').replace('_v1:','_v2:'),
+ `crewcheck_financial_month_settings_v1:${keyOwner}:2026-10`])assert.equal(forecastViews.isMonthlyFinancialSettingsKey(key,keyOwner),false);
+assert.equal(forecastViews.isMonthlyFinancialSettingsKey(monthlySettingsKey('','2026-10'),''),false);
 
 const modules=loadClientModules({files:['client/src/lib/payrollProjectionPeriods.ts','client/src/lib/financialActApplicability.ts','client/src/lib/financialPayrollPeriods.ts','client/src/lib/salaryDisplayBasis.ts','client/src/lib/salaryActivityEvidence.ts','client/src/lib/salaryCalculationDiagnostic.ts','client/src/lib/financialHistoryPeriods.ts','client/src/lib/rosterReferencePeriod.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialReserveCredits.ts','client/src/lib/financialJourneyGrouping.ts'],prefix:'salary-review-callers-'});
 const home=fs.readFileSync('client/src/pages/Home.tsx','utf8'),ast=ts.createSourceFile('Home.tsx',home,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
@@ -124,11 +137,14 @@ try{
  assert.equal(deductions.values.irrf.amountMinor,0,'explicit zero IRRF is available to the card');
  const summary=c.salaryDisplaySummary('net',dsr.composition.grossMinor/100,true,[month],[deductions]);
  assert.equal(summary.amount,2550,'deductions work independently with a complete gross supplied');
- const renderPaymentAmount=(displayBasis,snapshots)=>renderToStaticMarkup(React.createElement(forecastViews.PayrollPaymentCard,{
-  basis:displayBasis,snapshots,chooseBasis:()=>{},requestRange:()=>{},
- })).match(/<div class="cc-salary-basis-amount"[^>]*>(.*?)<\/div>/s)?.[1];
+ const renderPaymentAmount=(displayBasis,snapshots)=>{
+  const html=renderToStaticMarkup(React.createElement(forecastViews.PayrollPaymentCard,{basis:displayBasis,snapshots,chooseBasis:()=>{},requestRange:()=>{}}));
+  return html.match(/<section class="cc-payroll-net-preview"[^>]*>(.*?)<\/section>/s)?.[1]
+    ??html.match(/<div class="cc-salary-basis-amount"[^>]*>(.*?)<\/div>/s)?.[1];
+ };
  const netAmount=renderPaymentAmount('net',[cardSnapshot]);
- assert.match(netAmount,/Não calculável/);
+ assert.match(netAmount,/class="cc-salary-basis-amount"[^>]*><strong>Não calculável<\/strong>/);
+ assert.doesNotMatch(netAmount,/data-payroll-standard-net|data-payroll-individual-net/);
  assert.match(netAmount,/Falta confirmar todas as rubricas do salário bruto/);
  assert.doesNotMatch(netAmount,/Falta confirmar (INSS|IRRF|outros descontos)/);
  assert.match(renderPaymentAmount('gross',[cardSnapshot]),/subtotal bruto estimado/);
@@ -144,16 +160,110 @@ try{
  const certified={...cardSnapshot,salary:{...cardSnapshot.salary,dsr:{...dsr,inventoryComplete:true}}};
  const partial={...certified,publishedDays:certified.publishedDays.slice(1)};
  assert.match(renderPaymentAmount('net',[partial]),/1 dia\(s\) sem cobertura publicada/);
- assert.match(renderPaymentAmount('net',[certified]),/líquido estimado/);
+ assert.match(renderPaymentAmount('net',[certified]),/Líquido padrão estimado/);
  const {irrf,...incompleteDeductions}=deductions.values;
  browserStorage.set(`crewcheck_financial_month_settings_v1:${ownerId}:${month}`,JSON.stringify({...deductions,values:incompleteDeductions}));
- assert.match(renderPaymentAmount('net',[certified]),/Falta confirmar IRRF/);
+ assert.match(renderPaymentAmount('net',[certified]),/Pendente para calcular o líquido: IRRF/);
  const privateReason=renderToStaticMarkup(React.createElement(forecastViews.SalaryBasisAmount,{
   summary:{basis:'net',amount:null,complete:false,reason:'Valor de R$ 123,45 em 2027-02 a confirmar.'},
  }));
  assert.match(privateReason,/R\$ ••• em 2027-02/);
  assert.doesNotMatch(privateReason,/123,45/);
  console.log('PASS real payment card: full month, modeled DSR and known deductions still show inventory pending, with no invented net');
+
+ const deductionMonth='2026-10',creditMonth='2026-11',otherOwner=`${ownerId}:other`;
+ const savedValues={
+  inss:{...v(13500),source:'reviewed_statement',sourceId:`sha256:${'a'.repeat(64)}`},
+  irrf:v(0),
+  other_deductions:{...v(2100),source:'derived_reference'},
+ };
+ const savedRecord={...deductions,month:deductionMonth,revision:2,values:savedValues};
+ const saveFixture=(keyOwner,keyMonth,record)=>browserStorage.set(monthlySettingsKey(keyOwner,keyMonth),JSON.stringify(record));
+ saveFixture(ownerId,deductionMonth,savedRecord);
+ saveFixture(ownerId,creditMonth,{...savedRecord,month:creditMonth,values:{irrf:{...v(88800),source:'reviewed_statement'}}});
+ saveFixture(otherOwner,deductionMonth,{...savedRecord,ownerId:otherOwner,values:{inss:v(5500),other_deductions:v(0)}});
+ const renderEstimate=(overrides={})=>renderToStaticMarkup(React.createElement(forecastViews.PayrollNetEstimate,{
+  gross:5000,complete:true,month:deductionMonth,paymentMonth:creditMonth,compositionKey:'synthetic-composition',...overrides,
+ }));
+ const reused=renderEstimate();
+ assert.match(reused,/Competência dos descontos: 2026-10\. Crédito previsto: 2026-11/);
+ assert.match(reused,/INSS: R\$ ••• \(holerite revisado\)/);
+ assert.match(reused,/IRRF: R\$ ••• \(informado\)/);
+ assert.match(reused,/Descontos pessoais: R\$ ••• \(referência\)/);
+ assert.match(reused,/Líquido padrão estimado: R\$ •••/);
+ assert.match(reused,/Líquido individual a confirmar/);
+ assert.equal([...reused.matchAll(/data-payroll-standard-net/g)].length,1);
+ assert.doesNotMatch(reused,/Não calculável|data-payroll-individual-net|135,00|21,00|4\.844,00|sha256:/);
+ const reloaded=forecastViews.readMonthlyFinancialSettings(deductionMonth);
+ assert.equal(reloaded.revision,2);
+ assert.equal(c.salaryDisplaySummary('net',5000,true,[deductionMonth],[reloaded]).amount,4844);
+ const partialReviewed=renderEstimate({complete:false});
+ assert.match(partialReviewed,/Saldo parcial após os descontos disponíveis: R\$ •••/);
+ assert.doesNotMatch(partialReviewed,/data-payroll-standard-net|data-payroll-individual-net|\(estimado\)/);
+
+ const {inss,other_deductions}=savedValues;
+ saveFixture(ownerId,deductionMonth,{...savedRecord,revision:3,values:{inss,other_deductions}});
+ const absent=renderEstimate();
+ assert.match(absent,/class="cc-salary-basis-amount"[^>]*><strong>Não calculável<\/strong>/);
+ assert.match(absent,/IRRF: pendente/);
+ assert.match(absent,/Descontos pessoais: R\$ ••• \(referência\)/);
+ assert.doesNotMatch(absent,/data-payroll-standard-net|data-payroll-individual-net|888,00/,'the next credit month must not supply reviewed IRRF');
+ const partialGross=renderEstimate({complete:false});
+ assert.match(partialGross,/Ganhos e fixos incompletos/);
+ assert.doesNotMatch(partialGross,/data-payroll-standard-net|data-payroll-individual-net|\(estimado\)/);
+
+ for(const mismatch of [{month:creditMonth},{ownerId:otherOwner}]){
+  saveFixture(ownerId,deductionMonth,{...savedRecord,...mismatch});
+  assert.equal(forecastViews.readMonthlyFinancialSettings(deductionMonth),null);
+  const rejected=renderEstimate();
+  assert.match(rejected,/INSS: pendente\. IRRF: pendente\./);
+  assert.match(rejected,/Descontos pessoais: pendentes/);
+  assert.doesNotMatch(rejected,/holerite revisado|data-payroll-standard-net|data-payroll-individual-net/);
+ }
+ saveFixture(ownerId,deductionMonth,savedRecord);
+ browserStorage.set('crewcheck_auth_user',JSON.stringify({id:otherOwner,role:'user'}));
+ browserStorage.set('crewcheck_auth_token','synthetic-other');
+ const differentAccount=renderEstimate();
+ assert.match(differentAccount,/INSS: R\$ ••• \(informado\).*IRRF: pendente/);
+ assert.match(differentAccount,/Descontos pessoais: R\$ ••• \(informado\)/);
+ assert.doesNotMatch(differentAccount,/\(holerite revisado\)|\(referência\)|data-payroll-standard-net|data-payroll-individual-net/);
+
+ const {extractPrivatePayroll,payrollDeductionRows,planReviewedPayrollDeductions}=forecastViews;
+ const extraction=extractPrivatePayroll([
+  'Competência 10/2026','DESCONTOS','INSS 0,00','IRRF 0,00',
+  'Plano de saúde titular custeado pela empresa informativo 200,00',
+  'Plano dependente 45,00','Coparticipação 22,50','Empréstimo consignado MC 81,00',
+  'TOTAIS 5000,00 148,50','Líquido 4851,50',
+ ].join('\n'));
+ const rows=payrollDeductionRows(extraction);
+ const reviewContext={
+  ownerId,expectedSession:'synthetic-session',currentSession:'synthetic-session',
+  documentFingerprint:'sha256:'+'c'.repeat(64),documentKind:'monthly',month:deductionMonth,current:savedRecord,expectedRevision:2,
+  extraction,selection:rows.filter(row=>row.eligible).map(({rowId,bucket})=>({rowId,bucket})),
+  completeBuckets:['inss','irrf','other_deductions'],ownershipAndMonthConfirmed:true,
+ };
+ const usual=planReviewedPayrollDeductions(reviewContext);
+ assert.equal(usual.reviewable,true);
+ assert.equal(usual.changes.inss.amountMinor,0);
+ assert.equal(usual.changes.irrf.amountMinor,0);
+ assert.equal(usual.changes.other_deductions.amountMinor,14850);
+ assert.equal(rows.find(row=>row.label.includes('titular')).eligible,false);
+ const isolatedMc=extractPrivatePayroll('Competência 10/2026\nDESCONTOS\nINSS 0,00\nMC 20,00');
+ assert.equal(payrollDeductionRows(isolatedMc).find(row=>row.label==='MC')?.classification,'unknown');
+ assert.equal(planReviewedPayrollDeductions({...reviewContext,extraction:isolatedMc,selection:[{rowId:'row-0',bucket:'inss'}]}).reviewable,false);
+ assert.equal(planReviewedPayrollDeductions({...reviewContext,ownerId:otherOwner}).reviewable,false);
+ assert.equal(planReviewedPayrollDeductions({...reviewContext,month:creditMonth}).reviewable,false);
+ browserStorage.set('crewcheck_auth_user',JSON.stringify({id:ownerId,role:'user'}));
+ browserStorage.set('crewcheck_auth_token','synthetic-only');
+ saveFixture(ownerId,deductionMonth,{...savedRecord,values:{
+  ...usual.changes,rubric_dependente:{...usual.changes.other_deductions,amountMinor:4500},
+  rubric_coparticipacao:{...usual.changes.other_deductions,amountMinor:2250},
+  rubric_consignado:{...usual.changes.other_deductions,amountMinor:8100},
+ }});
+ const individual=renderEstimate();
+ assert.match(individual,/data-payroll-standard-net.*Líquido padrão estimado/);
+ assert.match(individual,/data-payroll-individual-net.*Líquido individual estimado/);
+ console.log('PASS monthly deduction keys and real net preview: scoped settings, origins, zero, unknowns, masked amounts and partial gross');
 }finally{
  delete globalThis.localStorage;
 }
@@ -172,4 +282,90 @@ const explicitZero=c.subject.calculateSalary([event('ZZZ')],roster);
 assert.equal(explicitZero.dsr.observedSubtotalMinor,0);assert.ok(!statementValue(explicitZero).includes('Não calculável'),'Confirmed zero remains a known subtotal');
 assert.ok(Number.isNaN(explicitZero.gross));
 console.log('PASS statement observed subtotal: revoked/foreign/stale competence, duplicate month, day scope refused; explicit zero retained without certifying gross/net');
+// Exercise the real projection and salary screens, including a rate gap.
+Object.assign(cfg,{configured:true,requiresManualFunction:false,dayKmMetric:1,nightKmMetric:2});
+const projection=(salary,extra={})=>renderToStaticMarkup(c.subject.SalaryReliableView({bundle:{roster}}).props.render({
+  snapshots:[{roster,snapshot:{roster,salary},source:'synthetic'}],range,missing:[],controls:null,graph:null,...extra,
+}));
+const kmPanel=html=>html.match(/<section[^>]*data-salary-km-estimate[^>]*>([\s\S]*?)<\/section>/)?.[1];
+const fresh=c.subject.calculateSalary([event('GRU')],roster);
+const km=fresh.rows[0].km;assert(km>0);
+const displayed=kmPanel(projection(fresh));
+assert.ok(displayed,'salary view must expose the geographic estimate independently of final gross');
+assert.ok(displayed.includes(km.toLocaleString('pt-BR')+' km'));
+assert.match(displayed,/linha reta/);
+assert.ok(displayed.includes('R$ '+km.toLocaleString('pt-BR',{minimumFractionDigits:2})), 'Only the observed production, excluding fixed and sector additions');
+assert.match(projection(fresh),/Rateio estimado por duração/);
+for(const dsr of [{...fresh.dsr,isCurrent:()=>false},{...fresh.dsr,composition:{...fresh.dsr.composition,ownerId:'synthetic-b'}},{...fresh.dsr,composition:{...fresh.dsr.composition,competence:'2032-01'}}]){
+ const hidden=projection({...fresh,dsr});assert.equal(kmPanel(hidden),undefined);
+ assert.doesNotMatch(hidden,/QA1001/,'No previous or foreign route in the items list');
+}
+const duplicateSource={roster,snapshot:{roster,salary:fresh},source:'synthetic'};
+assert.equal(kmPanel(projection(fresh,{snapshots:[duplicateSource,duplicateSource]})),undefined);
+const hiddenSettings=c.useFinancialPrivacy;
+// The financial text masker only replaces currency, not raw distances.
+c.useFinancialPrivacy=()=>({hidden:true,text:value=>value,amount:()=> 'R$ •••'});c.hiddenValue='R$ •••';
+assert.doesNotMatch(kmPanel(projection(fresh)),/R\$\s*\d|\d+ km/);
+assert.doesNotMatch(projection(fresh),/Rateio estimado por duração/);
+c.useFinancialPrivacy=hiddenSettings;
+const revised=c.subject.calculateSalary([event('GRU'),{...event('ZZZ'),id:'synthetic-other'}],roster);
+assert.equal(kmPanel(projection(revised,{range:c.financialRange('day','2032-02','2032-02-03','','')})),undefined,'exclude flights outside selected date');
+assert.equal(kmPanel(projection(fresh)),undefined,'old source receipt invalid after roster revision');
+assert.match(kmPanel(projection(revised)),/1 de 2 trechos/);
+assert.match(kmPanel(projection(revised)),/parcial/i);
+Object.assign(cfg,{nightKmMetric:NaN});
+const oneRate=c.subject.calculateSalary([event('GRU')],roster);
+assert.match(kmPanel(projection(oneRate)),/R\$\s*[\d.]+,00/);
+assert.doesNotMatch(projection(oneRate),/NaN/,'unused tariff should not print NaN');
+Object.assign(cfg,{dayKmMetric:NaN,nightKmMetric:NaN});
+const noRate=c.subject.calculateSalary([event('GRU')],roster);
+assert.ok(kmPanel(projection(noRate)).includes(km.toLocaleString('pt-BR')+' km'));
+assert.match(kmPanel(projection(noRate)),/tarifa/i);
+assert.doesNotMatch(kmPanel(projection(noRate)),/R\$/,'No monetary fallback for missing tariff');
+const noRoute=c.subject.calculateSalary([event('ZZZ')],roster);
+assert.match(kmPanel(projection(noRoute)),/Distância pendente/);assert.doesNotMatch(kmPanel(projection(noRoute)),/0 km|R\$/);
+console.log('PASS current, unique, owned source · straight-line estimate · privacy · missing route/rate · revision');
+
+// A full-period KM panel must agree with the observed monthly production
+// components. Neither the fixed base nor per-flight display rounding belongs in it.
+{
+  const periodItem = (nominalMonth, dates, perLeg) => {
+   const mm=String(nominalMonth).padStart(2,'0');
+   const source={year:2032,month:nominalMonth,days:dates.map(d=>({date:d+'/'+mm+'/2032'}))};
+   const flights=dates.map(d=>{
+    const iso='2032-'+mm+'-'+d;
+    return {...event('GRU'),id:'synthetic-'+iso,iso,day:{date:d+'/'+mm+'/2032'},date:new Date(iso+'T12:00:00Z')};
+   });
+   Object.assign(cfg,{baseConfigured:true,basePay:100,dayKmMetric:perLeg/km,nightKmMetric:perLeg/km});
+   const salary=c.subject.calculateSalary(flights,source);
+   assert.equal(salary.rows.length,dates.length);
+   return {roster:source,snapshot:{roster:source,salary},source:'synthetic'};
+  };
+  const january=periodItem(1,['02','23'],1.002),february=periodItem(2,['02'],1.004);
+  const periodPanel=(items,start='2032-01-01',end='2032-02-29')=>kmPanel(projection(items[0].snapshot.salary,{
+   snapshots:items,range:c.financialRange('custom','','',start,end)
+  }));
+  for(const item of [january,february])assert.equal(item.snapshot.salary.dsr.observedParts.find(p=>p.key==='production').amountMinor,item===january?200:100);
+  assert.match(periodPanel([january,february]),/R\$ 3,00/,'sum the observed monthly cents, independent of raw flight precision and gross');
+  assert.match(periodPanel([january,february],'2032-01-20','2032-02-05'),/R\$ 2,01/,'only selected lines when the range cuts through a month');
+  const sourceDsr=january.snapshot.salary.dsr;
+  const overrideDsr=change=>({...january,snapshot:{...january.snapshot,salary:{...january.snapshot.salary,dsr:{...sourceDsr,...change}}}});
+  const changeProduction=(items,fields)=>items.map(p=>p.key==='production'?{...p,...fields}:p);
+  for(const change of [
+   {observedParts:sourceDsr.observedParts.filter(p=>p.key!=='production')},
+   {observedParts:[...sourceDsr.observedParts,sourceDsr.observedParts.find(p=>p.key==='production')]},
+   {observedParts:changeProduction(sourceDsr.observedParts,{amountMinor:Number.MAX_SAFE_INTEGER})},
+   {components:changeProduction(sourceDsr.components,{revision:0})},
+   {components:changeProduction(sourceDsr.components,{revision:sourceDsr.composition.revision+1})},
+   {components:changeProduction(sourceDsr.components,{ownerId:'synthetic-b'})},
+   {components:changeProduction(sourceDsr.components,{effectiveTo:'2032-01-10'})},
+  ]){
+   const panel=periodPanel([overrideDsr(change),february]);
+   assert.doesNotMatch(panel,/R\$/,'inconsistent monthly evidence must not display an amount');
+   assert.match(panel,/linha reta/);
+  }
+  const explicitZero=periodItem(3,['02'],0);
+  assert.match(periodPanel([explicitZero],'2032-03-01','2032-03-31'),/R\$ 0,00/);
+console.log('PASS monthly production cents, independent gross, partial range, invalid component and explicit zero');
+}
 fs.rmSync(adapterDir,{recursive:true,force:true});

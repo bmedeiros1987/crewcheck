@@ -26,7 +26,7 @@ expect(guardian.includes('const normalizedPreviewRoster = normalizeRosterDays(ro
 expect(guardian.includes('filterEventsToRosterReferencePeriod(buildLegs(roster), normalizedPreviewRoster)'), 'Preview não limita eventos ao mês/ano exibido.');
 expect(guardian.includes('filterDaysToRosterReferencePeriod(normalizedPreviewRoster.days, normalizedPreviewRoster)'), 'Preview não limita dias ao mês/ano exibido.');
 expect(guardian.includes('const scheduleCounts = countScheduleCategories(events);'), 'Preview deve preservar a classificação única de programação/folga/descanso/pernoite.');
-expect(guardian.includes('const days = previewDays.length;'), 'Preview não usa a quantidade de dias normalizados do mês de referência.');
+expect(guardian.includes('const days = countPublishedRosterDays(previewDays);'), 'Preview não usa a quantidade de dias normalizados do mês de referência.');
 expect(guardian.includes('const flights = scheduleCounts.flights;'), 'Preview deve manter voos pela mesma classificação da v14.3.50.');
 expect(guardian.includes('Programações: ${scheduleCounts.programming}'), 'Preview perdeu a contagem separada de Programações.');
 expect(guardian.includes('Folgas: ${scheduleCounts.daysOff}'), 'Preview perdeu Folgas separadas.');

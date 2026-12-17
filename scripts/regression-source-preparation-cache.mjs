@@ -70,6 +70,33 @@ try {
     fs.rmSync(path.join(root, file));
     assert.equal(await prepareSourcesOnce(prepare, root), true, `${file}: OCR source removal invalidates`);
   }
+  // The salary test writes its receipt between preparation and a later build.
+  // Only that exact regular file is output. A new input next to it must count.
+  const report = path.join(root, 'artifacts/salary-operational-clock/report.json');
+  fs.mkdirSync(path.dirname(report), { recursive: true });
+  const beforeReport = calls;
+  const withoutReport = preparationFingerprint(root);
+  for (const attempt of [1, 2]) {
+    fs.writeFileSync(report, JSON.stringify({ synthetic: true, attempt }));
+    assert.equal(await prepareSourcesOnce(prepare, root), false, 'KM output must not replay the legacy patches');
+    assert.equal(preparationFingerprint(root), withoutReport);
+  }
+  fs.rmSync(report);
+  assert.equal(await prepareSourcesOnce(prepare, root), false);
+  assert.equal(calls, beforeReport);
+  for (const file of ['artifacts/salary-operational-clock/input.json', 'artifacts/other/report.json', 'scripts/regression-salary-operational-clock.mjs']) {
+    const input = path.join(root, file);
+    fs.mkdirSync(path.dirname(input), { recursive: true });
+    fs.writeFileSync(input, 'tracked input');
+    assert.equal(await prepareSourcesOnce(prepare, root), true, file);
+    fs.appendFileSync(input, ' changed');
+    assert.equal(await prepareSourcesOnce(prepare, root), true, file);
+  }
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(path.join(root, 'server.mjs'), report);
+    assert.throws(() => preparationFingerprint(root), /cannot be a symlink/);
+    fs.unlinkSync(report);
+  }
   // Partial contexts neither consume a cached success nor certify partial output.
   for (const flag of ['CREWCHECK_MANUAL_SYNC_SKIP_APPLY', 'CREWCHECK_V14356_SKIP_APPLY', 'CREWCHECK_V14380_SKIP_APPLY']) {
     const beforeSkip = calls;
