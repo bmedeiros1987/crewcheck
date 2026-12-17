@@ -37,6 +37,30 @@ public final class StayAlarmPhysicalFixture {
     static String journalName(Context context){return enabled(context)?"crewcheck_synthetic_stay_journal_v1":"crewcheck_stay_alarm_journal_v1";}
     static String authorityName(Context context){return enabled(context)?"crewcheck_synthetic_stay_authority_v1":"crewcheck_stay_alarm_durable_authority_v1";}
     static void show(Activity activity){if(enabled(activity))new Panel(activity).show();}
+    /** One channel per sound because Android owns channel settings after creation.
+     * Only an explicit selection in the isolated test panel can change our choice.
+     * The receiver reads the same local preference after process death. */
+    enum Tone {
+        WAKE("Despertar CrewCheck", "crewcheck_despertar", StayAlarmAndroid.SYNTHETIC_ALARM_CHANNEL),
+        AURORA("Aurora", "crewcheck_aurora", "crewcheck_stay_aurora_qa_v1"),
+        HORIZON("Horizonte", "crewcheck_horizonte", "crewcheck_stay_horizonte_qa_v1"),
+        SYSTEM("Padrão do Android", null, "crewcheck_stay_android_qa_v1");
+
+        static final String PREFS="crewcheck_synthetic_alarm_audio_v1";
+        final String label,resource,channelId;
+        Tone(String label,String resource,String channelId){
+            this.label=label;this.resource=resource;this.channelId=channelId;
+        }
+        static Tone fromPreference(String key){
+            for(Tone tone:values())if(tone.name().equals(key))return tone;
+            return WAKE;
+        }
+        static Tone selected(Context context){
+            try{return fromPreference(context.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getString("tone",null));}
+            catch(Exception unavailable){return WAKE;}
+        }
+    }
+
     static final class Panel {
         final Activity activity;final StayAlarmAndroid driver;final StayAlarmDurableAuthority durable;
         final StayAlarmSessionHost session;final StayAlarmEngine engine;
@@ -55,6 +79,8 @@ public final class StayAlarmPhysicalFixture {
             minutes=new EditText(activity);minutes.setInputType(InputType.TYPE_CLASS_NUMBER);minutes.setText("7");minutes.setHint("Minutos até o alerta: 1 a 30");minutes.setTextColor(Color.WHITE);box.addView(minutes);
             button(box,"Selecionar conta fictícia A",()->select(ACCOUNT_A));
             button(box,"Selecionar conta fictícia B",()->select(ACCOUNT_B));
+            if(StayAlarmAndroid.usesSyntheticAlarmChannel(activity))
+                button(box,"Escolher toque do despertador",this::chooseTone);
             button(box,"Programar / editar teste",this::confirmSchedule);
             button(box,"Cancelar teste",this::cancel);
             button(box,"Sair da conta fictícia",this::logout);
@@ -69,13 +95,29 @@ public final class StayAlarmPhysicalFixture {
             account=owner;try{engine.recover(false);result="Conta fictícia selecionada. Nenhum novo alarme foi criado.";}catch(Exception failure){result="Recovery não confirmado.";}render();
         }
         String key(){return StayAlarmEngine.identity(account,EVENT);}
+        void chooseTone(){
+            Tone[] tones=Tone.values();
+            String[] labels=new String[tones.length];
+            for(int i=0;i<tones.length;i++)labels[i]=tones[i].label;
+            new AlertDialog.Builder(activity).setTitle("Som dos próximos disparos de teste")
+                .setSingleChoiceItems(labels,Tone.selected(activity).ordinal(),(dialog,index)->{
+                    dialog.dismiss();
+                    boolean saved=false;
+                    try{
+                        saved=activity.getSharedPreferences(Tone.PREFS,Context.MODE_PRIVATE)
+                            .edit().putString("tone",tones[index].name()).commit();
+                    }catch(Exception ignored){}
+                    result=saved?"Toque selecionado. O horário do teste não mudou.":"Não foi possível confirmar a gravação do toque.";
+                    render();
+                }).setNegativeButton("Voltar",null).show();
+        }
         void confirmSchedule(){
             if(account==null){result="Selecione A ou B antes do teste.";render();return;}
             int delay;try{delay=Integer.parseInt(minutes.getText().toString());}catch(Exception invalid){delay=0;}
             if(delay<1||delay>30){result="Use de 1 a 30 minutos.";render();return;}
             final long alarm=System.currentTimeMillis()+delay*60000L,apz=alarm+15*60000L;
             new AlertDialog.Builder(activity).setTitle("Confirmar alarme fictício")
-                .setMessage("Alerta: "+Instant.ofEpochMilli(alarm)+"\nAPZ fictícia: "+Instant.ofEpochMilli(apz)+"\nSó o journal local de teste será alterado. Não é push remoto.")
+                .setMessage(StayAlarmPhysicalFixtureActivity.toneSummary(activity)+"\nAlerta: "+Instant.ofEpochMilli(alarm)+"\nAPZ fictícia: "+Instant.ofEpochMilli(apz)+"\nSó o journal local de teste será alterado. Não é push remoto.")
                 .setNegativeButton("Voltar",null).setPositiveButton("Confirmar teste",(dialog,which)->schedule(alarm,apz)).show();
         }
         void schedule(long alarm,long apz){
@@ -110,6 +152,7 @@ public final class StayAlarmPhysicalFixture {
                 +"\nAndroid API: "+android.os.Build.VERSION.SDK_INT
                 +"\nPronto para tentar programar: "+(permissions.ready()?"sim (entrega ainda não comprovada)":"não")
                 +"\n"+permissions.describe(android.os.Build.VERSION.SDK_INT>=33,android.os.Build.VERSION.SDK_INT>=31)
+                +"\n"+StayAlarmPhysicalFixtureActivity.toneSummary(activity)
                 +"\nEste painel apenas consulta. Não solicita acessos nem altera Configurações."
                 +detail+"\n"+result+"\n");
         }

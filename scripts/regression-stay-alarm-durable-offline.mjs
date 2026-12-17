@@ -101,7 +101,7 @@ test('marked acceptance APK configures a separate alarm-sound channel; official 
  assert.match(driver,/GENERAL_ALERTS_CHANNEL="crewcheck_alerts"/);
  assert.match(driver,/SYNTHETIC_ALARM_CHANNEL="crewcheck_stay_alarm_qa_v1"/);
  assert.match(driver,/return StayAlarmHostAndroid\.acceptancePackage\(context\.getPackageName\(\)\)\s*&& StayAlarmPhysicalFixture\.enabled\(context\)/);
- assert.match(driver,/return usesSyntheticAlarmChannel\(context\)\?SYNTHETIC_ALARM_CHANNEL:GENERAL_ALERTS_CHANNEL/);
+ assert.match(driver,/return usesSyntheticAlarmChannel\(context\)\?StayAlarmPhysicalFixture\.Tone\.selected\(context\)\.channelId:GENERAL_ALERTS_CHANNEL/);
  assert.match(fixture,/if\(!StayAlarmAndroid\.usesSyntheticAlarmChannel\(context\)\)return;/);
  assert.match(fixture,/setUsage\(AudioAttributes\.USAGE_ALARM\)/);
  assert.match(fixture,/setSound\(RingtoneManager\.getDefaultUri\(RingtoneManager\.TYPE_ALARM\),audio\)/);
@@ -113,4 +113,38 @@ test('marked acceptance APK configures a separate alarm-sound channel; official 
  assert.match(host,/PREPARED_HOST_ENABLED=false/);
  assert.match(host,/PREPARED_OVERNIGHT_LEASE_ENABLED=false/);
  assert.doesNotMatch(main,/prepareSyntheticAlarmChannel|crewcheck_stay_alarm_qa_v1/);
+});
+
+test('offline wake tones ship only in debug and leave existing Android channels alone',()=>{
+ const java='android-wrapper/app/src/main/java/com/crewcheck/app/';
+ const ui=readFileSync(java+'StayAlarmPhysicalFixture.java','utf8');
+ const setup=readFileSync(java+'StayAlarmPhysicalFixtureActivity.java','utf8');
+ for(const name of ['despertar','aurora','horizonte']){
+  const resource='crewcheck_'+name;
+  const file='res/raw/'+resource+'.ogg';
+  assert.ok(ui.includes('"'+resource+'"'));
+  const bytes=readFileSync('android-wrapper/app/src/debug/'+file);
+  assert.equal(bytes.toString('ascii',0,4),'OggS');
+  const vorbis=bytes.indexOf(Buffer.from([1,...Buffer.from('vorbis')]));
+  assert.ok(vorbis>0);
+  assert.equal(bytes[vorbis+11],2);
+  assert.equal(bytes.readUInt32LE(vorbis+12),48000);
+  const last=bytes.lastIndexOf('OggS');
+  assert.ok(bytes[last+5]&4,'final Ogg page');
+  const seconds=Number(bytes.readBigUInt64LE(last+6))/48000;
+  assert.ok(seconds>=25 && seconds<=30,resource+' has a bounded alarm edit');
+  for(const scope of ['main','release']){
+   assert.throws(()=>readFileSync('android-wrapper/app/src/'+scope+'/'+file),{code:'ENOENT'});
+  }
+ }
+ assert.ok(setup.includes('if(manager.getNotificationChannel(tone.channelId)!=null)continue;'));
+ assert.ok(setup.includes('if(uri!=null&&isReadable(context,uri))channel.setSound(uri,audio);'));
+ assert.ok(setup.includes('else channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),audio);'));
+ assert.ok(setup.includes('.authority(context.getPackageName()).appendPath("raw").appendPath(tone.resource)'));
+ assert.ok(setup.includes('ContentResolver.SCHEME_ANDROID_RESOURCE'));
+ assert.doesNotMatch(setup,/deleteNotificationChannel|setBypassDnd|setStreamVolume|MediaPlayer/);
+ assert.match(ui,/button\(box,"Escolher toque do despertador",this::chooseTone\)/);
+ assert.ok(ui.includes('.putString("tone",tones[index].name()).commit()'));
+ const choice=ui.slice(ui.indexOf('void chooseTone()'),ui.indexOf('void confirmSchedule()'));
+ assert.doesNotMatch(choice,/\.replace\(|\.cancel\(|\.notify\(|\.play\(|\.start\(/);
 });
