@@ -60,6 +60,16 @@ const roster = {year: 2026, month: 1, rank: 'CC', days: [{
 const initial = JSON.stringify(roster);
 const reference = cabinSalaryRateReference('2026-01');
 assert.equal(reference?.rateMonth, '2026-02');
+// The first and last outbound legs have the same flight number. Their
+// instants fall on the same UTC date but on two published operational days.
+const leg = (flightNumber, origin, destination, departureTime, arrivalTime) =>
+  ({flightNumber, origin, destination, departureTime, arrivalTime, workType:'OP'});
+const repeatedRoute = {year:2026, month:1, rank:'CC', days:[
+  {...roster.days[0], date:'28/01/2026', dutyReport:'21:00', dutyDebrief:'23:30',
+    legs:[leg('QA1000','POA','GRU','22:00','23:00')]},
+  {...roster.days[0], date:'29/01/2026', dutyReport:'16:00', dutyDebrief:'20:30',
+    legs:[leg('QA1001','GRU','POA','17:00','18:00'),leg('QA1000','POA','GRU','19:00','20:00')]},
+]};
 const originalTZ = process.env.TZ;
 try {
   for (const tz of ['UTC', 'America/Sao_Paulo', 'Asia/Tokyo']) {
@@ -88,8 +98,8 @@ try {
     assert.equal(row.dayKm + row.nightKm, salary.kmTotal);
     assert.equal(salary.kmTotal, row.km);
     const reversed = structuredClone(roster);
-    const [leg] = reversed.days[0].legs;
-    [leg.origin, leg.destination] = [leg.destination, leg.origin];
+    const [backLeg] = reversed.days[0].legs;
+    [backLeg.origin, backLeg.destination] = [backLeg.destination, backLeg.origin];
     const [reverse] = calculateSalary(buildLegs(reversed), reversed).rows;
     assert.equal(reverse.km, row.km, 'straight-line fallback is symmetric');
     assert.equal(reverse.distanceBasis, 'geographic_estimate');
@@ -101,6 +111,56 @@ try {
     assert.equal(calculateSalary(events, {...roster, month: 2, days: []}).rows.length, 0);
     assert.equal(JSON.stringify(roster), initial);
     console.log('PASS', tz, 'one nominal flight · base 421 + premium 3368 = 3789 estimated km');
+    for (const days of [repeatedRoute.days, repeatedRoute.days.toReversed()]) {
+      const input = {...repeatedRoute, days};
+      const projected = buildLegs(input).filter(event => event.kind === 'flight');
+      assert.equal(projected.length, 3, 'preserve the second outbound on the next published day');
+      const replay = calculateSalary([...projected, ...structuredClone(projected)], input);
+      assert.equal(replay.sectors, 3, 'exact retry must not add sectors');
+      assert.deepEqual(Array.from(replay.rows, row => [row.flight, row.iso]), [
+        ['QA1000','2026-01-28'], ['QA1001','2026-01-29'], ['QA1000','2026-01-29'],
+      ]);
+      assert.ok(replay.rows[0].km > 0);
+      assert.equal(replay.kmTotal, 3 * replay.rows[0].km);
+    }
+    console.log('PASS', tz, 'three stages on two nominal dates in both orders, one copy per occurrence');
+    // One published day can itself contain two rotations of the same number.
+    const day = repeatedRoute.days[0];
+    for (const [first, back, last] of [
+      [['21:30','22:30'], ['23:00','00:00'], ['00:30','01:30']],
+      [['08:00','09:00'], ['09:30','10:30'], ['11:00','12:00']],
+    ]) {
+      const turns = {...repeatedRoute, days:[{...day, dutyReport:first[0] === '08:00' ? '07:00' : '20:30',
+        dutyDebrief:last[1], legs:[
+          leg('QA1000','POA','GRU',...first), leg('QA1001','GRU','POA',...back), leg('QA1000','POA','GRU',...last),
+        ]}]};
+      const events = buildLegs(turns);
+      const result = calculateSalary([...events,...events], turns);
+      assert.equal(result.sectors, 3, 'keep distinct returns to the same route in one duty');
+      assert.equal(result.kmTotal, 3 * result.rows[0].km);
+    }
+    // The exact same departure can be printed under the previous APZ or the
+    // departure day. Distinct publication dates do not make two departures.
+    const outbound = leg('QA1000','POA','GRU','00:30','01:30');
+    const overlapping = {...repeatedRoute, days:[
+      {...day,dutyReport:'23:30',dutyDebrief:'02:00',legs:[outbound]},
+      {...day,date:'29/01/2026',dutyReport:'00:00',dutyDebrief:'02:00',legs:[outbound]},
+    ]};
+    const same = calculateSalary(buildLegs(overlapping),overlapping);
+    assert.equal(same.sectors, 1, 'same physical start repeated under two published dates');
+    assert.equal(same.kmTotal, same.rows[0].km);
+    const [known] = buildLegs({...repeatedRoute, days:[day]});
+    const incomplete = structuredClone(known);
+    incomplete.leg.departureTime = '';
+    incomplete.salaryClockKnown = false;
+    incomplete.canonical.startDateTime = '2026-01-28T03:00:00.000Z';
+    incomplete.canonical.endDateTime = '2026-01-29T02:00:00.000Z';
+    for (const pair of [[known,incomplete],[incomplete,known]]) {
+      const partial = calculateSalary(pair, repeatedRoute);
+      assert.equal(partial.sectors, 1, 'an unproven midnight fallback cannot invent another sector');
+      assert.equal(partial.rows[0].timeKnown, true, 'retain the existing higher-quality record');
+    }
+    console.log('PASS', tz, 'two rotations on one duty, overlapping publications and retries');
   }
 } finally {
   if (originalTZ === undefined) delete process.env.TZ;

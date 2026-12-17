@@ -1250,17 +1250,31 @@ function projectedFlightQuality(event: ZeroLeg): number {
 function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
   const output: ZeroLeg[] = [];
   const flightIndex = new Map<string, number>();
+  const route = (event: ZeroLeg) => [
+    String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
+    String(event.origin || '').toUpperCase(),
+    String(event.destination || '').toUpperCase(),
+  ].join('|');
+  const publishedKey = (event: ZeroLeg) => [event.canonical?.date || dateChip(event.date), route(event)].join('|');
+  // The canonicalizer can position a departure with a missing clock at 00:00.
+  // Keep the existing daily quality comparison for that ambiguous group.
+  const incomplete = new Set<string>();
+  for (const event of events) {
+    if (event.kind === 'flight' && (!event.canonical?.startDateTime ||
+        !/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(event.leg?.departureTime || '')))) {
+      incomplete.add(publishedKey(event));
+    }
+  }
   for (const event of events) {
     if (event.kind !== 'flight') {
       output.push(event);
       continue;
     }
-    const key = [
-      dateChip(event.date),
-      String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
-      String(event.origin || '').toUpperCase(),
-      String(event.destination || '').toUpperCase(),
-    ].join('|');
+    // Within this projection only. Never persist a clock as an identity across
+    // roster revisions. Nominal competence still uses the published date.
+    const daily = publishedKey(event);
+    const key = !incomplete.has(daily) && event.canonical?.startDateTime
+      ? [event.canonical.startDateTime, route(event)].join('|') : daily;
     const existingIndex = flightIndex.get(key);
     if (existingIndex === undefined) {
       flightIndex.set(key, output.length);
