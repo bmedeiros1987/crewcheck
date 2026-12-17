@@ -13,10 +13,32 @@ from zipfile import ZipFile
 WATCHFACE = Path("android-wrapper/watchface/src/main")
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
+FACE_INFO = "xml/watch_face_info.xml"
+PREVIEW = "watch_face_preview"
+
+
+def validate_face_info(resources):
+    # Wear OS discovers the face through this compiled resource before it reads the raw WFF.
+    info = resources / FACE_INFO
+    if not info.is_file():
+        raise SystemExit(f"Missing Wear OS metadata: {info}")
+    root = ElementTree.parse(info).getroot()
+    previews = root.findall("Preview")
+    if root.tag != "WatchFaceInfo" or len(previews) != 1 or previews[0].get("value") != f"@drawable/{PREVIEW}":
+        raise SystemExit(f"Invalid Wear OS metadata or preview in {info}")
+    preview = resources / "drawable-nodpi" / f"{PREVIEW}.png"
+    if not preview.is_file() or not preview.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+        raise SystemExit(f"Missing or invalid watch face preview: {preview}")
 
 
 def is_definition(path):
     return (path.parent.name == "raw" or path.parent.name.startswith("raw-")) and path.suffix == ".xml"
+
+
+def require_bundle_resource(bundle, *names):
+    entries = [entry for entry in bundle.infolist() if entry.filename in names]
+    if len(entries) != 1 or not entries[0].file_size:
+        raise SystemExit(f"Expected one non-empty packaged resource: {names[0]}")
 
 
 def source_definitions(schema_root):
@@ -45,6 +67,7 @@ def source_definitions(schema_root):
 
     if "raw/watchface.xml" not in definitions:
         raise SystemExit("Missing required Watch Face Format definition res/raw/watchface.xml")
+    validate_face_info(resources)
     print(f"Validated {len(definitions)} Watch Face Format v{versions[0]} definition(s)", file=sys.stderr)
     print(json.dumps(definitions))
 
@@ -52,6 +75,10 @@ def source_definitions(schema_root):
 def match_bundle(path):
     expected = json.loads(os.environ["VALIDATED_WATCHFACE_DEFINITIONS"])
     with ZipFile(path) as bundle:
+        # AAPT compiles res/xml and can qualify nodpi as nodpi-v4. Only raw XML stays byte-identical.
+        require_bundle_resource(bundle, f"base/res/{FACE_INFO}")
+        require_bundle_resource(bundle, f"base/res/drawable-nodpi/{PREVIEW}.png",
+                                f"base/res/drawable-nodpi-v4/{PREVIEW}.png")
         definitions = {}
         for entry in bundle.infolist():
             definition = PurePosixPath(entry.filename)
