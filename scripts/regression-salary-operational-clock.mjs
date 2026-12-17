@@ -102,6 +102,26 @@ try {
    context.storage=savedStorage;
    assert.equal(payroll(clockFlight('2032-02-01','2032-02-01T12:30:00-03:00','2032-02-01T13:30:00-03:00')).production,200,'Sunday premium preserves original rate');
    assert.equal(payroll(clockFlight('2032-02-02','2032-02-02T12:30:00-03:00','2032-02-02T13:30:00-03:00')).production,100,'regular day remains regular rate');
+   const overnight=clockFlight('2032-02-01','2032-02-01T23:00:00-03:00','2032-02-02T06:00:00-03:00');
+   const split=payroll(overnight).rows[0];
+   assert.equal(split.dayKm,14,'Monday daytime must not inherit a Sunday departure premium');
+   assert.equal(split.nightKm,86);assert.equal(split.production,186);
+   assert.deepEqual({...split.estimatedKmBands},{regularDay:14,regularNight:72,specialDay:0,specialNight:14});
+   const revised=payroll({...overnight,canonical:{...overnight.canonical,endDateTime:'2032-02-02T05:00:00-03:00'}}).rows[0];
+   assert.equal(revised.dayKm,0);assert.equal(revised.production,200,'a shorter revision replaces, never adds, the old estimate');
+   context.storage={get:(key,f)=>key==='crewcheck_local_holiday_dates'?'2032-02-03':f};
+   const toHoliday=clockFlight('2032-02-02','2032-02-02T21:00:00-03:00','2032-02-03T06:00:00-03:00');
+   const fourBands=payroll(toHoliday).rows[0];
+   assert.equal(fourBands.dayKm,11);assert.equal(fourBands.nightKm,89);
+   assert.deepEqual({...fourBands.estimatedKmBands},{regularDay:11,regularNight:22,specialDay:11,specialNight:56});
+   assert.equal(Object.values(fourBands.estimatedKmBands).reduce((a,b)=>a+b,0),fourBands.km);
+   const extra=payroll({...toHoliday,leg:{workType:'PS'}}).rows[0];
+   assert.equal(extra.production,200,'extra uses one premium, including across holiday/night boundaries');
+   assert.equal(extra.dayKm,0);assert.equal(extra.nightKm,extra.km);
+   context.storage=savedStorage;
+   const noSpan=payroll(clockFlight('2032-02-02','2032-02-02T12:30:00-03:00','2032-02-02T12:30:00-03:00')).rows[0];
+   assert.equal(noSpan.estimatedKmBands,null);assert.equal(noSpan.timeKnown,false);
+   assert.ok(Number.isNaN(noSpan.production),'zero duration cannot authorize a tariff split');
    const crossing=clockFlight('2032-01-31','2032-01-31T23:30:00-03:00','2032-02-01T01:30:00-03:00');
    const january=payroll(crossing,{...payrollRoster,month:1});assert.equal(january.production,200);assert.equal(january.rows[0].iso,'2032-01-31');assert.equal(payroll(crossing).rows.length,0,'night interpretation does not move nominal competence');
    for(const [start,end,zone] of [['2032-02-02T12:30:00','2032-02-02T13:30:00','America/Sao_Paulo'],['','2032-02-02T13:30:00Z','America/Sao_Paulo'],['2032-02-02T12:30:00Z','2032-02-02T13:30:00Z',null],['2032-02-02T12:30:00Z','2032-02-02T13:30:00Z','Invalid/Zone']]){

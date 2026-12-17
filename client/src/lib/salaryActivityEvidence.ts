@@ -35,3 +35,23 @@ export function assessSalaryActivities<T extends SalaryActivityEvent>(events: re
   return { rows, knownHours, knownAmount, knownCount: known.length, pendingCount, complete,
     hours: complete ? knownHours : NaN, amount: complete ? knownAmount : NaN };
 }
+
+/** Elapsed time, not corporate payroll codes. "Special" is Sunday or a
+ * configured holiday. PS/extra affects tariff grouping only, never distance. */
+export type FlightTimeBands = { regularDay: number; regularNight: number; specialDay: number; specialNight: number };
+
+/** Only an operational estimate. Rounding cumulative boundaries keeps the
+ * existing premium rounding in a single band, and conserves every whole km. */
+export function estimatedFlightKmBands(km: number, ms: FlightTimeBands): FlightTimeBands | null {
+  if (!Number.isSafeInteger(km) || km <= 0 || Object.values(ms).some(value => !Number.isSafeInteger(value) || value < 0)) return null;
+  const special = ms.specialDay + ms.specialNight;
+  const premium = special + ms.regularNight;
+  const duration = premium + ms.regularDay;
+  if (!Number.isSafeInteger(duration) || !duration) return null;
+  const boundary = (elapsed: number) => Math.round(km * elapsed / duration);
+  const specialDay = boundary(ms.specialDay);
+  const specialTotal = boundary(special);
+  const premiumTotal = boundary(premium);
+  return { regularDay: km - premiumTotal, regularNight: premiumTotal - specialTotal,
+    specialDay, specialNight: specialTotal - specialDay };
+}

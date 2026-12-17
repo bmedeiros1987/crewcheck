@@ -172,4 +172,47 @@ const explicitZero=c.subject.calculateSalary([event('ZZZ')],roster);
 assert.equal(explicitZero.dsr.observedSubtotalMinor,0);assert.ok(!statementValue(explicitZero).includes('Não calculável'),'Confirmed zero remains a known subtotal');
 assert.ok(Number.isNaN(explicitZero.gross));
 console.log('PASS statement observed subtotal: revoked/foreign/stale competence, duplicate month, day scope refused; explicit zero retained without certifying gross/net');
+// Exercise the real projection and salary screens, including a rate gap.
+Object.assign(cfg,{configured:true,requiresManualFunction:false,dayKmMetric:1,nightKmMetric:2});
+const projection=(salary,extra={})=>renderToStaticMarkup(c.subject.SalaryReliableView({bundle:{roster}}).props.render({
+  snapshots:[{roster,snapshot:{roster,salary},source:'synthetic'}],range,missing:[],controls:null,graph:null,...extra,
+}));
+const kmPanel=html=>html.match(/<section[^>]*data-salary-km-estimate[^>]*>([\s\S]*?)<\/section>/)?.[1];
+const fresh=c.subject.calculateSalary([event('GRU')],roster);
+const km=fresh.rows[0].km;assert(km>0);
+const displayed=kmPanel(projection(fresh));
+assert.ok(displayed,'salary view must expose the geographic estimate independently of final gross');
+assert.ok(displayed.includes(km.toLocaleString('pt-BR')+' km'));
+assert.match(displayed,/linha reta/);
+assert.ok(displayed.includes('R$ '+km.toLocaleString('pt-BR',{minimumFractionDigits:2})), 'Only the observed production, excluding fixed and sector additions');
+assert.match(projection(fresh),/Rateio estimado por duração/);
+for(const dsr of [{...fresh.dsr,isCurrent:()=>false},{...fresh.dsr,composition:{...fresh.dsr.composition,ownerId:'synthetic-b'}},{...fresh.dsr,composition:{...fresh.dsr.composition,competence:'2032-01'}}]){
+ const hidden=projection({...fresh,dsr});assert.equal(kmPanel(hidden),undefined);
+ assert.doesNotMatch(hidden,/QA1001/,'No previous or foreign route in the items list');
+}
+const duplicateSource={roster,snapshot:{roster,salary:fresh},source:'synthetic'};
+assert.equal(kmPanel(projection(fresh,{snapshots:[duplicateSource,duplicateSource]})),undefined);
+const hiddenSettings=c.useFinancialPrivacy;
+// The financial text masker only replaces currency, not raw distances.
+c.useFinancialPrivacy=()=>({hidden:true,text:value=>value,amount:()=> 'R$ •••'});c.hiddenValue='R$ •••';
+assert.doesNotMatch(kmPanel(projection(fresh)),/R\$\s*\d|\d+ km/);
+assert.doesNotMatch(projection(fresh),/Rateio estimado por duração/);
+c.useFinancialPrivacy=hiddenSettings;
+const revised=c.subject.calculateSalary([event('GRU'),{...event('ZZZ'),id:'synthetic-other'}],roster);
+assert.equal(kmPanel(projection(revised,{range:c.financialRange('day','2032-02','2032-02-03','','')})),undefined,'exclude flights outside selected date');
+assert.equal(kmPanel(projection(fresh)),undefined,'old source receipt invalid after roster revision');
+assert.match(kmPanel(projection(revised)),/1 de 2 trechos/);
+assert.match(kmPanel(projection(revised)),/parcial/i);
+Object.assign(cfg,{nightKmMetric:NaN});
+const oneRate=c.subject.calculateSalary([event('GRU')],roster);
+assert.match(kmPanel(projection(oneRate)),/R\$\s*[\d.]+,00/);
+assert.doesNotMatch(projection(oneRate),/NaN/,'unused tariff should not print NaN');
+Object.assign(cfg,{dayKmMetric:NaN,nightKmMetric:NaN});
+const noRate=c.subject.calculateSalary([event('GRU')],roster);
+assert.ok(kmPanel(projection(noRate)).includes(km.toLocaleString('pt-BR')+' km'));
+assert.match(kmPanel(projection(noRate)),/tarifa/i);
+assert.doesNotMatch(kmPanel(projection(noRate)),/R\$/,'No monetary fallback for missing tariff');
+const noRoute=c.subject.calculateSalary([event('ZZZ')],roster);
+assert.match(kmPanel(projection(noRoute)),/Distância pendente/);assert.doesNotMatch(kmPanel(projection(noRoute)),/0 km|R\$/);
+console.log('PASS current, unique, owned source · straight-line estimate · privacy · missing route/rate · revision');
 fs.rmSync(adapterDir,{recursive:true,force:true});
