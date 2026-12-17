@@ -115,7 +115,19 @@ test('marked acceptance APK configures a separate alarm-sound channel; official 
  assert.doesNotMatch(main,/prepareSyntheticAlarmChannel|crewcheck_stay_alarm_qa_v1/);
 });
 
-test('offline wake tones ship only in debug and leave existing Android channels alone',()=>{
+test('only the isolated acceptance build includes offline wake tones',()=>{
+ const workflow=readFileSync('.github/workflows/stay-alarm-durable-offline.yml','utf8');
+ assert.ok(workflow.includes("      - 'android-wrapper/app/src/stayAlarmQa/res/**'"));
+ assert.ok(workflow.includes("sourceSets.getByName('debug').res.srcDir(p.file('src/stayAlarmQa/res'))"));
+ assert.ok(workflow.includes("for name in ('despertar','aurora','horizonte'):"));
+ assert.ok(workflow.includes('assert archive.getinfo(entry).compress_type==zipfile.ZIP_STORED'));
+ assert.ok(workflow.includes('assert data==source.read_bytes()'));
+ for(const gradle of ['app/build.gradle','build.gradle','store-policy.gradle']){
+  assert.doesNotMatch(readFileSync('android-wrapper/'+gradle,'utf8'),/stayAlarmQa/);
+ }
+});
+
+test('offline wake tones are bounded stereo edits and leave existing Android channels alone',()=>{
  const java='android-wrapper/app/src/main/java/com/crewcheck/app/';
  const ui=readFileSync(java+'StayAlarmPhysicalFixture.java','utf8');
  const setup=readFileSync(java+'StayAlarmPhysicalFixtureActivity.java','utf8');
@@ -123,7 +135,7 @@ test('offline wake tones ship only in debug and leave existing Android channels 
   const resource='crewcheck_'+name;
   const file='res/raw/'+resource+'.ogg';
   assert.ok(ui.includes('"'+resource+'"'));
-  const bytes=readFileSync('android-wrapper/app/src/debug/'+file);
+  const bytes=readFileSync('android-wrapper/app/src/stayAlarmQa/'+file);
   assert.equal(bytes.toString('ascii',0,4),'OggS');
   const vorbis=bytes.indexOf(Buffer.from([1,...Buffer.from('vorbis')]));
   assert.ok(vorbis>0);
@@ -133,7 +145,7 @@ test('offline wake tones ship only in debug and leave existing Android channels 
   assert.ok(bytes[last+5]&4,'final Ogg page');
   const seconds=Number(bytes.readBigUInt64LE(last+6))/48000;
   assert.ok(seconds>=25 && seconds<=30,resource+' has a bounded alarm edit');
-  for(const scope of ['main','release']){
+  for(const scope of ['main','release','debug']){
    assert.throws(()=>readFileSync('android-wrapper/app/src/'+scope+'/'+file),{code:'ENOENT'});
   }
  }

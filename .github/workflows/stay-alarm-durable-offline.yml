@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/StayAlarm*.java'
+      - 'android-wrapper/app/src/stayAlarmQa/res/**'
       - 'shared/stay-alarm-host-runtime.mjs'
       - 'client/src/lib/stayAlarmHost.ts'
       - 'client/src/components/v1391/PresentationStayManagerView.tsx'
@@ -88,6 +89,7 @@ jobs:
                 if (!(pkg ==~ /com\.crewcheck\.app\.stayaccept[0-9]{8,20}r[0-9]{1,5}/)) throw new GradleException('invalid isolated fixture package')
                 p.extensions.getByName('android').buildTypes.getByName('debug').applicationIdSuffix = pkg.substring('com.crewcheck.app'.length())
                 p.extensions.getByName('android').sourceSets.getByName('debug').manifest.srcFile(System.getenv('STAY_FIXTURE_MANIFEST'))
+                p.extensions.getByName('android').sourceSets.getByName('debug').res.srcDir(p.file('src/stayAlarmQa/res'))
               }
             }
           }
@@ -123,8 +125,17 @@ jobs:
           assert launcher and launcher[1]=='com.crewcheck.app.StayAlarmPhysicalFixtureActivity','fixture must not launch MainActivity/authentication'
           with zipfile.ZipFile(apk) as archive:
             assert archive.read('assets/crewcheck-stay-synthetic.txt')==b'crewcheck-stay-synthetic-v1','missing synthetic native fixture'
+            tones={}
+            for name in ('despertar','aurora','horizonte'):
+              entry=f'res/raw/crewcheck_{name}.ogg'
+              source=Path('android-wrapper/app/src/stayAlarmQa')/entry
+              assert archive.getinfo(entry).compress_type==zipfile.ZIP_STORED,f'{entry} must support file descriptor playback'
+              data=archive.read(entry)
+              assert data==source.read_bytes(),f'packaged audio mismatch: {entry}'
+              tones[name]=hashlib.sha256(data).hexdigest()
           report={'checkoutSha':os.environ['GITHUB_SHA'],'pullRequestHead':os.environ['STAY_TEST_PR_HEAD'],'package':package[1],'versionCode':package[2],
             'apkFilename':'CrewCheck-Teste-Offline-Isolado.apk','applicationLabel':'CrewCheck Teste Offline Isolado',
+            'alarmToneSha256':tones,
             'debuggable':True,'apkSha256':hashlib.sha256(apk.read_bytes()).hexdigest(),
             'signatureVerified':True,'signerCertificateSha256':certificate[1].lower(),
             'syntheticNativeFixture':True,'requiresRealAccount':False,'launcher':launcher[1],
