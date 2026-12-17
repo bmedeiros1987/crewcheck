@@ -32,7 +32,15 @@ export async function selectPushInstallations(db){
  return rows;
 }
 export async function selectDuePushJobs(db,now){
- const[rows]=await db.query("SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'crewcheck-push-outbox:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='queued' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.scheduledAt'))<=? ORDER BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.scheduledAt')) ASC,state_key ASC LIMIT 20",[new Date(now).toISOString()]);return rows;
+ // The gate host owns gate-change rows in this shared outbox. Its consent
+ // and source checks cannot be replaced by campaign eligibility. Filter
+ // before LIMIT so pending gate changes cannot starve a due campaign.
+ const [rows] = await db.query(`SELECT state_key,payload FROM crewcheck_telegram_state
+   WHERE state_key LIKE 'crewcheck-push-outbox:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='queued'
+   AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.envelope.eventKey')),'') NOT LIKE 'gate-change-v1:%'
+   AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.scheduledAt'))<=?
+   ORDER BY JSON_UNQUOTE(JSON_EXTRACT(payload,'$.scheduledAt')) ASC,state_key ASC LIMIT 20`, [new Date(now).toISOString()]);
+ return rows;
 }
 export async function runCrewCheckPushQueue(db,{configuration=pushConfiguration,getCampaign=()=>CURRENT_BIDS_ALERT_CAMPAIGN,clock=()=>Date.now(),send}={}){
  const config=configuration();if(config.enabled!==true||config.configured!==true)return{enabled:false,selected:0};
