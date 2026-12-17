@@ -75,8 +75,19 @@ test('revoked session cannot program from an old preview and source pickup local
  assert.equal(pickup.instant,'2030-10-11T04:30:00.000Z');
 });
 test('combined editor retains operational invalidation dependencies while display preference remains separate; native flags stay OFF',()=>{
- const effects=[];function scan(n){if(ts.isCallExpression(n)&&n.expression.getText(ast)==='useEffect'&&n.arguments[0]?.getText(ast).includes('nativeHost.current?.invalidate()'))effects.push(n.arguments[1].elements.map(e=>e.getText(ast)));ts.forEachChild(n,scan);}scan(ast);
- assert.equal(effects.length,1);for(const dep of ['hotelTimeZone','alarmChoice','defaultLead','defaultWithoutBreakfast','breakfastPlan','apzConfirmed'])assert.ok(effects[0].includes(dep));assert.ok(!effects[0].includes('displayPreference'));
+ const effects=[];
+ function scan(n) {
+  if (ts.isCallExpression(n) && ['useEffect','useLayoutEffect'].includes(n.expression.getText(ast))
+      && n.arguments[0]?.getText(ast).includes('nativeHost.current?.invalidate()')) effects.push(n);
+  ts.forEachChild(n,scan);
+ }
+ scan(ast);
+ assert.equal(effects.length,1);
+ assert.equal(effects[0].expression.getText(ast),'useLayoutEffect','read edit flags before the next input');
+ const dependencies=effects[0].arguments[1].elements.map(e=>e.getText(ast));
+ for(const dep of ['apzDate','draft.presentationTime','apzEpoch','apzConfirmed','hotelTimeZone','alarmChoice',
+    'defaultLead','defaultWithoutBreakfast','breakfastPlan','draft.hotelName']) assert.ok(dependencies.includes(dep),dep);
+ assert.ok(!dependencies.includes('displayPreference'));
  const native=fs.readFileSync('android-wrapper/app/src/main/java/com/crewcheck/app/StayAlarmHostAndroid.java','utf8');assert.match(native,/PREPARED_HOST_ENABLED=false/);assert.match(native,/PREPARED_OVERNIGHT_LEASE_ENABLED=false/);
 });
 test('actual display callback and persistence preserve the host session; operational saves still revoke via the real lifecycle',async()=>{

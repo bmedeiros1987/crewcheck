@@ -28,7 +28,10 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
   async function suspend(){const retained=activeScope||inactiveScope;reset(retained);try{await send('suspend');return {state:'native-suspended',cancelConfirmed:false};}catch{return {state:'suspension-unknown',cancelConfirmed:false};}}
   async function revoke(){const retained=activeScope||inactiveScope;reset(retained);try{await send('revoke',retained?{ownerId:retained.account,ownerEpoch:retained.epoch}:{});return {state:'native-revoked',cancelConfirmed:false};}catch{return {state:'revocation-unknown',cancelConfirmed:false};}}
   async function revokeScope(scope){
-    if(activeScope!==scope&&inactiveScope!==scope)return {state:'superseded-session',cancelConfirmed:false};
+    // reset() rejects outstanding work before a new identity is verified.
+    // A failed command for retained A must not reset B's in-flight login.
+    if(activeScope!==scope&&(inactiveScope!==scope||scope.account!==readAccount()))
+      return {state:'superseded-session',cancelConfirmed:false};
     return revoke();
   }
   async function authenticate(){const retained=activeScope||inactiveScope;reset(retained);const captured=generation,account=readAccount(),token=readToken();
@@ -38,12 +41,18 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
       if(captured!==generation)return false;
       if(account!==readAccount()||token!==readToken()||caps.ownerId!==account){void revoke();return false;}
       session=`${captured}:${caps.ownerEpoch}`;permission=caps.permissionGranted===true;
-      const native={capabilities:()=>raw,transact:payload=>send('transact',{payload})};
+      const scope={account,epoch:caps.ownerEpoch,cancelWrites:new Map()};
+      const native={capabilities:()=>raw,transact:payload=>{
+        if(activeScope!==scope)throw Error('superseded host');
+        const command=JSON.parse(payload);
+        if(command.action==='cancel')scope.cancelWrites.set(command.key,command.operationId);
+        return send('transact',{payload});
+      }};
       adapter=createAndroidStayAlarmAdapter({enabled:true,native,activeAccount:readAccount,activeSession:()=>session});
       if(!adapter)return false;
       const remaining=caps.leaseRemainingMillis ?? 300000;
       if(!Number.isSafeInteger(remaining)||remaining<=0||remaining>18*3600000){void revoke();return false;}
-      activeScope={account,epoch:caps.ownerEpoch};inactiveScope=null;
+      activeScope=scope;inactiveScope=null;
       onState(true);leaseTimer=setTimer(()=>{void suspend();},remaining);
       return true;
     }catch{if(captured===generation){adapter=null;session=null;}return false;}
@@ -57,9 +66,19 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
     async cancel(input){const current=adapter,scope=activeScope;
       if(!current||!scope)return {state:'unknown',reason:'native-cancellation-unconfirmed',key:input.key};
       if(!belongs(input.key,scope))return {state:'unknown',reason:'owner-epoch-mismatch',key:input.key};
-      jobs(scope).add(input.key);const result=await current.cancel(input);
+      const before=scope.cancelWrites.get(input.key);
+      jobs(scope).add(input.key);
+      const result=await current.cancel(input);
       if(result.state==='cancelled'&&result.key===input.key)jobs(scope).delete(input.key);
-      else await revokeScope(scope);return result;
+      else {
+        // A renewal can interrupt a read-only inspect. Do not revoke the
+        // incoming login for that stale read. An uncertain write still fences
+        // the retained scope, even if the account identifier is unchanged.
+        const supersededRead=activeScope!==scope && before===scope.cancelWrites.get(input.key)
+          && [...pending.values()].some(request=>request.action==='authenticate');
+        if(!supersededRead)await revokeScope(scope);
+      }
+      return result;
     },
     atomicReplace:true,acknowledgedCancel:true,
     async invalidate(){const current=adapter,scope=activeScope;
