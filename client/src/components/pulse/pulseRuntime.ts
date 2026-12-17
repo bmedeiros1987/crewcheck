@@ -223,7 +223,7 @@ export function publishCrewCheckNotice(message: CrewCheckPulseMessage): { pulse:
   const pulse = publishCrewCheckPulse(normalized);
   const notification = deliverSystemNotification(normalized);
   const soundKey = `${normalized.account || 'ephemeral'}:${normalized.review?.occurrence}:${normalized.review?.version}`;
-  if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0))) playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title));
+  if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0))) playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title), normalized);
   return { pulse, notification };
 }
 
