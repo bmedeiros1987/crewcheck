@@ -1,11 +1,36 @@
-# PS na comparação diária condicional
+# PS na comparação diária da tela Regulamentação
 
-A tela automática recebe jornada canônica e LegalProfileSummary. Este último descreve função/ACT inferido e aeronave, mas não atesta operador, regime RBAC/SGRF ou aplicabilidade operacional. O cenário OP existente consulta B.1 como hipótese; este delta permite a mesma comparação com PS apenas após composição simples explicitamente informada no cenário. Isso não confirma enquadramento, composição real, aclimatação, conformidade ou autorização operacional. Não persiste declaração pessoal.
+## Diagnóstico
 
-PS não fornece um padrão de composição pelo avião em que o tripulante viaja. Atividade desconhecida, apresentação ausente e parâmetros incompatíveis continuam impedindo o resultado correspondente. A última etapa PS não recebe corte de motores operados. Encerramento e APZ continuam os da jornada inteira selecionada; revisões e troca de conta invalidam os ajustes locais existentes.
+A Home e o menu entregam a jornada selecionada, os horários e a atividade de cada trecho à tela. No caso reproduzido, o código PS chegou intacto. O perfil de função e ACT (`LegalProfileSummary`) não fornece evidência de operador ou regime aplicável àquela jornada. Prefixo de voo, equipamento e nome de ACT inferido não suprem essa lacuna.
 
-A inclusão das etapas PS na comparação diária vem da confirmação operacional do usuário para seu contexto LATAM, recebida nesta tarefa. Não é apresentada como regra universal ou citação encontrada na norma. O cálculo continua no produtor existente getScheduledDutyLimitReference, sem nova tabela nem inferência de empregador pela companhia do voo ou preset financeiro.
+Antes, selecionar apenas composição simples fazia a tela incluir todos os PS na contagem da B.1. Abrir a simulação manual também preenchia uma referência mesmo sem essa escolha. A tela agora preserva a previsão em separado e aguarda uma escolha explícita nos dois caminhos.
 
-Fontes normativas distintas: RBAC117 EMD01, 117.3(af), trata extra como serviço para jornada/repouso; B117.27 inclui deslocamento no trabalho. B117.25 usa períodos móveis de voo. Lei13475, art.34, diferencia extra e horas de voo. Fonte oficial consultada: https://pergamum.anac.gov.br/pergamum/vinculos/RBAC117EMD01.pdf . A exceção de posicionamento do Apêndice E não foi aplicada. MAN-FTG-JJ-001 rev1 mar/2026 p93 foi evidência previamente verificada pelo coordenador, não nova inspeção local do vídeo neste delta.
+## Uso e limites
 
-Os contadores operados existentes excluem PS e preservam jornada/trabalho/repouso; não foram modificados. #1292, madrugadas, parser, financeiro e portão ficam fora do delta. Para afirmar limite aplicável real ainda faltaria contrato de operador/regime, categoria, composição e aclimatação com fonte e vigência, vinculado à jornada/conta/publicação. A comparação não supre essa lacuna.
+- Em **Ajustar dados**, identifique a finalidade de cada PS. Passe livre pessoal impede a comparação da sequência. Uma atividade sem classificação válida exige verificar a escala. O cenário não transforma um PS publicado em voo operado.
+- **Simular B.1 simples** seleciona a hipótese de tripulação simples e apresentação na hora aclimatada do fuso indicado. A tela mostra a quantidade de etapas antes da escolha. Com um único extra, a hipótese usa uma etapa exclusivamente para ilustrar a tabela. Em sequências mistas, o usuário escolhe comparar apenas OP ou incluir os extras. Nunca se consulta a tabela com zero etapas.
+- O equipamento é informativo. Nem a seleção de um modelo nem sua ausência define a composição. Uma atividade final em PS não gera prazo de corte nem estimativa de liberação por pós-voo de uma etapa operada.
+- **Simulação manual** parte da escala original. Em **Confirmar dados do limite**, confirme a finalidade dos trechos PS e informe uma referência revisada do operador, com apresentação, etapas, fuso, composição e aclimatação. A comparação depende de revisão e a margem exige também a previsão e as tarefas, inclusive zero. A tela não verifica os documentos do operador.
+- A liberação publicada continua visível mesmo sem apresentação. O fuso UTC-03:00 é uma convenção da escala, ajustável na simulação. O atraso move a previsão e preserva o limite. Trocar de programação ou sessão descarta a hipótese.
+
+## Fontes públicas
+
+A [Lei 13.475/2017, arts. 4º, 34 e 35](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13475.htm) distingue deslocamento a serviço sem função a bordo, jornada e limites de horas de voo. O [RBAC 117, Emenda 01](https://www.anac.gov.br/assuntos/legislacao/legislacao-1/rbha-e-rbac/rbac/rbac-117), seções 117.3(af), A117.13(d) e B117.27(b)(3), trata do extra a serviço. A regra específica de posicionamento do Apêndice E fica fora desta comparação.
+
+B117.7 usa a hora aclimatada e o número de etapas a voar. A primeira coluna da B.1 abrange uma ou duas etapas. A tabela não estabelece equivalência automática entre um PS e uma etapa voada. A nota da tabela e o art. 19, § 4º, da lei tratam do instrumento coletivo para jornada superior a 12 horas com tripulação simples. Nenhum ACT, manual do operador ou SGRF foi validado aqui. O resultado é uma simulação sem autorização operacional.
+
+## Reprodução offline
+
+Com a aplicação preparada e compilada localmente, execute `node scripts/regression-regulation-positioning-home-browser.mjs` com Playwright e Chromium disponíveis. O teste intercepta as requisições e abre `/app` pela Home e pelo menu. O caso fictício usa apresentação às 06:10, trecho das 07:30 às 09:00 e liberação publicada às 09:45 (UTC-03:00).
+
+| Cenário fictício | Previsão | Corte na hipótese | Fim na hipótese |
+| --- | --- | --- | --- |
+| PS sem finalidade ou passe livre | 09:45 | Não aplicável | Não confirmado |
+| Atividade desconhecida | 09:45 | A confirmar | Não confirmado |
+| OP sem hipótese | 09:45 | — | Não confirmado |
+| Extra a serviço com hipótese de uma etapa | 09:45 | Não aplicável | 17:10 |
+| OP seguido de extra com hipótese de uma ou duas etapas | 09:45 | Não aplicável | 17:10 |
+| OP com hipótese simples, pós-voo de 30 min e tarefas zero | 09:45 | 16:40 | 17:10 |
+
+O teste de domínio `node scripts/regression-regulation-automatic-scenario.mjs` cobre também sequências mistas, virada de faixa na tabela, apresentação ausente, alterações de fuso e independência entre previsão e referência.

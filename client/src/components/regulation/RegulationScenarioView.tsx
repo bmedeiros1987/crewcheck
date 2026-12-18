@@ -15,50 +15,63 @@ import {projectRegulationScenario,explicitInstant} from '@shared/regulationTempo
 import {regulationDeadlineSummary,regulationLastActivity,regulationExtensionMargin} from '@shared/regulationDeadlineSummary.mjs';
 import {useRegulationOperationalArrival} from '@/lib/useRegulationOperationalArrival';
 import type {RegulationOperationalArrivalInput} from '@/lib/useRegulationOperationalArrival';
+import RegulationDeadlines,{localClock} from './RegulationDeadlines';
 import RegulationNavigationContext from './RegulationNavigationContext';
 import RegulationAutomaticView from './RegulationAutomaticView';
 import './regulation-scenario.css';
 const session=()=>{const u=getStoredUser(),t=getToken();return u&&t&&!['visitor','guest'].includes(u.role||'')?[u.id,u.email,t].join(':'):'';};
 const number=(s:string)=>/^\d+$/.test(s)?Number(s):null;
 const dateOf=(s?:string|null)=>{const m=String(s||'').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);return m?`${m[3]}-${m[2]}-${m[1]}`:/^\d{4}-\d{2}-\d{2}$/.test(s||'')?s!:'';};
-const defaults=()=>({takeoff:'',normalEnd:'',offset:'',flight:'',delay:'0',taxi:'',postFlight:'',tasks:'',operation:'',extension:false,reviewed:false,publicationOffsetReviewed:false,composition:'',acclimatization:'unknown',limitSource:'Referência informada para esta simulação',limitBasis:'',presentation:'',presentationReviewed:false,acclimatizedClockReviewed:false,regime:'',timingChange:'flight-delay',changeReviewed:false,method:'schedule',plannedEnd:'',plannedEndSource:'',scheduledArrival:'',reviewRequired:false,manualLastActivity:'unknown'});
-function localClock(instant:string|undefined,offset:string){if(!instant||!/^([+-])(\d{2}):(\d{2})$/.test(offset))return '-';const sign=offset[0]==='-'?-1:1,shift=sign*(Number(offset.slice(1,3))*60+Number(offset.slice(4)))*60000;return new Date(Date.parse(instant)+shift).toISOString().slice(0,16).replace('T',' · ');}
+const defaults=()=>({takeoff:'',normalEnd:'',offset:'',flight:'',delay:'0',taxi:'',postFlight:'',tasks:'',operation:'',extension:false,reviewed:false,publicationOffsetReviewed:false,composition:'',acclimatization:'unknown',limitSource:'Referência informada para esta simulação',limitBasis:'',presentation:'',presentationReviewed:false,acclimatizedClockReviewed:false,regime:'',timingChange:'flight-delay',changeReviewed:false,method:'schedule',plannedEnd:'',plannedEndSource:'',scheduledArrival:'',reviewRequired:false,manualLastActivity:'unknown',positioningPurpose:'',engineBasis:''});
 // Optional admitted-host input. No current cache is promoted into admission and
 // no subscription/fetch is created here. captureAuthSession is continuity only;
 // the supplying host must separately confirm authenticated source authority.
 export type {RegulationOperationalArrivalInput} from '@/lib/useRegulationOperationalArrival';
 export function DetailedRegulationScenarioView({scheduleDay,compliance,program,operationalArrival}:{scheduleDay?:ScheduleDayLike|null;program?:CanonicalRosterEvent|null;operationalArrival?:RegulationOperationalArrivalInput|null;compliance?:{legalProfile?:LegalProfileSummary;alerts?:Array<{title?:string;description?:string;actionable?:boolean;classification?:string;severity?:string}>}}){
- const details=useRef<HTMLDetailsElement>(null),owner=session(),signature=JSON.stringify(scheduleDay||null),key=owner+'|'+(program?.id||scheduleDay?.date||'manual');
+ const details=useRef<HTMLDetailsElement>(null),owner=session(),signature=JSON.stringify(scheduleDay||null);
  const admittedOwner=useRef(owner),observedOwner=useRef(owner),sourceAllowed=Boolean(owner&&admittedOwner.current===owner);
- const reference=useMemo(()=>{try{return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(scheduleDay?.dutyReport||'')?getScheduledDutyLimitReference(scheduleDay as RosterDay,compliance?.legalProfile):null;}catch{return null;}},[signature,compliance?.legalProfile]);
+ const day=sourceAllowed?scheduleDay as (RosterDay & {regulationJourney?:CanonicalRosterEvent[]})|undefined:null;
+ const journey=day?.regulationJourney||[];
+ const legs=journey.length?journey.map(event=>event.leg):day?.legs||[];
+ const roles=legs.map(leg=>leg?.workType);
+ const hasPositioning=roles.includes('PS');
+ // A declaration of service belongs only to this exact imported sequence.
+ const key=JSON.stringify([owner,program?.id||day?.date||'manual',hasPositioning?signature:roles]);
+ const hasUnknown=roles.some(type=>type!=='OP'&&type!=='PS');
+ const allOperating=roles.length>0&&!hasPositioning&&!hasUnknown&&day?.legs?.length===roles.length&&day.legs.every(leg=>leg.workType==='OP');
+ const canOfferReference=allOperating&&day?.type==='VOO'&&Boolean(day.dutyReport);
  const seed=useMemo(()=>{
   if(!sourceAllowed)return defaults();
-  const next={...defaults(),...regulationScenarioSeed(scheduleDay,reference,program)};
+  const next={...defaults(),...regulationScenarioSeed(day,null,program)};
   const report=scheduleDay?.dutyReport,date=dateOf(scheduleDay?.date);
   if(date&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(report||''))next.presentation=date+'T'+report;
-  const journey=((scheduleDay as any)?.regulationJourney||[]) as CanonicalRosterEvent[];
-  const legs=journey.length?journey.map(e=>e.leg):scheduleDay?.legs||[];
   // Reuse the existing airport catalogue only, with no financial overrides.
   // Both endpoints must be known: the route resolver's one-end fallback is not evidence.
   const airports=legs.flatMap((leg:any)=>[leg?.origin,leg?.destination]);
   const geography=airports.map((code:any)=>code?resolvePerDiemRule(code,code,{}).kind:'pending');
-  if(geography.length&&geography.every(kind=>kind!=='pending')){next.operation=geography.includes('international')?'international':'domestic';next.postFlight=next.operation==='domestic'?'30':'45';}
+  if(roles.at(-1)==='OP'&&geography.length&&geography.every(kind=>kind!=='pending')){next.operation=geography.includes('international')?'international':'domestic';next.postFlight=next.operation==='domestic'?'30':'45';}
   const endpoints=program&&journey.length?publishedDutyEndpoints(journey,program.id):null;
   const civil=(stamp:number)=>new Date(stamp-180*60000).toISOString().slice(0,16);
   if(endpoints?.end!==null&&endpoints?.end!==undefined){next.plannedEnd=civil(endpoints.end);next.plannedEndSource='Liberação publicada da jornada canônica';}
-  else {
+  else if(roles.at(-1)==='OP'){
    const last=journey.at(-1),leg=last?.leg;
    const arrival=last&&/^([01]\d|2[0-3]):[0-5]\d$/.test(leg?.arrivalTime||'')?Date.parse(last.endDateTime):NaN;
    if(Number.isFinite(arrival)){next.scheduledArrival=civil(arrival);}
    if(Number.isFinite(arrival)&&next.postFlight){next.plannedEnd=civil(arrival+Number(next.postFlight)*60000);next.plannedEndSource='Estimativa: chegada programada + pós-voo de referência; tarefas adicionais não incluídas';}
   }
   return next;
- },[sourceAllowed,signature,reference,program]),basis=JSON.stringify([signature,program?.startDateTime,reference,compliance?.legalProfile]);
+ },[sourceAllowed,signature,program]),basis=JSON.stringify([signature,program?.startDateTime,compliance?.legalProfile]);
  type Form=ReturnType<typeof defaults>;
  const [draft,setDraft]=useState<{key:string;basis:string;overrides:Partial<Form>}>(()=>({key,basis,overrides:{}})),[,refresh]=useState(0);
  const [arrivalMode,setArrivalMode]=useState('manual');
  useEffect(()=>setArrivalMode('manual'),[key,basis,operationalArrival]);
  const form={...defaults(),...regulationDraftForm(draft,key,seed,basis)} as Form;
+ const lastActivity=regulationLastActivity(day,form.manualLastActivity);
+ const activityPending=hasUnknown||(hasPositioning&&form.positioningPurpose!=='service');
+ const canProjectFlight=day?lastActivity==='operating':lastActivity!=='positioning';
+ const canProjectTakeoff=canProjectFlight&&(!hasPositioning||program?.leg?.workType==='OP');
+ if(!canProjectTakeoff)form.method='schedule';
+ if(activityPending){form.normalEnd='';form.regime='';}
  const update=(changes:Partial<Form>)=>setDraft(previous=>({key,basis,overrides:{...(previous.key===key?previous.overrides:{}),...(previous.basis!==basis?{reviewed:false,publicationOffsetReviewed:false}:{}),...changes}}));
  useEffect(()=>{
   const reset=()=>{observedOwner.current=session();admittedOwner.current='';setDraft({key:'',basis:'',overrides:{}});refresh(n=>n+1);};
@@ -72,12 +85,22 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
  },[]);
  useEffect(()=>{setDraft(previous=>previous.key===key?previous:{key,basis,overrides:{}});window.scrollTo({top:0,behavior:'instant'});},[key]);
  const offsetValid=/^[+-]\d{2}:\d{2}$/.test(form.offset)&&explicitInstant('2026-01-01T00:00'+form.offset)!==null;
+ // An ACT profile cannot prove applicability. Look up B.1 only after an
+ // explicit choice for the current OP sequence, clock and scenario.
+ const canUseReference=canOfferReference&&form.presentation===seed.presentation&&form.timingChange==='flight-delay'
+  &&form.composition==='simple'&&form.acclimatization==='acclimatized'&&form.publicationOffsetReviewed&&offsetValid;
+ const clockBasis=JSON.stringify([form.presentation,form.offset]);
+ const chosen=canUseReference&&form.regime==='rbac117-b1'&&form.engineBasis===basis&&form.limitBasis===clockBasis;
+ const reference=useMemo(()=>chosen&&day?getScheduledDutyLimitReference(day,null):null,[chosen,basis]);
+ if(reference){
+  const selected=regulationScenarioSeed(day,reference,program);
+  form.normalEnd=selected.normalEnd;
+  form.limitSource=selected.limitSource+' · hipótese no fuso UTC'+form.offset;
+ }
  const input={takeoffAt:offsetValid&&form.takeoff?form.takeoff+form.offset:'',normalDutyEndAt:offsetValid&&form.normalEnd?form.normalEnd+form.offset:'',limitReviewed:form.reviewed,flightMinutes:number(form.flight),flightDurationSource:form.flight?'user_estimate':'unknown',delayMinutes:number(form.delay),taxiInMinutes:number(form.taxi),operation:form.operation,postFlightMinutes:number(form.postFlight),additionalTasksMinutes:number(form.tasks),extensionMinutes:form.extension?60:0};
- const detailedResult=projectRegulationScenario(input),result=form.method==='schedule'?regulationScheduleProjection(form):detailedResult,manualKnown=result.state!=='indeterminate',within=result.state==='within_temporal_reference';
+ const result=form.method==='schedule'?regulationScheduleProjection(form):projectRegulationScenario(input),manualKnown=result.state!=='indeterminate';
  const baseResult=form.method==='schedule'?regulationScheduleProjection({...form,extension:false}):projectRegulationScenario({...input,extensionMinutes:0});
- const lastActivity=regulationLastActivity(scheduleDay,form.manualLastActivity);
- const hasPositioning=(scheduleDay?.legs||[]).some((leg:any)=>leg.workType==='PS');
- const finalProgram=((scheduleDay as any)?.regulationJourney?.at(-1)) as CanonicalRosterEvent|undefined;
+ const finalProgram=journey.at(-1);
  const {read:operationalRead,projection:operationalProjection}=useRegulationOperationalArrival({input:operationalArrival,sourceAllowed,finalProgram,lastActivity,form});
  const useOperational=arrivalMode==='operational'&&Boolean(operationalProjection);
  // The shared admitted reader validates finite instants and emits ISO strings
@@ -93,25 +116,28 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
  const acclimatization=form.acclimatization==='acclimatized'?'Aclimatado':form.acclimatization==='not_acclimatized'?'Não aclimatado':'Indeterminado';
  const alerts=(sourceAllowed?compliance?.alerts||[]:[]).filter(a=>a.actionable!==false&&!['dados_insuficientes','informativa'].includes(a.classification||'')).slice(0,2);
  function openDetails(){if(details.current){details.current.open=true;details.current.scrollIntoView({block:'start',behavior:'smooth'});details.current.querySelector<HTMLInputElement>('input')?.focus({preventScroll:true});}}
- function useEngineReference(){if(!sourceAllowed||!reference||hasPositioning||form.presentation!==seed.presentation||form.timingChange!=='flight-delay'||form.composition!=='simple'||form.acclimatization!=='acclimatized'||!form.publicationOffsetReviewed||!offsetValid)return;const date=dateOf(scheduleDay?.date),start=explicitInstant(date+'T'+reference.startTime+form.offset);if(start===null)return;const shift=(form.offset[0]==='-'?-1:1)*(Number(form.offset.slice(1,3))*60+Number(form.offset.slice(4)))*60000;const end=new Date(start+reference.maxDutyMinutes*60000+shift).toISOString().slice(0,16);update({normalEnd:end,limitBasis:JSON.stringify([form.presentation,form.offset]),regime:'rbac117-b1',reviewed:false,reviewRequired:true,limitSource:'Motor existente · '+reference.source+', fuso informado '+form.offset+', aplicabilidade pendente'});}
+ function useEngineReference(){
+  if(canUseReference)update({normalEnd:'',limitBasis:clockBasis,engineBasis:basis,regime:'rbac117-b1',reviewed:false,reviewRequired:true});
+ }
  if(!owner)return <section className="cc-regulation-scenario"><h1>Regulamentação</h1><p>Entre na conta para simular.</p></section>;
  return <section className="cc-regulation-scenario" aria-label="Simulação de regulamentação">{sourceAllowed&&<RegulationNavigationContext/>}
   <header className="cc-reg-scenario-heading"><Calculator aria-hidden="true"/><div><h1>Regulamentação</h1><p>{sourceAllowed&&scheduleDay?.date?`Programação de ${scheduleDay.date}`:'Simulação sem escala'}</p></div></header>
   <section className="cc-reg-scenario-result" aria-label="Resultado temporal" data-state={deadlines.marginMinutes===null?'indeterminate':deadlines.marginMinutes<0?'exceeds_temporal_reference':'within_temporal_reference'}>
    <span>{deadlines.normalDutyEnd?'REFERÊNCIA REVISADA · SIMULAÇÃO':'REFERÊNCIA A CONFIRMAR · SIMULAÇÃO'}</span>
-   <div className="cc-reg-deadlines">
-    <div><h2>Corte dos motores</h2><strong role={!deadlines.engineStopLimit ? 'img' : undefined} aria-label={!deadlines.engineStopLimit ? 'Corte dos motores: limite previsto não calculável' : undefined}>{localClock(deadlines.engineStopLimit||undefined,form.offset).split(' · ').at(-1)}</strong>{deadlines.engineStopLimit&&<small>{localClock(deadlines.engineStopLimit,form.offset).split(' · ')[0]+' · UTC'+form.offset}</small>}</div>
-    <div><h2>Fim da jornada</h2><strong role={!deadlines.normalDutyEnd ? 'img' : undefined} aria-label={!deadlines.normalDutyEnd ? 'Fim da jornada: limite previsto não calculável' : undefined}>{localClock(deadlines.normalDutyEnd||undefined,form.offset).split(' · ').at(-1)}</strong>{deadlines.normalDutyEnd&&<small>{localClock(deadlines.normalDutyEnd,form.offset).split(' · ')[0]+' · UTC'+form.offset}</small>}</div>
-   </div>
-   {deadlines.marginMinutes!==null?<p className="cc-reg-margin" role="status">{deadlines.marginMinutes>=0?`${deadlines.marginMinutes} min de margem ${useOperational?'da previsão operacional':'da programação'}`:`Excede a referência em ${Math.abs(deadlines.marginMinutes)} min`}</p>:<p role="status">Falta confirmar: {(deadlines.missing.length?deadlines.missing:deadlines.marginMissing).slice(0,3).join(' · ')}{deadlines.missing.length>3?'…':''}.</p>}
-   {deadlines.projectedDutyEnd&&<p>Encerramento previsto: <b>{localClock(deadlines.projectedDutyEnd,form.offset)}</b></p>}
-   {!deadlines.engineStopLimit&&deadlines.normalDutyEnd&&<p>Corte pendente: {deadlines.cutMissing.join(' · ')}.</p>}
-   <small>UTC{form.offset||' a confirmar'} · comparação temporal; não autoriza extensão.</small>
+   <RegulationDeadlines regime={form.regime} lastActivity={lastActivity} offset={form.offset} composition={form.composition}
+    engineStopLimit={deadlines.engineStopLimit} normalDutyEnd={deadlines.normalDutyEnd}/>
+   {deadlines.marginMinutes!==null?<p className="cc-reg-margin" role="status">{deadlines.marginMinutes>=0?`${deadlines.marginMinutes} min de margem ${useOperational?'da previsão operacional':'da programação'}`:`Excede a referência em ${Math.abs(deadlines.marginMinutes)} min`}</p>:<p role="status">Falta confirmar: {(deadlines.missing.length?deadlines.missing:deadlines.marginMissing).join(' · ')}.</p>}
+   {deadlines.projectedDutyEnd&&<p>Encerramento previsto <b>{localClock(deadlines.projectedDutyEnd,form.offset)}</b><br/><small>{useOperational?operationalRead.provider:form.method==='schedule'?form.plannedEndSource:'Projeção com horários informados'}{!useOperational&&Number(form.delay)>0&&` · atraso de ${form.delay} min`}</small></p>}
+   {hasPositioning&&<p>{form.positioningPurpose==='personal'?'Passe livre pessoal fica fora da simulação da jornada.':form.positioningPurpose==='service'?'Extra a serviço informado. A referência depende do limite revisado do operador.':'PS indica deslocamento. Confirme se foi extra a serviço e informe o limite revisado do operador.'}</p>}
+   {hasUnknown&&<p>Há trecho sem classificação OP ou PS confirmada. Confira a atividade na escala antes de simular.</p>}
+   {reference&&<p>Hipótese B.1 · simples e aclimatada. Operador, regime e instrumento coletivo não verificados.{reference.maxDutyMinutes>720&&' Acima de 12 h com tripulação simples, é necessário instrumento coletivo aplicável.'}</p>}
+   {canProjectFlight&&!deadlines.engineStopLimit&&deadlines.normalDutyEnd&&<p>Corte pendente: {deadlines.cutMissing.join(' · ')}.</p>}
+   <small>{form.offset?'UTC'+form.offset:'Fuso a confirmar'}{form.offset&&!form.publicationOffsetReviewed&&' (a confirmar)'} · simulação sem autorização operacional.</small>
    {!deadlines.normalDutyEnd&&<button type="button" onClick={openDetails}>Confirmar dados do limite</button>}
   </section>
   <section className="cc-reg-scenario-actions" aria-label="Cenário de atraso">
    <label>Fonte da previsão<select aria-label="Fonte da previsão de encerramento" value={arrivalMode} onChange={e=>setArrivalMode(e.target.value)}><option value="manual">Programação e atraso manual</option><option value="operational" disabled={!operationalProjection}>Chegada operacional com evidência</option></select></label>
-   {operationalConflict?<p role="status">Chegada operacional incompatível com a apresentação. Ajuste os dados ou selecione previsão manual.</p>:useOperational?<p role="status">{operationalRead.kind==='actual'?'Pouso real informado':'Pouso estimado'} · {operationalRead.provider} · observado {localClock(operationalRead.observedAt,form.offset)}. Táxi, pós-voo e tarefas informados compõem a previsão; o atraso manual não é somado.</p>:<p role="status">{arrivalMode==='operational'?'Evidência operacional expirou ou deixou de ser admitida; exibindo a programação e o atraso manual.':'Modo manual preservado. A chegada operacional exige evidência válida para a última etapa e táxi informado.'}</p>}
+   {!canProjectFlight?<p>Use o encerramento publicado ou informado e ajuste o atraso em minutos.</p>:operationalConflict?<p role="status">Chegada operacional incompatível com a apresentação. Ajuste os dados ou selecione previsão manual.</p>:useOperational?<p role="status">{operationalRead.kind==='actual'?'Pouso real informado':'Pouso estimado'} · {operationalRead.provider} · observado {localClock(operationalRead.observedAt,form.offset)}. Táxi, pós-voo e tarefas informados compõem a previsão; o atraso manual não é somado.</p>:<p role="status">{arrivalMode==='operational'?'Evidência operacional expirou ou deixou de ser admitida; exibindo a programação e o atraso manual.':'Modo manual preservado. A chegada operacional exige evidência válida para a última etapa e táxi informado.'}</p>}
    <h2>Informar atraso</h2>
    <label>Atraso dos voos (min)<input aria-label="Atraso previsto em minutos" disabled={useOperational} inputMode="numeric" type="number" min="0" max="1440" value={form.delay} onChange={e=>update({delay:e.target.value})}/></label>
    <div className="cc-reg-delay-options">{[0,15,30,60].map(minutes=><button type="button" key={minutes} disabled={useOperational} aria-pressed={form.delay===String(minutes)} onClick={()=>update({delay:String(minutes)})}>{minutes===0?'Sem atraso':`+${minutes} min`}</button>)}</div>
@@ -131,38 +157,40 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
   {alerts.length>0&&<section aria-label="Alertas da escala" className="cc-reg-scenario-alerts">{alerts.map((a,i)=><p key={i}>{a.title||'Alerta da escala'}</p>)}<button onClick={()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'alerts'}))}>Ver alertas</button></section>}
   </details>
   <details ref={details} className="cc-reg-scenario-details"><summary>Confirmar dados e ajustar referência <ChevronDown aria-hidden="true"/></summary>
-   <label>Apresentação da jornada<input type="datetime-local" aria-label="Apresentação da jornada" value={form.presentation} onChange={e=>update({presentation:e.target.value,presentationReviewed:false,reviewed:false,acclimatizedClockReviewed:false})}/></label>
-   {!scheduleDay&&<label>Última atividade da jornada<select aria-label="Última atividade da jornada" value={form.manualLastActivity} onChange={e=>update({manualLastActivity:e.target.value,reviewed:false,presentationReviewed:false})}><option value="unknown">A confirmar</option><option value="operating">Etapa operada (OP), sem deslocamento posterior</option><option value="positioning">Deslocamento (PS) após a última etapa operada</option></select></label>}
+   <label>Apresentação da jornada<input type="datetime-local" aria-label="Apresentação da jornada" value={form.presentation} onChange={e=>update({presentation:e.target.value,presentationReviewed:false,reviewed:false,acclimatizedClockReviewed:false,engineBasis:''})}/></label>
+   {!scheduleDay&&<label>Última atividade da jornada<select aria-label="Última atividade da jornada" value={form.manualLastActivity} onChange={e=>update({manualLastActivity:e.target.value,reviewed:false,presentationReviewed:false})}><option value="unknown">A confirmar</option><option value="operating">Etapa operada (OP), sem deslocamento posterior</option><option value="positioning">Extra a serviço (PS), sem função a bordo</option></select></label>}
+   {hasPositioning&&<label>Finalidade dos trechos PS<select aria-label="Finalidade dos trechos PS" value={form.positioningPurpose} onChange={e=>update({positioningPurpose:e.target.value,regime:'',normalEnd:'',presentationReviewed:false,reviewed:false})}><option value="">A confirmar</option><option value="service">Todos como extra a serviço</option><option value="personal">Há passe livre pessoal</option></select></label>}
    <label className="cc-reg-review-limit"><input type="checkbox" aria-label="Confirmei apresentação e etapas" checked={form.presentationReviewed} onChange={e=>update({presentationReviewed:e.target.checked,reviewed:false})}/>Confirmei a apresentação e a classificação das etapas operadas e deslocamentos.</label>
-   <label className="cc-reg-review-limit"><input type="checkbox" aria-label="Confirmei a hora de referência aclimatada" checked={form.acclimatizedClockReviewed} onChange={e=>update({acclimatizedClockReviewed:e.target.checked,reviewed:false})}/>A hora usada na B.1 corresponde ao local em que estou aclimatado.</label>
-   <label>Regime / referência<select aria-label="Regime aplicável" value={form.regime} onChange={e=>update({regime:e.target.value,reviewed:false})}><option value="">A confirmar</option><option value="rbac117-b1">RBAC 117 B.1 · simples e aclimatada</option><option value="operator-reviewed">Referência do operador revisada</option></select></label>
+   {canOfferReference&&<label className="cc-reg-review-limit"><input type="checkbox" aria-label="Confirmei a hora de referência aclimatada" checked={form.acclimatizedClockReviewed} onChange={e=>update({acclimatizedClockReviewed:e.target.checked,reviewed:false})}/>A hora usada na B.1 corresponde ao local em que estou aclimatado.</label>}
+   <label>Regime / referência<select aria-label="Regime aplicável" disabled={activityPending} value={form.regime} onChange={e=>update({regime:e.target.value,engineBasis:'',reviewed:false,...(e.target.value==='rbac117-b1'?{normalEnd:''}:{})})}><option value="">A confirmar</option>{canOfferReference&&<option value="rbac117-b1">Hipótese B.1 · simples e aclimatada</option>}<option value="operator-reviewed">Referência do operador revisada</option></select></label>
    {form.timingChange!=='flight-delay'&&<label className="cc-reg-review-limit"><input type="checkbox" aria-label="Revisei a apresentação ou reprogramação" checked={form.changeReviewed} onChange={e=>update({changeReviewed:e.target.checked})}/>Revisei a nova apresentação e o limite aplicável com a regra do operador.</label>}
-   <label>Método da projeção<select aria-label="Método da projeção" value={form.method} onChange={e=>update({method:e.target.value})}><option value="schedule">Jornada programada</option><option value="detailed">Decolagem, voo e táxi</option></select></label>
+   {canProjectTakeoff&&<label>Método da projeção<select aria-label="Método da projeção" value={form.method} onChange={e=>update({method:e.target.value})}><option value="schedule">Jornada programada</option><option value="detailed">Decolagem, voo e táxi</option></select></label>}
    <label>Encerramento programado / estimado<input type="datetime-local" aria-label="Encerramento programado da jornada" value={form.plannedEnd} onChange={e=>update({plannedEnd:e.target.value,plannedEndSource:'Encerramento informado pelo usuário'})}/><small>{form.plannedEndSource||'Liberação não comprovada; informe uma estimativa para simular.'}</small></label>
-   {sourceAllowed&&<p>Apresentação usada na referência: {scheduleDay?.dutyReport||'ausente'} · {reference?.presentationSource==='published'?'publicada':reference?'estimada; confirme o horário':'referência indisponível'}. Ajuste o limite abaixo se a apresentação aplicável for diferente.</p>}
-   <p>Dados da programação preenchidos para revisão. Partida programada não comprova decolagem real.</p><p>{sourceAllowed&&compliance?.legalProfile?.actName||'Perfil ACT não disponível'}</p><div className="cc-reg-scenario-inputs">
-    <label>Partida programada / estimativa de decolagem<input type="datetime-local" aria-label="Decolagem base" value={form.takeoff} onChange={e=>update({takeoff:e.target.value})}/></label>
-    <label>Fuso explícito (UTC±HH:MM)<input aria-label="Deslocamento UTC" value={form.offset} onChange={e=>update({offset:e.target.value,reviewed:false,reviewRequired:true,publicationOffsetReviewed:false})} placeholder="-03:00"/></label>
-    <p>Os campos de voo, táxi e tarefas abaixo compõem o método “Decolagem, voo e táxi”. Na jornada programada, edite o encerramento acima; quando ele for estimado, pós-voo e tarefas atualizam a estimativa.</p>
-    <label>Duração em voo (min)<input type="number" min="1" max="1440" aria-label="Duração em voo em minutos" value={form.flight} onChange={e=>update({flight:e.target.value})}/><small>Estimativa informada. Não copie tempo de bloco como tempo em voo.</small></label>
-    <label>Táxi até parada dos motores (min)<input type="number" min="0" max="240" aria-label="Táxi de chegada em minutos" value={form.taxi} onChange={e=>update({taxi:e.target.value})}/></label>
+   {day&&<p>Apresentação na escala · {day.dutyReport||'ausente'} · {day.dutyReportSource==='published'?'publicada':day.dutyReport?'apresentação estimada a confirmar':'origem não comprovada'}.</p>}
+   <p>O perfil de ACT não comprova o regime da jornada. A previsão de encerramento não define o limite.</p>
+   <div className="cc-reg-scenario-inputs">
+    {canProjectTakeoff&&<label>Partida programada / estimativa de decolagem<input type="datetime-local" aria-label="Decolagem base" value={form.takeoff} onChange={e=>update({takeoff:e.target.value})}/></label>}
+    <label>Fuso explícito (UTC±HH:MM)<input aria-label="Deslocamento UTC" value={form.offset} onChange={e=>update({offset:e.target.value,reviewed:false,reviewRequired:true,publicationOffsetReviewed:false,acclimatizedClockReviewed:false,engineBasis:''})} placeholder="-03:00"/></label>
+    {canProjectTakeoff&&<><p>Use a duração em voo apenas para o método “Decolagem, voo e táxi”. Na jornada programada, o pós-voo e as tarefas atualizam somente o encerramento estimado.</p>
+    <label>Duração em voo (min)<input type="number" min="1" max="1440" aria-label="Duração em voo em minutos" value={form.flight} onChange={e=>update({flight:e.target.value})}/><small>Estimativa informada. Não copie tempo de bloco como tempo em voo.</small></label></>}
+    {canProjectFlight&&<><label>Táxi até parada dos motores (min)<input type="number" min="0" max="240" aria-label="Táxi de chegada em minutos" value={form.taxi} onChange={e=>update({taxi:e.target.value})}/></label>
     <label>Tipo de voo<select aria-label="Tipo de voo" value={form.operation} onChange={e=>update({operation:e.target.value,postFlight:e.target.value==='domestic'?'30':e.target.value==='international'?'45':''})}><option value="">A confirmar</option><option value="domestic">Doméstico</option><option value="international">Internacional</option></select></label>
-    <label>Pós-voo (min)<input type="number" aria-label="Pós-voo em minutos" value={form.postFlight} onChange={e=>update({postFlight:e.target.value})}/><small>Mínimo de referência: 30 doméstico / 45 internacional; outras tarefas somam.</small></label>
-    <label>Tarefas após pós-voo (min)<input type="number" min="0" aria-label="Tarefas posteriores em minutos" value={form.tasks} onChange={e=>update({tasks:e.target.value})}/><small>Informe 0 apenas se não houver tarefas adicionais.</small></label>
-    <label>Composição<select aria-label="Composição da tripulação" value={form.composition} onChange={e=>update({composition:e.target.value,reviewed:false})}><option value="">A confirmar</option><option value="simple">Simples</option><option value="augmented">Composta</option><option value="relief">Revezamento</option></select></label>
-    <label>Condição de aclimatação<select aria-label="Condição de aclimatação" value={form.acclimatization} onChange={e=>update({acclimatization:e.target.value,reviewed:false})}><option value="unknown">Indeterminado</option><option value="acclimatized">Aclimatado</option><option value="not_acclimatized">Não aclimatado</option></select></label>
-    <label>Limite normal de encerramento<input type="datetime-local" aria-label="Limite normal de encerramento" value={form.normalEnd} onChange={e=>update({normalEnd:e.target.value,reviewed:false,reviewRequired:true,limitSource:'Referência informada para esta simulação'})}/></label>
+    <label>Pós-voo (min)<input type="number" aria-label="Pós-voo em minutos" value={form.postFlight} onChange={e=>update({postFlight:e.target.value})}/><small>Mínimo de referência: 30 doméstico / 45 internacional; outras tarefas somam.</small></label></>}
+    <label>Tarefas posteriores (min)<input type="number" min="0" aria-label="Tarefas posteriores em minutos" value={form.tasks} onChange={e=>update({tasks:e.target.value})}/><small>Informe 0 apenas se não houver tarefas adicionais.</small></label>
+    <label>Composição<select aria-label="Composição da tripulação" value={form.composition} onChange={e=>update({composition:e.target.value,reviewed:false,engineBasis:''})}><option value="">A confirmar</option><option value="simple">Simples</option><option value="augmented">Composta</option><option value="relief">Revezamento</option></select></label>
+    <label>Condição de aclimatação<select aria-label="Condição de aclimatação" value={form.acclimatization} onChange={e=>update({acclimatization:e.target.value,reviewed:false,engineBasis:''})}><option value="unknown">Indeterminado</option><option value="acclimatized">Aclimatado</option><option value="not_acclimatized">Não aclimatado</option></select></label>
+    <label>Limite normal de encerramento<input type="datetime-local" aria-label="Limite normal de encerramento" disabled={activityPending} value={form.normalEnd} onChange={e=>update({normalEnd:e.target.value,engineBasis:'',regime:form.regime==='rbac117-b1'?'':form.regime,reviewed:false,reviewRequired:true})}/></label>
    </div>
-   <label className="cc-reg-review-limit"><input type="checkbox" aria-label="Confirmei o fuso dos horários publicados" checked={form.publicationOffsetReviewed} onChange={e=>update({publicationOffsetReviewed:e.target.checked,reviewed:false})}/>Confirmei o fuso dos horários publicados para usar a referência do motor.</label>
-   {sourceAllowed&&reference&&<button type="button" disabled={hasPositioning||form.presentation!==seed.presentation||form.timingChange!=='flight-delay'||form.composition!=='simple'||form.acclimatization!=='acclimatized'||!form.publicationOffsetReviewed||!offsetValid} onClick={useEngineReference}>Usar referência B.1 do motor</button>}
+   <label className="cc-reg-review-limit"><input type="checkbox" aria-label="Confirmei o fuso dos horários publicados" checked={form.publicationOffsetReviewed} onChange={e=>update({publicationOffsetReviewed:e.target.checked,reviewed:false})}/>Confirmei o fuso dos horários da simulação.</label>
+   {canOfferReference&&<><p>Para simular a B.1 com etapas operadas, escolha composição simples e tripulante aclimatado. Confirme o fuso, a apresentação e a hora aclimatada.</p><button type="button" disabled={!canUseReference} onClick={useEngineReference}>Usar referência B.1 do motor</button>{chosen&&!reference&&<p role="status">Apresentação insuficiente para obter a referência.</p>}</>}
    <label className="cc-reg-review-limit"><input type="checkbox" aria-label="Revisei a referência do limite normal" checked={form.reviewed} onChange={e=>update({reviewed:e.target.checked})}/>Revisei o limite normal aplicável à simulação.</label>
    <p>{form.limitSource}. Aclimatação informada: {acclimatization}.</p>
    {!known&&<ul aria-label="Dados pendentes">{selectedProjection.missing.map((item:string)=><li key={item}>{item}</li>)}</ul>}
    {known&&!useOperational&&<table><caption>Base informada e cenário · UTC{form.offset}</caption><thead><tr><th>Marco</th><th>Sem atraso</th><th>Cenário</th></tr></thead><tbody>{[['Pouso','landing'],['Motores','engineStop'],['Encerramento','dutyEnd']].map(([label,key])=><tr key={key}><th>{label}</th><td>{localClock(result.base[key],form.offset)}</td><td>{localClock(result.scenario[key],form.offset)}</td></tr>)}</tbody></table>}
    {useOperational&&!operationalConflict&&<table aria-label="Marcos da previsão operacional"><caption>Previsão operacional · {operationalRead.provider} · UTC{form.offset}</caption><thead><tr><th>Marco</th><th>Previsão selecionada</th></tr></thead><tbody><tr><th>Motores</th><td>{localClock(operationalRead.engineStopAt,form.offset)}</td></tr><tr><th>Encerramento</th><td>{localClock(operationalRead.dutyEndAt,form.offset)}</td></tr></tbody></table>}
-   {useOperational?<p>Chegada operacional + táxi informado, pós-voo e tarefas. Atraso manual não somado.</p>:<p>{form.method==='schedule'?'Jornada programada: compara encerramento publicado/estimado + atraso com o limite de referência. Tempos de pouso e táxi não são inferidos. ':''}Conta detalhada: decolagem + atraso + tempo em voo + táxi + pós-voo + tarefas. Limite do cenário: limite normal revisado {form.extension?'+ 60 min':'+ 0 min'}. O tempo de voo não recebe 60 minutos.</p>}
+   {!canProjectTakeoff&&!useOperational?<p>Compare o encerramento programado e o atraso com a referência revisada do operador.</p>:useOperational?<p>Chegada operacional + táxi informado, pós-voo e tarefas. Atraso manual não somado.</p>:<p>{form.method==='schedule'?'Jornada programada: compara encerramento publicado/estimado + atraso com o limite de referência. Tempos de pouso e táxi não são inferidos. ':''}Conta detalhada: decolagem + atraso + tempo em voo + táxi + pós-voo + tarefas. Limite do cenário: limite normal revisado {form.extension?'+ 60 min':'+ 0 min'}. O tempo de voo não recebe 60 minutos.</p>}
    <details><summary>Hipótese excepcional de extensão</summary><label className="cc-reg-extension-switch"><span>Simular extensão de 1 hora</span><input type="checkbox" role="switch" aria-label="Simular extensão de 1 hora" checked={form.extension} onChange={e=>update({extension:e.target.checked})}/></label><p>A hipótese não altera os dois prazos normais acima e depende das condições e decisão competentes.</p>{extensionMargin!==null&&<p>Margem da hipótese: {extensionMargin} min. Não é autorização operacional.</p>}</details>
-   <details><summary>Fontes e condições</summary><p>Lei 13.475/2017, arts. 35 §4 e 40; RBAC 117 EMD01, 117.3(n)(4) e B117.17(b), vigente desde 01/08/2024. Extensão depende de decisão e condições operacionais competentes.</p><p>ACT LATAM comissários 2025/2027, cláusula 3.3.1: adicional remuneratório não autoriza extensão. Manual/SGRF específico não comprovado. Repouso, madrugadas e limites acumulados: indeterminados nesta comparação temporal.</p><a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13475.htm" target="_blank" rel="noreferrer">Lei do Aeronauta</a><a href="https://pergamum.anac.gov.br/pergamum/vinculos/RBAC117EMD01.pdf" target="_blank" rel="noreferrer">RBAC 117 EMD01</a></details>
+   <details><summary>Fontes e condições</summary><p>Lei 13.475/2017, arts. 35 §4 e 40; RBAC 117 EMD01, 117.3(n)(4) e B117.17(b), vigente desde 01/08/2024. Extensão depende de decisão e condições operacionais competentes.</p><p>ACT, manual do operador e SGRF não verificados. Repouso, madrugadas e limites acumulados: indeterminados nesta comparação temporal.</p><a href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13475.htm" target="_blank" rel="noreferrer">Lei do Aeronauta</a><a href="https://pergamum.anac.gov.br/pergamum/vinculos/RBAC117EMD01.pdf" target="_blank" rel="noreferrer">RBAC 117 EMD01</a></details>
    <button type="button" onClick={()=>setDraft({key,basis,overrides:{}})}><RotateCcw aria-hidden="true"/> Restaurar programação</button>
   </details>
  </section>;

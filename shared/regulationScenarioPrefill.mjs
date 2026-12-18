@@ -90,7 +90,10 @@ export function regulationScheduleProjection(form){
  const manualReviewed=form.reviewed===true&&!form.limitSource?.startsWith('Motor existente');
  if(form.composition&&form.composition!=='simple'&&!manualReviewed)missing.push('Limite aplicável à composição informada');
  if(form.acclimatization==='not_acclimatized'&&!manualReviewed)missing.push('Limite aplicável à aclimatação informada');
- if(missing.length)return {state:'indeterminate',missing,base:{},scenario:{},authorization:'not_assessed'};
- const scenarioEnd=end+delay*60000,marginMinutes=(limit+(form.extension?60:0)*60000-scenarioEnd)/60000;
- return {state:marginMinutes>=0?'within_temporal_reference':'exceeds_temporal_reference',missing:[],marginMinutes,crossesReferenceDate:form.plannedEnd.slice(0,10)!==new Date(scenarioEnd+(form.offset[0]==='-'?-1:1)*(Number(form.offset.slice(1,3))*60+Number(form.offset.slice(4)))*60000).toISOString().slice(0,10),base:{dutyEnd:new Date(end).toISOString()},scenario:{dutyEnd:new Date(scenarioEnd).toISOString()},authorization:'not_assessed'};
+ // A valid forecast remains visible while the reference is pending.
+ const scenarioEnd=end!==null&&(departure===null||end>=departure)&&delay!==null&&delay<=1440?end+delay*60000:null;
+ const scenario=scenarioEnd===null?{}:{dutyEnd:new Date(scenarioEnd).toISOString()};
+ if(missing.length)return {state:'indeterminate',missing,base:{},scenario,authorization:'not_assessed'};
+ const marginMinutes=(limit+(form.extension?60:0)*60000-scenarioEnd)/60000;
+ return {state:marginMinutes>=0?'within_temporal_reference':'exceeds_temporal_reference',missing:[],marginMinutes,crossesReferenceDate:form.plannedEnd.slice(0,10)!==new Date(scenarioEnd+(form.offset[0]==='-'?-1:1)*(Number(form.offset.slice(1,3))*60+Number(form.offset.slice(4)))*60000).toISOString().slice(0,10),base:{dutyEnd:new Date(end).toISOString()},scenario,authorization:'not_assessed'};
 }

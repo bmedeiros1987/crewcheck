@@ -27,6 +27,9 @@ try {
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin);
   await page.getByText('Como foi calculado',{exact:true}).click();const explanation=page.getByRole('region',{name:'Concierge explica esta jornada'});await explanation.waitFor();
   const text=await explanation.innerText();assert.match(text,/04:10 · publicada/);for(const flight of ['QA4527','QA3036','QA3039'])assert(text.includes(flight));assert.match(text,/PS: deslocamento publicado/);assert.match(text,/não de pouso ou corte/);
+  assert.doesNotMatch(text,/Referência condicional do motor|09h00|13:10|ACT sintético/,'mixed OP and PS cannot silently pick a B.1 cell');
+  assert.equal(await page.getByLabel('Limite normal de encerramento',{exact:true}).inputValue(),'');
+  assert.equal(await page.getByRole('button',{name:'Usar referência B.1 do motor'}).count(),0);
   await explanation.getByRole('button',{name:'Confirmar próximo dado'}).click();assert.equal(await page.getByLabel('Composição da tripulação',{exact:true}).evaluate(el=>el===document.activeElement),true);
   await page.getByLabel('Composição da tripulação',{exact:true}).selectOption('simple');await explanation.getByRole('button',{name:'Confirmar próximo dado'}).click();assert.equal(await page.getByLabel('Condição de aclimatação',{exact:true}).evaluate(el=>el===document.activeElement),true);
   await page.getByLabel('Atraso previsto em minutos',{exact:true}).fill('60');assert.match(await explanation.innerText(),/atraso editável de 60 min/);

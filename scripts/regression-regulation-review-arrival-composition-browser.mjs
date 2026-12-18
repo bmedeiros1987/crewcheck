@@ -28,6 +28,7 @@ let browser;try{
   const baseline=process.env.EXPECT_REGULATION_REVIEW_BASELINE==='1';
   const result=page.getByLabel('Resultado automático condicional',{exact:true});
   await page.getByRole('button',{name:'Ajustar dados',exact:true}).click();
+  await page.getByRole('button',{name:'Simular B.1 simples',exact:true}).click();
   await page.getByLabel('Táxi de chegada em minutos',{exact:true}).fill('10');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Atraso previsto em minutos"]').disabled);
   await page.getByLabel('Apresentação da jornada',{exact:true}).fill('2032-10-20T12:30');
@@ -39,9 +40,9 @@ let browser;try{
   await composition.selectOption('augmented');await equipment.fill('A321');assert.equal(await composition.inputValue(),baseline?'simple':'augmented','P2 explicit composed survives NB edit');
   await composition.selectOption('relief');await equipment.fill('B789');assert.equal(await composition.inputValue(),baseline?'':'relief','P2 explicit relief survives WB edit');
   if(!baseline){for(const explicit of ['simple','augmented','relief','']){await composition.selectOption(explicit);await equipment.fill('A321');assert.equal(await composition.inputValue(),explicit);await equipment.fill('B789');assert.equal(await composition.inputValue(),explicit);}}
-  if(!baseline){await page.getByRole('button',{name:'Restaurar dados da escala'}).click();await composition.selectOption('simple');await equipment.fill('B789');assert.equal(await composition.inputValue(),'simple','explicit selection equal to default is still touched');await composition.selectOption('augmented');await page.evaluate(()=>window.renderAircraft('B789'));await page.waitForFunction(()=>document.querySelector('[aria-label="Composição da tripulação"]').value==='');await equipment.fill('A320');assert.equal(await composition.inputValue(),'simple','source revision clears touched marker');}
-  await page.getByRole('button',{name:'Restaurar dados da escala'}).click();await equipment.fill('B789');assert.equal(await composition.inputValue(),'','untouched composition may infer unknown');if(!baseline)assert.equal(await result.locator('[title="composição não comprovada"]').count(),1);await equipment.fill('A320');assert.equal(await composition.inputValue(),'simple','untouched composition may infer NB');
+  if(!baseline){await page.getByRole('button',{name:'Restaurar dados da escala'}).click();await composition.selectOption('simple');await equipment.fill('B789');assert.equal(await composition.inputValue(),'simple','explicit selection equal to default is still touched');await composition.selectOption('augmented');await page.evaluate(()=>window.renderAircraft('B789'));await page.waitForFunction(()=>document.querySelector('[aria-label="Composição da tripulação"]').value==='');await equipment.fill('A320');assert.equal(await composition.inputValue(),'','source revision clears composition, even for NB');}
+  await page.getByRole('button',{name:'Restaurar dados da escala'}).click();await equipment.fill('B789');assert.equal(await composition.inputValue(),'','untouched composition may infer unknown');if(!baseline)assert.equal(await result.locator('[title="composição não comprovada"]').count(),1);await equipment.fill('A320');assert.equal(await composition.inputValue(),'','untouched composition must not infer NB');
   assert.equal(external,0);assert.deepEqual(errors,[]);await context.close();
  }
- console.log((process.env.EXPECT_REGULATION_REVIEW_BASELINE==='1'?'CONFIRMED published defects: ':'PASS fixes: ')+'P1 presentation conflict no margin/fallback and P2 explicit composition preserved vs untouched inference, 3 zones offline');
+ console.log((process.env.EXPECT_REGULATION_REVIEW_BASELINE==='1'?'CONFIRMED published defects: ':'PASS fixes: ')+'P1 presentation conflict no margin/fallback and P2 explicit composition preserved, no NB inference, 3 zones offline');
 }finally{if(browser)await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});}
