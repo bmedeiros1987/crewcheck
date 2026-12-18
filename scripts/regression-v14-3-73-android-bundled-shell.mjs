@@ -44,13 +44,17 @@ class BundledShell {
     record WebResourceRequest(Uri getUrl, String getMethod) {}
     record WebResourceResponse(String mime, String encoding, InputStream data) {}
     BundledShell getAssets() { return this; }
-    InputStream open(String asset) { return InputStream.nullInputStream(); }
+    String opened;
+    InputStream open(String asset) { opened = asset; return InputStream.nullInputStream(); }
 
 ${method}
 
     static void check(String path, String mime, String charset) {
         var request = new WebResourceRequest(new Uri("crewcheck.online", path), "GET");
-        var response = new BundledShell().serveBundledCrewCheckAsset(request);
+        var shell = new BundledShell();
+        var response = shell.serveBundledCrewCheckAsset(request);
+        String expected = "crewcheck" + path + ("application/gzip".equals(mime) ? ".bin" : "");
+        if (mime != null && !expected.equals(shell.opened)) throw new AssertionError(shell.opened);
         if (mime == null ? response != null : response == null || !mime.equals(response.mime()) || !Objects.equals(charset, response.encoding())) {
             throw new AssertionError(path + " received " + response);
         }
@@ -58,6 +62,9 @@ ${method}
     public static void main(String[] args) {
         check(args[0], "application/javascript", "UTF-8");
         check("/assets/worker.MJS", "application/javascript", "UTF-8");
+        check("/ocr/v7/por.traineddata.gz", "application/gzip", null);
+        check("/ocr/v7/eng.traineddata.gz", "application/gzip", null);
+        check("/other/file.traineddata.gz", "application/octet-stream", null);
         check("/assets/index.js", "application/javascript", "UTF-8");
         check("/assets/logo.png", "image/png", null);
         check("/assets/worker.mjs.bin", "application/octet-stream", null);

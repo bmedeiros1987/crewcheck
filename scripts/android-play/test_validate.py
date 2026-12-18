@@ -21,7 +21,7 @@ class GateTests(unittest.TestCase):
         def entry(name):
             return dict(name=name, bytes=2, sha256=hashlib.sha256(b'ok').hexdigest())
         assets = dict(assets=[entry('por.traineddata.gz')], boundary=entry('worker-test.js'))
-        files = ['index.html', 'assets/pdf.worker.min-test.mjs', 'ocr/v7/por.traineddata.gz', 'ocr/v7/worker-test.js']
+        files = ['index.html', 'assets/pdf.worker.min-test.mjs', 'ocr/v7/por.traineddata.gz.bin', 'ocr/v7/worker-test.js']
         def bundle(omit=None, tamper=None):
             result = io.BytesIO()
             with zipfile.ZipFile(result, 'w') as archive:

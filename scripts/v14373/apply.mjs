@@ -53,7 +53,12 @@ tasks.register('generateCrewCheckOfflineAssets') {
         targetDir.mkdirs()
         copy {
             from(sourceDir) { exclude 'ocr/v7/**' }
-            from(crewCheckOcr) { into 'ocr/v7' }
+            from(crewCheckOcr) {
+                into 'ocr/v7'
+                // Android packaging treats .gz as a compressed asset. Preserve the
+                // exact compressed file that the OCR worker verifies by hash.
+                rename { name -> name.endsWith('.traineddata.gz') ? name + '.bin' : name }
+            }
             into targetDir
         }
     }
@@ -142,12 +147,14 @@ update('android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java', 
             if (path.startsWith("/api/")) return null;
             if (path.contains("..")) return null;
 
-            String assetPath = CREWCHECK_BUNDLED_ASSET_PREFIX + path;
+            boolean ocrModel = path.startsWith("/ocr/v7/") && path.endsWith(".traineddata.gz");
+            String assetPath = CREWCHECK_BUNDLED_ASSET_PREFIX + path + (ocrModel ? ".bin" : "");
             InputStream input = getAssets().open(assetPath);
             String lower = path.toLowerCase(Locale.ROOT);
             // PDF.js loads a module worker. WebView requires a JavaScript MIME type for .mjs too.
             boolean javascript = lower.endsWith(".js") || lower.endsWith(".mjs");
             String mime = lower.endsWith(".html") ? "text/html"
+                    : ocrModel ? "application/gzip"
                     : javascript ? "application/javascript"
                     : lower.endsWith(".css") ? "text/css"
                     : lower.endsWith(".json") ? "application/json"

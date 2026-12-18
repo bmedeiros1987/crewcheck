@@ -50,6 +50,9 @@ def validate_mobile_assets(bundle, manifest):
         assert len(workers) == 1 and archive.getinfo(workers[0]).file_size, 'Missing or ambiguous PDF worker'
         for asset in [*manifest['assets'], manifest['boundary']]:
             name = root + 'ocr/v7/' + asset['name']
+            # Match the Android-only alias used by the WebView asset handler.
+            if name.endswith('.traineddata.gz'):
+                name += '.bin'
             assert names.count(name) == 1, 'Missing or duplicate mobile OCR asset: ' + name
             assert archive.getinfo(name).file_size == asset['bytes'], 'Wrong OCR asset length: ' + name
             assert hashlib.sha256(archive.read(name)).hexdigest() == asset['sha256'], 'Wrong OCR hash: ' + name
