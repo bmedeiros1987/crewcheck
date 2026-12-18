@@ -14,6 +14,7 @@ const dsrAdapter=createRequire(import.meta.url)(adapterFile);
 // dependency graph rather than suppressing the new surfaces with empty mocks.
 const forecastFile=path.join(adapterDir,'forecasts.cjs'),runtimeRequire=createRequire(import.meta.url);
 await build({stdin:{contents:`
+export {observedPayrollPart} from './client/src/lib/payrollPaymentComposition';
 export {default as VacationForecast} from './client/src/components/finance/VacationForecast';
 export {default as ThirteenthForecast} from './client/src/components/finance/ThirteenthForecast';
 export {default as PayrollPaymentCard} from './client/src/components/finance/PayrollPaymentCard';
@@ -172,4 +173,116 @@ const explicitZero=c.subject.calculateSalary([event('ZZZ')],roster);
 assert.equal(explicitZero.dsr.observedSubtotalMinor,0);assert.ok(!statementValue(explicitZero).includes('Não calculável'),'Confirmed zero remains a known subtotal');
 assert.ok(Number.isNaN(explicitZero.gross));
 console.log('PASS statement observed subtotal: revoked/foreign/stale competence, duplicate month, day scope refused; explicit zero retained without certifying gross/net');
+// Exercise the real projection and salary screens, including a rate gap.
+Object.assign(cfg,{configured:true,requiresManualFunction:false,dayKmMetric:1,nightKmMetric:2});
+const projection=(salary,extra={})=>renderToStaticMarkup(c.subject.SalaryReliableView({bundle:{roster}}).props.render({
+  snapshots:[{roster,snapshot:{roster,salary},source:'synthetic'}],range,missing:[],controls:null,graph:null,...extra,
+}));
+const kmPanel=html=>html.match(/<section[^>]*data-salary-km-estimate[^>]*>([\s\S]*?)<\/section>/)?.[1];
+const fresh=c.subject.calculateSalary([event('GRU')],roster);
+const km=fresh.rows[0].km;assert(km>0);
+const displayed=kmPanel(projection(fresh));
+assert.ok(displayed,'salary view must expose the geographic estimate independently of final gross');
+assert.ok(displayed.includes(km.toLocaleString('pt-BR')+' km'));
+assert.match(displayed,/linha reta/);
+assert.ok(displayed.includes('R$ '+km.toLocaleString('pt-BR',{minimumFractionDigits:2})), 'Only the observed production, excluding fixed and sector additions');
+assert.match(projection(fresh),/Rateio estimado por duração/);
+for(const dsr of [{...fresh.dsr,isCurrent:()=>false},{...fresh.dsr,composition:{...fresh.dsr.composition,ownerId:'synthetic-b'}},{...fresh.dsr,composition:{...fresh.dsr.composition,competence:'2032-01'}}]){
+ const hidden=projection({...fresh,dsr});assert.equal(kmPanel(hidden),undefined);
+ assert.doesNotMatch(hidden,/QA1001/,'No previous or foreign route in the items list');
+}
+const duplicateSource={roster,snapshot:{roster,salary:fresh},source:'synthetic'};
+assert.equal(kmPanel(projection(fresh,{snapshots:[duplicateSource,duplicateSource]})),undefined);
+const hiddenSettings=c.useFinancialPrivacy;
+// The financial text masker only replaces currency, not raw distances.
+c.useFinancialPrivacy=()=>({hidden:true,text:value=>value,amount:()=> 'R$ •••'});c.hiddenValue='R$ •••';
+assert.doesNotMatch(kmPanel(projection(fresh)),/R\$\s*\d|\d+ km/);
+assert.doesNotMatch(projection(fresh),/Rateio estimado por duração/);
+c.useFinancialPrivacy=hiddenSettings;
+const revised=c.subject.calculateSalary([event('GRU'),{...event('ZZZ'),id:'synthetic-other'}],roster);
+assert.equal(kmPanel(projection(revised,{range:c.financialRange('day','2032-02','2032-02-03','','')})),undefined,'exclude flights outside selected date');
+assert.equal(kmPanel(projection(fresh)),undefined,'old source receipt invalid after roster revision');
+assert.match(kmPanel(projection(revised)),/1 de 2 trechos/);
+assert.match(kmPanel(projection(revised)),/parcial/i);
+Object.assign(cfg,{nightKmMetric:NaN});
+const oneRate=c.subject.calculateSalary([event('GRU')],roster);
+assert.match(kmPanel(projection(oneRate)),/R\$\s*[\d.]+,00/);
+assert.doesNotMatch(projection(oneRate),/NaN/,'unused tariff should not print NaN');
+Object.assign(cfg,{dayKmMetric:NaN,nightKmMetric:NaN});
+const noRate=c.subject.calculateSalary([event('GRU')],roster);
+assert.ok(kmPanel(projection(noRate)).includes(km.toLocaleString('pt-BR')+' km'));
+assert.match(kmPanel(projection(noRate)),/tarifa/i);
+assert.doesNotMatch(kmPanel(projection(noRate)),/R\$/,'No monetary fallback for missing tariff');
+const noRoute=c.subject.calculateSalary([event('ZZZ')],roster);
+assert.match(kmPanel(projection(noRoute)),/Distância pendente/);assert.doesNotMatch(kmPanel(projection(noRoute)),/0 km|R\$/);
+console.log('PASS current, unique, owned source · straight-line estimate · privacy · missing route/rate · revision');
+
+// A full-period KM panel must agree with the observed monthly production
+// components. Neither the fixed base nor per-flight display rounding belongs in it.
+{
+  const periodItem = (nominalMonth, dates, perLeg) => {
+   const mm=String(nominalMonth).padStart(2,'0');
+   const source={year:2032,month:nominalMonth,days:dates.map(d=>({date:d+'/'+mm+'/2032'}))};
+   const flights=dates.map(d=>{
+    const iso='2032-'+mm+'-'+d;
+    return {...event('GRU'),id:'synthetic-'+iso,iso,day:{date:d+'/'+mm+'/2032'},date:new Date(iso+'T12:00:00Z')};
+   });
+   Object.assign(cfg,{baseConfigured:true,basePay:100,dayKmMetric:perLeg/km,nightKmMetric:perLeg/km});
+   const salary=c.subject.calculateSalary(flights,source);
+   assert.equal(salary.rows.length,dates.length);
+   return {roster:source,snapshot:{roster:source,salary},source:'synthetic'};
+  };
+  const january=periodItem(1,['02','23'],1.002),february=periodItem(2,['02'],1.004);
+  const periodPanel=(items,start='2032-01-01',end='2032-02-29')=>kmPanel(projection(items[0].snapshot.salary,{
+   snapshots:items,range:c.financialRange('custom','','',start,end)
+  }));
+  for(const item of [january,february])assert.equal(item.snapshot.salary.dsr.observedParts.find(p=>p.key==='production').amountMinor,item===january?200:100);
+  assert.match(periodPanel([january,february]),/R\$ 3,00/,'sum the observed monthly cents, independent of raw flight precision and gross');
+  assert.match(periodPanel([january,february],'2032-01-20','2032-02-05'),/R\$ 2,01/,'only selected lines when the range cuts through a month');
+  const sourceDsr=january.snapshot.salary.dsr;
+  const overrideDsr=change=>({...january,snapshot:{...january.snapshot,salary:{...january.snapshot.salary,dsr:{...sourceDsr,...change}}}});
+  const changeProduction=(items,fields)=>items.map(p=>p.key==='production'?{...p,...fields}:p);
+  for(const change of [
+   {observedParts:sourceDsr.observedParts.filter(p=>p.key!=='production')},
+   {observedParts:[...sourceDsr.observedParts,sourceDsr.observedParts.find(p=>p.key==='production')]},
+   {observedParts:changeProduction(sourceDsr.observedParts,{amountMinor:Number.MAX_SAFE_INTEGER})},
+   {components:changeProduction(sourceDsr.components,{revision:0})},
+   {components:changeProduction(sourceDsr.components,{revision:sourceDsr.composition.revision+1})},
+   {components:changeProduction(sourceDsr.components,{ownerId:'synthetic-b'})},
+   {components:changeProduction(sourceDsr.components,{effectiveTo:'2032-01-10'})},
+  ]){
+   const panel=periodPanel([overrideDsr(change),february]);
+   assert.doesNotMatch(panel,/R\$/,'inconsistent monthly evidence must not display an amount');
+   assert.match(panel,/linha reta/);
+  }
+  const explicitZero=periodItem(3,['02'],0);
+  assert.match(periodPanel([explicitZero],'2032-03-01','2032-03-31'),/R\$ 0,00/);
+  // This checks presentation consistency, not the employer's rounding rule.
+  const janCent=periodItem(1,['02'],230.124), febCent=periodItem(2,['02'],230.124);
+  assert.match(periodPanel([janCent,febCent]),/R\$ 460,24/);
+  assert.match(periodPanel([janCent,febCent],'2032-01-02','2032-02-02'),/R\$ 460,25/);
+  const flightItem=(month,nightKmMetric,offset=0,flight='QA1001')=>{
+   const iso=month===1?'2032-01-31':'2032-02-01';
+   const day={date:iso.split('-').reverse().join('/')};
+   const source={year:2032,month,days:[day]};
+   const stage={...event('GRU'),iso,day,flightNumber:flight,salaryClockKnown:true,
+    canonical:{date:iso,startDateTime:'2032-02-01T0'+offset+':30:00-03:00',endDateTime:'2032-02-01T0'+(offset+1)+':30:00-03:00'}};
+   Object.assign(cfg,{dayKmMetric:1,nightKmMetric});
+   const salary=c.subject.calculateSalary([stage],source);
+   return {roster:source,snapshot:{roster:source,salary},source:'synthetic'};
+  };
+  const janReplay=flightItem(1,1),febReplay=flightItem(2,1);
+  const repeatedPanel=periodPanel([janReplay,febReplay]);
+  assert.match(repeatedPanel,/Saída repetida/);
+  assert.match(repeatedPanel,/1 de 1 trecho/);
+  assert(repeatedPanel.includes('R$ '+km.toLocaleString('pt-BR',{minimumFractionDigits:2})));
+  assert.equal(periodPanel([febReplay,janReplay]),repeatedPanel,'independent of history response order');
+  const changed=periodPanel([janReplay,flightItem(2,2)]);
+  assert.match(changed,/1 de 1 trecho/);
+  assert.doesNotMatch(changed,/R\$/,'conflicting tariffs do not choose a month or pay twice');
+  assert.match(periodPanel([janReplay,flightItem(2,1,1)]),/2 de 2 trechos/,'another instant is not an exact replay');
+  assert.match(periodPanel([janReplay,flightItem(2,1,0,'QA1002')]),/2 de 2 trechos/,'a different flight is not an exact replay');
+  console.log('PASS cross-month departures, conflicting prices, ordered and reverse, independent clocks and numbers');
+console.log('PASS monthly production cents, independent gross, partial range, invalid component and explicit zero');
+}
 fs.rmSync(adapterDir,{recursive:true,force:true});

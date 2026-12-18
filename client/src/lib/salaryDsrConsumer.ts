@@ -10,9 +10,15 @@ const keys:SalaryComponentKey[]=['base','fixedAdditions','production','reserve',
 const finalAmountFormat=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
 const cents=(value:number|null)=>value!==null&&Number.isFinite(value)&&value>=0?decimalToMinor(finalAmountFormat.format(value),'BRL'):null;
 /** Sector additions use their own evidence, independently of geographic KM. */
-export function observedSalaryFlightSubtotal(rows:ReadonlyArray<{production:number;chief:number;instructor:number;distanceKnown:boolean;timeKnown:boolean;chiefEligible:boolean;instructorEvidence?:boolean}>,key:'production'|'chief'|'instructor'){
- const known=rows.filter(row=>(key==='production'?row.distanceKnown&&row.timeKnown:key==='chief'?row.chiefEligible===true:row.instructorEvidence===true)&&Number.isFinite(row[key])&&row[key]>=0);
- return known.length?known.reduce((sum,row)=>sum+row[key],0):null;
+export function observedSalaryFlightSubtotal(rows:ReadonlyArray<{production:number;partialProduction?:number;chief:number;instructor:number;distanceKnown:boolean;timeKnown:boolean;chiefEligible:boolean;instructorEvidence?:boolean}>,key:'production'|'chief'|'instructor'){
+ // A known tariff band contributes only to the observed subtotal. The
+ // complete leg and gross stay unavailable until all used bands are priced.
+ const known=rows.flatMap(row=>{
+  const eligible=key==='production'?row.distanceKnown&&row.timeKnown:key==='chief'?row.chiefEligible===true:row.instructorEvidence===true;
+  const value=key==='production'&&!Number.isFinite(row.production)?row.partialProduction:row[key];
+  return eligible&&value!==undefined&&Number.isFinite(value)&&value>=0?[value]:[];
+ });
+ return known.length?known.reduce((sum,value)=>sum+value,0):null;
 }
 let sequence=0;
 let active:{isCurrent:()=>boolean}|null=null;

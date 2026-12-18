@@ -35,3 +35,44 @@ export function assessSalaryActivities<T extends SalaryActivityEvent>(events: re
   return { rows, knownHours, knownAmount, knownCount: known.length, pendingCount, complete,
     hours: complete ? knownHours : NaN, amount: complete ? knownAmount : NaN };
 }
+
+/** Elapsed time, not corporate payroll codes. "Special" is Sunday or a
+ * configured holiday. PS/extra affects tariff grouping only, never distance. */
+export type FlightTimeBands = { regularDay: number; regularNight: number; specialDay: number; specialNight: number };
+
+/** Only an operational estimate. Rounding cumulative boundaries keeps the
+ * existing premium rounding in a single band, and conserves every whole km. */
+export function estimatedFlightKmBands(km: number, ms: FlightTimeBands): FlightTimeBands | null {
+  if (!Number.isSafeInteger(km) || km <= 0 || Object.values(ms).some(value => !Number.isSafeInteger(value) || value < 0)) return null;
+  const special = ms.specialDay + ms.specialNight;
+  const premium = special + ms.regularNight;
+  const duration = premium + ms.regularDay;
+  if (!Number.isSafeInteger(duration) || !duration) return null;
+  const boundary = (elapsed: number) => Math.round(km * elapsed / duration);
+  const specialDay = boundary(ms.specialDay);
+  const specialTotal = boundary(special);
+  const premiumTotal = boundary(premium);
+  return { regularDay: km - premiumTotal, regularNight: premiumTotal - specialTotal,
+    specialDay, specialNight: specialTotal - specialDay };
+}
+
+// Each month was already reconciled separately. Only match a published
+// departure across months inside the current account's selected range.
+export function distinctSalaryDepartures<T extends {iso:string; departureKey?:string}>(input:readonly T[]) {
+  const byDeparture = new Map<string,T[]>();
+  for (const row of input) {
+    if (!row.departureKey) continue;
+    const group = byDeparture.get(row.departureKey) || [];
+    group.push(row);
+    byDeparture.set(row.departureKey,group);
+  }
+  const repeated = new Map<T,T[]>();
+  const copies = new Set<T>();
+  for (const group of byDeparture.values()) {
+    if (new Set(group.map(row=>row.iso.slice(0,7))).size < 2) continue;
+    group.sort((a,b)=>a.iso.localeCompare(b.iso));
+    repeated.set(group[0],group);
+    for (const copy of group.slice(1)) copies.add(copy);
+  }
+  return {rows:input.filter(row=>!copies.has(row)), repeated};
+}
