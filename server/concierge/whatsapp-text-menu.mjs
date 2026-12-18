@@ -2,7 +2,9 @@
 const APP = 'https://crewcheck.online/';
 export const WHATSAPP_TEXT_MENU = [
   '✈️ *CrewCierge · BETA*',
-  'Escreva sua pergunta ou o número da opção.',
+  'No piloto restrito, os números são só referências. Guarde esta lista.',
+  '💬 Pergunte “qual minha próxima jornada?” ou “que horas a van me pega no hotel?”.',
+  'No piloto, cada categoria vale uma vez (menu, jornada e van).',
   '',
   '📅 *ESCALA SALVA · 1–5*',
   '1. Programação de hoje',
@@ -29,11 +31,9 @@ export const WHATSAPP_TEXT_MENU = [
   '16. Regulamentação (no app)',
   '17. Preferências e canais (no app)',
   '',
-  '💬 Exemplos: “o que tenho amanhã?”, “que horas a van me pega no hotel?”, “METAR SBGR”.',
-  '',
-  '🔒 *ACESSO BETA* · WhatsApp restrito ao piloto autorizado. Respostas dependem dos dados disponíveis; avisarei quando faltar informação.',
-  'Telegram: alternativa gratuita de mensagens, conforme acesso e dados da conta. Vincule no app em Concierge → WhatsApp e Telegram.',
-  'Para rever as opções, escreva “menu”.',
+  '🔒 *ACESSO BETA* · Apenas para participantes autorizados. As respostas dependem dos dados disponíveis.',
+  'No app, experimente “o que tenho amanhã?”.',
+  'Para vincular o Telegram, abra Concierge → WhatsApp e Telegram no app.',
 ].join('\n');
 const replies = {
   '7': `Informe ou revise hotel/quarto no app, em Menu → Hotéis. Selecione a estadia correta antes de salvar: ${APP}?view=hotels`,
@@ -50,7 +50,7 @@ export function whatsappTextMenu(text, profile = {}) {
   if (profile.channel !== 'whatsapp' || profile.linked !== true || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(profile.email || '')) return null;
   if (typeof text !== 'string' || text.length > 600) return null;
   const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-  if (/^(?:\/(?:start|ajuda|help|comandos|menu)|oi|ola|bom dia|boa tarde|boa noite|menu|ajuda|comandos|inicio)[!.?]*$/.test(value)) return { reply: WHATSAPP_TEXT_MENU };
+  if (/^(?:\/(?:start|ajuda|help|comandos|menu)|oi|ola|bom dia|boa tarde|boa noite|menu|ajuda|comandos|inicio|voltar(?: ao menu)?)[!.?]*$/.test(value)) return { reply: WHATSAPP_TEXT_MENU };
   const option = value.match(/^(?:opcao\s+)?(\d{1,2})[.)]?$/)?.[1];
   if (!option) return null;
   if (replies[option]) return { reply: replies[option] };
