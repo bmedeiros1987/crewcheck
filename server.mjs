@@ -4257,6 +4257,11 @@ function serveStatic(req, res, url) {
       return;
     }
     const ext = path.extname(filePath).toLowerCase();
+    // Only the pinned OCR worker needs WebAssembly. Apply its own policy after
+    // a successful file read so an HTML fallback never inherits this permission.
+    if (req.method === 'GET' && req.url === '/ocr/v7/worker-f7266295819b4f8f.js') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    }
     const type = (ext === '.js' || ext === '.mjs') ? 'text/javascript; charset=utf-8' : ext === '.css' ? 'text/css; charset=utf-8' : ext === '.html' ? 'text/html; charset=utf-8' : ext === '.json' ? 'application/json; charset=utf-8' : 'application/octet-stream';
     res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store, no-cache, must-revalidate' });
     res.end(data);

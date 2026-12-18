@@ -19,6 +19,9 @@ on:
       - 'scripts/stay-editor/**'
       - 'scripts/v139/apply.mjs'
       - 'scripts/v139/preparation-cache.mjs'
+      - 'server.mjs'
+      - 'scripts/v1432/security-headers.snippet'
+      - 'scripts/v1433/apply.mjs'
       - 'scripts/regression-source-preparation-cache.mjs'
       - 'docs/stay-screenshot/**'
       - 'package.json'
@@ -46,6 +49,7 @@ jobs:
         run: |
           node scripts/regression-source-preparation-cache.mjs
           node scripts/regression-stay-screenshot-service-worker.mjs
+          node scripts/regression-stay-screenshot-csp.mjs
       - name: Materialize pinned public same-origin assets and verify budget/hashes
         run: node scripts/stay-screenshot-assets.mjs
       - name: Raw candidates, worker lifecycle and canonical stay contracts
@@ -93,6 +97,10 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/stay-ocr-browser" --ignore-scripts --no-audit --no-fund playwright@1.55.0
           node "$RUNNER_TEMP/stay-ocr-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify the OCR worker under the prepared server policy in Chromium
+        env:
+          STAY_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/stay-ocr-browser/package.json
+        run: node scripts/regression-stay-screenshot-csp.mjs --browser
       - name: Raw real pixels to fields, privacy, lifecycle and measured model-only cache
         env:
           STAY_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/stay-ocr-browser/package.json

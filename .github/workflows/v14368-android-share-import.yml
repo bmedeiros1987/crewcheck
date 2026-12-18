@@ -50,6 +50,13 @@ jobs:
         run: node scripts/regression-v14-3-68-android-share-import.mjs
       - name: Verify actual Android matcher and prepared receiver with synthetic URI grants
         run: node scripts/regression-android-pdf-share-receive.mjs
+      - name: Test one-time image selection and the PDF fallback
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -cp "$CREWCHECK_ANDROID_FRAMEWORK_JAR" -d "$classes" \
+            android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckFilePicker.java \
+            android-wrapper/app/src/test/java/com/crewcheck/app/CrewCheckFilePickerTest.java
+          java -cp "$classes:$CREWCHECK_ANDROID_FRAMEWORK_JAR" com.crewcheck.app.CrewCheckFilePickerTest
       - name: TypeScript check
         run: npx tsc --noEmit
       - name: Build offline web shell consumed by Android

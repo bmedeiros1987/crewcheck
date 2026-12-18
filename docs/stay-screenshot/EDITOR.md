@@ -2,7 +2,9 @@
 
 ## Scope
 
-First vertical: browser/PWA file picker → local OCR → editable/selectable review → local draft → existing explicit Save. No new backend/schema/sync, provider login, MyCrewCare session, paid service, third-party sharing, export, notification job or Android release. Android wrapper is deliberately unavailable in this UI until its PDF-only chooser and persistent image URI grant are addressed and validated separately. The existing PDF/financial/share pipelines are untouched.
+The browser, PWA and compatible Android wrappers offer local OCR for one selected hotel or transport screenshot. The editor shows an editable preview. Only explicitly selected fields enter the draft, and saving remains a separate step. There is no new backend, provider login, MyCrewCare session, export, sharing or notification job.
+
+On Android the editor requires a strict boolean true from `window.AndroidCrewCheckNative.supportsStayScreenshotPicker()`. Older wrappers retain the browser fallback. The Android chooser is restricted to the CrewCheck origin and a single PNG, JPEG or WebP. It requests temporary read access for that selection without a persistent image grant. PDF selection remains independent.
 
 A screenshot is an untrusted source, **not** authenticated MyCrewCare. Only `kind=stay` with a unique selected roster identity can use the feature. The target stay is visible. The user selects each group (hotel / hotel APZ / transport); defaults are unchecked. Applying the review only changes the editor draft. The existing Save button is the only operational persistence action. Sharing remains a separate existing preference, off for new records; import neither grants nor revokes an earlier user's choice.
 
@@ -26,4 +28,4 @@ Only immutable public OCR models may be cached; they are not user data. See `REA
 - Same-origin GET-only asset traffic; no screenshot/recognized text upload or unintended API write; storage excludes raw input and allows only normalized selected operational fields plus public-model cache.
 - Raw and canonically prepared TypeScript/build and browser bundles, preparation idempotence; current dependency audit and independent exact-snapshot review before branch/PR publication.
 
-Local Chromium remains unexecuted because of the known sandbox restriction. Functional/visual acceptance requires successful exact-head CI pixel tests; Android/device support is not claimed by web CI.
+Chromium tests exercise local image recognition, editing, cancellation, privacy and a simulated Android capability. Check the real system picker, cancellation, offline OCR, memory use and subsequent PDF selection on a physical Android device before release.

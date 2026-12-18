@@ -34,6 +34,7 @@ const baselineCssQueries=new Set([
   '/assets/brand/crewcheck-wallpaper-v1267.png?v=12.5.68',
   '/icons/crewcheck-icon-v3.png?brand=936-3656d39df50e',
 ]);
+const reviewedWorkerImports = new Set(['/crewcheck-gate-receiver-offline.js', '/crewcheck-push-offline.js']);
 const fixtureApplicationPaths=new Set(['/','/fixture.js','/api/platform/hotels/stays','/api/platform/home-address','/fault/ocr-silent.js','/fault/ocr-error.js']);
 const pwaShellCeiling=new Set(['/','/index.html','/manifest.json','/icons/crewcheck-icon-v2.png','/icons/crewcheck-icon-v2.png?brand=936-3656d39df50e','/icons/crewcheck-icon-v3.png?v=14340&brand=936-3656d39df50e','/icons/crewcheck-icon-v3.png?brand=936-3656d39df50e','/icons/crewcheck-icon-v3.png?v=14411&brand=936-3656d39df50e']);
 function servedPwaContract(source){
@@ -66,6 +67,10 @@ function fixtureRequestPolicy(cssSources,cssPaths,manifest){
 function assertFixtureRequest(request,origin,policy){
   const url=new URL(request.url);assert.equal(url.origin,origin,'No remote CDN/telemetry/upload request');assert(!url.username&&!url.password,'No URL credentials');
   assert.equal(request.method,'GET','No API or scheduler writes');assert.equal(request.bodyBytes,0,'No image/text/request body is uploaded');assert.equal(url.hash,'','No input encoded in URL fragment');
+  if(reviewedWorkerImports.has(url.pathname)){
+    assert(policy.pwa && request.swImport && request.resourceType==='other' && url.href===origin+url.pathname,'Only the exact local PWA script imports can load');
+    return;
+  }
   if(url.protocol==='blob:'){assert.equal(url.search,'');assert(policy.previewUrls.has(url.href)&&request.resourceType==='image','Only the exact local preview URL observed in the review DOM may be decoded');return;}
   if(url.pathname.startsWith('/ocr/')){assert.equal(url.search,'','OCR assets always have empty query, regardless of CSS');assert(policy.ocrPaths.has(url.pathname),'Only exact pinned OCR manifest paths are allowed');return;}
   if(policy.installAssets.has(url.pathname+url.search)&&request.resourceType==='fetch')return;
@@ -73,7 +78,7 @@ function assertFixtureRequest(request,origin,policy){
   assert(policy.applicationPaths.has(url.pathname)||(policy.stylesheets.has(url.pathname)&&request.resourceType==='stylesheet')||(policy.cssAssets.has(url.pathname)&&['image','font'].includes(request.resourceType)),'Unexpected request path: no dynamic/raw values in same-origin URLs');
 }
 function auditFixtureRequest(request,origin,policy){
-  const url=new URL(request.url),knownPath=policy.applicationPaths.has(url.pathname)||policy.stylesheets.has(url.pathname)||policy.ocrPaths.has(url.pathname)||policy.cssAssets.has(url.pathname+url.search)||policy.installAssets.has(url.pathname+url.search);
+  const url=new URL(request.url),knownPath=reviewedWorkerImports.has(url.pathname)||policy.applicationPaths.has(url.pathname)||policy.stylesheets.has(url.pathname)||policy.ocrPaths.has(url.pathname)||policy.cssAssets.has(url.pathname+url.search)||policy.installAssets.has(url.pathname+url.search);
   let allowed=true;try{assertFixtureRequest(request,origin,policy);}catch{allowed=false;}
   return{allowed,protocol:url.protocol,origin:url.origin===origin?'same-origin':'[unexpected origin redacted]',path:url.protocol==='blob:'?(policy.previewUrls.has(url.href)?'[local-preview]':'[unexpected object URL redacted]'):knownPath?url.pathname:'[unexpected path redacted]',query:policy.cssQueries.has(url.pathname+url.search)||policy.installAssets.has(url.pathname+url.search)?url.search:url.search?'[unexpected query redacted]':'',method:request.method,bodyBytes:request.bodyBytes,resourceType:request.resourceType};
 }
@@ -105,6 +110,15 @@ function verifyFixturePolicy(){
   const sw="const CREWCHECK_UPDATE_BUILD_ID='__CREWCHECK_UPDATE_BUILD_ID__';const CREWCHECK_UPDATE_ASSETS=[];const CACHE_NAME='crewcheck-v14.3-offline-shell';const RUNTIME_CACHE='crewcheck-v14.3-offline-runtime';const APP_SHELL=['/','/index.html','/manifest.json','/icons/crewcheck-icon-v2.png'];";
   assert.equal(servedPwaContract(sw).shell.length,4);assert.throws(()=>servedPwaContract(sw.replace('/icons/crewcheck-icon-v2.png','/icons/crewcheck-icon-v2.png?raw=x')));assert.throws(()=>servedPwaContract(sw.replace('crewcheck-v14.3-offline-shell','arbitrary-cache')));
   const installUrl='/icons/crewcheck-icon-v2.png?brand=936-3656d39df50e',installRequest={...request,url:'https://fixture.invalid'+installUrl,resourceType:'fetch'},pwaPolicy={...policy,installAssets:new Set([installUrl])};assert.throws(()=>assertFixtureRequest(installRequest,'https://fixture.invalid',policy));assertFixtureRequest(installRequest,'https://fixture.invalid',pwaPolicy);assert.throws(()=>assertFixtureRequest({...installRequest,url:installRequest.url+'&raw=x'},'https://fixture.invalid',pwaPolicy));
+  for (const path of reviewedWorkerImports) {
+    const swRequest={url:'https://fixture.invalid'+path,method:'GET',bodyBytes:0,resourceType:'other',swImport:true};
+    const controlled={...policy,pwa:true};
+    assertFixtureRequest(swRequest,'https://fixture.invalid',controlled);
+    assert.throws(()=>assertFixtureRequest(swRequest,'https://fixture.invalid',policy));
+    for(const patch of [{url:swRequest.url+'?raw=invalid'},{url:swRequest.url+'#raw'},{url:swRequest.url+'-copy'},{url:'https://other.invalid'+path},{swImport:false},{resourceType:'fetch'},{bodyBytes:1},{method:'POST'}]) {
+      assert.throws(()=>assertFixtureRequest({...swRequest,...patch},'https://fixture.invalid',controlled));
+    }
+  }
   const swCssRequest={...request,resourceType:'fetch'},swCssPolicy={...policy,installAssets:new Set(policy.cssAssets)};assert.throws(()=>assertFixtureRequest(swCssRequest,'https://fixture.invalid',policy));assertFixtureRequest(swCssRequest,'https://fixture.invalid',swCssPolicy);assert.throws(()=>assertFixtureRequest({...swCssRequest,url:swCssRequest.url+'&raw=x'},'https://fixture.invalid',swCssPolicy));
   const previewRequest={...request,url:'blob:https://fixture.invalid/synthetic-preview-id'},previewPolicy={...policy,previewUrls:new Set([previewRequest.url])};assert.throws(()=>assertFixtureRequest(previewRequest,'https://fixture.invalid',policy));assertFixtureRequest(previewRequest,'https://fixture.invalid',previewPolicy);for(const patch of [{url:'blob:https://fixture.invalid/other-id'},{url:'blob:https://remote.invalid/synthetic-preview-id'},{resourceType:'fetch'},{method:'POST'},{bodyBytes:1},{url:previewRequest.url+'?raw=x'},{url:previewRequest.url+'#raw'}])assert.throws(()=>assertFixtureRequest({...previewRequest,...patch},'https://fixture.invalid',previewPolicy));assert(!JSON.stringify(auditFixtureRequest(previewRequest,'https://fixture.invalid',previewPolicy)).includes('synthetic-preview-id'),'Object URL identifiers stay in RAM, never diagnostics');
   for(const pathname of ['/api/platform/hotels/stays','/ocr/v7/eng.traineddata.gz'])assertFixtureRequest({...request,url:'https://fixture.invalid'+pathname,resourceType:'fetch'},'https://fixture.invalid',policy);
@@ -233,9 +247,9 @@ async function assertReleased(page){await page.waitForFunction(()=>window.ocrAud
 async function newPage(origin,{timezoneId='UTC',width=390,seed=true,pwa=false}={}){
   // Chromium may classify the SW's forwarding of a CSS image/font as fetch.
   // This changes only request classification, never the exact permitted URLs.
-  const policy={...requestPolicy,previewUrls:new Set(),...(pwa?{applicationPaths:new Set([...requestPolicy.applicationPaths,'/sw.js','/crewcheck-push-offline.js',...pwaContract.shell.filter(asset=>!asset.includes('?'))]),installAssets:new Set([...pwaContract.shell,...prodCssPaths,'/fixture.js',...requestPolicy.cssAssets])}:{})};
+  const policy={...requestPolicy,previewUrls:new Set(),...(pwa?{pwa:true,applicationPaths:new Set([...requestPolicy.applicationPaths,'/sw.js',...pwaContract.shell.filter(asset=>!asset.includes('?'))]),installAssets:new Set([...pwaContract.shell,...prodCssPaths,'/fixture.js',...requestPolicy.cssAssets])}:{})};
   const context=await browser.newContext({timezoneId,viewport:{width,height:844},serviceWorkers:pwa?'allow':'block'}),observed=[],errors=[];
-  context.on('request',request=>{const item={url:request.url(),method:request.method(),bodyBytes:request.postDataBuffer()?.byteLength||0,resourceType:request.resourceType()};observed.push(item);requestTraceRam.push({request:item,origin,policy,pwa});});
+  context.on('request',request=>{const item={url:request.url(),method:request.method(),bodyBytes:request.postDataBuffer()?.byteLength||0,resourceType:request.resourceType(),swImport:request.serviceWorker()?.url()===origin+'/sw.js'};observed.push(item);requestTraceRam.push({request:item,origin,policy,pwa});});
   await context.addInitScript(({seed})=>{
     if(!localStorage.getItem('crewcheck_auth_user')){localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'A',base:'CWB'}));localStorage.setItem('crewcheck_auth_token','synthetic-A');}
     if(seed&&!localStorage.getItem('crewcheck_stay_editor_v2:A'))localStorage.setItem('crewcheck_stay_editor_v2:A',JSON.stringify({version:2,accountId:'A',defaultLeadMinutes:90,defaultWithoutBreakfastMinutes:60,timeZonePreference:'local',stays:{'synthetic-stay':{eventId:'synthetic-stay',signature:'synthetic-stay|2032-10-21T03:00:00Z|2032-10-22T02:59:00Z|CWB|CWB',draft:{hotelName:'Hotel manual preservado',airport:'CWB',stayDate:'2032-10-21',room:'407-MANUAL',presentationTime:'04:20',leadMinutes:'45',shareSameHotel:false},timeZone:'America/Sao_Paulo',apzDate:'2032-10-22',apzSource:'manual',apzConfirmed:true,choice:{mode:'relative',leadMinutes:45},breakfastPlan:'with',alarmState:'cancelled'}}}));
@@ -256,7 +270,7 @@ try{
   for(const [mime,timezoneId,dark,width] of [['image/png','UTC',false,390],['image/jpeg','Asia/Tokyo',true,1280],['image/webp','America/Sao_Paulo',false,390]]){
     const{context,page,verify}=await newPage(origin,{timezoneId,width});const before=await saved(page);const initialWrites=await page.evaluate(()=>window.ocrAudit.storageWrites);
     await page.getByRole('button',{name:labels.open,exact:true}).click();const disclosure=review(page).locator('details'),summary=disclosure.locator('summary');assert.equal(await summary.textContent(),'Como funciona');assert.equal(await disclosure.evaluate(element=>element.open),false,'Optional explanation starts collapsed');
-    assert(await review(page).getByText('Leitura no aparelho, sem upload. Revise antes de usar.',{exact:true}).isVisible());assert(await review(page).getByText('Print não verificado pelo MyCrewCare. Escolha os campos; salve no editor.',{exact:true}).isVisible(),'Origin, selection and explicit Save remain outside the collapsed explanation');assert.equal(await disclosure.locator('p').first().isVisible(),false);
+    assert(await review(page).getByText('Leitura no aparelho, sem upload. Revise antes de usar.',{exact:true}).isVisible());assert(await review(page).getByText('Print não verificado pelo MyCrewCare. Escolha os campos e salve no editor.',{exact:true}).isVisible(),'Origin, selection and explicit Save remain outside the collapsed explanation');assert.equal(await disclosure.locator('p').first().isVisible(),false);
     await summary.focus();await summary.press('Enter');assert.equal(await disclosure.evaluate(element=>element.open),true,'Keyboard Enter opens the explanation');assert(await disclosure.locator('p').first().isVisible());await summary.press('Space');assert.equal(await disclosure.evaluate(element=>element.open),false,'Keyboard Space closes the explanation');assert.equal(await page.evaluate(()=>window.ocrAudit.created),0,'Opening or toggling help never starts OCR');assert.equal(await page.evaluate(()=>window.ocrAudit.storageWrites),initialWrites,'Disclosure does not write storage');assert.deepEqual(await saved(page),before,'Disclosure never changes the operational stay');
     const image=await makeImage(page,{mime,dark,lines:mime==='image/webp'?linesEN:linesPT});const started=Date.now();await startImport(page,image);await waitReview(page);
     assert.equal(await page.getByRole('textbox',{name:'Hotel',exact:true}).inputValue(),'Hotel manual preservado','OCR cannot overwrite the editor without selecting/confirming fields');
@@ -410,9 +424,38 @@ try{
   {
     const{context,page,verify}=await newPage(origin);const before=await saved(page);const image=await makeImage(page);image.mimeType='image/jpeg';await startImport(page,image);await review(page).getByRole('alert').waitFor();assert.equal(await page.evaluate(()=>window.ocrAudit.created),0,'Conflicting declared MIME and PNG signature is rejected before OCR');await assertReleased(page);assert.deepEqual(await saved(page),before);await verify();await context.close();results.push({case:'reject-mime-signature-mismatch',status:'passed'});
   }
-  // Native Android chooser has not been patched in this web-only feature and must not promise support.
+  // Stay compatible with the old PDF-only bridge. A stale or broken bridge
+  // must never be treated as an affirmative capability.
+  for (const mode of ['legacy', 'declined', 'throws', 'string']) {
+    const {context,page,verify}=await newPage(origin);
+    await page.evaluate(mode=>{
+      window.AndroidCrewCheckNative=mode==='legacy'?{}:{supportsStayScreenshotPicker() {
+        if(mode==='throws') throw Error('bridge unavailable');
+        return mode==='string'?'true':false;
+      }};
+      window.fixtureChange('signature');
+    },mode);
+    await page.getByText('Esta versão do app não aceita imagens.',{exact:false}).waitFor();
+    assert.equal(await page.getByRole('button',{name:labels.open,exact:true}).count(),0);
+    await verify();await context.close();results.push({case:'native-picker-'+mode,status:'passed'});
+  }
   {
-    const{context,page,verify}=await newPage(origin);await page.evaluate(()=>{window.AndroidCrewCheckNative={};window.fixtureChange('signature');});await page.waitForFunction(()=>document.body.textContent.includes('seletor do app Android ainda não aceita imagens'));assert.equal(await page.getByRole('button',{name:labels.open,exact:true}).count(),0);await verify();await context.close();results.push({case:'honest-native-availability',status:'passed'});
+    // This checks the UI contract with a simulated capability, not Android's chooser.
+    const {context,page,verify}=await newPage(origin);
+    await page.evaluate(()=>{
+      window.AndroidCrewCheckNative={supportsStayScreenshotPicker:()=>true};
+      window.fixtureChange('signature');
+    });
+    const before=await saved(page);
+    await page.getByRole('button',{name:labels.open,exact:true}).click();
+    const input=page.getByLabel(labels.file,{exact:true});
+    assert.equal(await input.getAttribute('accept'),'image/png,image/jpeg,image/webp');
+    assert.equal(await input.getAttribute('multiple'),null);
+    await startImport(page,await makeImage(page));await waitReview(page);
+    assert.match(await page.getByLabel(labels.hotel,{exact:true}).inputValue(),/Hotel Sintetico Aurora/i);
+    await page.getByRole('button',{name:labels.cancel,exact:true}).click();
+    await assertReleased(page);assert.deepEqual(await saved(page),before);
+    await verify();await context.close();results.push({case:'native-picker-ui-contract',status:'passed'});
   }
   assert(requests.every(request=>request.method==='GET'),'No server mutation or alarm request across suite');
   fs.writeFileSync(path.join(artifacts,'results.json'),JSON.stringify({scope:'synthetic web/PWA only; no Android/device claim; production local CSS with local fallback fonts',deniedBaseline,results},null,2));

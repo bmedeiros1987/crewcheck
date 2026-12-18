@@ -63,7 +63,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     // CrewCheck v10.8.49 — Reliable Location, Web permissions, Routes/Directions fallback e iFlight compacto.
-    private static final int FILE_CHOOSER_REQUEST_CODE = 4242;
+    private static final int FILE_CHOOSER_REQUEST_CODE = CrewCheckFilePicker.PDF_REQUEST;
     private static final int NATIVE_PDF_PICKER_REQUEST_CODE = 4343;
     private static final int LOCATION_PERMISSION_REQUEST_CODE = 4545;
     private static final int NOTIFICATION_PERMISSION_REQUEST_CODE = 4646;
@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private TextView portalStatusText;
     private TextView portalMaskStatusText;
     private View portalMaskView;
-    private ValueCallback<Uri[]> filePathCallback;
+    private CrewCheckFilePicker filePicker;
     private String activeIFlightRequestId;
     private String activeIFlightConfigJson = "{}";
     private boolean closingPortalWithResult = false;
@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
         rootLayout.addView(webView);
 
         configureWebView(webView, false);
+        filePicker = new CrewCheckFilePicker(this, webView);
         stayAlarmHost = StayAlarmHostAndroid.install(this, webView);
         webView.addJavascriptInterface(new CrewCheckIFlightBridge(), "AndroidCrewCheckIFlight");
         webView.addJavascriptInterface(new CrewCheckNativeBridge(), "AndroidCrewCheckNative");
@@ -160,6 +161,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 super.onPageStarted(view, url, icon);
+                filePicker.cancel();
                 if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
             }
             @Override
@@ -176,6 +178,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                filePicker.pageReady(url);
                 if (!isCrewCheckWebUrl(url)) return;
                 injectCrewCheckBridge();
                 dispatchPendingSharedPdf();
@@ -202,26 +205,9 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
-                if (MainActivity.this.filePathCallback != null) {
-                    MainActivity.this.filePathCallback.onReceiveValue(null);
-                }
-                MainActivity.this.filePathCallback = filePathCallback;
-
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/pdf");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "application/octet-stream"});
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-
-                Intent chooser = Intent.createChooser(intent, "Escolher PDF da escala");
-                try {
-                    startActivityForResult(chooser, FILE_CHOOSER_REQUEST_CODE);
-                } catch (Exception ex) {
-                    MainActivity.this.filePathCallback = null;
-                    return false;
-                }
-                return true;
+                if (webView != MainActivity.this.webView || fileChooserParams == null) return false;
+                return filePicker.show(filePathCallback, fileChooserParams.getAcceptTypes(),
+                        fileChooserParams.getMode(), fileChooserParams.isCaptureEnabled());
             }
         });
 
@@ -991,6 +977,11 @@ public class MainActivity extends Activity {
     }
 
     public class CrewCheckNativeBridge {
+        @JavascriptInterface
+        public boolean supportsStayScreenshotPicker() {
+            return true;
+        }
+
         @JavascriptInterface
         public boolean openExternal(final String url) {
             runOnUiThread(() -> openExternalUrl(url));
@@ -2698,22 +2689,10 @@ try{
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
-            if (filePathCallback == null) return;
-            Uri[] result = null;
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                Uri uri = data.getData();
-                if (uri != null) {
-                    try {
-                        final int takeFlags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                        getContentResolver().takePersistableUriPermission(uri, takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    } catch (Exception ignored) {}
-                    result = new Uri[]{uri};
-                }
-            }
-            filePathCallback.onReceiveValue(result);
-            filePathCallback = null;
+            filePicker.receivePdf(resultCode, data);
             return;
         }
+        if (filePicker.receiveScreenshot(requestCode, resultCode, data)) return;
         if (requestCode == NATIVE_PDF_PICKER_REQUEST_CODE) {
             if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 Uri uri = data.getData();
@@ -2745,6 +2724,7 @@ try{
 
     @Override
     protected void onDestroy() {
+        if (filePicker != null) filePicker.cancel();
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

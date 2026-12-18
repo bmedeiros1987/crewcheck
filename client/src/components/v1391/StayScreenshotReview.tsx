@@ -13,6 +13,22 @@ const labels: Record<keyof StayScreenshotValues, string> = {
 };
 const empty = () => Object.fromEntries(Object.keys(labels).map(key => [key, ''])) as StayScreenshotValues;
 
+// A newer web build may also run inside an older, PDF-only wrapper.
+function screenshotPicker(): 'browser' | 'android' | 'unavailable' {
+  const host = window as Window & {
+    AndroidCrewCheckNative?: { supportsStayScreenshotPicker?(): boolean };
+    CrewCheckNative?: unknown;
+    Capacitor?: { isNativePlatform?(): boolean };
+  };
+  try {
+    if (host.AndroidCrewCheckNative?.supportsStayScreenshotPicker?.() === true) return 'android';
+    if (host.AndroidCrewCheckNative || host.CrewCheckNative || host.Capacitor?.isNativePlatform?.()) return 'unavailable';
+    return 'browser';
+  } catch {
+    return 'unavailable';
+  }
+}
+
 /** All source pixels, text and evidence stay in this mounted review, never storage. */
 export default function StayScreenshotReview({ targetLabel, currentValues, isCurrent, onApply }: {
   targetLabel: string; currentValues: StayScreenshotValues; isCurrent: () => boolean;
@@ -25,7 +41,7 @@ export default function StayScreenshotReview({ targetLabel, currentValues, isCur
   const baseline = useRef(empty()), generation = useRef(0), alive = useRef(true);
   const operation = useRef<ReturnType<typeof startStayScreenshotOcr> | null>(null), url = useRef('');
   const current = useRef({isCurrent,currentValues}); current.current = {isCurrent,currentValues};
-  const native = Boolean((window as any).AndroidCrewCheckNative || (window as any).CrewCheckNative || (window as any).Capacitor?.isNativePlatform?.());
+  const picker = screenshotPicker();
   function release() {
     generation.current++; operation.current?.cancel(); operation.current = null;
     if (url.current) URL.revokeObjectURL(url.current); url.current = '';
@@ -66,18 +82,18 @@ export default function StayScreenshotReview({ targetLabel, currentValues, isCur
     if(onApply(selected,{...baseline.current})) discard();
     else setMessage('Revise os campos selecionados. Horários e datas precisam ser válidos; o fuso deve ser IANA ou ficar vazio.');
   }
-  if(native) return <p className="cc-stay-screenshot-availability">Importar print está disponível no navegador/PWA. O seletor do app Android ainda não aceita imagens.</p>;
+  if (picker === 'unavailable') return <p className="cc-stay-screenshot-availability">Esta versão do app não aceita imagens. Para importar um print, use o CrewCheck no navegador.</p>;
   return <section className="cc-stay-screenshot" aria-label="Importação opcional de print">
     {!open ? <button type="button" onClick={() => { if(isCurrent()) setOpen(true); }}>Importar print</button> : <>
       <h3>Revisar print · {targetLabel}</h3>
       <p>Leitura no aparelho, sem upload. Revise antes de usar.</p>
-      <p>Print não verificado pelo MyCrewCare. Escolha os campos; salve no editor.</p>
+      <p>Print não verificado pelo MyCrewCare. Escolha os campos e salve no editor.</p>
       <details><summary>Como funciona</summary>
         <p>Importar não salva, não programa despertador e não altera compartilhamento. O quarto continua manual.</p>
         <p>Campos incertos ficam vazios. Não completamos data, ano ou fuso automaticamente. Você pode cancelar sem importar.</p>
       </details>
       <label>Print de hotel ou transporte<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void choose(file); }}/></label>
-      {phase === 'reading' && <p role="status">Lendo no aparelho… Na primeira vez, baixamos apenas o leitor e os modelos públicos (cerca de 7 MB). Você pode cancelar.</p>}
+      {phase === 'reading' && <p role="status">Lendo no aparelho… {picker === 'browser' && 'Na primeira vez, baixamos apenas o leitor e os modelos públicos (cerca de 7 MB). '}Você pode cancelar.</p>}
       {preview && <img src={preview} alt="Print selecionado para revisão local"/>}
       {phase === 'review' && <>
         {warnings.length > 0 && <p role="status">A leitura tem campos ausentes ou ambíguos. Revise a imagem e preencha somente o que conseguir confirmar.</p>}
