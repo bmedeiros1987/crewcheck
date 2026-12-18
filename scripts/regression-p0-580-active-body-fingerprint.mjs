@@ -47,7 +47,7 @@ try {
       sourceFileName: 'august-trusted.pdf', roster: trusted, compliance: { score: 100, alerts: [] }, gym: [],
     }]));
 
-    const { openActiveRoster } = await import(`${pathToFileURL(path.join(outDir, 'database-client.mjs')).href}?v=${Date.now()}`);
+    const { openActiveRoster, openSavedRoster, listSavedRosters, saveRosterAnalysis } = await import(`${pathToFileURL(path.join(outDir, 'database-client.mjs')).href}?v=${Date.now()}`);
 
     globalThis.fetch = async (input) => {
       const url = String(input);
@@ -126,6 +126,45 @@ try {
     const accepted = await openActiveRoster();
     assert.ok(accepted.roster.days.some((day) => day.pairingCode === 'LA1000'));
     assert.ok(!accepted.roster.days.some((day) => day.pairingCode === 'LA9999'));
+
+    // Device snapshots are indexed separately from historical imports. A listed
+    // snapshot must open under the same account even when the API is unreachable.
+    localStorage.removeItem('crewcheck_local_history_v11_crew-580');
+    localStorage.setItem('crewcheck_active_roster_snapshot_crew-580', JSON.stringify({
+      roster: trusted, checksum: 'trusted', createdAt: '2026-08-30T12:00:00.000Z',
+    }));
+    const offlineRequests = [];
+    globalThis.fetch = async (url) => {
+      offlineRequests.push(String(url));
+      throw new Error('offline');
+    };
+    const [snapshot] = await listSavedRosters();
+    assert.ok(snapshot.isActive);
+    offlineRequests.length = 0;
+    const opened = await openSavedRoster(snapshot.id, snapshot);
+    assert.deepEqual(opened.roster, trusted);
+    assert.deepEqual(offlineRequests, [], 'local snapshot ids must stay on this device');
+    const fallback = await openActiveRoster();
+    assert.deepEqual(fallback.roster, trusted);
+    assert.deepEqual(offlineRequests, ['/api/rosters/active']);
+    await assert.rejects(() => openActiveRoster({ requireRemote: true }));
+    await assert.rejects(() => openSavedRoster(snapshot.id, { ...snapshot, crewId: 'CREW-B' }), { code: 'ROSTER_IDENTITY_MISMATCH' });
+    await assert.rejects(() => openSavedRoster(snapshot.id, { ...snapshot, month: 7 }), { code: 'ROSTER_PERIOD_MISMATCH' });
+    localStorage.setItem('crewcheck_local_history_v11_crew-580', JSON.stringify([{
+      id: 'local-legacy', roster: roster('LA9000'), checksum: 'undated',
+    }]));
+    assert.deepEqual((await openActiveRoster()).roster, trusted, 'reading undated history must not override a dated snapshot');
+
+    const correction = roster('LA2020');
+    await saveRosterAnalysis({ roster: correction, compliance: { score: 100, alerts: [] }, gym: [] });
+    const [latest] = await listSavedRosters();
+    assert.deepEqual((await openSavedRoster(latest.id, latest)).roster, correction, 'a newer import must supersede the legacy snapshot in history');
+    assert.deepEqual((await openActiveRoster()).roster, correction, 'offline fallback must use the corrected publication');
+
+    localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'other-580' }));
+    offlineRequests.length = 0;
+    await assert.rejects(() => openSavedRoster(snapshot.id, snapshot), { code: 'ROSTER_LOCAL_NOT_FOUND' });
+    assert.deepEqual(offlineRequests, [], 'do not forward a previous account’s snapshot id');
 
     const source = fs.readFileSync('client/src/lib/databaseClient.ts', 'utf8');
     assert.match(source, /P0_580_ACTIVE_BODY_FINGERPRINT_GUARD/);

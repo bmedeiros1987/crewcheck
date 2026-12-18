@@ -54,6 +54,10 @@ if (typeof window !== 'undefined') {
     window.addEventListener(name, () => { authGeneration += 1; });
   window.addEventListener('storage', (event) => {
     if (event.key === null || event.key === TOKEN_KEY || event.key === USER_KEY) authGeneration += 1;
+    // sessionStorage belongs to this tab, even when another tab changes the login.
+    if (event.key === null || event.key === TOKEN_KEY) {
+      try { sessionStorage.removeItem('crewcheck_demo_active'); } catch {}
+    }
   });
 }
 
@@ -90,7 +94,27 @@ export function crewcheckAuthHeader(extra: Record<string, string> = {}): Record<
   return { ...extra, ...(token ? { authorization: `Bearer ${token}` } : {}) };
 }
 
+function endDemo() {
+  try { sessionStorage.removeItem('crewcheck_demo_active'); } catch {}
+  try {
+    localStorage.removeItem('crewcheck_demo_mode_seen');
+    localStorage.removeItem('crewcheck_partner_demo_account');
+    localStorage.removeItem('crewcheck_partner_name');
+  } catch {}
+}
+
+export function startAnonymousDemo(): boolean {
+  if (getToken()) return false;
+  // Expiration retains the last profile for re-login. Don't show it in the demo.
+  if (localStorage.getItem(USER_KEY)) clearSession();
+  else authGeneration += 1;
+  sessionStorage.setItem('crewcheck_demo_active', '1');
+  localStorage.setItem('crewcheck_demo_mode_seen', '1');
+  return true;
+}
+
 function persistSession(session: AuthSession) {
+  endDemo();
   try {
     const previousRaw = localStorage.getItem(USER_KEY);
     const previous = previousRaw ? JSON.parse(previousRaw) as AuthUser : null;
@@ -118,12 +142,14 @@ function persistSession(session: AuthSession) {
  */
 export function expireSession() {
   try { window.dispatchEvent(new Event('crewcheck:auth-will-change')); } catch {}
+  endDemo();
   localStorage.removeItem(TOKEN_KEY);
   try { window.dispatchEvent(new CustomEvent('crewcheck:auth-expired')); } catch {}
 }
 
 export function clearSession() {
   window.dispatchEvent(new Event('crewcheck:auth-will-change'));
+  endDemo();
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
   window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
@@ -243,6 +269,30 @@ export async function getAuthConfig(): Promise<{ ok: boolean; emailVerificationR
   return jsonFetch('/api/auth/config');
 }
 
+type VerificationPending = { ok: true; verificationRequired: true; emailSent?: boolean; message?: string };
+type SessionResponse = (AuthSession & { ok: boolean }) | VerificationPending;
+let sessionAttempt = 0;
+
+function invalidSessionResponse() {
+  return new AuthClientError('Não foi possível confirmar o acesso. Tente novamente.', 0, 'INVALID_SESSION_RESPONSE', null, 'backend_unavailable');
+}
+
+function beginSessionRequest(email: string) {
+  const attempt = ++sessionAttempt;
+  const previous = captureAuthSession();
+  return (response: SessionResponse) => {
+    if (attempt !== sessionAttempt || !previous.isCurrent()) {
+      throw new AuthClientError('O acesso mudou durante a solicitação.', 0, 'STALE_SESSION');
+    }
+    if (response?.ok !== true || !('token' in response) || typeof response.token !== 'string' || !response.token.trim()
+      || typeof response.user?.email !== 'string' || !response.user.email.trim()
+      || response.user.email.trim().toLowerCase() !== email.trim().toLowerCase()) {
+      throw invalidSessionResponse();
+    }
+    persistSession(response);
+  };
+}
+
 export async function register(payload: {
   email: string;
   password: string;
@@ -261,21 +311,24 @@ export async function register(payload: {
   phoneCountryCode?: string;
   phoneLocal?: string;
   phoneE164?: string;
-}): Promise<AuthSession | { ok: boolean; verificationRequired: true; emailSent?: boolean; message?: string }> {
-  const response = await jsonFetch<(AuthSession & { ok: boolean }) | { ok: boolean; verificationRequired: true; emailSent?: boolean; message?: string }>('/api/auth/register', {
+}): Promise<AuthSession | VerificationPending> {
+  const commit = beginSessionRequest(payload.email);
+  const response = await jsonFetch<SessionResponse>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  if ('token' in response && response.token) persistSession(response);
+  if (response?.ok === true && 'verificationRequired' in response && response.verificationRequired === true) return response;
+  commit(response);
   return response;
 }
 
 export async function verifyEmail(email: string, code: string): Promise<AuthSession> {
+  const commit = beginSessionRequest(email);
   const session = await jsonFetch<AuthSession & { ok: boolean }>('/api/auth/verify-email', {
     method: 'POST',
     body: JSON.stringify({ email, code }),
   });
-  persistSession(session);
+  commit(session);
   return session;
 }
 
@@ -286,11 +339,12 @@ export async function resendVerification(email: string): Promise<{ ok: boolean; 
 export async function login(email: string, password: string): Promise<AuthSession> {
   // Um token vencido jamais deve acompanhar a tentativa de novo login.
   expireSession();
+  const commit = beginSessionRequest(email);
   const session = await jsonFetch<AuthSession & { ok: boolean }>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
-  persistSession(session);
+  commit(session);
   return session;
 }
 
@@ -326,6 +380,10 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
     // must fail fast into "try again", not hang the app shell indefinitely.
     const payload = await jsonFetch<{ ok: boolean; authenticated?: boolean; stayAlarmLease?:{serverNow:number;sessionExpiresAt:number}; user: AuthUser }>('/api/auth/me', { signal: controller.signal }, { isCurrent, isSameSession: session.isCurrent, onExpired: options.onSessionExpired });
     if (!isCurrent()) throw new AuthClientError('Session changed.', 0, 'STALE_SESSION', null, 'other');
+    if (payload?.ok !== true || payload.authenticated === false) throw invalidSessionResponse();
+    const verifiedPrimitive = typeof payload.user?.id==='string' && payload.user.id.trim()
+      ? payload.user.id.trim().toLowerCase() : typeof payload.user?.email==='string' ? payload.user.email.trim().toLowerCase() : '';
+    if (!verifiedPrimitive) throw invalidSessionResponse();
     localStorage.setItem(USER_KEY, JSON.stringify(payload.user));
     const verifiedOwner = String(payload.user?.id || payload.user?.email || '').trim().toLowerCase();
     if (verifiedOwner !== session.owner) {
@@ -333,8 +391,6 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
       // starts a fresh consumer generation instead of releasing the old one.
       window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
     }
-    const verifiedPrimitive = typeof payload.user?.id==='string' && payload.user.id.trim()
-      ? payload.user.id.trim().toLowerCase() : typeof payload.user?.email==='string' ? payload.user.email.trim().toLowerCase() : '';
     const lease=payload.stayAlarmLease;
     const horizon=lease&&Number.isSafeInteger(lease.serverNow)&&Number.isSafeInteger(lease.sessionExpiresAt)?Math.min(300_000,lease.sessionExpiresAt-lease.serverNow):NaN;
     if(Number.isFinite(readStart)&&Number.isFinite(horizon)&&horizon>0&&performance.now()<readStart+horizon && payload.ok===true && payload.authenticated===true && payload.user && !Array.isArray(payload.user) && verifiedPrimitive

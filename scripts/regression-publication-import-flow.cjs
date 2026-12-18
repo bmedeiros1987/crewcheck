@@ -48,6 +48,14 @@ syntheticPDF('added', ['LA1234', 'LA1235', 'LA1236']);
 syntheticPDF('removed', ['LA1234']);
 syntheticPDF('partial', ['LA1234'], true);
 (async () => {
+    const { parsePdfOnServer } = await import('../server/rosterParser.mjs');
+    const { roster } = await parsePdfOnServer({
+        filename: 'first.pdf',
+        dataBase64: fs.readFileSync(path.join(out, 'first.pdf')).toString('base64'),
+    });
+    assert.deepEqual([roster.year, roster.month, roster.crewId], [2026, 10, '900001']);
+    assert.equal(roster.days.length, 31);
+    assert.deepEqual(roster.days.flatMap(day => day.legs.map(leg => leg.flightNumber)), ['LA1234', 'LA1235']);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     origin = 'http://127.0.0.1:' + server.address().port;
     const b = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ['--no-sandbox'] });
@@ -79,7 +87,8 @@ syntheticPDF('partial', ['LA1234'], true);
         p.setDefaultTimeout(15000);
         const errors = [];
         p.on('pageerror', e => errors.push(e.message));
-        await p.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
+        // The report must still open when imported well after its nominal month.
+        await p.clock.setFixedTime(new Date('2027-01-31T12:00:00Z'));
         await p.goto(origin + '/app');
         const read = () => p.evaluate(() => { const u = JSON.parse(localStorage.getItem('crewcheck_auth_user')); return JSON.parse(localStorage.getItem('crewcheck:publication-review:v1:' + u.id) || 'null'); });
         const ui = async ({openProgram=true}={}) => {
@@ -211,6 +220,11 @@ syntheticPDF('partial', ['LA1234'], true);
         await article.locator('.cc-publication-change').scrollIntoViewIfNeeded();
         await p.waitForFunction(id => JSON.parse(localStorage.getItem('crewcheck:publication-review:v1:publication-QA-B')).history.find(x => x.id === id)?.seen === true, change.id);
         assert.equal((await read()).history.find(x => x.id === change.id).seen, true);
+        const detail = article.locator('.cc-publication-change');
+        await detail.getByText('Alteração vista', { exact: true }).waitFor();
+        assert.equal(await detail.getByRole('status').innerText(), 'Alteração vista');
+        assert.match(await detail.innerText(), /08:00 \(Brasília\)[\s\S]*08:10 \(Brasília\)/);
+        assert.doesNotMatch(await detail.innerText(), /T11:\d{2}:00\.000Z/);
         assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage.getItem('crewcheck:publication-review:v1:publication-QA-A'))), a, 'B detail receipt must not mutate A history');
         results.push({name:'financial-detail-before-after-seen',before:change.before.departure,after:change.after.departure,seen:true,otherOwnerUnchanged:true});
         const unchangedVersion = s.version;

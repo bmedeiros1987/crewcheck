@@ -941,7 +941,7 @@ function parseHeader(fullText: string): {
 
   const compactText = normalizeSpaces(fullText.replace(/\n/g, ' '));
 
-  const aimsCrew = compactText.match(/Tripulante\s*:?\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]{3,}?)(?:\s*-\s*)?BP\s*:?\s*(\d{3,})(?:\s*-\s*)?Base\s*:?\s*([A-Z]{3})(?:\s*-\s*)?(\d{2})\/(\d{2})\/(\d{4})/i);
+  const aimsCrew = compactText.match(/Tripulante\s*:?\s*(\p{L}[\p{L}\p{M}\s.'’-]*?)[\s-]*BP\s*:?\s*(\d{3,})[\s-]*Base\s*:?\s*([A-Z]{3})[\s-]*(\d{2})\/(\d{2})\/(\d{4})/iu);
   if (aimsCrew) {
     crewName = cleanCrewName(aimsCrew[1]);
     crewId = aimsCrew[2];

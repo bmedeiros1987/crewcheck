@@ -4319,6 +4319,18 @@ if (url.pathname === '/api/telegram/link/start') return handleTelegramLinkStart(
   if (url.pathname === '/api/alarm/health') return handleAlarmHealth(req, res, url);
   if (url.pathname === '/api/alarm/preview') return handleAlarmPreview(req, res, url);
   if (url.pathname === '/api/alarm/test') return handleAlarmTest(req, res, url);
+  if (url.pathname === '/api/maintenance/status') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD');
+      return sendJson(res, 405, { ok: false });
+    }
+    // During an outage ops/maintenance answers this path with 503 instead.
+    // A response from the main process only establishes its own reachability.
+    return sendJson(res, 200, {
+      ok: true, enabled: false, updatedAt: new Date().toISOString(),
+      components: [{ key: 'server', label: 'Servidor do CrewCheck', status: 'operational', message: 'O servidor respondeu à consulta.' }],
+    });
+  }
   if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true, app: 'CrewCheck', version:'14.1.7', reliability: true, platform: true, encoding: 'UTF-8', defaultTimezone: 'America/Sao_Paulo' });
   if (url.pathname === '/api/radar-flight') return handleRadar(req, res, url);
   if (url.pathname === '/api/radar-health') return handleRadarHealth(req, res, url);

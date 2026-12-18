@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ANDROID = '{http://schemas.android.com/apk/res/android}'
@@ -39,6 +40,21 @@ def validate_manifest(xml, module, policy):
     assert spec['track'] == ('wear:qa' if spec['watch'] else 'qa'), 'Wrong track'
     return spec
 
+def validate_mobile_assets(bundle, manifest):
+    """Check the installed asset paths, independent of the web build directory."""
+    root = 'base/assets/crewcheck/'
+    with zipfile.ZipFile(bundle) as archive:
+        names = archive.namelist()
+        assert root + 'index.html' in names, 'Missing mobile entry point'
+        workers = [name for name in names if re.fullmatch(root + r'assets/pdf\.worker\.min-[\w-]+\.mjs', name)]
+        assert len(workers) == 1 and archive.getinfo(workers[0]).file_size, 'Missing or ambiguous PDF worker'
+        for asset in [*manifest['assets'], manifest['boundary']]:
+            name = root + 'ocr/v7/' + asset['name']
+            assert names.count(name) == 1, 'Missing or duplicate mobile OCR asset: ' + name
+            assert archive.getinfo(name).file_size == asset['bytes'], 'Wrong OCR asset length: ' + name
+            assert hashlib.sha256(archive.read(name)).hexdigest() == asset['sha256'], 'Wrong OCR hash: ' + name
+
+
 def run(args):
     result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode:
@@ -67,6 +83,8 @@ def main():
         run(['java', '-jar', args.bundletool, 'validate', '--bundle=' + str(aab)])
         xml = run(['java', '-jar', args.bundletool, 'dump', 'manifest', '--bundle=' + str(aab), '--module=base'])
         validate_manifest(xml, module, policy)
+        if module == 'app':
+            validate_mobile_assets(aab, json.loads(Path('docs/stay-screenshot/ocr-assets-manifest.json').read_text()))
         signature = run(['jarsigner', '-J-Duser.language=en', '-verify', '-verbose', '-certs', str(aab)])
         assert 'jar verified.' in signature, 'AAB signature verification failed'
         assert not re.search('jar is unsigned|unsigned entries|not integrity-checked', signature, re.I), 'Unsigned AAB entries'

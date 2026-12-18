@@ -24,53 +24,42 @@ if (!database.includes(marker)) {
 // operational-continuity proof. The operational active roster remains sovereign for
 // current/next, compliance, finance, alarms, Radar and every other operational
 // consumer. This window only lets the Escala UI navigate adjacent saved competences.
-function rosterDisplayDateKey(value?: string | null): string | null {
-  const date = parseCrewRosterDate(value);
-  if (!date) return null;
+function rosterDisplayDateKey(date: Date): string {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 }
 
-function displayDaysBeforeNominalMerge(primary: CrewRoster, adjacent: CrewRoster) {
-  const year = Number(adjacent.year);
-  const month = Number(adjacent.month);
-  const nominalDateKeys = new Set(
-    (adjacent.days || [])
-      .map((day) => ({ day, date: parseCrewRosterDate(day.date), key: rosterDisplayDateKey(day.date) }))
-      .filter(({ date, key }) => Boolean(key && date && date.getFullYear() === year && date.getMonth() + 1 === month))
-      .map(({ key }) => key as string),
-  );
-  if (!nominalDateKeys.size) return primary.days || [];
-  return (primary.days || []).filter((day) => {
-    const key = rosterDisplayDateKey(day.date);
-    return !key || !nominalDateKeys.has(key);
+function nominalDisplayDates(roster: CrewRoster): Set<string> {
+  const dates = new Set<string>();
+  for (const day of roster.days) {
+    const date = parseCrewRosterDate(day.date);
+    if (!date || date.getFullYear() !== Number(roster.year) || date.getMonth() + 1 !== Number(roster.month)) continue;
+    dates.add(rosterDisplayDateKey(date));
+  }
+  return dates;
+}
+
+function displayDaysBeforeNominalMerge(roster: CrewRoster, publishedDates: Set<string>) {
+  if (!publishedDates.size) return roster.days;
+  return roster.days.filter((day) => {
+    const date = parseCrewRosterDate(day.date);
+    return !date || !publishedDates.has(rosterDisplayDateKey(date));
   });
 }
 
-function adjacentDaysAfterPrimaryNominalAuthority(primary: CrewRoster, adjacent: CrewRoster) {
-  const year = Number(primary.year);
-  const month = Number(primary.month);
-  const nominalDateKeys = new Set(
-    (primary.days || [])
-      .map((day) => ({ date: parseCrewRosterDate(day.date), key: rosterDisplayDateKey(day.date) }))
-      .filter(({ date, key }) => Boolean(key && date && date.getFullYear() === year && date.getMonth() + 1 === month))
-      .map(({ key }) => key as string),
-  );
-  if (!nominalDateKeys.size) return adjacent.days || [];
-  return (adjacent.days || []).filter((day) => {
-    const key = rosterDisplayDateKey(day.date);
-    return !key || !nominalDateKeys.has(key);
-  });
-}
-
-function mergeRosterDisplayAdjacent(primary: CrewRoster, adjacent: CrewRoster, position: 'prepend' | 'append'): CrewRoster {
-  // Boundary days may be repeated by the prior/next publication. Whenever the exact
-  // nominal competence has a row for that civil date, that publication is the display
-  // authority for the whole date. This prevents an older carry-over copy from hiding a
-  // corrected duty/flight in the month that actually owns the date. Authority is
-  // symmetric: stale carry-over from the adjacent historical competence cannot add
-  // residual legs to a date already published by the primary nominal competence.
-  const retainedPrimaryDays = displayDaysBeforeNominalMerge(primary, adjacent);
-  const authoritativeAdjacentDays = adjacentDaysAfterPrimaryNominalAuthority(primary, adjacent);
+function mergeRosterDisplayAdjacent(
+  primary: CrewRoster,
+  adjacent: CrewRoster,
+  position: 'prepend' | 'append',
+  publishedDates: Set<string>,
+): CrewRoster {
+  // The merged window keeps the active month in its metadata. Remember the
+  // dates actually published by each loaded month, so a later carry-in cannot
+  // restore a superseded flight in an earlier historical month. Unpublished
+  // dates still admit carry-over, including multiple activities on one day.
+  const adjacentDates = nominalDisplayDates(adjacent);
+  const retainedPrimaryDays = displayDaysBeforeNominalMerge(primary, adjacentDates);
+  const authoritativeAdjacentDays = displayDaysBeforeNominalMerge(adjacent, publishedDates);
+  for (const key of adjacentDates) publishedDates.add(key);
   const adjacentDays = dedupeAdjacentRosterDays(retainedPrimaryDays, authoritativeAdjacentDays);
   const days = position === 'prepend'
     ? [...adjacentDays, ...retainedPrimaryDays]
@@ -134,12 +123,13 @@ export async function openRosterDisplayWindow(primary: CrewRoster): Promise<Crew
   const summaries = await listSavedRosters(72).catch(() => getLocalRosterSummaries(72));
   const sameCrew = summaries.filter((item) => crewIdentityToken(item) === primaryCrew);
   const historical = newestDisplaySummaryByCompetence(sameCrew, primaryOrdinal);
+  const publishedDates = nominalDisplayDates(primary);
   let display = primary;
 
   for (const { summary, ordinal } of historical) {
     const competence = await openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew);
     if (!competence?.days?.length) continue;
-    display = mergeRosterDisplayAdjacent(display, competence, ordinal < primaryOrdinal ? 'prepend' : 'append');
+    display = mergeRosterDisplayAdjacent(display, competence, ordinal < primaryOrdinal ? 'prepend' : 'append', publishedDates);
   }
 
   // Keep primary metadata/rawText authoritative. Only the historical day window is expanded.
@@ -163,8 +153,8 @@ for (const fragment of [
   'openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew)',
   'newestDisplaySummaryByCompetence(sameCrew, primaryOrdinal)',
   'rosterPeriodOrdinal(localOpened.roster) !== targetOrdinal',
-  'displayDaysBeforeNominalMerge(primary, adjacent)',
-  'adjacentDaysAfterPrimaryNominalAuthority(primary, adjacent)',
+  'displayDaysBeforeNominalMerge(primary, adjacentDates)',
+  'displayDaysBeforeNominalMerge(adjacent, publishedDates)',
   'dedupeAdjacentRosterDays(retainedPrimaryDays, authoritativeAdjacentDays)',
   'const sameCrew = summaries.filter((item) => crewIdentityToken(item) === primaryCrew)',
   `window.dispatchEvent(new CustomEvent('${historyEvent}'))`,

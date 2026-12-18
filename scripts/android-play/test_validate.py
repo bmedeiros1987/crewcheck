@@ -2,7 +2,10 @@ import copy
 import json
 import unittest
 from pathlib import Path
-from validate import validate_manifest
+from validate import validate_manifest, validate_mobile_assets
+import hashlib
+import io
+import zipfile
 
 POLICY = json.loads(Path('scripts/android-play/release-policy.json').read_text())
 
@@ -14,6 +17,26 @@ def manifest(module='app'):
     <uses-sdk android:minSdkVersion="{spec['minSdk']}" android:targetSdkVersion="36"/>{watch}<application android:hasCode="false">{face}</application></manifest>'''
 
 class GateTests(unittest.TestCase):
+    def test_packaged_mobile_assets(self):
+        def entry(name):
+            return dict(name=name, bytes=2, sha256=hashlib.sha256(b'ok').hexdigest())
+        assets = dict(assets=[entry('por.traineddata.gz')], boundary=entry('worker-test.js'))
+        files = ['index.html', 'assets/pdf.worker.min-test.mjs', 'ocr/v7/por.traineddata.gz', 'ocr/v7/worker-test.js']
+        def bundle(omit=None, tamper=None):
+            result = io.BytesIO()
+            with zipfile.ZipFile(result, 'w') as archive:
+                for name in files:
+                    if name != omit:
+                        archive.writestr('base/assets/crewcheck/' + name, b'no' if name == tamper else b'ok')
+            return result
+        validate_mobile_assets(bundle(), assets)
+        for name in files:
+            with self.assertRaises(AssertionError):
+                validate_mobile_assets(bundle(omit=name), assets)
+        for name in files[2:]:
+            with self.assertRaises(AssertionError):
+                validate_mobile_assets(bundle(tamper=name), assets)
+
     def test_valid_artifacts(self):
         for module in POLICY['artifacts']:
             validate_manifest(manifest(module), module, POLICY)

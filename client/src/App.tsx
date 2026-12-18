@@ -20,10 +20,11 @@ import AdminPartnerAccountsPage from "./pages/AdminPartnerAccountsPage";
 import PublicUpdatesPage from "./pages/PublicUpdatesPage";
 import AboutUsPage from "./pages/AboutUsPage";
 import SystemStatusPage from "./pages/SystemStatusPage";
+import { fetchMaintenanceStatus, type MaintenanceStatus } from "./lib/maintenanceStatus";
 import TelegramConnectPage from "./pages/TelegramConnectPage";
 import GuardianPublicPage from './pages/GuardianPublicPage';
 import VoyagePublicPage from './pages/VoyagePublicPage';
-import { captureAuthSession, getMe, getStoredUser, isAuthenticated } from "./lib/authClient";
+import { captureAuthSession, crewcheckAuthHeader, getMe, getStoredUser, isAuthenticated } from "./lib/authClient";
 import { applyDocumentLanguage, installGlobalStaticTranslations } from "./lib/i18n";
 import { installPwaUpdateCoordinator } from "./lib/pwaUpdateCoordinator";
 import TermsGate from "./components/TermsGate";
@@ -76,18 +77,18 @@ async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: str
       }, 5_000);
     });
     const profile = (async () => {
-      const response = await fetch('/api/partner/demo-profile', { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+      const response = await fetch('/api/partner/demo-profile', {
+        cache: 'no-store', credentials: 'same-origin', headers: crewcheckAuthHeader(), signal: controller.signal,
+      });
       return response.ok ? response.json().catch(() => null) : null;
     })();
     const payload = await Promise.race([profile, deadline]);
     if (expired || !isCurrent() || !accountKey || !payload?.partner || !payload?.demoRosterEnabled) return;
-    const marker = `crewcheck_partner_demo_loaded:${accountKey}`;
-    if (window.localStorage.getItem(marker) === '1') return;
+    // Restore demo eligibility for this session. Home prioritizes the owner's roster.
     window.localStorage.setItem('crewcheck_demo_mode_seen', '1');
     window.sessionStorage.setItem('crewcheck_demo_active', '1');
     window.localStorage.setItem('crewcheck_partner_demo_account', accountKey);
     window.localStorage.setItem('crewcheck_partner_name', String(payload.partnerName || 'Parceiro CrewCheck'));
-    window.localStorage.setItem(marker, '1');
   } catch {} finally {
     if (timer !== undefined) clearTimeout(timer);
   }
@@ -205,7 +206,7 @@ export default function App() {
   useEffect(initializeCrewTextSize, []);
   const [, setLocation] = useLocation();
   const [appMode, setAppMode] = useState(false);
-  const [maintenanceState, setMaintenanceState] = useState<{ enabled?: boolean; message?: string; title?: string; status?: string; adminBypass?: boolean; updatedAt?: string | null; estimatedReturnAt?: string | null; etaMinutes?: number | null } | null>(null);
+  const [maintenanceState, setMaintenanceState] = useState<MaintenanceStatus | null>(null);
   const [bootSplashDone, setBootSplashDone] = useState(true);
 
   useEffect(() => {
@@ -236,21 +237,33 @@ export default function App() {
     };
   }, []);
 
+  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+  const onStatusPage = currentPath === '/status' || currentPath === '/system-status';
   useEffect(() => {
-    let alive = true;
-    const loadMaintenance = () => fetch('/api/maintenance/status', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((payload) => { if (alive && payload) setMaintenanceState(payload); }).catch(() => undefined);
+    if (onStatusPage) return; // The public status page runs its own poll.
+    let controller: AbortController | undefined;
+    const loadMaintenance = () => {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      fetchMaintenanceStatus(signal).then(payload => {
+        if (!signal.aborted) setMaintenanceState(payload);
+      }).catch(() => undefined);
+    };
     loadMaintenance();
     const timer = window.setInterval(loadMaintenance, 60_000);
-    const handler = () => loadMaintenance();
-    window.addEventListener('crewcheck:maintenance-updated', handler);
-    return () => { alive = false; window.clearInterval(timer); window.removeEventListener('crewcheck:maintenance-updated', handler); };
-  }, []);
+    window.addEventListener('crewcheck:maintenance-updated', loadMaintenance);
+    return () => {
+      controller?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('crewcheck:maintenance-updated', loadMaintenance);
+    };
+  }, [onStatusPage]);
 
   const storedUser = getStoredUser();
   const storedRole = String((storedUser as any)?.role || localStorage.getItem('crewcheck_role') || '').toLowerCase();
   const storedEmail = String(storedUser?.email || '').toLowerCase();
   const clientAdmin = storedRole.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(storedEmail);
-  const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
   const publicPaths = ['/atualizacoes', '/voyage', '/privacy', '/terms', '/about', '/sobre', '/status', '/system-status', '/oauth-verification', '/google-calendar', '/delete-account', '/guardian', '/visitor', '/share/'];
   const maintenanceBlocks = Boolean(maintenanceState?.enabled && !clientAdmin && currentPath !== '/login' && !publicPaths.some((path) => currentPath.startsWith(path)));
 

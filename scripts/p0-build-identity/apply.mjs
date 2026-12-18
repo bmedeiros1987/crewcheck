@@ -26,7 +26,7 @@ update('client/src/pages/AuthPage.tsx', (source) => {
   let next = source;
 
   if (!next.includes("from '@/lib/buildIdentityRuntime'")) {
-    const importAnchor = "import { confirmPasswordReset, login, register, requestPasswordReset } from '@/lib/authClient';";
+    const importAnchor = "from '@/lib/authClient';";
     if (!next.includes(importAnchor)) throw new Error('[p0-build-identity] Import de authClient não localizado em AuthPage.tsx.');
     next = next.replace(
       importAnchor,

@@ -6,16 +6,15 @@ The terminal canonical preparation step applies `release-policy.json` after all 
 The web version is independent of Android store version codes. Increment all applicable codes
 before each new upload; codes are unique across phone and Wear because they share a package.
 Known floors are a conservative snapshot, not a substitute for live Play validation.
-The shared-package floor 144159 records the latest supplied read-only QA snapshot:
-mobile 144158 is already used, and 144159 belongs to an existing open-test draft.
-This is an observed lower bound, not a complete current inventory or a reservation.
-Historical candidate 144157 and the uncertain 144156 draft remain historical evidence;
-this preparation does not resolve or replace any existing draft.
+The shared-package floor 144161 reflects the Wear internal draft returned by the
+read-only Play inspection on 2026-12-18. A follow-up inspection found an open-test
+draft at 144159 but could not verify Wear again. This is a lower bound, not a
+reservation or proof of complete visibility. Existing drafts are untouched.
 
 | Artifact | Package | Code | Track |
 | --- | --- | --- | --- |
-| Mobile | com.crewcheck.app | 144160 | qa (internal testing) |
-| CrewWatch | com.crewcheck.app | 144161 | wear:qa |
+| Mobile | com.crewcheck.app | 144162 | qa (internal testing) |
+| CrewWatch | com.crewcheck.app | 144163 | wear:qa |
 | Watch face (WFF 1) | com.crewcheck.watch.app | 144112 | wear:qa |
 
 All target API 36. Minimum APIs remain 26/30/33. The resource-only WFF 1 face requires
@@ -24,7 +23,7 @@ retain their existing shared application ID and signing key for Data Layer compa
 
 ## Provisional build-only preparation
 
-Mobile 144160 and Wear 144161 are distinct provisional build codes above that observed
+Mobile 144162 and Wear 144163 are distinct provisional build codes above that observed
 shared-package floor. Neither code is confirmed free or reserved in Play. Watch face 144112
 and its package policy are unchanged; its current Play maximum has not been verified.
 No Watch Face upload or new code is selected by this change.
@@ -40,6 +39,9 @@ Review the exact source/CI, then verify the resulting three AABs, effective mani
 signatures, `release-report.json`, `resolved-release-policy.json` and checksums. A green
 build establishes artifact correctness against this policy, not store eligibility,
 unused codes, physical-device behavior or resolution of policy findings.
+
+The Android build also verifies and packages the pinned offline OCR assets. The
+mobile AAB check reads back the PDF worker and verifies the OCR hashes.
 
 A final submission still requires a fresh complete package/track inventory, preserved
 drafts and review state, reviewed durable shared-package reservation/all-writer

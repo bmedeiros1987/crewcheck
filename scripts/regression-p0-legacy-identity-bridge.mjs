@@ -104,7 +104,7 @@ function extractConst(name) {
   return source.slice(start, end);
 }
 
-const legacyIdentityExistsSrc = extractFunction('legacyIdentityExists');
+const legacyIdentityExistsSrc = [extractFunction('legacyIdentityCount'), extractFunction('legacyIdentityExists')].join('\n');
 const requestResetSrc = extractFunction('requestReset');
 const resetPasswordSrc = extractFunction('resetPassword');
 const loginSrc = extractFunction('login');

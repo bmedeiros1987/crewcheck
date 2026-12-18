@@ -29,21 +29,7 @@ const helper = `// Never used to authenticate, never reads password_hash - purel
 // elsewhere in this file - never silently picks one.
 async function legacyIdentityExists(db, email) {
   try {
-    const [tableRows] = await db.query(
-      "SELECT TABLE_NAME AS name FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='crewcheck_users' LIMIT 1",
-    );
-    if (!tableRows[0]) return false;
-    const [columnRows] = await db.query(
-      "SELECT COLUMN_NAME AS name FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='crewcheck_users' AND COLUMN_NAME='email'",
-    );
-    if (!columnRows[0]) return false;
-    const collationReport = await legacyColumnCollationReport(db);
-    const commonCollation = resolveCommonCollation(collationReport);
-    const [variantRows] = await db.query(
-      \`SELECT COUNT(*) AS variantCount FROM crewcheck_users WHERE \${collateEq('LOWER(TRIM(email))', '?', commonCollation)}\`,
-      [email],
-    );
-    return Number(variantRows[0]?.variantCount || 0) === 1;
+    return await legacyIdentityCount(db, email) === 1;
   } catch {
     return false;
   }

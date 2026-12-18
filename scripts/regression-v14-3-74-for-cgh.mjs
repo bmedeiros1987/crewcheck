@@ -54,16 +54,23 @@ Timezone Brasília (-3)
     ['DO'],
   ];
 
-  const items = [];
-  visualColumns.forEach((tokens, index) => {
-    const day = index + 1;
-    const x = 120 + index * 120;
-    items.push({ str: `${String(day).padStart(2, '0')}Aug`, x, y: 1000, page: 1 });
-    tokens.forEach((str, tokenIndex) => items.push({ str, x, y: 990 - tokenIndex * 4, page: 1 }));
-  });
-  const visualRows = [{ page: 1, key: 1000, text: '', items }];
+  function rowsFor(columns) {
+    const items = [];
+    columns.forEach((tokens, index) => {
+      const day = index + 1;
+      const x = 120 + index * 120;
+      items.push({ str: `${String(day).padStart(2, '0')}Aug`, x, y: 1000, page: 1 });
+      tokens.forEach((str, tokenIndex) => items.push({ str, x, y: 990 - tokenIndex * 4, page: 1 }));
+    });
+    return [{ page: 1, key: 1000, text: '', items }];
+  }
 
-  const roster = parseAimsRoster(fullText, visualRows);
+  const roster = parseAimsRoster(fullText, rowsFor(visualColumns));
+  for (const name of ['ANA', 'ANA MÜLLER', 'ANA D’ÁVILA']) {
+    const spaced = fullText.replace(/Tripulante: TRIPULANTE TESTE .*/, 'Tripulante: ' + name + ' BP: 900001 Base: GRU 01/08/2026');
+    const parsed = parseAimsRoster(spaced, rowsFor(visualColumns));
+    assert.deepEqual([parsed.crewName, parsed.crewId, parsed.base, parsed.year, parsed.month], [name, '900001', 'GRU', 2026, 8]);
+  }
   const augustFirst = (roster.days || []).filter((day) => day.date === '01/08/2026' && day.type === 'VOO');
   const legs = augustFirst.flatMap((day) => day.legs || []);
 
@@ -79,6 +86,36 @@ Timezone Brasília (-3)
   const augustSecond = (roster.days || []).find((day) => day.date === '02/08/2026' && (day.legs || []).some((leg) => leg.flightNumber === 'LA3108'));
   assert.ok(augustSecond, 'o retorno CGH-BSB do dia seguinte deve permanecer íntegro');
   assert.deepEqual(augustSecond.legs.map((leg) => `${leg.flightNumber}:${leg.origin}-${leg.destination}`), ['LA3108:CGH-BSB']);
+
+  // A madrugada é impressa na segunda coluna. O retorno à base, após
+  // descanso, é uma nova jornada. A primeira coluna pode estar incompleta.
+  const evening = 'LA 3558 20:05 20:35 FOR PHB 21:37 22:07 LA 3559 22:28 22:58 PHB FOR 00:02 00:32';
+  const connection = 'LA 4631 00:50 01:20 FOR CGH 04:50 05:20';
+  const nextDuty = 'LA 3108 17:40 18:10 CGH BSB 19:25 19:55';
+  const overnightText = fullText
+    .replace(/01Aug Fri .*/, '01Aug Sat ' + evening)
+    .replace(/02Aug Sat .*/, '02Aug Sun ' + connection + ' ' + nextDuty)
+    .replace('03Aug Sun LA 3001 07:30 08:00', '03Aug Mon LA 3001 08:00 08:30');
+  const columns = [evening.split(' '), nextDuty.split(' '),
+    visualColumns[2].map(t => t === '07:30' ? '08:00' : t === '08:00' ? '08:30' : t),
+    ...visualColumns.slice(3)];
+  const recovered = parseAimsRoster(overnightText, rowsFor(columns));
+  const complete = parseAimsRoster(overnightText, rowsFor([
+    columns[0], (connection + ' ' + nextDuty).split(' '), ...columns.slice(2),
+  ]));
+  for (const result of [recovered, complete]) {
+    const overnight = result.days.find(d => d.date === '01/08/2026' && d.type === 'VOO');
+    assert.deepEqual(overnight.legs.map(l => l.flightNumber), ['LA3558', 'LA3559', 'LA4631']);
+    assert.deepEqual([overnight.dutyReport, overnight.dutyDebrief, overnight.dutyHours, overnight.hotel],
+      ['20:05', '05:20', 9.25, 'CGH']);
+    assert.equal(overnight.isNextDay, true);
+    assert.equal(overnight.legs[2].aimsSourceDate, '2026-08-02');
+    assert.equal(overnight.legs[2].isNextDay, false, 'a conexão não cruza uma segunda meia-noite');
+    assert.equal(result.days.flatMap(d => d.legs).filter(l => l.flightNumber === 'LA4631').length, 1,
+      'a mesma conexão não pode reaparecer na coluna seguinte');
+    const back = result.days.find(d => d.legs.some(l => l.flightNumber === 'LA3108'));
+    assert.deepEqual([back.date, back.dutyReport, back.legs.length], ['02/08/2026', '17:40', 1]);
+  }
 
   console.log('[v14.3.74] OK — 01/08 preserva LA3558 FOR-PHB + LA3559 PHB-FOR + LA4631 FOR-CGH na mesma jornada; CNA não contamina a rota.');
 } finally {

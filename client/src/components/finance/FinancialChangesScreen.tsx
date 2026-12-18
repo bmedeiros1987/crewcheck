@@ -3,7 +3,7 @@ import {ArrowRight,GitCompareArrows,Info,TriangleAlert} from 'lucide-react';
 import {currentPublicationReview,publicationOwner,subscribePublicationReview} from '@/lib/rosterPublicationRuntime';
 import type {Change} from '@/lib/rosterPublicationReview';
 import type {FinancialRange} from '@/lib/financialHistoryPeriods';
-import {PublicationChangeDetail} from '../v1391/PublicationChangeDetail';
+import {PublicationChangeDetail, publicationValue} from '../v1391/PublicationChangeDetail';
 import {getStoredUser} from '@/lib/authClient';
 import {useFinancialPrivacy} from './FinancialPrivacy';
 import './financial-changes.css';
@@ -42,7 +42,7 @@ export default function FinancialChangesScreen({range}:{range?:FinancialRange}){
      <span><strong>{safe(item.code||item.pairing||'Atividade')}</strong><small>{item.date} · {change.kind==='added'?'Incluída':change.kind==='removed'?'Retirada':'Alterada'}</small></span>
      <span>{change.seen?'Vista':'Não vista'}<ArrowRight aria-hidden="true"/></span>
     </button>
-    {expanded&&<div className="cc-financial-change-detail"><div className="cc-financial-change-pair"><span><small>Antes</small>{change.before?safe(`${change.before.origin||'—'} → ${change.before.destination||'—'} · ${change.before.departure||change.before.start||'—'}`):'—'}</span><span><small>Depois</small>{change.after?safe(`${change.after.origin||'—'} → ${change.after.destination||'—'} · ${change.after.departure||change.after.start||'—'}`):'—'}</span></div>
+    {expanded&&<div className="cc-financial-change-detail"><div className="cc-financial-change-pair"><span><small>Antes</small>{change.before?safe(`${change.before.origin||'—'} → ${change.before.destination||'—'} · ${change.before.departure||publicationValue(change.before.start||'—','start')}`):'—'}</span><span><small>Depois</small>{change.after?safe(`${change.after.origin||'—'} → ${change.after.destination||'—'} · ${change.after.departure||publicationValue(change.after.start||'—','start')}`):'—'}</span></div>
     <dl><div><dt>Impacto</dt><dd>Indisponível</dd></div><div><dt>Competência</dt><dd>Não comprovada</dd></div><div><dt>Crédito</dt><dd>Não comprovado</dd></div></dl><PublicationChangeDetail owner={review!.owner} change={change} formatValue={safe}/></div>}
    </article>;
   })}

@@ -145,6 +145,15 @@ try {
     'cliente deve preservar orientação descendente',
   );
   const clientHeader = client.parseHeader(headerText);
+  for (const name of ['ANA', 'ANA MÜLLER', 'ANA D’ÁVILA']) {
+    for (const separator of [' -', ' ']) {
+      const text = [`Tripulante: ${name}`, 'BP:123456', 'Base: GRU', '01/08/2026 até31/08/2026'].join(separator);
+      for (const parsed of [client.parseHeader(text), server.parseServerHeader(text)]) {
+        assert.deepEqual([parsed.crewName, parsed.crewId, parsed.base, parsed.month, parsed.year],
+          [name, '123456', 'GRU', 8, 2026]);
+      }
+    }
+  }
   assert.deepEqual(
     { crewName: clientHeader.crewName, crewId: clientHeader.crewId, base: clientHeader.base, rank: clientHeader.rank, month: clientHeader.month, year: clientHeader.year },
     { crewName: 'TESTE', crewId: '12345678', base: 'BSB', rank: 'CCM', month: 8, year: 2026 },

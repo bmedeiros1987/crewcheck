@@ -29,7 +29,37 @@ update('android-wrapper/app/build.gradle', (source) => {
 
   if (!next.includes("tasks.register('generateCrewCheckOfflineAssets')")) {
     const marker = "tasks.register('generateCrewCheckBrandAssets') {";
-    const insert = `tasks.register('generateCrewCheckOfflineAssets') {\n    inputs.dir(file('../../dist'))\n    outputs.dir(file(\"$generatedCrewCheckAssets/crewcheck\"))\n    doLast {\n        def sourceDir = file('../../dist')\n        def indexFile = file('../../dist/index.html')\n        if (!indexFile.exists()) {\n            throw new GradleException('CrewCheck web dist ausente. Execute npx vite build antes do Gradle release.')\n        }\n        def targetDir = file(\"$generatedCrewCheckAssets/crewcheck\")\n        delete targetDir\n        targetDir.mkdirs()\n        copy {\n            from sourceDir\n            into targetDir\n        }\n    }\n}\n\n`;
+    const insert = `// A direct vite build does not generate the local OCR models. The Android
+// build must verify them even when a preexisting web bundle is being reused.
+def crewCheckOcr = file('../../client/public/ocr/v7')
+def prepareCrewCheckOcr = tasks.register('prepareCrewCheckOcr', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'node', 'scripts/stay-screenshot-assets.mjs'
+}
+
+tasks.register('generateCrewCheckOfflineAssets') {
+    dependsOn prepareCrewCheckOcr
+    inputs.dir(file('../../dist'))
+    inputs.dir(crewCheckOcr)
+    outputs.dir(file("$generatedCrewCheckAssets/crewcheck"))
+    doLast {
+        def sourceDir = file('../../dist')
+        def indexFile = file('../../dist/index.html')
+        if (!indexFile.exists()) {
+            throw new GradleException('CrewCheck web dist ausente. Execute npx vite build antes do Gradle release.')
+        }
+        def targetDir = file("$generatedCrewCheckAssets/crewcheck")
+        delete targetDir
+        targetDir.mkdirs()
+        copy {
+            from(sourceDir) { exclude 'ocr/v7/**' }
+            from(crewCheckOcr) { into 'ocr/v7' }
+            into targetDir
+        }
+    }
+}
+
+`;
     if (!next.includes(marker)) throw new Error('[v14373] Bloco de assets de marca não encontrado.');
     next = next.replace(marker, insert + marker);
   }
@@ -92,7 +122,47 @@ update('android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java', 
 
   if (!next.includes('private WebResourceResponse serveBundledCrewCheckAsset(')) {
     const marker = '\n    private void requestInitialCrewCheckPermissions() {';
-    const helpers = `\n\n    private void loadCrewCheckEntryPoint(WebView target) {\n        if (target == null) return;\n        target.loadUrl(CREWCHECK_REMOTE_URL);\n    }\n\n    private WebResourceResponse serveBundledCrewCheckAsset(WebResourceRequest request) {\n        if (request == null || request.getUrl() == null) return null;\n        try {\n            Uri uri = request.getUrl();\n            String host = uri.getHost();\n            if (host == null || !host.equalsIgnoreCase(\"crewcheck.online\")) return null;\n            if (!\"GET\".equalsIgnoreCase(request.getMethod())) return null;\n\n            String path = uri.getPath();\n            if (path == null || path.isEmpty() || \"/\".equals(path)) path = \"/index.html\";\n            if (path.startsWith(\"/api/\")) return null;\n            if (path.contains(\"..\")) return null;\n\n            String assetPath = CREWCHECK_BUNDLED_ASSET_PREFIX + path;\n            InputStream input = getAssets().open(assetPath);\n            String lower = path.toLowerCase(Locale.ROOT);\n            String mime = lower.endsWith(\".html\") ? \"text/html\"\n                    : lower.endsWith(\".js\") ? \"application/javascript\"\n                    : lower.endsWith(\".css\") ? \"text/css\"\n                    : lower.endsWith(\".json\") ? \"application/json\"\n                    : lower.endsWith(\".svg\") ? \"image/svg+xml\"\n                    : lower.endsWith(\".png\") ? \"image/png\"\n                    : lower.endsWith(\".webp\") ? \"image/webp\"\n                    : lower.endsWith(\".jpg\") || lower.endsWith(\".jpeg\") ? \"image/jpeg\"\n                    : lower.endsWith(\".woff2\") ? \"font/woff2\"\n                    : \"application/octet-stream\";\n            return new WebResourceResponse(mime, lower.endsWith(\".html\") || lower.endsWith(\".js\") || lower.endsWith(\".css\") || lower.endsWith(\".json\") ? \"UTF-8\" : null, input);\n        } catch (Exception ignored) {\n            return null;\n        }\n    }\n`;
+    const helpers = `
+
+    private void loadCrewCheckEntryPoint(WebView target) {
+        if (target == null) return;
+        target.loadUrl(CREWCHECK_REMOTE_URL);
+    }
+
+    private WebResourceResponse serveBundledCrewCheckAsset(WebResourceRequest request) {
+        if (request == null || request.getUrl() == null) return null;
+        try {
+            Uri uri = request.getUrl();
+            String host = uri.getHost();
+            if (host == null || !host.equalsIgnoreCase("crewcheck.online")) return null;
+            if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+
+            String path = uri.getPath();
+            if (path == null || path.isEmpty() || "/".equals(path)) path = "/index.html";
+            if (path.startsWith("/api/")) return null;
+            if (path.contains("..")) return null;
+
+            String assetPath = CREWCHECK_BUNDLED_ASSET_PREFIX + path;
+            InputStream input = getAssets().open(assetPath);
+            String lower = path.toLowerCase(Locale.ROOT);
+            // PDF.js loads a module worker. WebView requires a JavaScript MIME type for .mjs too.
+            boolean javascript = lower.endsWith(".js") || lower.endsWith(".mjs");
+            String mime = lower.endsWith(".html") ? "text/html"
+                    : javascript ? "application/javascript"
+                    : lower.endsWith(".css") ? "text/css"
+                    : lower.endsWith(".json") ? "application/json"
+                    : lower.endsWith(".svg") ? "image/svg+xml"
+                    : lower.endsWith(".png") ? "image/png"
+                    : lower.endsWith(".webp") ? "image/webp"
+                    : lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg"
+                    : lower.endsWith(".woff2") ? "font/woff2"
+                    : "application/octet-stream";
+            return new WebResourceResponse(mime, lower.endsWith(".html") || javascript || lower.endsWith(".css") || lower.endsWith(".json") ? "UTF-8" : null, input);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+`;
     if (!next.includes(marker)) throw new Error('[v14373] Ponto de inserção dos helpers Android não encontrado.');
     next = next.replace(marker, helpers + marker);
   }

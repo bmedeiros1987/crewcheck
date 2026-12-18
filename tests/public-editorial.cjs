@@ -86,7 +86,7 @@ async function statusRaceTest(newestSucceeds, oldSucceeds, delayedOldBody = fals
   else settle(requests[0], oldSucceeds);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(render(), newestHtml, 'An older result must not overwrite the newest status attempt');
-  assert.match(newestHtml, newestSucceeds && !timeoutNewest ? /CrewCheck operacional/ : /Não foi possível confirmar a situação agora/);
+  assert.match(newestHtml, newestSucceeds && !timeoutNewest ? /Servidor do CrewCheck acessível/ : /Não foi possível confirmar a situação agora/);
   if (timeoutNewest) assert.doesNotMatch(newestHtml, /class="[^"\n]*\bspin\b/, 'A timed-out check must not keep spinning');
   cleanup();
   const unmountedHtml = render();
@@ -99,7 +99,23 @@ async function statusRaceTest(newestSucceeds, oldSucceeds, delayedOldBody = fals
  await statusTest(()=>Promise.resolve({ok:false}),/Não foi possível confirmar a situação agora/,/CrewCheck operacional/);
  await statusTest(()=>Promise.resolve({ok:true,json:async()=>null}),/Não foi possível confirmar a situação agora/,/CrewCheck operacional/);
  await statusTest(()=>Promise.resolve({ok:true,json:async()=>({enabled:true,title:'Manutenção real',message:'Trabalho em andamento'})}),/Manutenção real/,/CrewCheck operacional/);
- await statusTest(()=>Promise.resolve({ok:true,json:async()=>({enabled:false})}),/CrewCheck operacional/);
+ const unverified = /CrewCheck operacional|Funcionando normalmente|Os principais recursos|Escala e importação|Alertas e notificações|Meteorologia/;
+ const server = fs.readFileSync('server.mjs', 'utf8');
+ await statusTest(async (url, options) => {
+   assert.equal(url, '/api/maintenance/status');
+   assert.equal(options.cache, 'no-store');
+   const route = server.indexOf("url.pathname === '" + url + "'");
+   assert.ok(route >= 0 && route < server.lastIndexOf("url.pathname.startsWith('/api/')"), 'Status route must precede the API 404');
+   return { ok: true, json: async () => ({ enabled: false }) };
+ }, /Servidor do CrewCheck acessível/, unverified);
+ await statusTest(()=>Promise.resolve({ok:false,status:503,json:async()=>({ok:false,maintenance:true,message:'Acesso em manutenção'})}),/Acesso em manutenção/,unverified);
+ await statusTest(()=>Promise.resolve({ok:false,status:503,json:async()=>({enabled:false})}),/Não foi possível confirmar/,/Servidor do CrewCheck acessível/);
+ await statusTest(()=>Promise.resolve({ok:true,json:async()=>({enabled:false,ok:false})}),/Não foi possível confirmar/,/Servidor do CrewCheck acessível/);
+ await statusTest(()=>Promise.resolve({ok:true,json:async()=>({enabled:false,updatedAt:'invalid',components:[null,{label:'Servidor',status:'operational'},{label:'Voo',status:'down'},{label:'Diárias'}]})}),
+   /Servidor[\s\S]*Operacional[\s\S]*Voo[\s\S]*Indisponível[\s\S]*Diárias[\s\S]*Não confirmado/,unverified);
+ let checks=0;
+ await statusTest(()=>++checks===1 ? Promise.resolve({ok:true,json:async()=>({enabled:false,components:[{label:'Servidor',status:'operational'}]})}) : Promise.reject(Error('offline')),
+   /Não foi possível confirmar/,/Servidor do CrewCheck acessível|Operacional|Conectado/,true);
  let calls=0; await statusTest(()=>++calls===1 ? Promise.resolve({ok:true,json:async()=>({enabled:true,title:'Manutenção real'})}) : Promise.reject(Error('offline')),/Manutenção real[\s\S]*Não foi possível confirmar/,/CrewCheck operacional/,true);
  await statusRaceTest(false, true);
  await statusRaceTest(true, false);

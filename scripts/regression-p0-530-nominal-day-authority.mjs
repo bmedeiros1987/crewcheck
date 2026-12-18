@@ -113,6 +113,32 @@ try {
     'nominal publication must replace the whole boundary day, not append stale carry-over legs by per-leg dedupe',
   );
 
+  // With a third month active, August and September are both historical.
+  // A stale August flight carried *into* September must not revive after the
+  // August roster was corrected to a day off. The previous day has no August
+  // publication, so its carry-in is the only evidence and should be retained.
+  const october = {
+    ...september, month: 10, rawText: 'OCTOBER ACTIVE',
+    days: [{ date: '2026-10-01', type: 'DO', isDayOff: true, legs: [] }],
+  };
+  const septemberReimport = {
+    ...september,
+    days: [
+      flightDay('30/08/2026', 'ONLY-COPY', [leg('LA4000', 'BSB', 'GRU', '14:00', '15:45')]),
+      flightDay('31/08/2026', 'STALE-CARRY-IN', [leg('LA4001', 'GRU', 'BSB', '15:00', '16:45')]),
+      ...september.days,
+    ],
+  };
+  await database.saveRosterAnalysis({ roster: october, compliance, gym: [] });
+  await database.saveRosterAnalysis({ roster: septemberReimport, compliance, gym: [] });
+  const historical = await database.openRosterDisplayWindow(october);
+  assert.deepEqual(historical.days.map((day) => day.pairingCode || day.type),
+    ['ONLY-COPY', 'DO', 'SEP-01', 'DO', 'DO'],
+    'the nominal dates of every loaded month must suppress stale carry-in and carry-out');
+  assert.equal(historical.month, 10);
+  assert.equal(historical.rawText, october.rawText);
+  assert.equal(october.days.length, 1, 'the active roster must remain unmodified');
+
   console.log('[P0-530] PASS — nominal competence is sovereign for the complete civil day at adjacent-month boundaries.');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });

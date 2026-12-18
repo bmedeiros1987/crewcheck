@@ -10,6 +10,8 @@ import type { CrewRoster, RosterDay, FlightLeg, CrewMember } from './pdfParser';
 import { findRosterCodes, getRosterCodeDefinition, isKnownRosterCode } from './rosterCodes';
 import { AIMS_FLIGHT_ROLE_SOURCE } from './flightRoleEvidence';
 
+const AIMS_CREW_HEADER = /Tripulante\s*:?\s*(\p{L}[\p{L}\p{M}\s.'’-]*?)[\s-]*BP\s*:?\s*(\d+)[\s-]*Base\s*:?\s*([A-Z]{3})[\s-]*(\d{2})\/(\d{2})\/(\d{4})/iu;
+
 const MONTH_MAP: Record<string, number> = {
   'jan': 1, 'fev': 2, 'feb': 2, 'mar': 3, 'abr': 4, 'apr': 4,
   'mai': 5, 'may': 5, 'jun': 6, 'jul': 7, 'ago': 8, 'aug': 8,
@@ -42,7 +44,7 @@ const FOOTER_TOKENS = ['TIMEZONE', 'BRASÍLIA', 'BRASILIA', 'CONFIRA', 'ESCALA P
 
 
 const AIMS_HUMAN_AIRPORTS = new Set([
-  'AAX','AEP','AFL','AJU','AMS','ARU','ASU','ATL','ATM','BCN','BEL','BOG','BOS','BPS','BRA','BSB','BVB','CAC','CAW','CCS','CDG','CFB','CGB','CGH','CKS','CLO','CMG','CNF','COR','CPT','CPV','CTG','CUN','CUR','CUZ','CWB','CXJ','DFW','DOH','DXB','EPA','ERM','EWR','EZE','FCO','FEC','FEN','FLL','FLN','FOR','FRA','GIG','GPB','GRU','GVR','GYE','GYN','HAV','IAH','IGU','IMP','IOS','IPN','IST','IZA','JDO','JFK','JIA','JJD','JJG','JNB','JOI','JPA','JPR','JTC','LAS','LAX','LAZ','LDB','LEC','LGW','LHR','LIM','LIS','LPB','MAB','MAD','MAO','MCO','MCP','MCZ','MDE','MDZ','MEA','MEX','MGF','MIA','MOC','MUC','MVD','MXP','NAT','NVT','OAL','OPO','OPS','ORD','ORY','PDP','PET','PFB','PIN','PMW','PNZ','POA','PPB','PTY','PUJ','PVH','QNS','RAO','RBR','REC','RIA','ROO','ROS','RVD','SCL','SDQ','SDU','SFO','SJK','SJO','SJP','SLZ','SSA','STM','TBT','TFF','THE','UDI','UIO','URG','VCP','VDC','VIX','VVI','XAP','ZRH'
+  'AAX','AEP','AFL','AJU','AMS','ARU','ASU','ATL','ATM','BCN','BEL','BOG','BOS','BPS','BRA','BSB','BVB','CAC','CAW','CCS','CDG','CFB','CGB','CGH','CKS','CLO','CMG','CNF','COR','CPT','CPV','CTG','CUN','CUR','CUZ','CWB','CXJ','DFW','DOH','DXB','EPA','ERM','EWR','EZE','FCO','FEC','FEN','FLL','FLN','FOR','FRA','GIG','GPB','GRU','GVR','GYE','GYN','HAV','IAH','IGU','IMP','IOS','IPN','IST','IZA','JDO','JFK','JIA','JJD','JJG','JNB','JOI','JPA','JPR','JTC','LAS','LAX','LAZ','LDB','LEC','LGW','LHR','LIM','LIS','LPB','MAB','MAD','MAO','MCO','MCP','MCZ','MDE','MDZ','MEA','MEX','MGF','MIA','MOC','MUC','MVD','MXP','NAT','NVT','OAL','OPO','OPS','ORD','ORY','PDP','PET','PFB','PHB','PIN','PMW','PNZ','POA','PPB','PTY','PUJ','PVH','QNS','RAO','RBR','REC','RIA','ROO','ROS','RVD','SCL','SDQ','SDU','SFO','SJK','SJO','SJP','SLZ','SSA','STM','TBT','TFF','THE','UDI','UIO','URG','VCP','VDC','VIX','VVI','XAP','ZRH'
 ]);
 
 type AimsDutyClockSource = 'published' | 'estimated' | 'absent' | 'unknown';
@@ -74,7 +76,7 @@ function aimsHumanRosterLooksComplete(roster: CrewRoster): boolean {
 }
 
 function parseAimsRosterHumanText(fullText: string): CrewRoster | null {
-  const headerMatch = String(fullText || '').match(/Tripulante\s*:?\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]{3,}?)(?:\s*-\s*)?BP\s*:?\s*(\d+)(?:\s*-\s*)?Base\s*:?\s*([A-Z]{3})(?:\s*-\s*)?(\d{2})\/(\d{2})\/(\d{4})/i);
+  const headerMatch = String(fullText || '').match(AIMS_CREW_HEADER);
   if (!headerMatch) return null;
 
   const crewName = cleanAimsCrewName(headerMatch[1]);
@@ -1549,7 +1551,7 @@ function aimsVisualRosterLooksReliable(roster: CrewRoster | null): boolean {
 
 function parseAimsHeader(fullText: string): { crewName: string; crewId: string; base: string; rank: string; month: number; year: number } {
   const compact = fullText.replace(/\s+/g, ' ');
-  const match = compact.match(/Tripulante\s*:?\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]{3,}?)(?:\s*-\s*)?BP\s*:?\s*(\d+)(?:\s*-\s*)?Base\s*:?\s*([A-Z]{3})(?:\s*-\s*)?(\d{2})\/(\d{2})\/(\d{4})/i);
+  const match = compact.match(AIMS_CREW_HEADER);
   return {
     crewName: cleanAimsCrewName(match?.[1] || ''),
     crewId: match?.[2] || '',
@@ -1651,18 +1653,59 @@ function canUseAimsSecondaryDay(candidate: RosterDay, current?: RosterDay): bool
   return candidateScore > currentScore + 35;
 }
 
-function mergeMissingAimsLegs(target: RosterDay, source: RosterDay): void {
-  if (!source.legs?.length || isAimsDaySuspicious(source)) return;
-  const existingLegKey = new Set((target.legs || []).map((leg) => `${leg.flightNumber}|${leg.origin}|${leg.destination}|${leg.departureTime}`));
-  const missingLegs = source.legs.filter((leg) => !existingLegKey.has(`${leg.flightNumber}|${leg.origin}|${leg.destination}|${leg.departureTime}`));
-  if (!missingLegs.length) return;
+function aimsMergeLegIdentity(leg: FlightLeg): string {
+  return [leg.flightNumber, leg.origin, leg.destination, leg.departureTime, leg.arrivalTime].join('|');
+}
 
-  target.legs = [...(target.legs || []), ...missingLegs].sort((a, b) => minutesOfDay(a.departureTime) - minutesOfDay(b.departureTime));
-  target.type = 'VOO';
-  target.pairingCode = target.pairingCode || source.pairingCode;
-  target.rawText = [target.rawText, source.rawText].filter(Boolean).join(' | ');
-  if (!target.dutyReport) target.dutyReport = source.dutyReport;
-  if (!target.dutyDebrief) target.dutyDebrief = source.dutyDebrief;
+function completeAimsVisualDuty(target: RosterDay, source: RosterDay, missing: FlightLeg[]): RosterDay | null {
+  if (target.type !== 'VOO' || source.type !== 'VOO' || !target.legs.length) return null;
+  // Only complete one visual duty. Never pull a leg already owned by another
+  // activity into it, even when the text reader grouped those activities.
+  if (target.legs.length + missing.length !== source.legs.length) return null;
+  const known = source.legs.filter(leg => !missing.includes(leg));
+  if (known.some((leg, i) => aimsMergeLegIdentity(leg) !== aimsMergeLegIdentity(target.legs[i]))) return null;
+  if (source.legs.some((leg, i) => i > 0 && (!leg.origin || source.legs[i - 1].destination !== leg.origin))) return null;
+
+  // The physical reader has already ordered the legs across midnight. Sorting
+  // by HH:MM here would put the connection before the first departure.
+  let visualIndex = 0;
+  return {
+    ...target,
+    legs: source.legs.map(leg => missing.includes(leg) ? leg : target.legs[visualIndex++]),
+    dutyReport: source.dutyReport || target.dutyReport,
+    dutyReportSource: source.dutyReport ? source.dutyReportSource || 'unknown' : target.dutyReportSource,
+    dutyDebrief: source.dutyDebrief || target.dutyDebrief,
+    dutyDebriefSource: source.dutyDebrief ? source.dutyDebriefSource || 'unknown' : target.dutyDebriefSource,
+    dutyHours: source.dutyHours ?? target.dutyHours,
+    flyingHours: source.flyingHours ?? target.flyingHours,
+    isNextDay: target.isNextDay || source.isNextDay,
+    hotel: source.hotel || target.hotel,
+    rawText: [target.rawText, source.rawText].filter(Boolean).join(' | '),
+  };
+}
+
+// The visual reader splits at the column boundary. Only reunite adjacent
+// activities when the independent physical timeline confirms both in full.
+function joinAimsVisualContinuation(first: RosterDay, next: RosterDay | undefined, physical: RosterDay): RosterDay | null {
+  if (first.type !== 'VOO' || next?.type !== 'VOO' || !first.legs.length || !next.legs.length) return null;
+  if (!physical.isNextDay || physical.type !== 'VOO' || !first.dutyDebrief || !next.dutyReport) return null;
+  if (first.legs.length + next.legs.length !== physical.legs.length) return null;
+  const firstDate = parseAimsRosterDate(first.date), nextDate = parseAimsRosterDate(next.date);
+  if (!firstDate || !nextDate || aimsPhysicalDaySerial(nextDate) - aimsPhysicalDaySerial(firstDate) !== 1) return null;
+  const gap = (first.isNextDay ? 0 : 1440) + minutesOfDay(next.dutyReport) - minutesOfDay(first.dutyDebrief);
+  if (gap < 0 || gap > 5 * 60 || first.legs[first.legs.length - 1].destination !== next.legs[0].origin) return null;
+  const legs = [...first.legs, ...next.legs];
+  for (const [index, leg] of legs.entries()) {
+    const identity = aimsFlightSourceIdentity(leg.aimsSourceDate || '', leg);
+    const match = physical.legs[index];
+    if (!identity || identity !== aimsFlightSourceIdentity(match.aimsSourceDate || '', match)) return null;
+  }
+  return {
+    ...first, legs, isNextDay: true, hotel: next.hotel,
+    dutyDebrief: next.dutyDebrief, dutyDebriefSource: next.dutyDebriefSource,
+    dutyHours: physical.dutyHours, flyingHours: physical.flyingHours,
+    rawText: [first.rawText, next.rawText].filter(Boolean).join(' | '),
+  };
 }
 
 function mergeAimsParsedRosters(primary: CrewRoster, secondary: CrewRoster): CrewRoster {
@@ -1677,27 +1720,45 @@ function mergeAimsParsedRosters(primary: CrewRoster, secondary: CrewRoster): Cre
   };
 
   (primary.days || []).forEach(addActivity);
+  merged.sort(compareAimsOperationalDays);
+  const visualOccurrences = new Set(merged.flatMap(day =>
+    day.legs.map(leg => aimsFlightSourceIdentity(leg.aimsSourceDate || '', leg))));
 
   (secondary.days || []).forEach((day) => {
     if (!day?.date || isAimsDaySuspicious(day)) return;
     if (hasExactActivity(day)) return;
 
     const sameDate = merged.filter(item => item.date === day.date);
-    if (!sameDate.length) {
-      if (canUseAimsSecondaryDay(day)) addActivity(day);
-      return;
-    }
-
-    const existingLegKeys = new Set(sameDate.flatMap(item => (item.legs || []).map(leg => `${leg.flightNumber}|${leg.origin}|${leg.destination}|${leg.departureTime}|${leg.arrivalTime}`)));
-    const missingLegs = (day.legs || []).filter(leg => !existingLegKeys.has(`${leg.flightNumber}|${leg.origin}|${leg.destination}|${leg.departureTime}|${leg.arrivalTime}`));
+    const existingLegKeys = new Set(sameDate.flatMap(item => item.legs.map(aimsMergeLegIdentity)));
+    const missingLegs = day.legs.filter(leg => {
+      if (existingLegKeys.has(aimsMergeLegIdentity(leg))) return false;
+      // A leg printed in tomorrow's column can belong to today's duty in
+      // the physical timeline. Require its original date for cross-day matches.
+      const identity = aimsFlightSourceIdentity(leg.aimsSourceDate || '', leg);
+      return !identity || !visualOccurrences.has(identity);
+    });
     if (missingLegs.length) {
-      addActivity({ ...day, legs: missingLegs, rawText: [day.rawText, 'CrewCheck v11.1.100: atividade adicionada sem substituir outra programação da mesma data.'].filter(Boolean).join(' | ') });
+      for (const target of sameDate) {
+        const completed = completeAimsVisualDuty(target, day, missingLegs);
+        if (!completed) continue;
+        merged[merged.indexOf(target)] = completed;
+        return;
+      }
+      addActivity(missingLegs.length === day.legs.length ? day : { ...day, legs: missingLegs });
       return;
     }
 
-    // All flight identities are already represented by the primary parser.
-    // Different fallback duty clocks are not evidence of a second journey.
-    if (day.legs?.length) return;
+    if (day.legs.length) {
+      for (const first of sameDate) {
+        const index = merged.indexOf(first);
+        const joined = joinAimsVisualContinuation(first, merged[index + 1], day);
+        if (joined) {
+          merged.splice(index, 2, joined);
+          break;
+        }
+      }
+      return;
+    }
 
     const sameKind = sameDate.some(item => item.type === day.type && (item.dutyReport || '') === (day.dutyReport || '') && (item.dutyDebrief || '') === (day.dutyDebrief || ''));
     if (!sameKind && canUseAimsSecondaryDay(day)) addActivity(day);
@@ -2131,7 +2192,7 @@ function parseDateForSort(date: string): number {
 function parseAimsRosterLegacy(fullText: string): CrewRoster {
   // Extract header info
   // "Tripulante: NOME DO TRIPULANTE -BP:00000000 -Base: BSB -01/05/2026 até31/05/2026"
-  const headerMatch = fullText.match(/Tripulante\s*:?\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]{3,}?)(?:\s*-\s*)?BP\s*:?\s*(\d+)(?:\s*-\s*)?Base\s*:?\s*([A-Z]{3})(?:\s*-\s*)?(\d{2})\/(\d{2})\/(\d{4})/i);
+  const headerMatch = fullText.match(AIMS_CREW_HEADER);
   
   let crewName = 'Tripulante';
   let crewId = '';
@@ -2864,7 +2925,7 @@ function parseFlightDay(lines: string[], homeBase: string, isLayoverStart: boole
   let totalFlyingMin = 0;
   let pendingWorkType: string | null = null;
 
-  const airportSet = new Set(['AAX','AEP','AFL','AJU','AMS','ARU','ASU','ATL','ATM','BCN','BEL','BOG','BOS','BPS','BRA','BSB','BVB','CAC','CAW','CCS','CDG','CFB','CGB','CGH','CKS','CLO','CMG','CNF','COR','CPT','CPV','CTG','CUN','CUR','CUZ','CWB','CXJ','DFW','DOH','DXB','EPA','ERM','EWR','EZE','FCO','FEC','FEN','FLL','FLN','FOR','FRA','GIG','GPB','GRU','GVR','GYE','GYN','HAV','IAH','IGU','IMP','IOS','IPN','IST','IZA','JDO','JFK','JIA','JJD','JJG','JNB','JOI','JPA','JPR','JTC','LAS','LAX','LAZ','LDB','LEC','LGW','LHR','LIM','LIS','LPB','MAB','MAD','MAO','MCO','MCP','MCZ','MDE','MDZ','MEA','MEX','MGF','MIA','MOC','MUC','MVD','MXP','NAT','NVT','OAL','OPO','OPS','ORD','ORY','PDP','PET','PFB','PIN','PMW','PNZ','POA','PPB','PTY','PUJ','PVH','QNS','RAO','RBR','REC','RIA','ROO','ROS','RVD','SCL','SDQ','SDU','SFO','SJK','SJO','SJP','SLZ','SSA','STM','TBT','TFF','THE','UDI','UIO','URG','VCP','VDC','VIX','VVI','XAP','ZRH']);
+  const airportSet = new Set(['AAX','AEP','AFL','AJU','AMS','ARU','ASU','ATL','ATM','BCN','BEL','BOG','BOS','BPS','BRA','BSB','BVB','CAC','CAW','CCS','CDG','CFB','CGB','CGH','CKS','CLO','CMG','CNF','COR','CPT','CPV','CTG','CUN','CUR','CUZ','CWB','CXJ','DFW','DOH','DXB','EPA','ERM','EWR','EZE','FCO','FEC','FEN','FLL','FLN','FOR','FRA','GIG','GPB','GRU','GVR','GYE','GYN','HAV','IAH','IGU','IMP','IOS','IPN','IST','IZA','JDO','JFK','JIA','JJD','JJG','JNB','JOI','JPA','JPR','JTC','LAS','LAX','LAZ','LDB','LEC','LGW','LHR','LIM','LIS','LPB','MAB','MAD','MAO','MCO','MCP','MCZ','MDE','MDZ','MEA','MEX','MGF','MIA','MOC','MUC','MVD','MXP','NAT','NVT','OAL','OPO','OPS','ORD','ORY','PDP','PET','PFB','PHB','PIN','PMW','PNZ','POA','PPB','PTY','PUJ','PVH','QNS','RAO','RBR','REC','RIA','ROO','ROS','RVD','SCL','SDQ','SDU','SFO','SJK','SJO','SJP','SLZ','SSA','STM','TBT','TFF','THE','UDI','UIO','URG','VCP','VDC','VIX','VVI','XAP','ZRH']);
   const timeRegex = /^\d{1,2}:\d{2}(?:\(\+1\))?$/;
   const aircraftRegex = /^\(?(?:32S|31R|39R|328|319|320|321|32N|767|777|789|788|350|359)\)?$/i;
   const isAimsTime = (value: string) => timeRegex.test(String(value || '').trim());

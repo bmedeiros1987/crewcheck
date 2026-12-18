@@ -219,12 +219,14 @@ function publicId() {
   return `CC-${part(0)}-${part(4)}`;
 }
 
-export async function ensureProfile(db, email, name = '') {
-  const [rows] = await db.query(
-    'SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1',
-    [email],
-  );
-  if (rows[0]) return rows[0];
+export async function ensureProfile(db, email, name = '', { createOnly = false } = {}) {
+  if (!createOnly) {
+    const [rows] = await db.query(
+      'SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1',
+      [email],
+    );
+    if (rows[0]) return rows[0];
+  }
 
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
@@ -249,6 +251,11 @@ export async function ensureProfile(db, email, name = '') {
       return created[0];
     } catch (error) {
       if (String(error?.code) !== 'ER_DUP_ENTRY') throw error;
+      if (createOnly) {
+        // A registration may retry a random public ID collision, never reuse an email.
+        const [conflicts] = await db.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);
+        if (conflicts[0]) throw error;
+      }
     }
   }
   throw Object.assign(new Error('Não consegui gerar o ID CrewCheck.'), { status: 503 });

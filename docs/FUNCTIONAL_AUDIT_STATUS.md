@@ -2,6 +2,8 @@
 
 Atualizado para a estratégia **Web/PWA primeiro; Android assinado depois**.
 
+A [rodada local de acesso e escala](qa/web-pwa-acesso-escala-2026-12-18.md) registra a evidência obtida com dados sintéticos e as verificações que ainda dependem de homologação.
+
 ## Legenda
 
 - `PENDENTE`: ainda não há evidência funcional suficiente;
@@ -16,7 +18,7 @@ Atualizado para a estratégia **Web/PWA primeiro; Android assinado depois**.
 
 | Ordem | Área | Estado | Evidência necessária para avançar |
 |---:|---|---|---|
-| 1 | Importação CrewRosterReport normal | ESTRUTURAL | PDF oficial real importado sem perder voo ou atividade |
+| 1 | Importação CrewRosterReport normal | EM TESTE | PDF oficial real importado sem perder voo ou atividade |
 | 2 | Importação rotacionada | EM TESTE | PDF oficial de agosto: 32 datas, 33 atividades e 46 etapas em cliente e servidor |
 | 3 | Escala canônica | ESTRUTURAL | FlyDeck, Escala e Histórico idênticos |
 | 4 | FlyDeck cronológico | ESTRUTURAL | cinco etapas abrem a tela correta |
@@ -49,7 +51,7 @@ Atualizado para a estratégia **Web/PWA primeiro; Android assinado depois**.
 | Salário/produção | PENDENTE | regras e demonstrativos sem valores fictícios |
 | Calendário | PENDENTE | criar/atualizar sem duplicidade |
 | Exportações | PENDENTE | PDF/ICS coerentes com a escala ativa |
-| Login/cadastro/recuperação | PENDENTE | estados normal, erro e conta existente |
+| Login/cadastro/recuperação | EM TESTE | entrega do código e recuperação com o provedor em homologação |
 | Google OAuth | PENDENTE | retorno correto e erro legível |
 | Asaas | PENDENTE | webhook idempotente e assinatura atualizada |
 | Exclusão de conta | PENDENTE | confirmação, remoção e mensagem final |
@@ -62,7 +64,7 @@ Atualizado para a estratégia **Web/PWA primeiro; Android assinado depois**.
 | Marca canônica | ESTRUTURAL | mesma identidade em cabeçalho, menu, login e PWA |
 | Menu e rodapé | ESTRUTURAL | sem corte, sobreposição ou duplicidade |
 | Claro/escuro | PENDENTE | contraste e legibilidade em todas as superfícies |
-| Mobile Web | PENDENTE | 360 px e 412 px com scroll útil |
+| Mobile Web | EM TESTE | 360 px e 412 px com scroll útil |
 | iPad/tablet | PENDENTE | layout sem elementos gigantes ou presos |
 | Desktop | PENDENTE | uso adequado da largura e ações visíveis |
 | CrewCheck Life | PENDENTE | opcional, seguro e sem interferência operacional |

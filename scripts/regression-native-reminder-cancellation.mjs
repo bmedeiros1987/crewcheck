@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {spawnSync} from 'node:child_process';
 import ts from 'typescript';
+import { authFixture } from './auth-contract-fixture.mjs';
 const root='android-wrapper/app/src/main/java/com/crewcheck/app/';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'crewcheck-reminder-fence-'));
 try {
@@ -32,19 +33,48 @@ assert.match(fs.readFileSync('client/src/main.tsx','utf8'),/^import ['"]\.\/lib\
 const receiver=fs.readFileSync(root+'CrewCheckNotificationReceiver.java','utf8');assert.match(receiver,/synchronized \(NotificationLedger\.LOCK\)/);assert.match(receiver,/\.claim\(intent\.getStringExtra\("notificationKey"\)/);assert.match(receiver,/NotificationLedgerAndroid\.TAG/);
 assert.doesNotMatch(fs.readFileSync(root+'NotificationLedgerAndroid.java','utf8'),/getStringExtra\("(?:title|body|token)"\)|BOOT_COMPLETED/);
 console.log('PASS actual JS lifecycle: startup, same-account refresh, logout, switch, expiry, storage, late native bridge and uncertain receipts; no storage writes, permissions, network or notifications');
-// Exercise the actual auth mutation functions, not a reimplementation of their event order.
-const authSource=fs.readFileSync('client/src/lib/authClient.ts','utf8');
-const ast=ts.createSourceFile('authClient.ts',authSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
-const names=['persistSession','expireSession','clearSession'];
-const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast).replace(/^export\s+/,''));assert.equal(functions.length,3);
-const values=new Map(),sessionValues=new Map();const store=map=>({getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)});
-const authTarget=new EventTarget(),authCalls=[];const authContext={exports:{},window:authTarget,localStorage:store(values),sessionStorage:store(sessionValues),Event,CustomEvent:CE};
-vm.runInNewContext(ts.transpileModule(`const TOKEN_KEY='crewcheck_auth_token',USER_KEY='crewcheck_auth_user';${functions.join('\n')}`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,authContext);
-context.exports.installNativeNotificationCancellation({target:authTarget,identity:()=>values.has('crewcheck_auth_token')?JSON.parse(values.get('crewcheck_auth_user')||'{}').id||'':'',host:()=>({setNotificationCancellationScope:hint=>{authCalls.push({hint,token:values.get('crewcheck_auth_token')||null});return true;}})});
-authContext.persistSession({token:'fake-A',user:{id:'A'}});assert.equal(authCalls.at(-1).hint,'A');
-let count=authCalls.length;authContext.persistSession({token:'fake-A-renewed',user:{id:'A'}});assert.equal(authCalls.length,count,'real same-account refresh does not cancel');
-authContext.persistSession({token:'fake-B',user:{id:'B'}});assert.equal(authCalls.at(-2).hint,'');assert.equal(authCalls.at(-2).token,'fake-A-renewed','revocation precedes token replacement');assert.equal(authCalls.at(-1).hint,'B');
-authContext.expireSession();assert(authCalls.slice(-2).every(x=>x.hint===''));assert.equal(values.has('crewcheck_auth_token'),false);
-authContext.persistSession({token:'fake-B-again',user:{id:'B'}});authContext.clearSession();assert.equal(authCalls.at(-1).hint,'');assert.equal(values.has('crewcheck_auth_user'),false);
+// Use the whole auth client, including demo cleanup and the session guards.
+// Verification commits a session without pre-expiring the previous token.
+const { auth, window: authTarget, requests, data, sessionData } = authFixture();
+const authCalls = [];
+const stopAuth = context.exports.installNativeNotificationCancellation({
+  target: authTarget,
+  identity: () => auth.getToken() ? auth.getStoredUser()?.id || '' : '',
+  host: () => ({
+    setNotificationCancellationScope(hint) {
+      authCalls.push({ hint, token: auth.getToken() });
+      return true;
+    },
+  }),
+});
+
+async function verifySession(id, token) {
+  const email = id.toLowerCase() + '@example.invalid';
+  const pending = auth.verifyEmail(email, '123456');
+  const request = requests.at(-1);
+  assert.equal(request.url, '/api/auth/verify-email');
+  request.respond(200, { ok: true, user: { id, email }, token });
+  await pending;
+  assert.equal(auth.getToken(), token);
+}
+
+assert.equal(auth.startAnonymousDemo(), true);
+await verifySession('A', 'fake-A');
+assert.equal(authCalls.at(-1).hint, 'A');
+assert.equal(sessionData.has('crewcheck_demo_active'), false);
+const count = authCalls.length;
+await verifySession('A', 'fake-A-renewed');
+assert.equal(authCalls.length, count, 'real same-account refresh does not cancel');
+await verifySession('B', 'fake-B');
+assert.deepEqual(authCalls.at(-2), { hint: '', token: 'fake-A-renewed' }, 'revocation precedes token replacement');
+assert.equal(authCalls.at(-1).hint, 'B');
+auth.expireSession();
+assert.deepEqual(authCalls.slice(-2), [{ hint: '', token: 'fake-B' }, { hint: '', token: null }]);
+assert.equal(data.has('crewcheck_auth_token'), false);
+await verifySession('B', 'fake-B-again');
+auth.clearSession();
+assert.deepEqual(authCalls.at(-1), { hint: '', token: 'fake-B-again' });
+assert.equal(data.has('crewcheck_auth_user'), false);
+stopAuth();
 console.log('PASS actual authClient mutation functions: pre-mutation cancellation on logout/account switch/expiry; same-account renewal preserved; synthetic accounts only');
 await import('./regression-native-reminder-receiver.mjs');

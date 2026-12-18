@@ -64,7 +64,10 @@ async function parsePdfOnServer({ filename, dataBase64 }) {
   pages.push({ pageNo, items });
  }
  const fullText = buildServerFullText(pages);
- const isAims = /Convertida para padr/i.test(fullText) || /Tripulante:/i.test(fullText);
+ // Both formats can have a Tripulante header. A report has full dates on
+ // its rows, while AIMS has column labels such as 01Aug.
+ const hasReportRows = /^\s*\d{2}-[A-Za-z]{3}-\d{4}\b/m.test(fullText);
+ const isAims = /Convertida para padr/i.test(fullText) || (!hasReportRows && /Tripulante:/i.test(fullText));
  const roster = isAims ? parseServerAims(fullText, pages) : parseServerRosterReport(fullText, pages, filename);
  roster.rawText = fullText;
  roster.days = finalizeServerDays(roster.days, roster.month, roster.year, roster.base);
@@ -88,7 +91,7 @@ function buildServerFullText(pages) {
 function parseServerHeader(fullText, filename='') {
  const compact = fullText.replace(/\s+/g, ' ');
  let crewName = 'Tripulante', crewId = '', base = 'BSB', rank = 'CCM', month = new Date().getMonth()+1, year = new Date().getFullYear();
- const a = compact.match(/Tripulante:\s*([^-]+?)\s*-\s*BP:\s*(\d+)\s*-\s*Base:\s*([A-Z]{3})\s*-\s*(\d{2})\/(\d{2})\/(\d{4})\s*at[ée]\s*(\d{2})\/(\d{2})\/(\d{4})/i);
+ const a = compact.match(/Tripulante\s*:?\s*(\p{L}[\p{L}\p{M}\s.'’-]*?)[\s-]*BP\s*:?\s*(\d+)[\s-]*Base\s*:?\s*([A-Z]{3})[\s-]*(\d{2})\/(\d{2})\/(\d{4})/iu);
  if (a) { crewName=a[1].trim(); crewId=a[2]; base=a[3]; month=Number(a[5]); year=Number(a[6]); }
  const r = compact.match(/Roster\s+Report\s+(\d{2})-([A-Za-z]{3})-(\d{4})\s+to\s+(\d{2})-([A-Za-z]{3})-(\d{4})\s+(.+?)\s*\|\s*(\d{6,})\s*\|\s*([A-Z0-9]+)\s*\|\s*([A-Z]{3})\s*\|\s*([A-Z]{2,5})/i);
  if (r) { month=monthNameToNum(r[2]); year=Number(r[3]); crewName=r[7].trim(); crewId=r[8]; base=r[10]; rank=r[11]; }

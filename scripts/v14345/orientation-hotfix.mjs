@@ -132,7 +132,7 @@ const clientHeader = String.raw`function parseHeader(fullText: string): {
 
   const compactText = normalizeSpaces(fullText.replace(/\n/g, ' '));
 
-  const aimsCrew = compactText.match(/Tripulante\s*:?\s*([A-ZÀ-Ú][A-ZÀ-Ú\s.'-]{3,}?)(?:\s*-\s*)?BP\s*:?\s*(\d{3,})(?:\s*-\s*)?Base\s*:?\s*([A-Z]{3})(?:\s*-\s*)?(\d{2})\/(\d{2})\/(\d{4})/i);
+  const aimsCrew = compactText.match(/Tripulante\s*:?\s*(\p{L}[\p{L}\p{M}\s.'’-]*?)[\s-]*BP\s*:?\s*(\d{3,})[\s-]*Base\s*:?\s*([A-Z]{3})[\s-]*(\d{2})\/(\d{2})\/(\d{4})/iu);
   if (aimsCrew) {
     crewName = cleanCrewName(aimsCrew[1]);
     crewId = aimsCrew[2];
@@ -257,7 +257,7 @@ function buildServerVisualRows(pages) {
 const serverHeader = String.raw`function parseServerHeader(fullText, filename='') {
  const compact = fullText.replace(/\s+/g, ' ');
  let crewName = 'Tripulante', crewId = '', base = 'BSB', rank = 'CCM', month = new Date().getMonth()+1, year = new Date().getFullYear();
- const aims = compact.match(/Tripulante:\s*([^-]+?)\s*-\s*BP:\s*(\d+)\s*-\s*Base:\s*([A-Z]{3})\s*-\s*(\d{2})\/(\d{2})\/(\d{4})\s*at[ée]\s*(\d{2})\/(\d{2})\/(\d{4})/i);
+ const aims = compact.match(/Tripulante\s*:?\s*(\p{L}[\p{L}\p{M}\s.'’-]*?)[\s-]*BP\s*:?\s*(\d+)[\s-]*Base\s*:?\s*([A-Z]{3})[\s-]*(\d{2})\/(\d{2})\/(\d{4})/iu);
  if (aims) {
   crewName = aims[1].trim();
   crewId = aims[2];

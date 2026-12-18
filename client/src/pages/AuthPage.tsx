@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { toast } from 'sonner';
 import { BriefcaseBusiness, Eye, EyeOff, Lock, Mail, Monitor, Moon, Plane, ShieldCheck, Sparkles, Sun } from 'lucide-react';
-import { confirmPasswordReset, login, register, requestPasswordReset } from '@/lib/authClient';
+import { confirmPasswordReset, login, register, requestPasswordReset, startAnonymousDemo } from '@/lib/authClient';
 import { acceptCurrentTerms, getCurrentTerms, type CrewCheckTerms } from '@/lib/termsClient';
 
 type Mode = 'login' | 'register' | 'recover' | 'reset';
@@ -104,14 +104,20 @@ export default function AuthPage() {
         if (password.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
         if (!crewFunction) throw new Error('Informe sua função para o CrewCheck aplicar corretamente as regras e valores do seu perfil.');
         if (!termsAccepted) throw new Error('Leia e aceite os Termos de Uso e a Política de Privacidade.');
-        await register({
+        const result = await register({
           email,
           password,
           confirmPassword: password,
           name: name || email.split('@')[0],
           rank: crewFunction,
           usageIntent: 'crewcheck-premium',
-        }) as any;
+        });
+        if ('verificationRequired' in result) {
+          toast.info(result.message || 'Confirme seu e-mail antes de entrar.');
+          setPassword('');
+          changeMode('login');
+          return;
+        }
         saveProfileRank(email, crewFunction);
         if (terms) await acceptCurrentTerms(terms).catch(() => undefined);
         toast.success('Cadastro concluído. Função salva para aplicar as regras corretas do seu perfil.');
@@ -137,8 +143,10 @@ export default function AuthPage() {
   }
 
   function demo() {
-    localStorage.setItem('crewcheck_demo_mode_seen', '1');
-    sessionStorage.setItem('crewcheck_demo_active', '1');
+    if (!startAnonymousDemo()) {
+      toast.info('Saia da sua conta antes de abrir a demonstração.');
+      return;
+    }
     toast.success('Modo demonstração liberado.');
     setLocation('/');
   }

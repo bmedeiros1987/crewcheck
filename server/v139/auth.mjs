@@ -101,7 +101,6 @@ async function ensureCrewFunctionTable(db) {
 }
 
 async function saveCrewFunction(db, email, crewFunction) {
-  await ensureCrewFunctionTable(db);
   await db.query(
     `INSERT INTO crewcheck_platform_profile_functions (email, crew_function)
      VALUES(?,?)
@@ -142,6 +141,29 @@ async function config(res) {
   });
 }
 
+// No legacy table is valid for a fresh installation. When present, a match
+// reserves the email for recovery, even if several old records match. A query
+// failure must not be interpreted as proof that an address is available.
+async function legacyIdentityCount(db, email) {
+  const [tableRows] = await db.query(
+    "SELECT TABLE_NAME AS name FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='crewcheck_users' LIMIT 1",
+  );
+  if (!tableRows[0]) return 0;
+  const [columnRows] = await db.query(
+    "SELECT COLUMN_NAME AS name FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='crewcheck_users' AND COLUMN_NAME='email'",
+  );
+  if (!columnRows[0]) return 0;
+  const collationReport = await legacyColumnCollationReport(db);
+  const commonCollation = resolveCommonCollation(collationReport);
+  const [variantRows] = await db.query(
+    `SELECT COUNT(*) AS variantCount FROM crewcheck_users WHERE ${collateEq('LOWER(TRIM(email))', '?', commonCollation)}`,
+    [email],
+  );
+  const count = Number(variantRows[0]?.variantCount);
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid identity count');
+  return count;
+}
+
 async function register(req, res, db) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método não permitido.' });
   const body = await readBody(req, 300_000);
@@ -155,16 +177,39 @@ async function register(req, res, db) {
   }
   if (password.length < 8) return sendJson(res, 400, { ok: false, message: 'Use pelo menos 8 caracteres.' });
   if (!crewFunction) return sendJson(res, 400, { ok: false, message: 'Informe sua função para aplicar corretamente as regras e valores do seu perfil.' });
-  const [existing] = await db.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1', [email]);
-  if (existing[0]) return sendJson(res, 409, { ok: false, message: 'Este e-mail já possui cadastro. Use Recuperar senha.' });
-  const digest = passwordDigest(password);
-  await ensureProfile(db, email, name);
-  await db.query(
-    'INSERT INTO crewcheck_platform_accounts (email,password_hash,password_salt,must_change_password) VALUES(?,?,?,0)',
-    [email, digest.hash, digest.salt],
+  const conflict = () => sendJson(res, 409, { ok: false, message: 'Este e-mail já possui cadastro. Use “Esqueci minha senha” para recuperar o acesso.' });
+  if (isAdminEmail(email)) return conflict();
+  const [existing] = await db.query(
+    `SELECT 1 FROM crewcheck_platform_profiles WHERE email=?
+     UNION ALL SELECT 1 FROM crewcheck_platform_accounts WHERE email=? LIMIT 1`,
+    [email, email],
   );
-  await saveCrewFunction(db, email, crewFunction);
-  const user = await enrichCrewFunction(db, email, await userFromAccount(db, email));
+  if (existing.length || await legacyIdentityCount(db, email) > 0) return conflict();
+
+  // DDL implicitly commits in MySQL. Prepare the table before starting the writes.
+  authSecret();
+  await ensureCrewFunctionTable(db);
+  const digest = passwordDigest(password);
+  const connection = await db.getConnection();
+  let user;
+  try {
+    await connection.beginTransaction();
+    // Unique keys arbitrate concurrent signups after the preliminary lookup.
+    await ensureProfile(connection, email, name, { createOnly: true });
+    await connection.query(
+      'INSERT INTO crewcheck_platform_accounts (email,password_hash,password_salt,must_change_password) VALUES(?,?,?,0)',
+      [email, digest.hash, digest.salt],
+    );
+    await saveCrewFunction(connection, email, crewFunction);
+    user = { ...await userFromAccount(connection, email), rank: crewFunction };
+    await connection.commit();
+  } catch (error) {
+    try { await connection.rollback(); } catch {}
+    if (error?.code === 'ER_DUP_ENTRY') return conflict();
+    throw error;
+  } finally {
+    connection.release();
+  }
   return loginResponse(res, user, 'Cadastro concluído.');
 }
 
@@ -1297,6 +1342,12 @@ export async function handleAuthRoute(req, res, url) {
     await config(res);
     return true;
   }
+  // Expiring this browser's cookie does not require an available database.
+  if (url.pathname === '/api/auth/logout') {
+    clearAuthCookie(res);
+    sendJson(res, 200, { ok: true, message: 'Sessão encerrada.' });
+    return true;
+  }
   const db = await dbPool();
   if (!db) {
     sendJson(res, 503, { ok: false, message: 'Banco Aiven indisponível.' });
@@ -1313,9 +1364,6 @@ export async function handleAuthRoute(req, res, url) {
   else if (url.pathname === '/api/auth/admin/legacy-recovery-candidate') await legacyRecoveryCandidate(req, res, db);
   else if (url.pathname === '/api/auth/admin/legacy-roster-recovery-dry-run') await legacyRosterRecoveryDryRun(req, res, db);
   else if (url.pathname === '/api/auth/admin/legacy-roster-recovery-execute') await legacyRosterRecoveryExecute(req, res, db);
-  else if (url.pathname === '/api/auth/logout') {
-    clearAuthCookie(res);
-    sendJson(res, 200, { ok: true, message: 'Sessão encerrada.' });
-  } else sendJson(res, 404, { ok: false, message: 'Recurso de autenticação não localizado.' });
+  else sendJson(res, 404, { ok: false, message: 'Recurso de autenticação não localizado.' });
   return true;
 }

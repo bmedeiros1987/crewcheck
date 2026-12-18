@@ -264,6 +264,10 @@ export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSum
         actualCrew: candidates.map((item) => crewIdentityToken(item.roster)).filter(Boolean).join(',') || 'unknown',
       });
     }
+    // A snapshot id embeds a device/account scope and has no server equivalent.
+    if (id.startsWith('local-active-')) {
+      throw Object.assign(new Error('A escala não está disponível neste dispositivo.'), { code: 'ROSTER_LOCAL_NOT_FOUND' });
+    }
   }
 
   const attempts = [
@@ -615,7 +619,8 @@ function normalizeLocalHistoryItem(raw: any, index = 0): LocalHistoryItem | null
   return {
     id: String(raw?.id || `local-recovered-${checksum}-${index}`).replace(/[^a-zA-Z0-9:_-]/g, '-'),
     checksum,
-    createdAt: raw?.createdAt || raw?.updatedAt || new Date().toISOString(),
+    // Reading an undated legacy record does not make it a newer publication.
+    createdAt: raw?.createdAt || raw?.updatedAt || '',
     sourceFileName: raw?.sourceFileName || raw?.filename || raw?.source || 'Escala recuperada do dispositivo',
     roster,
     compliance,
@@ -654,6 +659,12 @@ function readLocalHistory(preserveRevisions = false, requireTimestamps = false):
 // caller actually asked for, and fail closed when it is not there: returning "some
 // entry with that id" is how one crew member's roster reached another's session.
 function localRosterCandidates(id: string): LocalHistoryItem[] {
+  // The active snapshot is listed alongside imports but stored separately.
+  // Only resolve its generated id inside the current account's scoped keys.
+  if (id.startsWith('local-active-')) {
+    const snapshot = readLocalActiveRosterSnapshots().find((item) => item.id === id);
+    if (snapshot) return [snapshot];
+  }
   return readLocalHistory(true).filter((item) => item.id === id || item.checksum === id);
 }
 
@@ -765,8 +776,18 @@ function readLocalActiveRosterSnapshot(): LocalHistoryItem | null {
 
 function getLocalRosterSummaries(limit: number, preserveRevisions = false): SavedRosterSummary[] {
   const seen = new Set<string>();
-  const activeSnapshots = readLocalActiveRosterSnapshots();
-  const sourceItems = preserveRevisions ? readLocalHistory(true, true) : [...activeSnapshots, ...readLocalHistory()];
+  const history = readLocalHistory(preserveRevisions, preserveRevisions);
+  // Keep the active period, but prefer a later import for that exact crew and
+  // month. Otherwise a device snapshot can hide a correction indefinitely.
+  const active = preserveRevisions ? [] : readLocalActiveRosterSnapshots().map((snapshot) => {
+    if (!crewIdentityToken(snapshot.roster) || !snapshot.roster.year || !snapshot.roster.month) return snapshot;
+    const period = periodHistoryKey(snapshot);
+    const imported = history.find((item) => periodHistoryKey(item) === period);
+    const savedAt = Date.parse(snapshot.createdAt);
+    if (!imported || !Number.isFinite(Date.parse(imported.createdAt))) return snapshot;
+    return !Number.isFinite(savedAt) || Date.parse(imported.createdAt) > savedAt ? imported : snapshot;
+  });
+  const sourceItems = [...active, ...history];
   const unique = sourceItems.filter((item) => {
     const key = preserveRevisions ? `${item.id}:${item.createdAt}` : periodHistoryKey(item);
     if (seen.has(key)) return false;
@@ -790,7 +811,7 @@ function getLocalRosterSummaries(limit: number, preserveRevisions = false): Save
     alertsCount: Array.isArray(item.compliance?.alerts) ? item.compliance.alerts.filter(isActionableComplianceAlert).length : 0,
     criticalAlertsCount: Array.isArray(item.compliance?.alerts) ? item.compliance.alerts.filter((a: any) => a?.severity === 'error').length : 0,
     checksum: item.checksum,
-    isActive: item.id.startsWith('local-active-'),
+    isActive: active.includes(item),
     importStatus: item.id.startsWith('local-active-') ? 'local_active_ios' : 'local',
     storageReady: false,
   }));
