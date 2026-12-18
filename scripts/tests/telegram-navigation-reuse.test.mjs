@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createTelegramMenu, menuTemplate, menuGreeting, hotelsUrl, financeUrl, missingFinanceReply } from '../../server/concierge/telegram-menu.mjs';
+import { createTelegramMenu, telegramStatusFromRoster, menuTemplate, menuGreeting, hotelsUrl, financeUrl, missingFinanceReply } from '../../server/concierge/telegram-menu.mjs';
 import { stayMenuReply } from '../../server/concierge/stay-menu.mjs';
 import { createTelegramMenuTransport } from '../../server/concierge/telegram-menu-transport.mjs';
 
@@ -66,6 +66,8 @@ function fixture({publicProfile='linked'}={}) {
     assert(runtime.includes('...createTelegramMenuTransport('));
     context = vm.createContext({ createTelegramMenu: deps => createTelegramMenu(deps, () => time), process: {env: {CREWCIERGE_TELEGRAM_PILOT_CHAT_ID:'101', CREWCIERGE_TELEGRAM_PILOT_EMAIL:'synthetic@example.test'}}, createTelegramMenuTransport, telegramApiUrl: apiUrl, fetch,
       telegramProfileForChatAsync: async () => profile(), conciergeLoadSnapshot: snapshot, buildTelegramConciergeReply: reply,
+      // No roster in this navigation fixture. The prepared duty regression covers the real selectors.
+      telegramStatusFromRoster, conciergeAccessMatches: () => false, conciergeNextProgram: () => null, conciergeProgramRecords: () => [],
       answerTelegramCallback: answer, conciergeWeatherKeyboard: producerContext.conciergeWeatherKeyboard, conciergeSettingsKeyboard: {},
       handleTelegramWeatherCallback:async()=>false, handleTelegramCallCallback:async()=>false,
       handlePlatformVisitorTelegram:async message=>{routes.push(structuredClone(message));return true;} });
@@ -99,6 +101,66 @@ function fixture({publicProfile='linked'}={}) {
     expire: () => { time += 16 * 60_000; }, mode: value => { editMode = value; }, clearFailure: () => { clearFails = true; },
     pausePrompt: promise => { pausePrompt=promise; }, pauseCleanup: promise => { pauseClear=promise; }, pause: promise => { pauseEdit = promise; }, pauseAfter: promise => { pauseAfterEdit = promise; }, revoke: () => { linked = false; }, profileHook: fn => { profileHook = fn; } };
 }
+
+for (const [label, command] of [
+  ['📅 Escala', '/escala'], ['🚗 Saída', '/saida'], ['🏨 Pernoite'], ['🗓️ Rotina', '/rotina'],
+  ['🌤️ Meteorologia'], ['🚪 Portão'], ['🚪 Portão', '/portao LA1234'],
+]) test(`Status → ${command || label} → Voltar reopens the preview and retires guided input`, async () => {
+  const f = fixture();
+  await f.handoff(f.makeInput('/status'));
+  assert.match(f.latest().text, /Escala indisponível/);
+  await f.press(f.latest(), label);
+  if (command === '/portao LA1234') await f.handoff(f.makeInput('LA1234'));
+  assert.deepEqual(f.producers, command ? [command] : []);
+  const detail = structuredClone(f.latest());
+  const buttons = detail.reply_markup.inline_keyboard.flat();
+  assert.equal(buttons.filter(b => b.text === '↩️ Voltar').length, 1, label);
+  assert(detail.reply_markup.inline_keyboard.every(row => row.length <= 2));
+  const reads = f.snapshotReads.length;
+  const clears = f.count('editMessageReplyMarkup');
+  await f.press(detail, '↩️ Voltar');
+  if (label === '🚪 Portão' && !command) assert.equal(f.count('editMessageReplyMarkup'), clears + 1);
+  assert.match(f.latest().text, /CrewCierge · Status/);
+  assert.equal(f.snapshotReads.length, reads + 1);
+  assert.equal(await f.input(f.makeInput('LA1234')), false);
+  assert.deepEqual(f.producers, command ? [command] : []);
+  if (command) assert.equal(f.messages.get(detail.message_id).text, detail.text);
+  await f.press(f.latest(), '♻️ Reiniciar');
+  assert.match(f.latest().text, /Consulta reiniciada[\s\S]*Sou o CrewCierge/);
+  assert.equal(f.snapshotReads.length, reads + 1);
+});
+
+test('expired preview shortcuts retain the return when the original keyboard is available', async () => {
+  const f = fixture();
+  await f.root();
+  await f.press(f.latest(), '📊 Status');
+  f.expire();
+  await f.press(f.latest(), '🏨 Pernoite');
+  assert.match(f.latest().text, /Pick-up.*não confirmado/);
+  await f.press(f.latest(), '↩️ Voltar');
+  assert.match(f.latest().text, /CrewCierge · Status/);
+  await f.press(f.latest(), '🏨 Pernoite');
+  f.relink();
+  const before = f.snapshotReads.length;
+  await f.press(f.latest(), '↩️ Voltar');
+  assert.equal(f.snapshotReads.length, before);
+  assert.match(f.answers.at(-1), /teste/);
+});
+
+test('failed preview refresh replaces the panel with an unavailable state and keeps reset', async () => {
+  const f = fixture();
+  await f.handoff(f.makeInput('/status'));
+  const panel = f.latest();
+  const edits = f.count('editMessageText');
+  f.onSnapshot(() => { throw Error('synthetic storage failure'); });
+  await f.press(panel, '🔄 Atualizar');
+  assert.equal(f.count('editMessageText'), edits + 1);
+  assert.match(f.latest().text, /Escala indisponível/);
+  assert.doesNotMatch(f.latest().text, /synthetic/);
+  await f.press(f.latest(), '♻️ Reiniciar');
+  assert.match(f.latest().text, /Consulta reiniciada/);
+  assert.equal(f.snapshotReads.length, 2);
+});
 
 test('web-only hotel destination and short accessible controls', () => {
   const buttons = menuTemplate('hoteis').inline_keyboard.flat();

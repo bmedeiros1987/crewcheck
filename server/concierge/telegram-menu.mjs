@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { radarSourceEpoch } from '../../shared/gate-query-day.mjs';
+import { RADAR_FIELD_FRESH_MS } from '../../shared/radar-field-evidence.mjs';
 
 const pages = {
   // Short root: the five daily questions first, everything else under Mais.
@@ -47,14 +49,19 @@ export function requestedWeatherAirport(text = '', interpret) {
 export const missingFinanceReply = () => `Diárias · valores indisponíveis nesta conversa. Consulte os dados disponíveis no app: ${financeUrl}`;
 const financialDetails = 'Os valores financeiros ainda não têm uma fonte autorizada integrada a esta conversa. A escala e os pernoites não permitem calcular valores, confirmar pagamento ou consultar o financeiro do navegador.';
 export const missingComplianceReply = () => 'Revisão da escala · dados insuficientes\n\nNão há ocorrências verificáveis neste resumo. Faltam, por ocorrência, horários com origem confirmada, duração verificável e fundamento aplicável com artigo ou cláusula, documento e vigência. Não é possível confirmar limite aplicável ou irregularidade.\n\nSem a origem dos horários, também não posso apresentá-los como fatos publicados. A análise fundamentada ainda não está disponível nesta conversa.';
-export function menuTemplate(page = 'home') {
+export function menuTemplate(page = 'home', fromStatus = false) {
   if (page === 'finance' || page === 'financeiro' || page === 'finance_details' || page === 'financeiro_details') {
     const general = page.startsWith('financeiro'), detail = page.endsWith('_details');
     return { inline_keyboard: [[{ text: '💰 Ver Diárias no app', url: financeUrl }],
       ...(!detail ? [[{ text: '🔎 Detalhes', callback_data: `cc_nav:entry:${general ? 'financeiro_details' : 'finance_details'}` }]] : []),
       [{ text: '↩️ Voltar', callback_data: `cc_nav:entry:${detail ? general ? 'financeiro' : 'diarias' : general ? 'more' : 'home'}` }, { text: '🏠 Início', callback_data: 'cc_nav:entry:home' }]] };
   }
-  const items = pages[page] || pages.home;
+  let items = pages[page] || pages.home;
+  // Keep the foundation → summary step. Only the enclosing summary returns to Status.
+  if (fromStatus && page !== 'duty_details') {
+    items = items.filter(([label, action]) => label !== '↩️ Voltar' && action !== 'home');
+    items.push(['↩️ Voltar', 'status'], ['🏠 Início', 'home']);
+  }
   const rows = [];
   for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2).map(([text, action]) => ({ text, callback_data: `cc_nav:entry:${action}` })));
   if (page === 'hoteis') rows.unshift([{ text: '🏨 Abrir Hotéis no app', url: hotelsUrl }]);
@@ -79,6 +86,32 @@ const statusZone = 'America/Sao_Paulo';
 const statusDay = new Intl.DateTimeFormat('sv-SE', { timeZone: statusZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const statusDateTitle = new Intl.DateTimeFormat('pt-BR', { timeZone: statusZone, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 const dayLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: statusZone, day: '2-digit', month: '2-digit', year: 'numeric' });
+// A snapshot write can be a preference change. It never proves a roster sync.
+function copyNote(updatedAt, now) {
+  const updated = radarSourceEpoch(updatedAt);
+  if (!Number.isFinite(updated) || updated > now) return 'Atualização da cópia indisponível.';
+  return statusDay.format(updated) < statusDay.format(now)
+    ? `Cópia de ${dayLabel.format(updated)} · pode estar desatualizada.`
+    : 'Registro atualizado hoje · escala ativa não verificada.';
+}
+
+function gatePreview(leg, now) {
+  const proof = leg?.radarEvidence;
+  const observed = radarSourceEpoch(proof?.sourceObservedAt);
+  const expires = radarSourceEpoch(proof?.validUntil);
+  return {
+    // Radar can update terminal in place. It isn't a published terminal after that.
+    terminal: leg?.radarUpdatedAt || proof ? '' : safeStatusValue(leg?.terminal, /^(?:[A-Z]|(?:T(?:ERMINAL)?[ -]?)?\d{1,2}[A-Z]?)$/),
+    gate: safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/),
+    oldRadar: expires < now || now - observed > RADAR_FIELD_FRESH_MS,
+  };
+}
+function gateLine(data) {
+  const gate = data.gate
+    ? `Portão na escala: ${data.gate}${data.terminal ? ` · Terminal ${data.terminal.replace(/^T(?:ERMINAL)?[ -]?(?=\d)/, '')}` : ''} · Pode mudar`
+    : 'Portão indisponível na escala.';
+  return data.oldRadar ? gate + '\nRadar: observação antiga. Consulte Portão.' : gate;
+}
 const vacationCodes = new Set(['VC', 'FERIAS']);
 const offCodes = new Set(['DO', 'DOF', 'DOP', 'DOPR', 'DR', 'FR', 'FOLGA']);
 const codesOf = day => [day?.pairingCode, day?.type].map(foldMenuText);
@@ -116,7 +149,7 @@ function nextStatusFromRest(records, now, restThrough) {
   return {
     stage: hours <= 3 ? 'near' : 'preview',
     day: statusDateTitle.format(candidate.start), time: report, label, availability, home,
-    gate: hours <= 3 ? safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/) : '',
+    ...(hours <= 3 && leg ? gatePreview(leg, now) : {}),
   };
 }
 function restStatus(roster, records, now, current) {
@@ -152,8 +185,17 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
   if (!snapshot?.roster || !accessMatches(profile, snapshot)) return null;
   const record = selectProgram(snapshot.roster, now);
   const rest = restStatus(snapshot.roster, listPrograms?.(snapshot.roster) || [], now, record);
-  if (rest) return rest;
-  if (!record) return { kind: 'empty' };
+  const note = copyNote(snapshot.updatedAt, now);
+  if (rest) return { ...rest, note };
+  if (!record) {
+    const days = snapshot.roster.days;
+    const today = statusDay.format(now);
+    const past = Array.isArray(days) && days.length > 0 && days.every(day => {
+      const key = restDate(day);
+      return key && key < today;
+    });
+    return { kind: 'empty', note: past ? 'Escala antiga · só há datas anteriores a hoje.' : note };
+  }
   // Never infer report time from departure time. An in-progress pairing may
   // contain a finished first leg, so do not present that leg as the next flight.
   const active = record.start <= now;
@@ -162,14 +204,12 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
   const label = code === 'ASB' ? 'Reserva' : code === 'HSB' || code === 'HSBE' ? 'Sobreaviso em casa'
     : active ? 'Em programação' : 'Próxima programação';
   return {
-    kind: 'record', label,
+    kind: 'record', label, note,
     showDutyReview: active && Array.isArray(record.legs) && record.legs.length > 0,
     flight: safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber),
     origin: safeStatusValue(leg?.origin, iata),
     destination: safeStatusValue(leg?.destination, iata),
-    // Roster hints are not provider observations and must never claim live status.
-    gate: safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/),
-    terminal: safeStatusValue(leg?.terminal, /^(?:[A-Z]|(?:T(?:ERMINAL)?[ -]?)?\d{1,2}[A-Z]?)$/),
+    ...gatePreview(leg, now),
     departure: safeStatusValue(leg?.departureTime, clockTime),
     report: code === 'HSB' || code === 'HSBE' ? '' : publishedStatusClock(record.day, 'dutyReport'),
     start: publishedStatusClock(record.day, 'dutyReport'), end: publishedStatusClock(record.day, 'dutyDebrief'),
@@ -178,7 +218,7 @@ export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches
   };
 }
 export function formatTelegramStatus(data) {
-  const heading = '📊 CrewCierge · Status';
+  const heading = ['📊 CrewCierge · Status', data?.note].filter(Boolean).join('\n');
   if (!data) return heading + '\nEscala indisponível nesta conversa.';
   if (data.kind === 'rest') {
     const lines = [heading, `Hoje: ${data.today} na escala${data.through ? ` · até ${data.through}` : ''}`];
@@ -187,8 +227,8 @@ export function formatTelegramStatus(data) {
     else if (next.stage !== 'later') {
       lines.push('', `Próxima programação: ${next.day} · ${next.time} (Brasília)`, next.label);
       if (next.stage === 'near' && !next.home) {
-        if (next.gate) lines.push(`Portão na escala: ${next.gate} · Pode mudar`);
-        lines.push('Saída e pick-up: consulte pelos botões.');
+        if (next.gate !== undefined) lines.push(gateLine(next));
+        lines.push('Saída Inteligente: consulte pelo botão Saída.', 'Pick-up: não confirmado.');
       }
     }
     return lines.join('\n');
@@ -205,13 +245,11 @@ export function formatTelegramStatus(data) {
     if (data.showDutyReview) {
       if (data.end) lines.push(`Fim na escala: ${data.end}`);
       lines.push('⏱️ Limite de jornada: não verificado. Veja Regulamentação.');
-    } else lines.push('🚪 Portão e pick-up: consulte pelos botões.');
+    } else lines.push('🚪 Portão indisponível. Pick-up não confirmado.');
   } else {
-    if (data.flight && data.origin && data.destination) lines.push(data.gate
-      ? `🚪 Portão na escala: ${data.gate}${data.terminal ? ` · Terminal ${data.terminal.replace(/^T(?:ERMINAL)?[ -]?(?=\d)/, '')}` : ''} · Pode mudar`
-      : '🚪 Portão: consulte o Radar pelo botão Portão.');
+    if (data.flight && data.origin && data.destination) lines.push('🚪 ' + gateLine(data));
     lines.push('🚗 Saída Inteligente: consulte pelo botão Saída.');
-    lines.push('🏨 Pick-up: consulte pelo botão Pernoite.');
+    lines.push('🏨 Pick-up: não confirmado.');
   }
   return lines.join('\n');
 }
@@ -298,14 +336,15 @@ export function createTelegramMenu(deps, now = Date.now) {
       return { ...button, callback_data: `cc_nav:v1:${token}:${action}` };
     }));
     tickets.set(token, { at: now(), chat: String(chatId), owner: owner(profile), actions,
+      fromStatus: actions.has('status_refresh') || Boolean(navigationContext?.fromStatus || factsContext?.fromStatus || promptContext?.flow.fromStatus),
       factRevision: [...actions].some(action => action.startsWith('duty_')) ? factsContext?.signature : null,
       factPage: factsContext?.page || 0, navigation: navigationContext || null, prompt: promptContext || null });
     if (navigationContext) navigationContext.token = token;
     if (promptContext) promptContext.token = token;
     return { ...extra, reply_markup: { inline_keyboard } };
   }
-  async function send(chat, text, page = 'home', profile = null) {
-    await deps.send(chat, text, { ...(profile ? { [navigationGuard]: { owner: owner(profile) } } : {}), reply_markup: menuTemplate(page) });
+  async function send(chat, text, page = 'home', profile = null, fromStatus = false) {
+    await deps.send(chat, text, { ...(profile ? { [navigationGuard]: { owner: owner(profile), fromStatus } } : {}), reply_markup: menuTemplate(page, fromStatus) });
   }
   const messageId = value => Number.isSafeInteger(value) && value > 0 ? value : null;
   async function stillOwner(profile, requirePilot = false) {
@@ -344,7 +383,10 @@ export function createTelegramMenu(deps, now = Date.now) {
     await clearPrompt(profile, previous);
     if (!currentPrompt(chat, prompt)) return;
     const delivered = await deps.send(profile.chatId, text, { [promptGuard]: prompt,
-      reply_markup: { inline_keyboard: [[{ text: '✖️ Cancelar', callback_data: 'cc_nav:entry:cancel' }, { text: '♻️ Reiniciar', callback_data: 'cc_nav:entry:reset' }]] } });
+      reply_markup: { inline_keyboard: [
+        [{ text: '✖️ Cancelar', callback_data: 'cc_nav:entry:cancel' }, { text: '♻️ Reiniciar', callback_data: 'cc_nav:entry:reset' }],
+        ...(flow.fromStatus ? [[{ text: '↩️ Voltar', callback_data: 'cc_nav:entry:status' }]] : []),
+      ] } });
     const result = delivered?.data?.result;
     prompt.id = messageId(result?.message_id);
     prompt.date = Number.isSafeInteger(result?.date) && result.date > 0 ? result.date : null;
@@ -358,8 +400,9 @@ export function createTelegramMenu(deps, now = Date.now) {
     }
   }
   async function navigation(profile, query, ticket, text, page, requirePilot = false) {
-    const context = { owner: owner(profile), text, messageId: null, token: null, pilot: requirePilot };
-    const extra = { [navigationGuard]: context, reply_markup: menuTemplate(page) };
+    const fromStatus = page !== 'status' && page !== 'home' && ticket.fromStatus;
+    const context = { owner: owner(profile), text, messageId: null, token: null, pilot: requirePilot, fromStatus };
+    const extra = { [navigationGuard]: context, reply_markup: menuTemplate(page, fromStatus) };
     const previous = ticket.navigation;
     if (deps.edit && messageId(query.message?.message_id) && previous?.messageId === messageId(query.message?.message_id)
       && previous?.text === query.message?.text && await stillOwner(profile, requirePilot)) {
@@ -372,7 +415,8 @@ export function createTelegramMenu(deps, now = Date.now) {
       // fallback; never leave two actionable versions of the same navigation.
       tickets.delete(context.token);
     }
-    await clearMessage(profile, query.message?.message_id);
+    // The prompt was already retired and its exact message cleared in callback().
+    if (!ticket.prompt) await clearMessage(profile, query.message?.message_id);
     if (!await stillOwner(profile, requirePilot)) return;
     const result = await deps.send(profile.chatId, text, extra);
     context.messageId = result?.ok === true ? messageId(result.data?.result?.message_id) : null;
@@ -380,9 +424,11 @@ export function createTelegramMenu(deps, now = Date.now) {
   }
   async function statusText(profile) {
     if (!pilot(profile)) return null;
-    const snapshot = await deps.snapshot(profile);
+    let snapshot;
+    try { snapshot = await deps.snapshot(profile); }
+    catch { snapshot = null; } // Replace stale panel data even when the read fails.
     if (!await stillOwner(profile, true)) return null;
-    return formatTelegramStatus(deps.status?.(profile, snapshot, new Date(now())));
+    return formatTelegramStatus(snapshot && deps.status?.(profile, snapshot, new Date(now())));
   }
   async function openStatus(profile) {
     const text = await statusText(profile);
@@ -392,8 +438,11 @@ export function createTelegramMenu(deps, now = Date.now) {
     if (delivered?.ok === true) context.messageId = messageId(delivered.data?.result?.message_id);
     if (!context.messageId) tickets.delete(context.token);
   }
-  async function showFacts(profile, detail = false, expected = null, page = 0) {
-    if (!deps.facts) { await send(profile.chatId, missingComplianceReply()); return; }
+  async function showFacts(profile, detail = false, expected = null, page = 0, fromStatus = false) {
+    if (!deps.facts) {
+      await send(profile.chatId, missingComplianceReply(), fromStatus ? 'regulamentacao' : 'home', profile, fromStatus);
+      return;
+    }
     const current = await identity({ chat: { id: profile.chatId, type: 'private' }, from: { id: profile.chatId } });
     if (!current || owner(current) !== owner(profile)) return;
     const latest = await deps.snapshot(current);
@@ -402,7 +451,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     let facts = deps.facts(current, latest, page);
     const changed = (detail && !expected) || (expected && expected !== facts.signature);
     if (changed) facts = deps.facts(current, latest, 0);
-    const replyMarkup = menuTemplate(!facts.signature ? 'regulamentacao' : detail && !changed ? 'duty_details' : 'duty');
+    const replyMarkup = menuTemplate(!facts.signature ? 'regulamentacao' : detail && !changed ? 'duty_details' : 'duty', fromStatus);
     if (facts.signature && (!detail || changed) && facts.pageCount > 1) {
       const row = [];
       if (facts.page > 0) row.push({ text: '◀️ Anterior', callback_data: 'cc_nav:entry:duty_prev' });
@@ -410,10 +459,10 @@ export function createTelegramMenu(deps, now = Date.now) {
       replyMarkup.inline_keyboard.unshift(row);
     }
     await deps.send(profile.chatId, (changed ? 'O snapshot mudou ou não está mais disponível. Consulte esta nova leitura.\n\n' : '') + (detail && !changed ? facts.basis : facts.summary), {
-      [factsGuard]: { owner: owner(current), signature: facts.signature, page: facts.page || 0 }, reply_markup: replyMarkup,
+      [factsGuard]: { owner: owner(current), fromStatus, signature: facts.signature, page: facts.page || 0 }, reply_markup: replyMarkup,
     });
   }
-  async function execute(action, profile, arg = '') {
+  async function execute(action, profile, arg = '', fromStatus = false) {
     const snapshot = await deps.snapshot(profile);
     if (!await stillOwner(profile)) return;
     // Dispatch directly to the existing producer, never fabricate a user update.
@@ -425,7 +474,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     } else if (action === 'metar' || action === 'taf') {
       await deps.send(profile.chatId, reply, { ...guarded, reply_markup: deps.weatherKeyboard(arg, action) });
     } else {
-      await send(profile.chatId, reply, action === 'historico_pernoites' || action === 'informar_hotel' || action === 'adicionar_quarto' ? 'hoteis' : action === 'saida' ? 'transporte' : ['hospitais', 'farmacias', 'academias', 'rotina'].includes(action) ? 'wellness' : action === 'atis' ? 'weather' : 'programacao', profile);
+      await send(profile.chatId, reply, action === 'historico_pernoites' || action === 'informar_hotel' || action === 'adicionar_quarto' ? 'hoteis' : action === 'saida' ? 'transporte' : ['hospitais', 'farmacias', 'academias', 'rotina'].includes(action) ? 'wellness' : action === 'atis' ? 'weather' : 'programacao', profile, fromStatus);
     }
     if (action === 'atis' && await stillOwner(profile)) await deps.voice(profile.chatId, reply, '', snapshot);
   }
@@ -451,6 +500,13 @@ export function createTelegramMenu(deps, now = Date.now) {
     if (version !== 'v1' || !ticket || ticket.chat !== String(profile.chatId) || ticket.owner !== owner(profile) || !ticket.actions.has(action)) {
       await deps.answer(query.id, pilot(profile) ? 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.' : 'Este menu expirou. Abra /ajuda para continuar.');
       return true;
+    }
+    // For a recovered read-only request, use the original keyboard only to
+    // choose the return destination. Never trust it for access or roster data.
+    if (ticket.recovered && pilot(profile)) {
+      const rows = query.message?.reply_markup?.inline_keyboard;
+      ticket.fromStatus = Array.isArray(rows) && rows.some(row => Array.isArray(row)
+        && row.some(button => button?.callback_data === `cc_nav:v1:${token}:status_refresh`));
     }
     // A recovered old button never interrupts a pending guided question; only
     // Reiniciar, the escape hatch, may replace it.
@@ -482,7 +538,7 @@ export function createTelegramMenu(deps, now = Date.now) {
         await navigation(profile, query, ticket, `Consulta reiniciada.\n\n${menuGreeting()}`, 'home', true);
         return true;
       }
-      if (ticket.prompt) {
+      if (ticket.prompt && action === 'cancel') {
         await navigation(profile, query, ticket, 'Consulta cancelada.', 'home');
         return true;
       }
@@ -492,7 +548,9 @@ export function createTelegramMenu(deps, now = Date.now) {
         return true;
       }
       if (pages[action]) {
-        await navigation(profile, query, ticket, action === 'home' ? menuGreeting() : pageText[action] || 'Escolha uma opção:', action);
+        let text = action === 'home' ? menuGreeting() : pageText[action] || 'Escolha uma opção:';
+        if (action === 'hoteis' && ticket.fromStatus) text += '\nPick-up não confirmado. Confira a reserva na fonte operacional.';
+        await navigation(profile, query, ticket, text, action);
         return true;
       }
       if (action === 'refresh') {
@@ -509,17 +567,18 @@ export function createTelegramMenu(deps, now = Date.now) {
       }
       await clearMessage(profile, query.message?.message_id);
       if (!await stillOwner(profile)) return true;
+      const { fromStatus } = ticket;
       if (action === 'conformidade') {
-        await showFacts(profile);
+        await showFacts(profile, false, null, 0, fromStatus);
       } else if (['duty_basis', 'duty_summary', 'duty_next', 'duty_prev'].includes(action)) {
         const page = ticket.factPage + (action === 'duty_next' ? 1 : action === 'duty_prev' ? -1 : 0);
-        await showFacts(profile, action === 'duty_basis', ticket.factRevision, page);
+        await showFacts(profile, action === 'duty_basis', ticket.factRevision, page, fromStatus);
       } else if (parameters[action]) {
-        const flow = { owner: owner(profile), action, at: now(), prompt: null };
+        const flow = { owner: owner(profile), action, fromStatus, at: now(), prompt: null };
         flows.set(chat, flow);
         await ask(profile, flow, `${parameters[action]}\nOu toque em Cancelar.`);
       } else if (action === 'emergencia') await deps.emergency(query);
-      else if (commands.has(action)) await execute(action, profile);
+      else if (commands.has(action)) await execute(action, profile, '', fromStatus);
       return true;
     } finally { busy.delete(key); }
   }
@@ -594,7 +653,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     const retired = takeFlow(chat, flow); // Duplicate input cannot claim this prompt twice.
     await clearPrompt(profile, retired);
     if (!await stillOwner(profile)) return true;
-    await execute(flow.action, profile, value);
+    await execute(flow.action, profile, value, flow.fromStatus);
     return true;
   }
   async function interrupt(message = {}) {
