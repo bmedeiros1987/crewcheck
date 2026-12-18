@@ -35,6 +35,10 @@ on:
       - 'client/src/components/BackToTop.tsx'
       - 'client/src/components/back-to-top.css'
       - 'client/src/App.tsx'
+      - 'client/src/pages/AuthPage.tsx'
+      - 'scripts/v14357/auth-compact.css'
+      - 'scripts/v14378/auth-premium.css'
+      - 'scripts/regression-auth-layout-browser.mjs'
       - 'scripts/regression-roster-font-diagnostics.mjs'
       - 'scripts/lib/roster-font-diagnostics.mjs'
       - 'scripts/lib/roster-inter-policy.mjs'
@@ -232,6 +236,10 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
           DEMO_BOOTSTRAP_OUTPUT: artifacts/demo-bootstrap
         run: node scripts/regression-demo-bootstrap-offline.cjs
+      - name: Verify registration and login controls remain reachable
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/regression-auth-layout-browser.mjs
       - name: Verify actual guest demo survives protected telemetry failures
         timeout-minutes: 3
         env:

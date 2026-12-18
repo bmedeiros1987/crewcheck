@@ -5,6 +5,11 @@ on:
     paths:
       - 'client/src/pages/Home.tsx'
       - 'client/src/lib/authClient.ts'
+      - 'server/v139/auth.mjs'
+      - 'server/v139/common.mjs'
+      - 'scripts/regression-auth-registration.mjs'
+      - 'scripts/regression-auth-session-entry.mjs'
+      - 'scripts/auth-contract-fixture.mjs'
       - 'client/src/index.css'
       - 'scripts/p0-fast-logout/**'
       - 'scripts/p0-build-identity/apply.mjs'
@@ -24,4 +29,6 @@ jobs:
       - run: npm ci
       - run: node scripts/v139/apply.mjs
       - run: node scripts/regression-p0-fast-logout.mjs
+      - run: node scripts/regression-auth-registration.mjs
+      - run: node scripts/regression-auth-session-entry.mjs
       - run: npx tsc --noEmit

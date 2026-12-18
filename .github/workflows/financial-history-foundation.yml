@@ -33,7 +33,6 @@ on:
       - 'client/src/lib/financialPdfText.ts'
       - 'scripts/regression-private-payroll-*.mjs'
       - 'client/src/lib/aimsParser.ts'
-      - 'scripts/v14374/apply.mjs'
       - 'scripts/regression-aims-duty-source-browser.mjs'
       - 'scripts/regression-aims-activity-financial-chain.mjs'
       - 'client/src/lib/complianceEngine.ts'
