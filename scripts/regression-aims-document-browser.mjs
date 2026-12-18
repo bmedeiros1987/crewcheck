@@ -99,19 +99,75 @@ try{
   });assert(contrast>=4.5,'today header contrast '+theme+': '+contrast);
   await page.locator('.cc-doc-viewport').screenshot({path:path.join(output,'today-'+theme+'.png')});
  }
+ const viewport=page.locator('.cc-doc-viewport');
+ const zoomLabel=page.locator('.cc-doc-toolbar output');
+ const smaller=page.getByRole('button',{name:'Diminuir escala',exact:true});
+ const larger=page.getByRole('button',{name:'Ampliar escala',exact:true});
+ const resetZoom=page.getByRole('button',{name:'100%',exact:true});
+ const painted=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+ async function minimumZoom() {
+  await smaller.click();
+  await painted();
+  assert.equal(await zoomLabel.innerText(),'90%');
+  assert.ok(await smaller.isDisabled());
+  assert.ok(await resetZoom.isEnabled());
+ }
  for(const width of [320,390,844,1440])for(const theme of ['dark','light'])for(const font of [16,32]){
   await page.setViewportSize({width,height:844});await page.evaluate(({theme,font})=>{window.setAimsTheme(theme);document.documentElement.style.setProperty('font-size',font+'px','important');},{theme,font});await page.waitForTimeout(80);
-  await page.getByRole('button',{name:'Ajustar',exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));const fit=await page.locator('.cc-doc-viewport').evaluate(e=>({width:e.clientWidth,canvas:e.querySelector('.cc-doc-scaled').getBoundingClientRect().width,strips:e.querySelectorAll('.cc-doc-strip').length,columns:getComputedStyle(e.querySelector('.cc-doc-strip')).gridTemplateColumns.split(' ').length}));assert.ok(fit.canvas<=fit.width+1,JSON.stringify({width,fit}));assert.equal(fit.strips,1);assert.equal(fit.columns,31);await page.screenshot({path:path.join(output,`overview-${width}-${theme}-${font}.png`)});
-  await page.getByRole('button',{name:'100%',exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  await minimumZoom();
+  // Measure the actual transformed cards. The layout font size alone does not
+  // reveal that a month's contents have been squeezed into a single viewport.
+  const reading=await viewport.evaluate(frame=>{
+   const sheet=frame.querySelector('.cc-doc-sheet');
+   const scale=new DOMMatrixReadOnly(getComputedStyle(sheet).transform).a;
+   const minimum=(selector,measure)=>Math.min(...[...sheet.querySelectorAll(selector)].map(measure));
+   const clockSize=selector=>{
+    const clocks=[...sheet.querySelectorAll(selector+' button > span')].filter(span=>/\d{2}:\d{2}/.test(span.textContent));
+    return clocks.length ? Math.min(...clocks.map(span=>parseFloat(getComputedStyle(span).fontSize)*scale)) : 0;
+   };
+   return {
+    scale, frameWidth:frame.clientWidth, canvas:frame.scrollWidth,
+    strips:sheet.querySelectorAll('.cc-doc-strip').length,
+    columns:getComputedStyle(sheet.querySelector('.cc-doc-strip')).gridTemplateColumns.split(' ').length,
+    flightText:clockSize('.cc-doc-token[data-mode="operating"]'),
+    stayText:clockSize('.cc-doc-token[data-mode="stay"]'),
+    cardHeight:minimum('.cc-doc-token:not([data-mode="stay"]) button',b=>b.getBoundingClientRect().height),
+    stayHeight:minimum('.cc-doc-token[data-mode="stay"] button',b=>b.getBoundingClientRect().height),
+    targetWidth:minimum('.cc-doc-token button',b=>b.getBoundingClientRect().width),
+   };
+  });
+  results.push({kind:'minimum-zoom',width,theme,font,...reading});
+  const context=JSON.stringify({width,theme,font,reading});
+  assert.equal(reading.scale,.9,context);
+  assert.ok(reading.canvas>reading.frameWidth,context);
+  assert.equal(reading.strips,1);
+  assert.equal(reading.columns,31);
+  assert.ok(reading.flightText>=12 && reading.stayText>=12,context);
+  assert.ok(reading.cardHeight>=44 && reading.stayHeight>=24 && reading.targetWidth>=44,context);
+  await page.screenshot({path:path.join(output,`overview-${width}-${theme}-${font}.png`)});
+  await currentDay().evaluate(el=>el.scrollIntoView({inline:'center',block:'nearest',behavior:'instant'}));
+  await painted();
+  await resetZoom.click();
+  await painted();
+  const centered=await currentDay().evaluate(el=>{
+   const frame=el.closest('.cc-doc-viewport'),day=el.closest('.cc-doc-day').getBoundingClientRect();
+   const center=frame.getBoundingClientRect().left+frame.clientLeft+frame.clientWidth/2;
+   return day.left<=center && day.right>=center;
+  });
+  assert.ok(centered,'100% keeps the day at the center of the viewport '+context);
   const todayStyle=await currentDay().locator('..').evaluate(el=>{const c=getComputedStyle(el);return {background:c.backgroundColor,color:c.color,border:c.borderTopWidth,children:[...el.querySelectorAll('time,small')].map(n=>getComputedStyle(n).color)};});results.push({kind:'today-colors',width,theme,font,...todayStyle});assert.notEqual(todayStyle.background,'rgb(165, 243, 252)');assert.equal(todayStyle.border,'2px');assert.ok(todayStyle.children.every(c=>c===todayStyle.color));await currentDay().scrollIntoViewIfNeeded();await page.locator('.cc-doc-viewport').screenshot({path:path.join(output,`neutral-today-${width}-${theme}-${font}.png`)});
   const dims=await page.locator('.cc-doc-viewport').evaluate(root=>({bodyOverflow:document.documentElement.scrollWidth>innerWidth+1,zoom:Number(document.querySelector('.cc-doc-toolbar output').textContent.replace('%',''))/100,touchSizes:[...root.querySelectorAll('.cc-doc-token button')].map(e=>({w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height})),touch:[...root.querySelectorAll('.cc-doc-token button')].every(e=>e.getBoundingClientRect().height>=(e.closest('[data-mode]').dataset.mode==='stay'?24:44)&&e.getBoundingClientRect().width>=44),days:root.querySelectorAll('.cc-doc-day').length,scrollWidth:root.scrollWidth,clientWidth:root.clientWidth}));assert.equal(dims.bodyOverflow,false,JSON.stringify({width,theme,font,dims}));assert.equal(dims.touch,true,JSON.stringify({width,theme,font,dims}));assert.equal(dims.days,31);assert.equal(dims.zoom,1);const textSizes=await page.locator('.cc-doc-token button').first().evaluate(el=>({clock:parseFloat(getComputedStyle(el.querySelector('span')).fontSize),code:parseFloat(getComputedStyle(el.querySelector('strong')).fontSize)}));assert.ok(textSizes.clock>=font*.875-.1,JSON.stringify({font,textSizes}));const colors=await page.locator('.cc-doc-token').evaluateAll(tokens=>tokens.map(token=>{const dot=document.querySelector('.cc-roster-filter [data-roster-mode=\"'+token.dataset.mode+'\"] svg'),button=token.querySelector('button');return {mode:token.dataset.mode,actual:getComputedStyle(button).borderLeftColor,official:dot?getComputedStyle(dot).color:null,label:button.getAttribute('aria-label')};}));assert.ok(colors.every(item=>item.official&&item.actual===item.official&&item.label),'Document colors must equal the existing official legend and keep text labels: '+JSON.stringify(colors));await page.locator('.cc-doc-viewport').evaluate(el=>el.scrollLeft=0);await page.locator('.cc-doc-overview').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,`${width}-${theme}-${font}.png`)});await page.locator('.cc-doc-viewport').screenshot({path:path.join(output,`cards-${width}-${theme}-${font}.png`)});results.push({width,theme,font,...dims});
  }
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>document.documentElement.style.fontSize='16px');await page.getByRole('button',{name:'100%',exact:true}).click();
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
- const viewport=page.locator('.cc-doc-viewport');await viewport.focus();await page.keyboard.press('End');assert.ok(await viewport.evaluate(e=>e.scrollLeft>500));await page.keyboard.press('Home');assert.equal(await viewport.evaluate(e=>e.scrollLeft),0);
+ await viewport.focus();await page.keyboard.press('End');assert.ok(await viewport.evaluate(e=>e.scrollLeft>500));await page.keyboard.press('Home');assert.equal(await viewport.evaluate(e=>e.scrollLeft),0);
  const snapshot=()=>page.evaluate(()=>({x:scrollX,y:scrollY,left:document.querySelector('.cc-doc-viewport').scrollLeft,top:document.querySelector('.cc-doc-viewport').scrollTop,zoom:document.querySelector('.cc-doc-toolbar output').textContent}));
  await page.getByRole('button',{name:'Ampliar escala',exact:true}).click();
- await page.locator('.cc-doc-token button').first().scrollIntoViewIfNeeded();
+ // Zoom keeps the current day in view, so the first card may be partly
+ // outside the viewport. Finish positioning it before recording the baseline.
+ const firstCard=page.locator('.cc-doc-token button').first();
+ await firstCard.evaluate(el=>el.scrollIntoView({inline:'center',block:'center',behavior:'instant'}));
+ await painted();
  const before=await snapshot();
  for(let repeat=0;repeat<3;repeat++){
    await page.locator('.cc-doc-token button').first().click();
@@ -123,7 +179,11 @@ try{
    await page.getByRole('button',{name:'← Voltar à escala inteira',exact:true}).click();
    await page.waitForFunction(()=>!document.querySelector('.cc-doc-detail'));
    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-   const after=await snapshot();assert.equal(after.zoom,before.zoom);assert.ok(Math.abs(after.left-before.left)<=1);assert.ok(Math.abs(after.top-before.top)<=1);assert.ok(Math.abs(after.y-before.y)<=1,JSON.stringify({before,after}));
+   const after=await snapshot(), positions=JSON.stringify({before,after,repeat});
+   assert.equal(after.zoom,before.zoom);
+   assert.ok(Math.abs(after.left-before.left)<=1,positions);
+   assert.ok(Math.abs(after.top-before.top)<=1,positions);
+   assert.ok(Math.abs(after.y-before.y)<=1,positions);
  }
  await page.getByRole('button',{name:'100%',exact:true}).click();
  const duplicates=page.locator('.cc-doc-token button[data-roster-event-id="duplicate"]');await duplicates.nth(1).click();await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);assert.match(await page.locator('.cc-doc-detail').innerText(),/QA1003/);assert.equal(await page.locator('.cc-doc-detail button[aria-expanded="true"] strong').innerText(),'QA1003','duplicate IDs focus exact array position');assert.match(await page.locator('.cc-doc-detail').innerText(),/QA1002/,'all legs of the selected day remain available');assert.equal(await page.locator('.cc-doc-detail').evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.querySelectorAll('.cc-doc-token button[data-roster-event-id="duplicate"]')[1]===document.activeElement);assert.equal(await page.locator('.cc-doc-detail').count(),0);assert.equal(await duplicates.nth(1).evaluate(e=>e===document.activeElement),true);
@@ -131,13 +191,71 @@ try{
  await viewport.evaluate(el=>el.scrollLeft=0);await page.locator('.cc-doc-token button').first().scrollIntoViewIfNeeded();const b=await viewport.boundingBox(), first=await page.locator('.cc-doc-token button').first().boundingBox();const dragY=Math.max(20,Math.min(800,first.y+40));await page.mouse.move(b.x+Math.min(280,b.width-20),dragY);await page.mouse.down();await page.mouse.move(b.x+20,dragY,{steps:5});await page.mouse.up();assert.ok(await viewport.evaluate(e=>e.scrollLeft>100));assert.equal(await page.locator('.cc-doc-detail').count(),0,'drag must not open event');
  await page.waitForTimeout(400);await page.getByRole('button',{name:'Ampliar escala',exact:true}).click();assert.equal(await page.locator('.cc-doc-toolbar output').innerText(),'125%');await page.evaluate(()=>window.docRerender());await page.waitForTimeout(80);assert.equal(await page.locator('.cc-doc-toolbar output').innerText(),'125%','parent rerender does not reset document zoom');await page.getByRole('button',{name:'Diminuir escala',exact:true}).click();assert.equal(await page.locator('.cc-doc-toolbar output').innerText(),'100%');
  await page.locator('select[aria-label="Abrir programação publicada"]').selectOption('2');await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);assert.match(await page.locator('.cc-doc-detail').innerText(),/QA1003/);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.matches('select[aria-label="Abrir programação publicada"]'));
- // Dispatch actual touch sequences to exercise two-finger transform and click suppression.
- await viewport.evaluate(el=>{const box=el.getBoundingClientRect();const t=(id,x)=>new Touch({identifier:id,target:el,clientX:box.x+x,clientY:box.y+40});el.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,cancelable:true,touches:[t(1,100),t(2,200)]}));el.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[t(1,50),t(2,250)]}));el.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[]}));el.querySelector('button').click();});await page.waitForTimeout(80);assert.equal(await page.locator('.cc-doc-toolbar output').innerText(),'200%');assert.equal(await page.locator('.cc-doc-detail').count(),0,'pinch must not click');
+ // Pinching beyond either bound must use the same limits as the toolbar.
+ for(const target of [125,150,175,200]){
+  await larger.click();
+  assert.equal(await zoomLabel.innerText(),target+'%');
+ }
+ assert.ok(await larger.isDisabled());
+ await resetZoom.click();
+ for(const [distance,expected,disabled] of [[280,'200%',larger],[10,'90%',smaller]]){
+  await viewport.evaluate((el,distance)=>{
+   const box=el.getBoundingClientRect();
+   const t=(id,x)=>new Touch({identifier:id,target:el,clientX:box.x+x,clientY:box.y+40});
+   const gesture=(name,touches)=>el.dispatchEvent(new TouchEvent(name,{bubbles:true,cancelable:true,touches}));
+   gesture('touchstart',[t(1,100),t(2,200)]);
+   gesture('touchmove',[t(1,150-distance/2),t(2,150+distance/2)]);
+   gesture('touchend',[]);
+   el.querySelector('button').click();
+  },distance);
+  await painted();
+  assert.equal(await zoomLabel.innerText(),expected);
+  assert.ok(await disabled.isDisabled());
+  assert.equal(await page.locator('.cc-doc-detail').count(),0,'pinch must not click');
+ }
  await page.getByRole('button',{name:'100%',exact:true}).click();await page.waitForTimeout(400);await page.locator('.cc-doc-token button').first().click();await page.evaluate(()=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'doc-test-b'}));window.dispatchEvent(new StorageEvent('storage',{key:'crewcheck_auth_user'}));window.docFixture('other');});await page.waitForFunction(()=>!document.querySelector('.cc-doc-detail'));await assertRosterFormat(page,'cards');
- await openView(page);await chooseRosterFormat(page,'aims',{close:false});await page.getByRole('button',{name:'Dia ampliado',exact:true}).click();await page.getByLabel('Dia da escala',{exact:true}).fill('2026-10-12');await closeView(page);assert.equal(await currentDay().count(),0,'selected historical day is not today');assert.equal(await page.locator('.cc-doc-day').count(),1,'day filter must not claim absent data for excluded month days');assert.match(await page.locator('.cc-doc-day').innerText(),/12\/10[\s\S]*QA7000/);await page.locator('.cc-doc-token button').first().click();await page.getByRole('button',{name:'← Voltar à escala inteira',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.cc-doc-day').length===31);await openView(page);await page.getByRole('button',{name:'Mês completo',exact:true}).click();await closeView(page);assert.equal(await page.locator('.cc-doc-day').count(),31);await page.evaluate(()=>window.docFixture('empty'));await page.getByRole('status').filter({hasText:'Nenhuma programação informada'}).waitFor();assert.equal(await page.locator('.cc-doc-token button').count(),0);
- for(const [month,count] of [['2031-02',28],['2032-02',29],['2032-04',30],['2032-10',31]])for(const width of [320,390]){await page.setViewportSize({width,height:844});await page.evaluate(month=>window.docMonth(month),month);await page.waitForFunction(count=>document.querySelectorAll('.cc-doc-day').length===count,count);await page.getByRole('button',{name:'Ajustar',exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));const fit=await viewport.evaluate(el=>({width:el.clientWidth,canvas:el.querySelector('.cc-doc-scaled').getBoundingClientRect().width,strips:el.querySelectorAll('.cc-doc-strip').length}));assert.ok(fit.canvas<=fit.width+1,JSON.stringify({month,width,fit}));assert.equal(fit.strips,1);await page.getByRole('button',{name:'100%',exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await viewport.focus();await page.keyboard.press('End');await page.locator('.cc-doc-token button').filter({hasText:'QA9999'}).click();await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);assert.match(await page.locator('.cc-doc-detail').innerText(),/QA9999/);await page.keyboard.press('Escape');}
+ await openView(page);await chooseRosterFormat(page,'aims',{close:false});await page.getByRole('button',{name:'Dia ampliado',exact:true}).click();await page.getByLabel('Dia da escala',{exact:true}).fill('2026-10-12');await closeView(page);assert.equal(await currentDay().count(),0,'selected historical day is not today');assert.equal(await page.locator('.cc-doc-day').count(),1,'day filter must not claim absent data for excluded month days');assert.match(await page.locator('.cc-doc-day').innerText(),/12\/10[\s\S]*QA7000/);
+ await larger.click();
+ await painted();
+ assert.ok(await viewport.evaluate(frame=>frame.scrollWidth<=frame.clientWidth+1),'single-day zoom fits a standard card');
+ await page.locator('.cc-doc-token button').first().click();
+ await page.getByRole('button',{name:'← Voltar à escala inteira',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('.cc-doc-day').length===31);
+ await painted();
+ assert.equal(await zoomLabel.innerText(),'100%');
+ assert.ok(await viewport.evaluate(el=>{
+   const x=el.getBoundingClientRect().left+el.clientLeft+el.clientWidth/2;
+   const day=el.querySelector('[data-roster-iso="2026-10-12"]').getBoundingClientRect();
+   return day.left<=x && day.right>=x;
+ }),'return from the day filter keeps its date in view');
+ await openView(page);await page.getByRole('button',{name:'Mês completo',exact:true}).click();await closeView(page);assert.equal(await page.locator('.cc-doc-day').count(),31);await page.evaluate(()=>window.docFixture('empty'));await page.getByRole('status').filter({hasText:'Nenhuma programação informada'}).waitFor();assert.equal(await page.locator('.cc-doc-token button').count(),0);
+ for(const width of [320,390])for(const [month,count] of [['2031-02',28],['2032-02',29],['2032-04',30],['2032-10',31]]){
+  await page.setViewportSize({width,height:844});
+  await page.evaluate(month=>window.docMonth(month),month);
+  await page.waitForFunction(count=>document.querySelectorAll('.cc-doc-day').length===count,count);
+  await painted();
+  assert.equal(await zoomLabel.innerText(),'100%','each new month opens at normal zoom');
+  assert.equal(await viewport.locator('.cc-doc-strip').count(),1);
+  await minimumZoom();
+  await viewport.focus();
+  await page.keyboard.press('End');
+  await painted();
+  // Check before clicking. Playwright would otherwise scroll an unreachable
+  // final card back into view, masking a blank tail from the unscaled sheet.
+  const gap=await viewport.evaluate(el=>{
+   const last=el.querySelector('.cc-doc-day:last-child').getBoundingClientRect();
+   return el.getBoundingClientRect().left+el.clientLeft+el.clientWidth-last.right;
+  });
+  assert.ok(gap>=-1 && gap<=5,JSON.stringify({month,width,gap}));
+  await page.locator('.cc-doc-token button').filter({hasText:'QA9999'}).click();
+  await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);
+  assert.match(await page.locator('.cc-doc-detail').innerText(),/QA9999/);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.activeElement?.matches('.cc-doc-token button'));
+  assert.equal(await zoomLabel.innerText(),'90%','return from details preserves the bounded zoom');
+ }
  await page.evaluate(()=>window.docRestFixture());await page.locator('.cc-doc-token button[data-roster-event-id="base-rest"]').waitFor();const rest=page.locator('.cc-doc-token button[data-roster-event-id="base-rest"]');assert.equal(await rest.locator('strong').innerText(),'Descanso na base');assert.match(await rest.innerText(),/12:30–08:30\(\+1\)/);assert.doesNotMatch(await rest.innerText(),/BASE|ENTRE JORNADAS/);assert.match(await page.locator('.cc-doc-token button[data-roster-event-id="overnight"]').getAttribute('aria-label'),/Pernoite/);await rest.click();assert.equal(await page.locator('.cc-doc-detail [data-roster-event-id="base-rest"] button strong').innerText(),'Descanso na base');await page.locator('.cc-doc-detail').screenshot({path:path.join(output,'rest-label-light-200.png')});await page.keyboard.press('Escape');
- assert.deepEqual(failures,[]);fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({head:process.env.AIMS_TEST_HEAD || createRequire(import.meta.url)('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),results,checks:['today UTC-03 and midnight','pageshow and visibility return','today header contrast both themes','selected day is not today','Oct02 three flights fit','Oct03 flight/stay/new journey fit','stay short stripe','APZ separate from connection','timezone visible','month31/last day reachable','published (+1) intact','all seven official activity modes','unknown dates retained','duplicate IDs complete day','all legs + overnight','three repeat returns preserve position/zoom','keyboard/focus/Escape','drag/pinch suppress clicks','zoom buttons/fit/44px activity cards/24px stay stripe/44px picker','rotation/theme/font200%','owner reset and empty data'],realAPIRequests:0,failures},null,2));console.log('PASS document mode:16 viewport/theme/font cases + zoom/pan/exact detail/owner/empty');
+ assert.deepEqual(failures,[]);fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({head:process.env.AIMS_TEST_HEAD || createRequire(import.meta.url)('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),results,checks:['today UTC-03 and midnight','pageshow and visibility return','today header contrast both themes','selected day is not today','Oct02 three flights fit','Oct03 flight/stay/new journey fit','stay short stripe','APZ separate from connection','timezone visible','month31/last day reachable','published (+1) intact','all seven official activity modes','unknown dates retained','duplicate IDs complete day','all legs + overnight','three repeat returns preserve position/zoom','keyboard/focus/Escape','drag/pinch suppress clicks','button and pinch limits/12px clocks/44px activity cards/24px stay stripe/centered reset/month reset/last column','rotation/theme/font200%','owner reset and empty data'],realAPIRequests:0,failures},null,2));console.log('PASS document mode:16 viewport/theme/font cases + zoom/pan/exact detail/owner/empty');
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 // Keep generated continuity labels covered by the existing AIMS CI entry point.
 await import('./regression-generated-rest-label-browser.mjs');
