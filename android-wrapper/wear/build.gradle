@@ -84,6 +84,12 @@ android {
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
+        // Robolectric downloads its SDK separately from Gradle's dependencies.
+        // Use the same Maven Central endpoint as the rest of the Android build.
+        unitTests.all { test ->
+            test.systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            test.testLogging.exceptionFormat = 'full'
+        }
     }
 }
 
