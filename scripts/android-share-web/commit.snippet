@@ -1,0 +1,33 @@
+// Reuse saveRoster's serialized values. Never publish a new account choice
+// until the five compatibility caches have been written and read back.
+type SharedRosterWrite = [Storage, string, string];
+type AndroidRosterCommit = { current: () => boolean; sha256?: string };
+function commitAndroidRoster(writes: SharedRosterWrite[], current: () => boolean) {
+  const error = 'Não foi possível salvar a escala. Confira o espaço livre e importe o PDF novamente pelo seletor.';
+  const choice = writes.shift();
+  if (!current() || !startupOwner() || !choice || choice[0] !== localStorage || choice[1] !== startupKey()) throw new Error(error);
+  writes.push(choice);
+  const undo: Array<() => void> = [];
+  try {
+    for (const [store, key, value] of writes) {
+      if (!current()) throw new Error(error);
+      const old = store.getItem(key);
+      store.setItem(key, value);
+      undo.push(() => {
+        if (store.getItem(key) !== value) return; // a later writer owns this key
+        if (old === null) store.removeItem(key);
+        else store.setItem(key, old);
+        if (store.getItem(key) !== old) throw new Error(error);
+      });
+      if (store.getItem(key) !== value) throw new Error(error);
+    }
+    if (!current()) throw new Error(error);
+  } catch {
+    let restored = true;
+    for (const restore of undo.reverse()) {
+      try { restore(); } catch { restored = false; }
+    }
+    if (!restored) throw new Error('Falha ao restaurar dados locais. Confira a escala ativa antes de continuar.');
+    throw new Error(error);
+  }
+}

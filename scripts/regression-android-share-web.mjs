@@ -164,10 +164,19 @@ r=await scenario('ACK-only retry after reload',durable,{persistedValues:ackFaile
 check(r.state.parse===0&&r.state.save===0&&r.state.acks.length===1,'committed receipt never reparses for ACK retry');
 r=await scenario('foreign ACK attempt',durable,{owner:'owner-B',token:'token-B',persistedValues:ackFailed.values,nativeState:ackFailed.nativeState});
 check(r.state.parse===0&&r.state.acks.length===0,'B cannot ACK A committed receipt');
-for(const phase of ['onChunk','onParse','onConfirm','onPublication','onCompliance']){
+for(const phase of ['onChunk','onParse','onConfirm','onCompliance']){
  r=await scenario('account changes '+phase,durable,{[phase]:s=>{s.owner='owner-B';s.token='token-B';}});
  check(r.state.save===0&&r.state.bundle===0&&r.state.acks.length===0,'async account guard '+phase+' preserved');
 }
+// PWA publication precedes persistence. Android must never publish a failed
+// local write, so its observer runs after A's verified write. Neither client
+// may install the bundle or acknowledge A's receipt in B's session.
+const switchOnPublication = s => {s.owner='owner-B';s.token='token-B';};
+r=await scenario('PWA account changes onPublication',pwa,{noBridge:true,onPublication:switchOnPublication});
+check(r.state.save===0&&r.state.bundle===0&&r.state.acks.length===0,'PWA account guard onPublication preserved');
+r=await scenario('Android account changes onPublication',durable,{onPublication:switchOnPublication});
+check(r.state.owner==='owner-B' && r.state.save===1 && JSON.parse(r.values.get('owner-A')).owner==='owner-A'
+ && !r.values.has('owner-B') && r.state.bundle===0 && r.state.acks.length===0,'after A commits, B cannot adopt its bundle or ACK');
 r=await scenario('account changes while native write-ahead commits',durable,{onNativeBegin:s=>{s.owner='owner-B';s.token='token-B';}});
 check(r.state.save===0&&r.state.bundle===0&&r.state.acks.length===0,'native bridge return cannot commit under a changed account');
 for(const options of [{badChunk:true},{oversizedChunk:true},{bindingStorageFailure:true}]){
