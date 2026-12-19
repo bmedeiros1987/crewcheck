@@ -56,11 +56,15 @@ export function regulationProgramDay(events,selected){
  const journey=events.filter(event=>event.canonical?.journeyId===canonical.journeyId&&event.kind==='flight').map(event=>event.canonical).sort((a,b)=>a.startDateTime.localeCompare(b.startDateTime));
  if(!journey.length)return null;
  const first=journey[0],last=journey.at(-1),firstDay=first.publishedDay,lastDay=last.publishedDay;
- const explicitLegReport=clock(first.leg?.presentationTime);
- const publishedReport=explicitLegReport||first.legIndex===0&&firstDay?.dutyReportSource==='published'&&clock(firstDay.dutyReport);
- // A legacy/estimated clock is useful for a labelled simulation, never for a
- // published-duration proof. Do not borrow the day's report for a later journey.
- const ownReport=explicitLegReport?first.leg.presentationTime:first.legIndex===0&&clock(firstDay?.dutyReport)&&(firstDay.dutyReportSource==='published'||!sameClock(firstDay.dutyReport,first.departure||first.leg?.departureTime))?firstDay.dutyReport:'';
+ // Some imports copy departure into presentationTime when no report was
+ // published. Match the canonical journey's placeholder guard even if a leg
+ // clock exists, and keep a separate, valid first-journey report if available.
+ const departureClock=first.leg?.departureTime||first.departure;
+ const usableReport=value=>clock(value)&&!sameClock(value,departureClock);
+ const explicitLegReport=usableReport(first.leg?.presentationTime);
+ const dayReport=first.legIndex===0&&usableReport(firstDay?.dutyReport);
+ const publishedReport=explicitLegReport||dayReport&&firstDay.dutyReportSource==='published';
+ const ownReport=explicitLegReport?first.leg.presentationTime:dayReport?firstDay.dutyReport:'';
  const ownDebrief=last.legIndex===(lastDay?.legs?.length||0)-1&&lastDay?.dutyDebriefSource==='published'?lastDay.dutyDebrief:'';
  const start=explicitInstant(first.startDateTime?.replace(/\.000Z$/,'Z'));
  let date=regulationCivilDate(firstDay?.date);

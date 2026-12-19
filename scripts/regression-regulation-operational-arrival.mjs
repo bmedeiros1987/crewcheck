@@ -20,7 +20,7 @@ for(const zone of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
  const actual=read({...input,evidence:{...evidence,field:{...evidence.field,kind:'actual',at:'2032-10-20T12:59:00Z'}}});assert.equal(actual.kind,'actual');assert.equal(actual.dutyEndAt,'2032-10-20T13:29:00.000Z');
  for(const evidenceChange of [
   {schema:'legacy'}, {ownerScope:'other-owner'}, {revision:'old'},
-  {occurrence:{...occurrence,flight:'QA9999'}},{occurrence:{...occurrence,departureDate:'2032-10-21'}},
+  {occurrence:{...occurrence,flight:'QA9999'}},{occurrence:{...occurrence,departureDate:undefined}},{occurrence:{...occurrence,departureDate:'2032-10-21'}},
   {occurrence:{...occurrence,origin:'REC'}},{occurrence:{...occurrence,destination:'REC'}},
   {occurrence:{...occurrence,scheduledDepartureUtc:'2032-10-20T12:31:00Z'}},
   {field:{...evidence.field,kind:'scheduled'}},{field:{...evidence.field,milestone:'gate_in'}},

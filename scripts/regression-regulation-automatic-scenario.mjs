@@ -40,9 +40,29 @@ try{
   const noApz=context({...day,dutyReport:null,dutyReportSource:'absent',legs:[{...leg,presentationTime:undefined}]});assert.equal(noApz.form.presentation,'');assert.equal(m.regulationAutomaticAssessment(noApz,noApz.form).normalDutyEnd,null);
   pending(simulate(noApz));
   assert.equal(simulate(noApz).projectedDutyEnd,r.projectedDutyEnd,'missing APZ does not erase the published forecast');
-  for(const workType of ['','DH','PL','PAX','EXTRA']){
+  for(const workType of ['OP','PS']){
+   const placeholder={...leg,workType,presentationTime:leg.departureTime};
+   const missingReport=context({...day,dutyReport:leg.departureTime,dutyReportSource:'unknown',legs:[placeholder]});
+   assert.equal(missingReport.form.presentation,'','departure copied into the leg is not a published report');
+   pending(simulate(missingReport));
+   assert.equal(simulate(missingReport).projectedDutyEnd,r.projectedDutyEnd);
+   const dayReport=context({...day,legs:[placeholder]});
+   assert.equal(dayReport.form.presentation,c.form.presentation,'a distinct published day report survives a leg placeholder');
+   const night=context({...day,dutyReport:'23:30',dutyDebrief:'02:25',legs:[{...leg,workType,
+    presentationTime:'23:30',departureTime:'00:25',arrivalTime:'01:50'}]});
+   const nightResult=simulate(night);
+   assert.equal(night.form.presentation,'2026-10-21T23:30');
+   assert.equal(night.form.plannedEnd,'2026-10-22T02:25');
+   assert.equal(nightResult.normalDutyEnd,'2026-10-22T11:30:00.000Z');
+   assert.equal(nightResult.engineStopLimit,workType==='OP'?'2026-10-22T11:00:00.000Z':null);
+  }
+  for(const workType of ['','DH','PL','PAX','EXTRA','PASSE']){
    const other=context({...day,legs:[{...leg,workType}]});
-   pending(simulate(other));pending(simulate(other,{workTypes:['OP']}));
+   const unknown=simulate(other);
+   pending(unknown);pending(simulate(other,{workTypes:['OP']}));
+   assert.equal(unknown.hasExtra,false,'raw codes cannot impersonate a service declaration');
+   assert.equal(unknown.hasPass,false,'raw codes cannot impersonate a personal declaration');
+   assert.equal(unknown.lastActivity,'unknown');
   }
   const psLeg={...leg,workType:'PS',workTypeSource:'ticket-published-extra-v1',aircraftType:''};
   const ps=context({...day,legs:[psLeg]});

@@ -6,6 +6,8 @@ A Home e o menu entregam a jornada selecionada, os horários e a atividade de ca
 
 Antes, selecionar apenas composição simples fazia a tela incluir todos os PS na contagem da B.1. Abrir a simulação manual também preenchia uma referência mesmo sem essa escolha. A tela agora preserva a previsão em separado e aguarda uma escolha explícita nos dois caminhos.
 
+Uma cópia da partida no campo de apresentação do trecho não comprova apresentação publicada. Se houver uma apresentação publicada distinta para a primeira jornada do dia, a tela a preserva. Sem ela, é preciso informar data e hora para simular. Os códigos importados `EXTRA` e `PASSE` também precisam de classificação válida na escala. A coincidência com o nome de uma opção do formulário não comprova uma escolha do usuário.
+
 ## Uso e limites
 
 - Em **Ajustar dados**, identifique a finalidade de cada PS. Passe livre pessoal impede a comparação da sequência. Uma atividade sem classificação válida exige verificar a escala. O cenário não transforma um PS publicado em voo operado.
@@ -32,5 +34,7 @@ Com a aplicação preparada e compilada localmente, execute `node scripts/regres
 | Extra a serviço com hipótese de uma etapa | 09:45 | Não aplicável | 17:10 |
 | OP seguido de extra com hipótese de uma ou duas etapas | 09:45 | Não aplicável | 17:10 |
 | OP com hipótese simples, pós-voo de 30 min e tarefas zero | 09:45 | 16:40 | 17:10 |
+
+O caso noturno usa apresentação às 21h10 em 20/10/2032, partida às 22h30 e chegada às 00h10 de 21/10. Com fuso UTC−03:00, a liberação publicada às 00h45 passa a uma previsão de 01h00 após 15 minutos de atraso. A hipótese B.1 selecionada permanece às 06h10 de 21/10, com corte às 05h40 apenas para OP. Se a fonte da liberação de PS for desconhecida, a previsão e a margem ficam pendentes até a edição manual. O teste repete os casos em navegadores configurados para São Paulo e Tóquio.
 
 O teste de domínio `node scripts/regression-regulation-automatic-scenario.mjs` cobre também sequências mistas, virada de faixa na tabela, apresentação ausente, alterações de fuso e independência entre previsão e referência.

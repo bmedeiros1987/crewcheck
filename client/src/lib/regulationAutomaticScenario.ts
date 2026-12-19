@@ -56,10 +56,15 @@ export function regulationAutomaticAssessment(context:ReturnType<typeof regulati
  if(!context.scoped||!legs.length)missing.push('Selecione uma jornada publicada com os trechos completos');
  if(!offsetValid)missing.push('Informe o fuso no formato UTC±HH:MM');
  if(!form.presentation||offsetValid&&(stamp===null||!clock(report)))missing.push('Informe data e hora da apresentação');
- const hasExtra=form.workTypes.includes('EXTRA');
- const hasPass=form.workTypes.includes('PASSE');
- const operating=legs.filter((_,i)=>form.workTypes[i]==='OP'&&context.form.workTypes[i]==='OP');
- const finalOperating=form.workTypes.at(-1)==='OP'&&context.form.workTypes.at(-1)==='OP';
+ // EXTRA and PASSE are choices in the scenario, never imported evidence.
+ // Preserve the literal code for display, even if it matches a choice value.
+ const activities=context.form.workTypes.map((source,i)=>['OP','PS'].includes(source)?form.workTypes[i]:'');
+ const hasExtra=activities.includes('EXTRA');
+ const hasPass=activities.includes('PASSE');
+ const operating=legs.filter((_,i)=>activities[i]==='OP'&&context.form.workTypes[i]==='OP');
+ const finalOperating=activities.at(-1)==='OP'&&context.form.workTypes.at(-1)==='OP';
+ const lastActivity:'operating'|'positioning'|'unknown'=finalOperating?'operating'
+  :['PS','EXTRA','PASSE'].includes(activities.at(-1)||'')?'positioning':'unknown';
  if(form.workTypes.length!==legs.length)missing.push('Confira a quantidade de trechos da jornada');
  for(const [i,source] of context.form.workTypes.entries()){
   const activity=form.workTypes[i];
@@ -105,7 +110,7 @@ export function regulationAutomaticAssessment(context:ReturnType<typeof regulati
  return {
   version:REGULATION_AUTOMATIC_REFERENCE_VERSION,reference,referenceDutyEnd:iso(normalEnd),normalDutyEnd:iso(normalEnd),
   engineStopLimit:iso(cut),projectedDutyEnd:iso(projected),marginMinutes:margin,missing,aircraft,
-  canCompare,hasExtra,hasPass,finalOperating,operatingCount:operating.length,plannedEndSource,baseEnd:iso(end),
+  canCompare,hasExtra,hasPass,finalOperating,lastActivity,operatingCount:operating.length,plannedEndSource,baseEnd:iso(end),
   evidence:{
    positioningSectors:!hasExtra?'not_applicable':!reference?'pending':includingExtra?'included_by_user_hypothesis':'excluded_by_user_hypothesis',
    regulatoryApplicability:'not_assessed',presentation:editedPresentation?'user_scenario':context.publicationReport?'published':'missing',

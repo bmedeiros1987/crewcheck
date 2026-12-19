@@ -25,8 +25,7 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
  const baseAssessment=regulationAutomaticAssessment(context,form);
  const [forecastMode,setForecastMode]=useState('automatic');
  const finalProgram=context.journey.at(-1);
- const lastActivity=baseAssessment.finalOperating?'operating'
-  :['PS','EXTRA','PASSE'].includes(form.workTypes.at(-1)||'')?'positioning':'unknown';
+ const {lastActivity}=baseAssessment;
  const {read:operationalRead,projection:operationalProjection}=useRegulationOperationalArrival({input:operationalArrival,sourceAllowed:current&&context.scoped&&form.workTypes.every((type,i)=>type===context.form.workTypes[i]),finalProgram,lastActivity,form});
  const useOperational=forecastMode==='automatic'&&Boolean(operationalProjection);
  const operationalEnd=useOperational?operationalProjection.scenario.dutyEnd:null;
@@ -84,6 +83,7 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
     <small>{useOperational?`${operationalRead.kind==='actual'?'Real':'Estimado'} · ${operationalRead.provider} · obs. ${localClock(operationalRead.observedAt,form.offset)}`:`${plannedSource}${Number(form.delay)?' · '+localClock(assessment.baseEnd,form.offset)+' + '+form.delay+' min de atraso manual':''}`} · UTC{form.offset}</small>
     <small>A previsão não define o limite da jornada.</small>
    </div>}
+   {!useOperational&&assessment.plannedEndSource==='missing'&&<p>Sem liberação publicada. Em Ajustar dados, informe a data e a hora do encerramento previsto e confira o fuso.</p>}
    {assessment.reference&&<p role="status">Hipótese de tripulação simples e aclimatada às {assessment.reference.startTime} (UTC{form.offset}) · {assessment.hasExtra&&form.comparison==='operating'?sectorLabel(assessment.operatingCount)+' somente OP':comparisonDescription}.</p>}
    {assessment.reference&&assessment.reference.maxDutyMinutes>720&&<p>Acima de 12 h com tripulação simples, é necessário instrumento coletivo aplicável. Não verificado.</p>}
    {assessment.marginMinutes!==null&&<p className="cc-reg-margin"><span>Margem da hipótese*</span> <b>{displayedMargin!==null&&displayedMargin>=0?'+':''}{displayedMargin} min</b></p>}
@@ -98,17 +98,17 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
   {editing&&<section ref={details} className="cc-reg-scenario-details" aria-label="Dados do cenário"><h2>Dados do cenário</h2>
    <p>Os ajustes valem só nesta simulação. A escala permanece intacta.</p>
    {context.legs.map((leg,index)=>{
-    const source=context.form.workTypes[index];
+    const source=context.form.workTypes[index],recognized=['OP','PS'].includes(source);
     return <div key={index} className="cc-reg-scenario-inputs">
      <label>Atividade de {leg.flightNumber}
-      <select aria-label={`Atividade da etapa ${index+1}`} value={form.workTypes[index]} disabled={!['OP','PS'].includes(source)} onChange={e=>{
+      <select aria-label={`Atividade da etapa ${index+1}`} value={form.workTypes[index]} disabled={!recognized} onChange={e=>{
        const workTypes=[...form.workTypes];workTypes[index]=e.target.value;update({workTypes});
       }}>
        {source==='OP'&&<option value="OP">OP · voo operado</option>}
-       {!['OP','PS'].includes(source)&&<option value={source}>Classificação a confirmar</option>}
-       <option value="PS">PS · motivo a confirmar</option>
-       <option value="EXTRA">Extra a serviço</option>
-       <option value="PASSE">Passe livre pessoal</option>
+       {recognized?<><option value="PS">PS · motivo a confirmar</option>
+        <option value="EXTRA">Extra a serviço</option>
+        <option value="PASSE">Passe livre pessoal</option>
+       </>:<option value={source}>Classificação a confirmar</option>}
       </select>
       <small>Escala · {leg.workType||'sem código'} · {leg.origin} → {leg.destination} · {leg.departureTime} → {leg.arrivalTime}</small>
      </label>
