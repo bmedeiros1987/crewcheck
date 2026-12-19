@@ -1,9 +1,26 @@
 import { publishedGateDate, radarSourceEpoch } from '../../../../shared/gate-query-day.mjs';
 
 type ConciergeStatus = {
+  ok?: boolean;
+  linked?: boolean;
+  message?: string;
+  rosterMessage?: string;
   hasRoster?: boolean;
   roster?: { updatedAt?: unknown; roster?: { days?: { date?: unknown }[] } | null } | null;
 };
+
+type BotState = ConciergeStatus | null;
+
+// Both refresh and the functional update after a question can invalidate the
+// snapshot. Do this atomically so a later boolean cannot revive its old dates.
+export function reduceConciergeStatus(
+  current: BotState,
+  update: BotState | ((previous: BotState) => BotState),
+): BotState {
+  const next = typeof update === 'function' ? update(current) : update;
+  if (!next?.roster || next.hasRoster === true) return next;
+  return { ...next, roster: null };
+}
 
 const brt = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',

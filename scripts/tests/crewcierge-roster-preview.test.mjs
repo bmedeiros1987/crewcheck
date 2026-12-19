@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conciergeRosterPreview } from '../../client/src/components/concierge/rosterPreview.ts';
+import { conciergeRosterPreview, reduceConciergeStatus } from '../../client/src/components/concierge/rosterPreview.ts';
 
 const now = Date.parse('2032-10-10T03:05:00Z');
 const today = '10/10/2032';
@@ -32,4 +32,18 @@ test('Brasília day boundaries and invalid timestamps never prove a sync', () =>
   const current = read(['2032-10-10']);
   assert.equal(current.value, 'Cópia disponível');
   assert.match(current.detail, /não confirmada/);
+});
+
+test('queued updates cannot revive a cleared bot snapshot from a flag alone', () => {
+  const snapshot = {updatedAt:'2032-10-10T03:00:00Z', roster:{days:[{date:today}]}};
+  const confirmed = reduceConciergeStatus(null, {hasRoster:true, linked:true, roster:snapshot});
+  for (const hasRoster of [false, undefined]) {
+    const cleared = reduceConciergeStatus(confirmed, value => ({...value, hasRoster}));
+    assert.equal(cleared.roster, null);
+    assert.equal(cleared.linked, true);
+    assert.equal(confirmed.roster, snapshot);
+    const flag = reduceConciergeStatus(cleared, value => ({...value, hasRoster:true}));
+    assert.equal(conciergeRosterPreview(flag, now).value, 'Não confirmada');
+    assert.equal(reduceConciergeStatus(flag, null), null);
+  }
 });

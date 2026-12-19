@@ -1,5 +1,7 @@
 # CrewCierge · retorno à prévia de Status
 
+Registro histórico de `da781965`. A [integração da prévia web e do menu textual](crewcierge-web-preview-offline.md) resolve os dois primeiros pontos registrados ao fim desta revisão.
+
 Candidata local sobre `1bf2b30215f74ce62538c86614ba6b8fe086d78c`, cabeça do [PR #1404](https://github.com/bmedeiros1987/crewcheck/pull/1404). A referência de `main` durante a verificação era `53f4fceef90eeeeaf99f8a8097b8829ec86d5b6d`. A alteração de produto fica em `server/concierge/telegram-menu.mjs`. O piloto privado continua desligado por padrão.
 
 ## Inventário e sobreposições

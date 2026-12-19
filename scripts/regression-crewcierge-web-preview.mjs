@@ -34,9 +34,9 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   let rosterMode = 'old';
   const rosterAfter = new Map();
   const pending = [];
-  const held = new Map(['/saida', cases.at(-1)[1]].map(command => [command, Promise.withResolvers()]));
+  const held = new Map(['/saida', cases.at(-1)[1], '/metar'].map(command => [command, Promise.withResolvers()]));
   const sent = [], effects = [], errors = [];
-  await context.route('**/*', route => {
+  await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
@@ -57,6 +57,10 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
     if (url.pathname === '/api/telegram/concierge/ask' && request.method() === 'POST') {
       const { text } = request.postDataJSON();
       sent.push(text);
+      if (text === '/metar') {
+        await held.get(text).promise;
+        return route.fulfill({ json: { ok:true, linked:true, hasRoster:true, reply:'Resposta da sessão anterior.' } });
+      }
       const reply = cases.find(entry => entry[1] === text)?.[2];
       if (held.has(text)) return held.get(text).promise.then(() => route.fulfill(
         text === '/saida' ? { json: { ok: true, linked: false, hasRoster: false, reply } }
@@ -71,6 +75,9 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
     return route.abort();
   });
   await context.addInitScript(() => {
+    // Exercise the remote UI path even on builds with a local conversation mode.
+    // Chromium is still offline. Only matched routes above have fixture responses.
+    Object.defineProperty(navigator, 'onLine', { get: () => true });
     localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'synthetic-web', role: 'user', name: 'SYNTHETIC' }));
     localStorage.setItem('crewcheck_auth_token', 'synthetic-only');
     localStorage.setItem('crewcheck_intro_seen_v1278', '1');
@@ -125,6 +132,12 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   await kpis.getByText('Verificando bot', { exact: true }).waitFor();
   await kpis.getByText('Aguardando', { exact: true }).waitFor();
   assert.doesNotMatch(await kpis.innerText(), /14\/02/);
+  const isWeather = request => request.url().endsWith('/api/telegram/concierge/ask')
+    && request.method() === 'POST' && request.postDataJSON().text === '/metar';
+  const started = page.waitForRequest(isWeather);
+  await button('METAR da origem').click();
+  await started;
+  await button('Consultando...').waitFor();
   await page.locator('button[data-header-navigation="back"]').click();
   await preview.waitFor({ state: 'detached' });
   assert.equal(new URL(page.url()).searchParams.get('view'), 'cockpit');
@@ -134,7 +147,18 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   assert.equal(new URL(page.url()).searchParams.get('view'), 'concierge');
   assert.equal(await question.inputValue(), '/proximo');
   assert.equal(await preview.locator('article').count(), 0);
-  assert.deepEqual(sent, cases.map(entry => entry[1]));
+  await kpis.getByText('Aguardando', { exact: true }).waitFor();
+  const delayed = page.waitForResponse(response => isWeather(response.request()));
+  held.get('/metar').resolve();
+  await (await delayed).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await t.test('a late reply after Back cannot repopulate the reopened preview', async () => {
+    assert.equal(await preview.locator('article').count(), 0);
+    assert.equal(await question.inputValue(), '/proximo');
+    assert.match(await kpis.innerText(), /Aguardando/);
+    assert.doesNotMatch(await kpis.innerText(), /Vinculado|Sincronizada/);
+  });
+  assert.deepEqual(sent, [...cases.map(entry => entry[1]), '/metar']);
   assert.deepEqual(effects, []);
   assert.deepEqual(errors, []);
   console.log('Responses visible during pending requests:', pending);
