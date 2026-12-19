@@ -28,6 +28,7 @@ import { gateQueryDay, gateQuerySuppressed, originFlightDate, radarResultDecisio
 import {NotificationCenter,openNotificationSettings} from '@/components/notifications/NotificationCenter';
 import {OperationalBriefing} from '@/components/notifications/OperationalBriefing';
 import {ConciergeChannels} from '@/components/concierge/ConciergeChannels';
+import { conciergeRosterPreview, reduceConciergeStatus } from '@/components/concierge/rosterPreview';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {useFreeDayPostponementReview,type FreeDayPostponementEvaluation} from '@/lib/useFreeDayPostponementReview';
 import FinancialFreeDayComparison from '@/components/finance/FinancialFreeDayComparison';
@@ -41,7 +42,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import type { ReactNode } from 'react';
+import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
 import '@/styles/compact-navigation.css';
 import TextSizeSetting from '@/components/TextSizeSetting';
@@ -5256,7 +5257,8 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
 }
 function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleState; setBundle: (b: BundleState) => void; setView: (v: ZeroView) => void }) {
   const admin = isAdmin();
-  const [status, setStatus] = useState<any>(null);
+  const [status, setStatus] = useReducer(reduceConciergeStatus, null);
+  const rosterPreview = conciergeRosterPreview(status);
   const [telegramDiagnostic, setTelegramDiagnostic] = useState<any>(null);
   const [question, setQuestion] = useState('/proximo');
   const [answer, setAnswer] = useState('');
@@ -5325,6 +5327,7 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
     const text = value.trim();
     if (!text) return;
     setQuestion(text);
+    setAnswer('');
     setBusy('ask');
     try {
       const payload = await askTelegramConcierge(text);
@@ -5366,7 +5369,7 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
     <ConciergeFinancialPreview openFinance={(mode) => setView(mode === 'salary' ? 'salary' : 'perdiem')}/>
     <section className="cz-finance-grid">
       <KpiCard icon={Send} title="Telegram" value={status?.linked ? 'Vinculado' : 'Vincular'} detail={status?.message || 'Verificando bot'}/>
-      <KpiCard icon={FileText} title="Escala no bot" value={status?.hasRoster ? 'Sincronizada' : 'Aguardando'} detail={status?.roster?.updatedAt ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(status.roster.updatedAt)) : 'Envie PDF ou sincronize'}/>
+      <KpiCard icon={FileText} title="Escala no bot" {...rosterPreview}/>
       <KpiCard icon={Wifi} title="Comandos" value="Prévia" detail="Disponibilidade conforme o canal"/>
     </section>
     <div className="cc-notification-center"><OperationalBriefing/></div>

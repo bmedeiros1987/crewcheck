@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { createTelegramMenuTransport } from '../server/concierge/telegram-menu-transport.mjs';
-import { createTelegramMenu, menuTemplate } from '../server/concierge/telegram-menu.mjs';
+import { createTelegramMenu, menuTemplate, menuGreeting, telegramStatusFromRoster } from '../server/concierge/telegram-menu.mjs';
 import { buildDutyFacts } from '../server/concierge/duty-facts.mjs';
 import { normalizeRosterDays } from '../server/concierge/generated/canonicalRoster.mjs';
 import { profile as baseProfile, leg, day, snapshot as makeSnapshot } from './fixtures/concierge-duty-facts/synthetic.mjs';
@@ -16,9 +16,11 @@ const fn = name => {
 };
 const runtime = source.match(/const crewcheckMenu = createTelegramMenu\([\s\S]*?\n}\);/)[0];
 let profile = { ...baseProfile }, snapshot = makeSnapshot();
+const now = Date.parse('2032-10-10T08:00:00Z');
 const sent = [], answers = []; let messageId = 100, snapshotHook = null, profileHook = null;
 const context = vm.createContext({
-  crypto, Buffer, createTelegramMenu, createTelegramMenuTransport, buildDutyFacts,
+  crypto, Buffer, Date, process: { env: {} }, createTelegramMenuTransport, buildDutyFacts,
+  createTelegramMenu: deps => createTelegramMenu(deps, () => now), telegramStatusFromRoster, menuGreeting,
   telegramProfileForChatAsync: async () => { if (profileHook) profileHook(); return { ...profile }; },
   conciergeLoadSnapshot: async () => { const copy = structuredClone(snapshot); if (snapshotHook) { const hook = snapshotHook; snapshotHook = null; hook(); } return copy; },
   answerTelegramCallback: async (id, text) => answers.push({id, text}),
@@ -123,3 +125,27 @@ for (const days of [[published, estimated], [estimated, published]]) {
 assert(sent.every(item => !item.text.includes(baseProfile.email) && !item.text.includes(baseProfile.accessKeyHash)));
 assert(answers.length > 0);
 console.log('PASS prepared actual processTelegramUpdate + runtime + sendTelegramMessage + access predicate: slash/button parity, foundation/back, revision change, old snapshot, replay, binding/owner/group denial and in-flight relink; simulated transport only.');
+
+// In-memory eligibility only. Reuse the prepared selector, sender and factual reader.
+context.process.env = { CREWCIERGE_TELEGRAM_PILOT_CHAT_ID: profile.chatId, CREWCIERGE_TELEGRAM_PILOT_EMAIL: profile.email };
+const selector = ['conciergeCareCode', 'conciergeCareState', 'conciergeTime', 'conciergeRosterDayParts',
+  'conciergeProgramDate', 'conciergeProgramRecords', 'conciergeNextProgram'];
+vm.runInContext([source.match(/^const conciergeInactiveCodes = .*$/m)[0], ...selector.map(fn)].join('\n'), context);
+snapshot = makeSnapshot([day({ legs: [leg({ gate: '42' })] })], { updatedAt: '2032-10-10T07:59:00Z' });
+await run(message('/status'));
+assert.match(sent.at(-1).text, /QA0001 · BSB → GRU[\s\S]*Portão na escala: 42/);
+await run(callback(button('📖 Regulamentação')));
+assert.match(sent.at(-1).text, /6h40[\s\S]*conformidade: indeterminados/);
+await run(callback(button('📖 Fundamento')));
+assert.match(sent.at(-1).text, /Fundamento da leitura/);
+await run(callback(button('↩️ Voltar')));
+assert.match(sent.at(-1).text, /Revisão factual/);
+snapshot = makeSnapshot([day({ legs: [leg({ gate: '23' })] })], { updatedAt: '2032-10-08T12:00:00Z' });
+await run(callback(button('↩️ Voltar')));
+assert.match(sent.at(-1).text, /CrewCierge · Status/);
+assert.match(sent.at(-1).text, /08\/10\/2032.*desatualizada/);
+assert.match(sent.at(-1).text, /Portão na escala: 23/);
+assert.doesNotMatch(sent.at(-1).text, /Portão na escala: 42/);
+await run(callback(button('♻️ Reiniciar')));
+assert.match(sent.at(-1).text, /Consulta reiniciada[\s\S]*Sou o CrewCierge/);
+console.log('PASS prepared /status → Regulamentação → Fundamento → Voltar twice → refreshed status → Reiniciar');

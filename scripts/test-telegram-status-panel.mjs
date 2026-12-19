@@ -16,7 +16,7 @@ test('status labels roster gate as provisional, and never infers presentation fr
   assert.match(build(sample()), /Apresentação: 13:00/);
   assert.match(build(sample()), /Portão na escala: 44 · Pode mudar/);
   assert.match(build(sample()), /Saída Inteligente: consulte pelo botão Saída/);
-  assert.match(build(sample()), /Pick-up: consulte pelo botão Pernoite/);
+  assert.match(build(sample()), /Pick-up: não confirmado/);
   assert.doesNotMatch(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'<script>',terminal:'T1'}]})), /<script>|Terminal/);
   assert.match(build(sample({legs:[{flightNumber:'LA1234',origin:'BSB',destination:'GYN',gate:'44',terminal:'Terminal 1',departureTime:'14:20'}]})), /Partida na escala: 14:20[\s\S]*Portão na escala: 44 · Terminal 1 · Pode mudar/);
   assert.doesNotMatch(build(sample({day:{}})), /Apresentação/);
@@ -38,6 +38,36 @@ test('status labels roster gate as provisional, and never infers presentation fr
   assert.doesNotMatch(hsb, /Apresentação|Pick-up/);
   assert.match(hsb, /Saída Inteligente: não se aplica/);
 });
+test('status distinguishes the saved copy, roster gate and expired radar evidence', () => {
+  const build = (updatedAt, fields = {}) => formatTelegramStatus(telegramStatusFromRoster({}, { updatedAt, roster: {} }, when, {
+    accessMatches: () => true,
+    selectProgram: () => sample({ legs: [{ ...sample().legs[0], ...fields }] }),
+  }));
+  for (const stamp of [undefined, '2026-01-06', '2026-02-30T13:00:00Z', new Date(t + 1).toISOString()]) {
+    assert.match(build(stamp), /Atualização da cópia indisponível/);
+  }
+  const expired = {
+    terminal: 'T9', radarUpdatedAt: when.toISOString(),
+    radarEvidence: { gate: '98', sourceObservedAt: new Date(t - 31 * 60_000).toISOString(), validUntil: new Date(t - 60_000).toISOString() },
+  };
+  const card = build('2026-01-07T02:59:59Z', expired);
+  assert.match(card, /06\/01\/2026.*desatualizada/);
+  assert.match(card, /Portão na escala: 44 · Pode mudar/);
+  assert.match(card, /Radar: observação antiga/);
+  assert.doesNotMatch(card, /98|Terminal 9/);
+  const noGate = build(when.toISOString(), { gate: '' });
+  assert.match(noGate, /Portão indisponível na escala/);
+  assert.doesNotMatch(noGate, /desatualizada|observação antiga/);
+});
+
+test('a recent preference write cannot make a past roster current', () => {
+  const roster = { days: [{date: '05/01/2026'}, {date: '06/01/2026'}] };
+  const data = telegramStatusFromRoster({}, {updatedAt:when.toISOString(), roster}, when, {
+    accessMatches: () => true, selectProgram: () => null,
+  });
+  assert.match(formatTelegramStatus(data), /Escala antiga[\s\S]*não confirma folga/);
+});
+
 test('status has two-column shortcuts and keeps the existing menu accessible', () => {
   const a = menuTemplate('status').inline_keyboard;
   assert.deepEqual(a.map(r => r.length), [2,2,2,2,2]);
@@ -106,9 +136,10 @@ test('published rest remains today and upcoming duty appears only inside the 24h
   assert.doesNotMatch(card('2026-01-07T01:39:59-03:00'), /Próxima programação/);
   const preview = card('2026-01-07T01:40:00-03:00');
   assert.match(preview, /Hoje: Folga na escala[\s\S]*Próxima programação: quinta-feira, 08\/01\/2026 · 01:40 \(Brasília\)/);
-  assert.doesNotMatch(preview, /Portão|pick-up/);
+  assert.doesNotMatch(preview, /Portão|pick-up/i);
   const near = card('2026-01-07T22:40:00-03:00');
   assert.match(near, /Hoje: Folga[\s\S]*Portão na escala: 44 · Pode mudar/);
+  assert.match(near, /Pick-up: não confirmado/);
   assert.doesNotMatch(card('2026-01-07T22:39:59-03:00'), /Portão/);
   assert.doesNotMatch(card('2026-01-08T00:00:00-03:00'), /Hoje: Folga/);
   assert.match(card('2026-01-07T22:40:00-03:00', [{date:today,type:'VC',legs:[]},{date:'08/01/2026',type:'VC',legs:[]}]),
