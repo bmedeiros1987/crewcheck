@@ -249,7 +249,7 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
                   {!card.nonOperational && event.presentation === 'Conexão/Solo' && <span className="cc-doc-connection">Conexão/Solo</span>}
                   <span>{card.start}{card.startDate && ` (${card.startDate})`}–{card.end}{card.endDate && ` (${card.endDate})`}</span>
                   {card.context && <span>{card.context}</span>}
-                  {card.datesUnconfirmed && <span>Virada de dia indicada; datas a confirmar</span>}
+                  {card.datesUnconfirmed && <span className="cc-doc-date-note">Virada de dia indicada; datas a confirmar</span>}
                 </button></span>
               </div>; })}
               {!group.entries.length && <p className="cc-doc-empty" aria-label={filtered && periodEvents.some(event => rosterDisplayIso(event) === group.iso) ? 'Nenhum item deste filtro' : 'Sem programação informada'}>{filtered && periodEvents.some(event => rosterDisplayIso(event) === group.iso) ? 'Nenhum item deste filtro' : '—'}</p>}

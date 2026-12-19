@@ -62,3 +62,9 @@ html body #root .cz-app[data-version] .cc-aims-document .cc-doc-token[data-mode=
 .cc-roster-premium-v1397:has(> .cc-aims-document) > .cc139-head p { margin:2px 0 !important; font-size:.75rem !important; }
 @media (prefers-reduced-motion:reduce) { .cc-doc-viewport { scroll-behavior:auto; } }
 html body #root .cz-app[data-version] .cc-aims-document .cc-doc-token button > :is(strong,span,small) { white-space:nowrap !important; overflow-wrap:normal !important; word-break:normal !important; }
+/* In the single-day view this sentence must not set the minimum width of
+   the sheet. Keep the published times and the (+1) marker on one line. */
+html body #root .cz-app[data-version] .cc-aims-document[data-document-scope="day"] .cc-doc-token button > .cc-doc-date-note {
+  max-width:min(12em,calc(var(--doc-available) - 2rem)) !important;
+  white-space:normal !important;
+}

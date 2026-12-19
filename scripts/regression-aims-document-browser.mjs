@@ -215,9 +215,20 @@ try{
  }
  await page.getByRole('button',{name:'100%',exact:true}).click();await page.waitForTimeout(400);await page.locator('.cc-doc-token button').first().click();await page.evaluate(()=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'doc-test-b'}));window.dispatchEvent(new StorageEvent('storage',{key:'crewcheck_auth_user'}));window.docFixture('other');});await page.waitForFunction(()=>!document.querySelector('.cc-doc-detail'));await assertRosterFormat(page,'cards');
  await openView(page);await chooseRosterFormat(page,'aims',{close:false});await page.getByRole('button',{name:'Dia ampliado',exact:true}).click();await page.getByLabel('Dia da escala',{exact:true}).fill('2026-10-12');await closeView(page);assert.equal(await currentDay().count(),0,'selected historical day is not today');assert.equal(await page.locator('.cc-doc-day').count(),1,'day filter must not claim absent data for excluded month days');assert.match(await page.locator('.cc-doc-day').innerText(),/12\/10[\s\S]*QA7000/);
- await larger.click();
- await painted();
- assert.ok(await viewport.evaluate(frame=>frame.scrollWidth<=frame.clientWidth+1),'single-day zoom fits a standard card');
+ for(const width of [320,390]){
+  await page.setViewportSize({width,height:844});
+  await painted();
+  const note=viewport.locator('.cc-doc-date-note');
+  assert.equal(await note.innerText(),'Virada de dia indicada; datas a confirmar');
+  assert.ok(await note.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1));
+  assert.ok(await larger.isEnabled(),'overnight note leaves room to zoom at '+width);
+  await larger.click();
+  await painted();
+  assert.ok(parseInt(await zoomLabel.innerText(),10)>100);
+  assert.ok(await viewport.evaluate(frame=>frame.scrollWidth<=frame.clientWidth+1),'single-day zoom fits a standard card');
+  assert.match(await viewport.innerText(),/23:30–01:15\(\+1\)/);
+  if(width===320)await resetZoom.click();
+ }
  await page.locator('.cc-doc-token button').first().click();
  await page.getByRole('button',{name:'← Voltar à escala inteira',exact:true}).click();
  await page.waitForFunction(()=>document.querySelectorAll('.cc-doc-day').length===31);
