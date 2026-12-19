@@ -113,7 +113,10 @@ await context.addInitScript(installAimsScrollProbe);await context.addInitScript(
 const legacy=theme==='light';
 if(legacy)await context.addInitScript(zoom=>localStorage.setItem('crewcheck:roster-layout:v1:financial-ui-qa',JSON.stringify({version:1,layout:'document',zoom})),width === 320 ? 0.09 : 9);
 const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/app');await page.locator('.cz-app').waitFor();await page.evaluate(()=>{document.documentElement.style.setProperty('--cc-safe-area-top','24px');window.dispatchEvent(new Event('resize'));});
-await page.locator('body > nav.cz-bottom-nav').getByRole('button',{name:'Escala',exact:true}).tap();
+const viewportMeta=page.locator('meta[name="viewport"]');
+const originalViewport=await viewportMeta.getAttribute('content');
+const nav=page.locator('body > nav.cz-bottom-nav');
+await nav.getByRole('button',{name:'Escala',exact:true}).tap();
 const frame=page.locator('.cc-doc-viewport'),toolbar=page.locator('.cc-doc-toolbar');
 if(legacy){
   await frame.waitFor();
@@ -122,6 +125,8 @@ if(legacy){
   assert.equal(await page.locator('.cc-doc-day').count(),29);
 }
 await chooseRosterFormat(page,'aims');await page.locator('.cc-doc-sheet').waitFor();assert.equal(await page.locator('.cc-doc-day').count(),29);
+const readingViewport = await viewportMeta.getAttribute('content');
+assert.doesNotMatch(readingViewport, /maximum-scale\s*=\s*1(?:\.0+)?\s*(?:,|$)/i);
 await page.locator('.cc-doc-viewport').scrollIntoViewIfNeeded();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));const canvasClearance=await page.locator('.cc-doc-viewport').evaluate(el=>{const r=el.getBoundingClientRect(),h=document.querySelector('.cz-global-header').getBoundingClientRect(),f=document.querySelector('body > nav.cz-bottom-nav').getBoundingClientRect();return {top:r.top,bottom:r.bottom,headerBottom:h.bottom,footerTop:f.top};});assert.ok(canvasClearance.top>=canvasClearance.headerBottom-1&&canvasClearance.bottom<=canvasClearance.footerTop+1,JSON.stringify({theme,size,width,canvasClearance}));
 await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));const head=await page.locator('.cz-global-header').boundingBox();assert.equal(await page.locator('.cz-global-header .cz-logo').isVisible(),true);assert.equal(await page.locator('.cz-global-header .cz-brand-lockup small').isVisible(),size===100,'Decorative tagline is omitted at enlarged mobile font; core logo stays visible');
 const focusBounds=[];for(const zoomLabel of ['Diminuir escala','100%']){await page.getByRole('button',{name:zoomLabel,exact:true}).click();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));if(zoomLabel==='100%'){await page.locator('.cc-doc-viewport').focus();await page.keyboard.press('End');assert.ok(await page.locator('.cc-doc-viewport').evaluate(e=>e.scrollLeft>2000));}
@@ -160,6 +165,18 @@ const bounds={preparedBeforePointerAction,before,activated,after,movingAncestor,
 }
 await page.locator('body > nav.cz-bottom-nav > button').last().click();await page.locator('.cz-menu-overlay').waitFor();await page.keyboard.press('Escape');await page.locator('.cz-menu-overlay').waitFor({state:'detached'});await assertRosterFormat(page,'aims');
 assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);await page.screenshot({path:path.join(out,theme+'-'+size+'-'+width+'.png'),fullPage:true});const gestures=theme==='dark' ? await checkMobileZoom(page,width,size) : null;
-cases.push({theme,size,width,legacy,gestures,canvasClearance,focusBounds,monthDays:29,exactLastEvent:true,header:head,detailBelowHeader:true,menuRecovery:true,synthetic:true});await context.close();
-}assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({head:require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),cases,errors,scope:'Compiled real app, original header/menu/canonical engine; synthetic roster/account only; Chromium emulation, not physical Android'},null,2));console.log('PASS real app document:8 viewport/theme/font cases, leap-month last event, safe-area/header clearance, exact position/zoom return, menu recovery, legacy zoom, pinch, pan and rotation');
+// Leaving AIMS must restore the shell exactly, both within Escala and on
+// navigation to another screen. Also exercise a fresh mount after the switch.
+await chooseRosterFormat(page,'cards');
+await frame.waitFor({state:'detached'});
+assert.equal(await viewportMeta.getAttribute('content'),originalViewport);
+await chooseRosterFormat(page,'aims');
+await frame.waitFor();
+assert.equal(await viewportMeta.getAttribute('content'),readingViewport);
+assert.equal(await toolbar.locator('output').innerText(),'100%');
+await nav.getByRole('button',{name:'FlightDeck',exact:true}).tap();
+await frame.waitFor({state:'detached'});
+assert.equal(await viewportMeta.getAttribute('content'),originalViewport);
+cases.push({theme,size,width,legacy,gestures,viewportRestored:true,canvasClearance,focusBounds,monthDays:29,exactLastEvent:true,header:head,detailBelowHeader:true,menuRecovery:true,synthetic:true});await context.close();
+}assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({head:require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),cases,errors,scope:'Compiled real app, original header/menu/canonical engine; synthetic roster/account only; Chromium emulation, not physical Android'},null,2));console.log('PASS real app document:8 viewport/theme/font cases, leap-month last event, safe-area/header clearance, exact position/zoom return, menu recovery, legacy zoom, pinch, pan, rotation and viewport restoration');
 }finally{await browser.close();server.close();}})().catch(e=>{console.error(e);process.exitCode=1;server.close();});

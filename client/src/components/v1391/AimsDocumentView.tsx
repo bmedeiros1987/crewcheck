@@ -34,6 +34,17 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
   const suppressUntil = useRef(0), mouse = useRef<{ x: number; scroll: number; moved: boolean } | null>(null);
   const pinch = useRef<{ distance: number; percent: number; anchor: number } | null>(null);
   const touch = useRef<{ x: number; y: number } | null>(null);
+  // The app shell sets maximum-scale=1. Allow native magnification while the
+  // AIMS reader is mounted, without changing the viewport of other screens.
+  useLayoutEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (!meta) return;
+    const original = meta.content;
+    const reading = original.split(',').filter(part => !/^\s*maximum-scale\s*=\s*1(?:\.0+)?\s*$/i.test(part)).join(',');
+    if (reading === original) return;
+    meta.content = reading;
+    return () => { if (meta.content === reading) meta.content = original; };
+  }, []);
   // Match the existing civil-date display convention, never the selected day or
   // the device's timezone. Recheck after suspension as timers may be throttled.
   const [today, setToday] = useState(() => rosterInstantIso(new Date(), ROSTER_DISPLAY_TIME_ZONE));
@@ -207,6 +218,9 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
         const list = event.touches, frame = event.currentTarget;
         touch.current = list.length === 1 ? { x: list[0].clientX, y: list[0].clientY } : null;
         pinch.current = null;
+        // A magnified browser may show only the sheet. Let the user pinch
+        // back out of the page before taking over any two-finger gesture.
+        if ((window.visualViewport?.scale ?? 1) > 1) return;
         if (list.length === 2 && Array.from(list).every(t => frame.contains(t.target as Node))) {
           const center = touchCenter(frame, list);
           pinch.current = { distance: touchDistance(list), percent, anchor: (frame.scrollLeft + center) / zoom };
