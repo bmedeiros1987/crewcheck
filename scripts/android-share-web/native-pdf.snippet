@@ -10,7 +10,37 @@
     const canCommit = Object.assign(() => choice(), { finish() {
       if (!finished) { finished = true; choice.finish(); }
     } });
-    return { importOwner: capturedOwner, importReference: capturedReference, plannedImport, canCommit, isAlive, sharedPdfPayload };
+    return { sha256: undefined as string | undefined, importOwner: capturedOwner, importReference: capturedReference, plannedImport, canCommit, isAlive, sharedPdfPayload };
+  }
+  // The confirmation overlay is appended to document.body, outside React.
+  async function reviewAndroidRoster(roster: CrewRoster, name: string) {
+    if (typeof document === 'undefined' || document.querySelector('.cc-import-confirm-overlay')) {
+      return confirmRosterImport(roster, name);
+    }
+    const result = confirmRosterImport(roster, name);
+    const button = document.querySelector<HTMLButtonElement>('.cc-import-confirm-cancel');
+    if (!button) return result;
+    const close = () => button.click();
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === 'crewcheck_auth_user' || event.key === 'crewcheck_auth_token') close();
+    };
+    const lifecycle = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'pagehide'];
+    for (const event of lifecycle) window.addEventListener(event, close);
+    window.addEventListener('storage', onStorage);
+    try { return await result; }
+    finally {
+      for (const event of lifecycle) window.removeEventListener(event, close);
+      window.removeEventListener('storage', onStorage);
+    }
+  }
+  function matchesActiveAndroidPdf(sha256: string | undefined): boolean {
+    if (!sha256) return false;
+    try {
+      const saved = JSON.parse(localStorage.getItem(startupKey()) || 'null');
+      return saved?.owner === startupOwner() && saved.selection === 'explicit' && !saved.cleared
+        && saved.cacheSchema === ROSTER_CACHE_SCHEMA && saved.sharedPdfSha256 === sha256
+        && saved.roster?.days?.length > 0 && JSON.stringify(saved.roster) === JSON.stringify(bundle.roster);
+    } catch { return false; }
   }
   useEffect(() => {
     let alive = true;
@@ -90,6 +120,22 @@
         if (bytes.length > maxBytes || bytes.length < 5 || bytes[0] !== 0x25 || bytes[1] !== 0x50
           || bytes[2] !== 0x44 || bytes[3] !== 0x46 || bytes[4] !== 0x2d) {
           throw new Error('O arquivo compartilhado não parece ser um PDF válido.');
+        }
+        // A fresh Intent can have a different ID for the same file. Only the
+        // exact PDF still active in this account can skip another review.
+        if (payload?.transport === 'android-private-inbox' && crypto.subtle) {
+          try {
+            const hash = await crypto.subtle.digest('SHA-256', bytes);
+            context.sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+          } catch { /* No fingerprint means a normal review. */ }
+          if (!current()) return;
+          if (matchesActiveAndroidPdf(context.sha256)) {
+            if (!(await beginSharedPdfCommit(payload)) || !current() || !matchesActiveAndroidPdf(context.sha256)) return;
+            if (!(await markSharedPdfCommitted(payload)) || !current()) return;
+            finalized = await finalizeSharedPdf();
+            if (current()) toast.message('Este PDF já corresponde à escala ativa.');
+            return;
+          }
         }
         const file = new File([bytes], filename.toLowerCase().endsWith('.pdf') ? filename : `${filename}.pdf`, { type: 'application/pdf' });
         toast.message('PDF compartilhado recebido. Importando escala...');
