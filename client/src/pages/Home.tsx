@@ -4738,7 +4738,18 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
           Domingo ou feriado configurado · dia {bands.specialDay} km, noite {bands.specialNight} km. </span>;
       };
       const tariffDetails = (row: FlightEarningRow) => {
-        if (repeated.has(row) && !priced.includes(row)) return 'Tarifas ou dados do voo divergentes entre competências. Valor pendente.';
+        const copies = repeated.get(row);
+        if (copies && !priced.includes(row)) {
+          // Missing information cannot establish a disagreement between publications.
+          if (copies.some(item => !item.distanceKnown || !item.timeKnown))
+            return 'Distância ou horário pendente em uma das publicações. Valor pendente.';
+          if (copies.some(item => (item.dayKm > 0 && !(Number.isFinite(item.dayRateApplied) && item.dayRateApplied >= 0))
+              || (item.nightKm > 0 && !(Number.isFinite(item.nightRateApplied) && item.nightRateApplied >= 0))))
+            return 'Tarifa de KM pendente em pelo menos uma competência. Confira a tarifa e a função profissional.';
+          if (copies.some(item => !eligibleRows.has(item)))
+            return 'Confira a função profissional em cada competência. Valor pendente.';
+          return 'Tarifas ou dados do voo divergentes entre competências. Valor pendente.';
+        }
         if (repeated.has(row) && !partialBands.includes(row)) return 'O valor estimado de KM coincide nas duas publicações. Competência do voo pendente.';
         if (!rowAvailable(row) && !partialBands.includes(row)) return 'Parcela indisponível. Confira a distância, a tarifa e a função profissional.';
         if (privacy.hidden) return hiddenValue;

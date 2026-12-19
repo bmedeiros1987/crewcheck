@@ -277,7 +277,19 @@ console.log('PASS current, unique, owned source · straight-line estimate · pri
   assert.match(repeatedPanel,/1 de 1 trecho/);
   assert(repeatedPanel.includes('R$ '+km.toLocaleString('pt-BR',{minimumFractionDigits:2})));
   assert.equal(periodPanel([febReplay,janReplay]),repeatedPanel,'independent of history response order');
-  const changed=periodPanel([janReplay,flightItem(2,2)]);
+  const replayDetails=(a,b)=>projection(a.snapshot.salary,{
+    snapshots:[a,b],range:c.financialRange('custom','','','2032-01-01','2032-02-29')
+  });
+  const pricedAgain=flightItem(2,2);
+  const changed=periodPanel([janReplay,pricedAgain]);
+  assert.match(replayDetails(janReplay,pricedAgain),/divergentes entre competências/);
+  const missingRate=flightItem(2,NaN);
+  for(const pair of [[janReplay,missingRate],[missingRate,janReplay]]){
+    const details=replayDetails(...pair);
+    assert.match(details,/Tarifa de KM pendente/);
+    assert.doesNotMatch(details,/divergentes entre competências/);
+    assert.doesNotMatch(periodPanel(pair),/R\$/);
+  }
   assert.match(changed,/1 de 1 trecho/);
   assert.doesNotMatch(changed,/R\$/,'conflicting tariffs do not choose a month or pay twice');
   assert.match(periodPanel([janReplay,flightItem(2,1,1)]),/2 de 2 trechos/,'another instant is not an exact replay');

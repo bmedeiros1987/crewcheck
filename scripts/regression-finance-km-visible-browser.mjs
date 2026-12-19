@@ -120,6 +120,18 @@ async function interval(page,start,end) {
 try {
  browser=await launch();
  const pair='10:00 LA9901 OP GRU 11:00 POA 12:30 LA9902 OP POA 13:30 GRU 15:00 15:30';
+ // Preserve the operational estimate for a month covered by the existing
+ // reference, without manually seeding a domestic price in the account.
+ const historical=pdf(11,2026,{9:pair,16:pair,17:'CRM 11:00 12:00 GRU'},'GRU');
+ await exercise('2026-11-12',{},[historical],async({home,open,statement,page})=>{
+  const card=await expectText(home,'R$ 109,44');
+  assert.doesNotMatch(card,/Tarifa nacional pendente/);
+  await open('Diárias');
+  await expectText(page.locator('.cc-payment-hero:visible'),'R$ 109,44');
+  await statement();
+  await expectText(page.locator('.cc-statement-summary:visible'),'R$ 328,32');
+  console.log('PASS',timezoneId,'unchanged November reference, cycle 109,44 / month 328,32');
+ });
  const doc=pdf(12,2026,{9:pair,10:'08:00 LA9903 PS GRU 09:00 POA 10:00 10:30',16:pair,17:'CRM 11:00 12:00 GRU',18:'HSBE 08:00 11:00 GRU'},'GRU');
  for(const priced of [true,false]){
   await exercise('2026-12-17',priced?{perdiem_rate_domestic:'75'}:{},[doc],async({home,open,statement,page})=>{
@@ -201,6 +213,28 @@ try {
   assert.match(await read(items.first()),/294,03/);
   assert.match(await read(items.last()),/166,22/);
   console.log('PASS',timezoneId,'monthly components 294,03 + 166,22 = 460,25');
+ });
+ // The same departure spans two publication years without a current rate.
+ const december=pdf(12,2026,{31:'20:30 LA8817 OP GRU 21:30 POA 23:30 LA8818 OP POA 00:30 GRU 01:30 02:00'},'GRU');
+ const january=pdf(1,2027,{1:'00:00 LA8818 OP POA 00:30 GRU 01:30 02:00'},'GRU');
+ await exercise('2027-01-04',{},[december,january],async({open,statement,km,page,items})=>{
+  await open('Salário');await statement();await interval(page,'2026-12-01','2027-01-31');
+  const total=await expectText(km,'Saída repetida');
+  assert.match(total,/1\.732 km em linha reta · 2 de 2 trechos/);
+  assert.doesNotMatch(total,/R\$\s*\d/);
+  const duplicate=items.filter({hasText:'LA8818'});
+  assert.equal(await duplicate.count(),1);
+  await duplicate.locator('summary').click();
+  const detail=await read(duplicate);
+  assert.match(detail,/2026-12-31 \/ 2027-01-01/);
+  assert.doesNotMatch(detail,/R\$\s*\d|NaN|Infinity/);
+  assert.match(detail,/Tarifa de KM pendente/);
+  assert.doesNotMatch(detail,/divergentes/);
+  await page.reload();
+  await expectText(km,'Saída repetida');
+  assert.equal(await items.filter({hasText:'LA8818'}).count(),1);
+  assert.doesNotMatch(await read(km),/R\$\s*\d/);
+  console.log('PASS',timezoneId,'same departure across years, 1732 km and no invented rate');
  });
  // Two different departures with the same number fall on the same UTC day.
  // The nominal dates and the return in between prove both outbound legs.
