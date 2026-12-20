@@ -58,7 +58,7 @@ if (!source.includes('sharedContext?: ReturnType<typeof captureSharedPdfImport>'
   replace('const parsed = await parsePDFResilient(file);', 'const parsed = await parsePDFResilient(file);\n      if (!importCurrent()) return false;');
   replace('const decision = await confirmRosterImport(roster, file.name);',
     `const android = sharedContext?.sharedPdfPayload?.transport === 'android-private-inbox';
-      const decision = android ? await reviewAndroidRoster(roster, file.name) : await confirmRosterImport(roster, file.name);
+      const decision = sharedContext ? await reviewSharedRoster(roster, file.name) : await confirmRosterImport(roster, file.name);
       if (!importCurrent()) return false;`);
   // Android may publish the prior plan and the review only after a verified
   // write. The manual picker and PWA keep their existing order and storage policy.

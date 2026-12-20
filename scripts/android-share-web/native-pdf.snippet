@@ -13,7 +13,7 @@
     return { sha256: undefined as string | undefined, importOwner: capturedOwner, importReference: capturedReference, plannedImport, canCommit, isAlive, sharedPdfPayload };
   }
   // The confirmation overlay is appended to document.body, outside React.
-  async function reviewAndroidRoster(roster: CrewRoster, name: string) {
+  async function reviewSharedRoster(roster: CrewRoster, name: string) {
     if (typeof document === 'undefined' || document.querySelector('.cc-import-confirm-overlay')) {
       return confirmRosterImport(roster, name);
     }
@@ -161,4 +161,5 @@
     const pending = (window as any).__crewcheckPendingNativePdf;
     if (pending) window.setTimeout(() => { void consumeNativePdf(pending); }, 0);
     return () => { alive = false; window.removeEventListener('crewcheck:native-pdf', onNativePdf as EventListener); };
-  }, [bundle]);
+  // A compliance-only refresh must not abandon a PDF already being parsed.
+  }, [bundle.roster]);
