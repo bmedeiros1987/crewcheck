@@ -45,6 +45,7 @@ assert resources | {"watch_face_preview"} == {p.stem for p in DRAW.glob("*.png")
 assert {c.get("name") for c in face.findall(".//Character")} == set("0123456789:")
 configs = {c.get("id"): c for c in face.find("UserConfigurations")}
 assert set(configs) == {"layout", "palette", "hands", "seasonal"}
+assert len(face.findall("UserConfigurations/ListConfiguration[@id='layout']")) == 1
 assert configs["layout"].get("defaultValue") == "cabine"
 assert configs["palette"].get("defaultValue") == "crew"
 for key, options in (("layout", {"cabine", "pulso"}), ("palette", {"crew", "ice", "mint", "amber"})):
@@ -58,17 +59,47 @@ for key in ("hands", "seasonal"):
 def hidden_in_ambient(element):
     return element.find("./Variant[@mode='AMBIENT'][@target='alpha'][@value='0']") is not None
 
-# Each top-level visual is either an active-only layout, a slot, or the shared low-power clock.
-layers = scene.find("ListConfiguration[@id='layout']")
-assert len(layers) == 2
+# WFF paints the scene in document order. A hand drawn inside the background
+# layout would disappear behind the digital display or a populated slot.
+layouts = scene.findall("ListConfiguration[@id='layout']")
+assert len(layouts) == 2 and scene[0] is layouts[0] and scene[-1] is layouts[1], (
+    "Place the hand selector after the digital time, instrument panels and every complication"
+)
+layers, foreground = layouts
 cab = layers.find("ListOption[@id='cabine']/Group")
 pulse = layers.find("ListOption[@id='pulso']/Group")
 assert hidden_in_ambient(cab) and hidden_in_ambient(pulse)
-hands = cab.find("BooleanConfiguration[@id='hands']")
-assert hands.find("BooleanOption[@id='TRUE']//HourHand") is not None
-assert hands.find("BooleanOption[@id='TRUE']//MinuteHand") is not None
-assert hands.find("BooleanOption[@id='FALSE']//AnalogClock") is None
-assert pulse.find(".//AnalogClock") is None and not face.findall(".//SecondHand")
+assert len(face.findall(".//AnalogClock")) == 1 and not face.findall(".//SecondHand")
+assert len(face.findall(".//Image[@resource='cabine_hub']")) == 1
+assert len(face.findall(".//Image[@resource='cabine_plane']")) == 2
+assert not foreground.findall(".//Launch") and not foreground.findall(".//ComplicationSlot")
+assert cab.find("DigitalClock") is not None and pulse.find("DigitalClock") is not None
+
+
+def foreground_resources(layout, hands_on):
+    group = foreground.find(f"ListOption[@id='{layout}']/Group")
+    assert hidden_in_ambient(group)
+    if layout == "cabine":
+        toggle = group.find("BooleanConfiguration[@id='hands']")
+        assert len(group) == 2 and len(toggle) == 2
+        group = toggle.find(f"BooleanOption[@id='{str(hands_on).upper()}']")
+    return [node.get("resource") for node in group.iter() if node.get("resource")]
+
+
+assert foreground_resources("cabine", True) == ["cabine_hour", "cabine_minute", "cabine_hub"]
+assert foreground_resources("cabine", False) == ["cabine_plane"]
+for hands_on in (False, True):
+    assert foreground_resources("pulso", hands_on) == ["cabine_plane"]
+
+mechanism = foreground.find(".//BooleanOption[@id='TRUE']/Group")
+clock, hub = mechanism
+assert clock.tag == "AnalogClock" and hub.find("Image").get("resource") == "cabine_hub"
+assert [hand.tag for hand in clock] == ["HourHand", "MinuteHand"]
+for element in (mechanism, clock, *clock, hub):
+    for axis, extent in (("x", "width"), ("y", "height")):
+        pivot = float(element.get("pivot" + axis.upper(), "0.5"))
+        assert int(element.get(axis)) + int(element.get(extent)) * pivot == 225
+
 assert len(pulse.findall(".//Line")) == 36 and pulse.find(".//Ellipse") is not None
 assert cab.find(".//TimeText/BitmapFont").get("family") == "Cabine"
 assert int(pulse.find(".//TimeText/Font").get("size")) >= 88
@@ -94,7 +125,7 @@ for group in scene.findall("Group"):
     assert group.find("DigitalClock/TimeText") is not None and group.find("PartText") is not None
     assert group.find(".//PartImage") is None and "COMPLICATION" not in ET.tostring(group, encoding="unicode")
 assert len(scene.findall("Group[@alpha='0']")) == 1
-assert len(scene.findall("ListConfiguration")) == 1
+assert scene.findall("ListConfiguration") == layouts
 assert all(c.tag in ("ListConfiguration", "Group", "ComplicationSlot") for c in scene)
 slots = scene.findall("ComplicationSlot")
 assert len(slots) == len(face.findall(".//ComplicationSlot")) == 6
@@ -123,4 +154,4 @@ for slot in slots:
     assert "[COMPLICATION.TEXT]" in ET.tostring(slot, encoding="unicode")
 for (x,y,a,b),(u,v,c,d) in combinations(rects,2):
     assert a <= u or b <= v or c <= x or d <= y, "overlapping touch regions"
-print("PASS WFF 1, Cabine/Pulso, hands, themes, six slots, battery source, ambient and resources")
+print("PASS WFF 1, Cabine/Pulso, hand draw order + hub, themes, six slots, battery source, ambient and resources")

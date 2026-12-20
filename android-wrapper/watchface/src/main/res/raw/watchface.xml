@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <WatchFace width="450" height="450">
   <Metadata key="CLOCK_TYPE" value="ANALOG" />
-  <Metadata key="PREVIEW_TIME" value="10:09:00" />
+  <Metadata key="PREVIEW_TIME" value="09:04:00" />
   <UserConfigurations>
     <ListConfiguration id="layout" displayName="layout_label" defaultValue="cabine">
       <ListOption id="cabine" displayName="cabine_label" />
@@ -150,24 +150,6 @@
               </Group>
             </BooleanOption>
           </BooleanConfiguration>
-          <BooleanConfiguration id="hands">
-            <BooleanOption id="TRUE">
-              <Group name="layer_4" x="0" y="0" width="450" height="450">
-                <AnalogClock x="0" y="0" width="450" height="450">
-                  <HourHand resource="cabine_hour" x="209" y="36" width="32" height="378" pivotX="0.5" pivotY="0.5" />
-                  <MinuteHand resource="cabine_minute" x="209" y="36" width="32" height="378" pivotX="0.5" pivotY="0.5" />
-                </AnalogClock>
-                <PartImage x="204" y="204" width="42" height="42">
-                  <Image resource="cabine_hub" />
-                </PartImage>
-              </Group>
-            </BooleanOption>
-            <BooleanOption id="FALSE">
-              <PartImage x="205" y="205" width="40" height="40">
-                <Image resource="cabine_plane" />
-              </PartImage>
-            </BooleanOption>
-          </BooleanConfiguration>
           <PartImage x="132" y="102" width="186" height="87">
             <Image resource="cabine_glass" />
           </PartImage>
@@ -311,9 +293,6 @@
               <Font family="SYNC_TO_DEVICE" weight="BOLD" size="96" color="#FF42EBF0" />
             </TimeText>
           </DigitalClock>
-          <PartImage x="205" y="208" width="40" height="40">
-            <Image resource="cabine_plane" />
-          </PartImage>
         </Group>
       </ListOption>
     </ListConfiguration>
@@ -634,5 +613,39 @@
         </Condition>
       </Complication>
     </ComplicationSlot>
+    <!-- Share the layout selector. Paint the hands and hub above all complications. -->
+    <ListConfiguration id="layout">
+      <ListOption id="cabine">
+        <Group name="CabineForeground" x="0" y="0" width="450" height="450">
+          <Variant mode="AMBIENT" target="alpha" value="0" />
+          <BooleanConfiguration id="hands">
+            <BooleanOption id="TRUE">
+              <Group name="Ponteiros" x="0" y="0" width="450" height="450">
+                <AnalogClock x="0" y="0" width="450" height="450">
+                  <HourHand resource="cabine_hour" x="209" y="36" width="32" height="378" pivotX="0.5" pivotY="0.5" />
+                  <MinuteHand resource="cabine_minute" x="209" y="36" width="32" height="378" pivotX="0.5" pivotY="0.5" />
+                </AnalogClock>
+                <PartImage x="204" y="204" width="42" height="42">
+                  <Image resource="cabine_hub" />
+                </PartImage>
+              </Group>
+            </BooleanOption>
+            <BooleanOption id="FALSE">
+              <PartImage x="205" y="205" width="40" height="40">
+                <Image resource="cabine_plane" />
+              </PartImage>
+            </BooleanOption>
+          </BooleanConfiguration>
+        </Group>
+      </ListOption>
+      <ListOption id="pulso">
+        <Group name="PulsoForeground" x="0" y="0" width="450" height="450">
+          <Variant mode="AMBIENT" target="alpha" value="0" />
+          <PartImage x="205" y="208" width="40" height="40">
+            <Image resource="cabine_plane" />
+          </PartImage>
+        </Group>
+      </ListOption>
+    </ListConfiguration>
   </Scene>
 </WatchFace>
