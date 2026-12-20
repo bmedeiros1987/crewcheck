@@ -3,7 +3,7 @@
   "uploadCertificateSha256": "4b5a06b5b77798ee1ff5681952a53da4f1bb03cdc7d07f69d7e868f62f61f454",
   "knownMaxVersionCode": {
     "com.crewcheck.app": 144159,
-    "com.crewcheck.watch.app": 144102
+    "com.crewcheck.watch.app": 144127
   },
   "artifacts": {
     "app": {
@@ -24,7 +24,7 @@
     },
     "watchface": {
       "package": "com.crewcheck.watch.app",
-      "versionCode": 144112,
+      "versionCode": 144128,
       "minSdk": 33,
       "targetSdk": 36,
       "track": "wear:qa",

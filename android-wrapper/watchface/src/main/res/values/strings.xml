@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="watch_face_name">CrewCheck Flight Deck</string>
-    <string name="next_step_label">Próximo passo · CrewCheck</string>
-    <string name="gate_label">Portão e embarque</string>
-    <string name="crewlife_label">CrewLife</string>
-    <string name="routine_label">Rotina CrewCheck</string>
-    <string name="battery_label">Bateria do relógio</string>
-    <string name="steps_label">Passos</string>
+  <string name="watch_face_name">CrewCheck Cabine e Pulso</string>
+  <string name="next_step_label">Cartão central · sobre o UTC</string>
+  <string name="gate_label">Campo direito · sobre a data</string>
+  <string name="crewlife_label">Inferior esquerdo</string>
+  <string name="routine_label">Inferior direito</string>
+  <string name="battery_label">Bateria do relógio</string>
+  <string name="steps_label">Inferior central</string>
+  <string name="colors">Cabine · cor do aro</string>
+  <string name="calendar">Cabine · temas em datas especiais</string>
+  <string name="analog">Cabine · ponteiros</string>
+  <string name="pal_crew">CrewCheck</string>
+  <string name="pal_ice">Polar</string>
+  <string name="pal_mint">Jade</string>
+  <string name="pal_amber">Cobre</string>
+  <string name="layout_label">Estilo do mostrador</string>
+  <string name="cabine_label">Cabine Híbrida</string>
+  <string name="pulso_label">Pulso Digital</string>
 </resources>

@@ -16,7 +16,7 @@ this preparation does not resolve or replace any existing draft.
 | --- | --- | --- | --- |
 | Mobile | com.crewcheck.app | 144160 | qa (internal testing) |
 | CrewWatch | com.crewcheck.app | 144161 | wear:qa |
-| Watch face (WFF 1) | com.crewcheck.watch.app | 144112 | wear:qa |
+| Watch face (WFF 1) | com.crewcheck.watch.app | 144128 | wear:qa |
 
 All target API 36. Minimum APIs remain 26/30/33. The resource-only WFF 1 face requires
 Wear OS 4; the companion remains compatible with Wear OS 3. The phone and companion
@@ -25,9 +25,14 @@ retain their existing shared application ID and signing key for Data Layer compa
 ## Provisional build-only preparation
 
 Mobile 144160 and Wear 144161 are distinct provisional build codes above that observed
-shared-package floor. Neither code is confirmed free or reserved in Play. Watch face 144112
-and its package policy are unchanged; its current Play maximum has not been verified.
-No Watch Face upload or new code is selected by this change.
+shared-package floor. Neither code is confirmed free or reserved in Play. The separate watch face uses provisional code 144128.
+The [last confirmed internal upload](https://github.com/bmedeiros1987/crewcheck/actions/runs/36633551440/job/109629577043)
+establishes a floor of 144127. Check the highest occupied code again before a future upload.
+The WFF 1 picker offers Cabine (hands on or off) and Pulso Digital in one definition.
+Only the watch battery has a default provider. Optional text slots remain unassigned
+on fresh installs. Local time, calendar and UTC use the watch clock. The fixed battery
+indicator uses slot 8 so that a customized provider from the former slot 5 cannot
+be mistaken for the battery. Check restored selections on upgrade from 144127.
 
 Use the existing `Android signed store bundles` workflow only for build/validation,
 with `publish_internal_drafts=false` (also the default for manual dispatch). Normal PR
