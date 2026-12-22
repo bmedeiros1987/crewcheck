@@ -82,7 +82,7 @@ public class LifeReminderAndroidTest {
         life=new LifeReminderLedger(adapter,adapter,device);String other=other(device.clock+172800000);
         assertTrue(send(replace(1,device.clock+86400000)).getBoolean("ok"));Intent old=lifeIntent();
         device.failCancel=true;assertEquals("partial",send(replace(2,device.clock+60000)).getString("status"));
-        device.clock+=180001;
+        device.clock+=60000+NotificationTiming.REMINDER_GRACE_MILLIS+1;
         life=new LifeReminderLedger(new LifeReminderAndroid(app),new LifeReminderAndroid(app),device);
         assertTrue(new JSONObject(life.state()).getJSONObject("records").has(ID));
         assertEquals(2,Shadows.shadowOf(alarms).getScheduledAlarms().size());
@@ -148,5 +148,43 @@ public class LifeReminderAndroidTest {
         assertTrue(editor.commit());
         assertFalse(send(replace(1,System.currentTimeMillis()+60000)).getBoolean("ok"));
         assertEquals(256,new NotificationLedgerAndroid(app).entries().size());assertEquals(0,Shadows.shadowOf(alarms).getScheduledAlarms().size());
+    }
+    @Test public void legacyCardAndOpaqueJobsAreNotSelectiveCancellationTargets() throws Exception {
+        NotificationLedgerAndroid generic = new NotificationLedgerAndroid(app);
+        String title = "Synthetic", body = "Fixture only";
+        long now = System.currentTimeMillis(), due = now - 180_000L;
+        // Simulate a pre-1420 ticket, whose old 2-minute deadline is already past.
+        String posted = NotificationIdentity.key(title, body, due);
+        assertTrue(app.getSharedPreferences("crewcheck_local_reminder_fence_v1", 0).edit()
+                .putLong("job:" + posted, due + NotificationTiming.ON_TIME_MILLIS).commit());
+        Intent event = NotificationLedgerAndroid.envelope(app, posted)
+                .putExtra("notificationKey", posted).putExtra("notificationEpoch", generic.epoch())
+                .putExtra("scheduledAt", due).putExtra("title", title).putExtra("body", body);
+        new CrewCheckNotificationReceiver().onReceive(app, event);
+        var notifications = Shadows.shadowOf((android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE));
+        String tag = NotificationLedgerAndroid.TAG + posted;
+        var card = notifications.getNotification(tag, 0);
+        assertNotNull(card);
+        assertTrue(card.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("Aviso atrasado"));
+        assertFalse(generic.entries().containsKey(posted));
+
+        // An exact title/body/time match still is not a module or occurrence ID.
+        long at = now + 60_000L;
+        String opaque = NotificationIdentity.key(title, body, at);
+        var bridge = Robolectric.buildActivity(MainActivity.class).get().new CrewCheckNativeBridge();
+        assertTrue(bridge.scheduleNotification(title, body, String.valueOf(at)));
+        String unrelated = other(at + 10_000L);
+        var before = generic.entries();
+        assertTrue(before.containsKey(opaque) && before.containsKey(unrelated));
+        assertEquals(0, new JSONObject(life.state()).getJSONObject("records").length());
+        assertTrue(send(replace(1, at)).getBoolean("ok"));
+        assertEquals(3, Shadows.shadowOf(alarms).getScheduledAlarms().size());
+        assertTrue(send(replace(2, at + 1_000L)).getBoolean("ok"));
+        assertTrue(send(request("cancel", 3)).getBoolean("ok"));
+        assertTrue(send(request("cancel", 3)).getBoolean("ok"));
+        assertEquals(before, generic.entries());
+        assertEquals(2, Shadows.shadowOf(alarms).getScheduledAlarms().size());
+        assertNotNull(notifications.getNotification(tag, 0));
+        assertEquals(1, notifications.size());
     }
 }

@@ -13,6 +13,9 @@ import java.util.HashSet;
 public final class LifeReminderLedger {
     public static final String PREFIX = "life1-";
     static final int LIMIT = 64;
+    // Keep a consumed occurrence's opaque tray handle for one daily cycle.
+    // This never extends callback eligibility or re-arms a consumed key.
+    static final long TRAY_RETENTION_MILLIS = 24 * 60 * 60_000L;
     public interface Store { String read() throws Exception; void write(String json) throws Exception; }
     public interface Owner { String context() throws Exception; }
     public interface Device {
@@ -68,7 +71,9 @@ public final class LifeReminderLedger {
         for (String id:names(records)) {
             JSONObject record=records.getJSONObject(id);
             // A failed OS cancellation remains recoverable regardless of the replacement time.
-            if (record.getJSONObject("cleanup").length()==0 && record.getLong("at")+120_000<device.now()) records.remove(id);
+            long retention="consumed".equals(record.getString("phase"))
+                    ? TRAY_RETENTION_MILLIS : NotificationTiming.REMINDER_GRACE_MILLIS;
+            if (record.getJSONObject("cleanup").length()==0 && record.getLong("at")+retention<device.now()) records.remove(id);
         }
         return journal;
     }
@@ -110,7 +115,7 @@ public final class LifeReminderLedger {
                 long at=op.equals("replace")?integer(request.get("at")):device.now();
                 if (op.equals("replace") && (!(request.opt("title") instanceof String) || !(request.opt("body") instanceof String))) return receipt("rejected",id,revision);
                 String title=op.equals("replace")?request.getString("title"):"", body=op.equals("replace")?request.getString("body"):"";
-                if (op.equals("replace") && (at<1 || at>Long.MAX_VALUE-120_000 || title.trim().isEmpty() || title.length()>120 || body.length()>500)) return receipt("rejected",id,revision);
+                if (op.equals("replace") && (at<1 || at>Long.MAX_VALUE-NotificationTiming.REMINDER_GRACE_MILLIS || title.trim().isEmpty() || title.length()>120 || body.length()>500)) return receipt("rejected",id,revision);
                 String payloadHash=NotificationIdentity.key(title,body,op.equals("replace")?at:0);
                 String fingerprint=NotificationIdentity.key(op+":"+revision+":"+id,payloadHash,0);
                 JSONObject journal=load(context), records=journal.getJSONObject("records"), previous=records.optJSONObject(id);
@@ -157,7 +162,7 @@ public final class LifeReminderLedger {
     public boolean claim(String key,String context,long at) {
         synchronized (NotificationLedger.LOCK) {
             try {
-                if (!lifeKey(key) || context==null || !context.equals(owner.context()) || !NotificationTiming.shouldAttempt(at,device.now(),true)) return false;
+                if (!lifeKey(key) || context==null || !context.equals(owner.context()) || !NotificationTiming.shouldRemind(at,device.now())) return false;
                 JSONObject journal=load(context), records=journal.getJSONObject("records");
                 for (Iterator<String> i=records.keys();i.hasNext();) {
                     JSONObject r=records.getJSONObject(i.next());

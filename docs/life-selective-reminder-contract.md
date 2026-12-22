@@ -1,9 +1,39 @@
-# Life selective local reminder contract — draft, not activated
+# Life local reminders on Android • held QA integration
 
-Base: main `9630296ea5edb8ef4b23ba3ad158479f64c08000`. No client Life
-generation is connected to these methods. Existing legacy alarms are unchanged.
-No merge, APK distribution, Play operation, permission request, credential or
-transport activation is part of this draft.
+The local QA branch reuses #1111 at `48e237725486c9fa40a5e5fbf8a3952736d04041`.
+Its base is main `1dee6361ac0279d3a92071e7ec7b59fe2fc6b8cf`, including #1420 and #1421.
+Keep the draft on hold. There is no authorization here for release, a store
+operation, remote transport or access to a personal device.
+
+## Ownership and migration
+
+| Evidence available to the app | Permitted action in this implementation |
+|---|---|
+| Legacy job with digest and deadline only | Preserve the job. The existing receiver may consume a valid ticket. |
+| Already displayed generic notification | Leave it alone. Its presence does not imply a queued task. |
+| Current Life journal record, same generation and boot | Replace or cancel its exact key. A consumed key is a handle to its own displayed notification. |
+| Other module, other Life slot or unknown account | No selective operation on that entry. |
+
+NotificationIdentity derives the legacy key from title, body and scheduled
+milliseconds. The old private job map contains this opaque key and a deadline,
+with account scope and epoch shared across modules. It contains no issuer or
+occurrence ID. A matching payload including the exact time is insufficient
+to assign a job to the Life planner. Looking up a PendingIntent by URI also
+cannot establish that provenance. NotificationLedger.claim removes a generic
+entry before display. An active card is therefore a different state.
+
+The integration never enumerates the tray to infer tasks. It never derives
+Life ownership from text, proximity in time, a matching hash or the channel.
+There is no all-module cancellation, silent migration or automatic replay on
+upgrade. A legacy job and a new Life slot may both fire even after the user
+turns the new slots off. The Android settings panel explains this limitation.
+Existing generic cancellation on logout remains separate.
+
+The unchanged #1420 generic receiver accepts deadlines encoded with either
+the earlier two-minute allowance or the current one-hour allowance if the
+ticket still exists. The legacy generic scheduler can prune an expired entry
+when it schedules another generic job. This integration does not restore
+pruned entries. Its own writes preserve other job values.
 
 ## Surface and ownership
 
@@ -51,7 +81,8 @@ Before arm, `arm_pending` is durable. Only a confirmed `armed` record may be
 claimed by the actual receiver. Same revision and fingerprint never rearms an
 accepted or uncertain OS operation. Conflicting/stale revisions fail closed.
 The receiver persists a single `consumed` claim before displaying and retains
-the existing120s timing boundary and PRIVATE lock-screen visibility.
+the one-hour inclusive reminder window and PRIVATE lock-screen visibility.
+After 120 seconds both the generic and Life routes mark the notification late.
 
 Receipts include `ok`, `status`, ID/revision and `deliveryConfirmed:false`.
 `ok:true` means `accepted` by the OS with a durable receipt, or `cancelled` after
@@ -62,11 +93,14 @@ the OS call, display may be uncertain; repeating that revision never repeats
 the arm. A higher revision can invalidate/cancel that key before replacing it.
 No background retry loop or automatic replay is added.
 
-The journal is capped at64 logical slots and eight cleanup keys per revision.
-The adapter also retains the existing256-job combined ledger limit without
+The journal is capped at 64 logical slots and eight cleanup keys per revision.
+The adapter also retains the existing 256-job combined ledger limit without
 removing or pruning another module's entries to make room.
 Records without unresolved cleanup expire after their scheduled epoch plus the
-existing120s window. Nonempty cleanup records remain bounded by the same slot/key
+one-hour reminder window, except for consumed records. A consumed record
+keeps a handle to its own tray card for one daily cycle (24 hours from the
+target), with no further right to deliver. Filtering happens at load and
+does not schedule physical erasure. Nonempty cleanup records remain bounded by the same slot/key
 limits until selective OS cancellation is confirmed, even if a replacement's
 scheduled time has expired. State reads and process recreation retain those keys.
 Within retained records, a matching revision/fingerprint reconciles `armed` or
@@ -77,14 +111,31 @@ Ordinary process recreation preserves a current eligible ticket. A changed or
 unknown boot context refuses old tickets and never restores alarms. The prepared
 StayAlarm host and overnight lease flags remain OFF.
 
-## Legacy compatibility and later client work
+## Planner, account and device
 
-Legacy title/body/epoch jobs have no trustworthy Life namespace. This draft does
-not guess which old hashes belong to Life and does not globally clear them.
-Future UI must distinguish new-contract jobs from pre-upgrade pending alarms.
-Turning Life OFF will enumerate current Life IDs and cancel them individually,
-retaining per-ID partial/uncertain status rather than reporting blanket success.
-The existing Life generator is deliberately not wired in this draft.
+LifeConciergePanel uses captureAuthSession at mount. A stale Android panel
+cannot save preferences or request scheduling using a fresh account's native
+context. Reopen Life if the account changed. This local fence neither verifies
+remote identity nor isolates the existing shared Life data stores. Keep #1350
+for the wider account boundary. Keep #1085 session guards and invalidate calls
+during a future composition. #1353 handles browser timer lifetime separately.
+
+The planner currently offers one daily slot per kind, e.g.
+`hydration:2026-12-22:daily`. The date is the local civil day of the target.
+Changing title, body, order or time within the day does not change the ID.
+Two valid slots with different IDs can have identical title, body and target.
+The generated app keeps the quiet-time filter. Saving disabled preferences
+cancels current Life daily slots individually, including recovery of failed
+cleanup. It reports an unconfirmed cancellation if any operation fails.
+Planning replaces eligible slots. It does not infer cancellation of a previous
+slot solely because the next plan omits it.
+
+Absent both methods, older apps and browsers keep the old route. A partial
+bridge, invalid state or failed operation never also schedules via the older
+route. A matching same-time retry reconciles the current revision. Only an
+explicit fingerprint conflict on an armed record advances the same-time
+revision. Partial or uncertain receipts never cause an automatic retry.
+
 
 ## Coordination with held #1085/#1088
 
@@ -95,12 +146,13 @@ bridge; it does not replace that method. When composing with #1085, preserve its
 Keep both new methods as separate hunks. Never use a Life-specific account hint
 to invoke global cancellation.
 
-The optional future client hunks are main963 `lifeConcierge.ts`
+The original client hunks are main963 `lifeConcierge.ts`
 `saveLifeAdaptivePreferences`256–265, `timeToday`604–609,
 `periodReminderTime`611–616 and `scheduleLifeRemindersForToday`618–643. Their
 held equivalents293–302/646–651/653–658/660–685 have identical method bytes.
 `LifeConciergePanel` main save/schedule152–179 overlaps held161–190: retain the
-held `healthSession.isCurrent()` guards. No client hunk is changed here.
+held `healthSession.isCurrent()` guards. This composition reuses captureAuthSession to guard the two reminder actions.
+Deduplicate this check with #1085 and retain the wider account boundary of #1350.
 
 Both fronts use Robolectric4.14.1 test-only dependencies and Android resource
 test options. Deduplicate identical Gradle entries during a future composition,
@@ -109,8 +161,8 @@ or ownership allowlist change is proposed.
 
 Future order: independent review of this exact draft and its tests; coordinate
 an immutable composition baseline with #1085's owner; run both complete suites
-on that tree and retain MCC HOLD unless its own policy gate approves it. A small
-client planner/adapter can then be reviewed separately. A reviewed mobile build,
+on that tree and retain MCC HOLD unless its own policy gate approves it. Review the
+local planner/adapter separately against that exact baseline. A reviewed mobile build,
 the existing publication lifecycle gates and physical acceptance must precede
 availability on installed phones. A web-only deploy cannot add this bridge.
 
@@ -120,3 +172,36 @@ battery status; use one generic synthetic reminder; observe replacement, OFF,
 ordinary process removal, locked screen, denied permission, cancellation failure
 feedback and boot behavior. Keep unrelated-module alarms intact. Do not use
 force-stop as ordinary closure or declare physical delivery from CI.
+
+## Checks and integration boundaries
+
+Run the contract and planner regressions before and after scripts/v139/apply.mjs
+in clean copies. The draft workflow also checks the Android tests on APIs 26
+and 35. The new migration test starts with a previous two-minute ticket, checks
+its delayed card and its consumed entry separately, then seeds a matching
+generic job and a different module. A replacement and repeated selective OFF
+must preserve both original jobs and the generic card.
+
+For a future authorized emulator run use two disposable snapshots, synthetic
+local data, no external network and an isolated QA application ID and key.
+Record the build, POST_NOTIFICATIONS and exact-alarm availability.
+
+1. Start with no jobs and no cards. Open CrewCheck Life, enable adaptive
+   reminders, save and tap Programar lembretes de hoje once at 12:03 local.
+   Keep the app in the background with Home. Expect one hydration request
+   targeting 14:03. Measure actual delivery separately from injected delay.
+2. On the other snapshot start the legacy QA host. Keep a displayed generic
+   card, an undelivered generic reminder matching the new hydration parameters
+   and another module's job. Update in place with the same **QA** ID and key,
+   preserving storage. Repeat the single tap. Distinguish pending keys from
+   active cards. Turn Life off. Only the new Life slots should be removed.
+3. Compare only the QA app's own event stage, time, ephemeral key suffix,
+   revision and late flag. Never inspect other apps' notifications. Preserve
+   any remaining generic jobs. Do not infer the cause of a device report
+   from these injected states.
+
+Before any release, coordinate with #1111 and the owners of the account and
+health changes. Recheck trusted WebView origin and frame access to the
+JavascriptInterface before exposing any new journal read or write capability.
+Keep the existing release gates, separate Android and Wear ownership and
+the current alarm and gate notification flows unchanged.

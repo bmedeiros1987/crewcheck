@@ -46,9 +46,9 @@ final class LifeReminderAndroid implements LifeReminderLedger.Store, LifeReminde
         for (String field:prefs.getAll().keySet()) if (field.startsWith("job:"+LifeReminderLedger.PREFIX)) edit.remove(field);
         for (Iterator<String> i=records.keys();i.hasNext();) {
             JSONObject r=records.getJSONObject(i.next()); String key=r.getString("key");
-            if (!key.isEmpty() && (r.getString("phase").equals("armed") || r.getString("phase").equals("arm_pending"))) mirrored.put("job:"+key,r.getLong("at")+120_000);
+            if (!key.isEmpty() && (r.getString("phase").equals("armed") || r.getString("phase").equals("arm_pending"))) mirrored.put("job:"+key,r.getLong("at")+NotificationTiming.REMINDER_GRACE_MILLIS);
             JSONObject cleanup=r.getJSONObject("cleanup");
-            for (Iterator<String> c=cleanup.keys();c.hasNext();) { String old=c.next(); mirrored.put("job:"+old,cleanup.getLong(old)+120_000); }
+            for (Iterator<String> c=cleanup.keys();c.hasNext();) { String old=c.next(); mirrored.put("job:"+old,cleanup.getLong(old)+NotificationTiming.REMINDER_GRACE_MILLIS); }
         }
         for (Map.Entry<String,Long> entry:mirrored.entrySet()) edit.putLong(entry.getKey(),entry.getValue());
         long otherJobs=untouched.keySet().stream().filter(field->field.startsWith("job:")).count();

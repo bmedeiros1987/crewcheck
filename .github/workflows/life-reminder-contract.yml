@@ -5,11 +5,15 @@ on:
     paths:
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/LifeReminder*'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/NotificationLedger*'
+      - 'android-wrapper/app/src/main/java/com/crewcheck/app/NotificationTiming.java'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckNotificationReceiver.java'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java'
       - 'android-wrapper/app/src/test/java/com/crewcheck/app/LifeReminderAndroidTest.java'
       - 'android-wrapper/app/build.gradle'
       - 'scripts/regression-life-reminder-contract.mjs'
+      - 'scripts/regression-life-reminder-planner.mjs'
+      - 'client/src/components/v14313/LifeConciergePanel.tsx'
+      - 'client/src/lib/lifeConcierge.ts'
       - 'scripts/fixtures/LifeReminderLedgerFixture.java'
       - '.github/workflows/life-reminder-contract.yml'
   workflow_dispatch:
@@ -39,12 +43,14 @@ jobs:
       - name: Raw Life and unchanged global cancellation contracts
         run: |
           node scripts/regression-life-reminder-contract.mjs
+          node scripts/regression-life-reminder-planner.mjs
           node scripts/regression-native-reminder-cancellation.mjs
           node scripts/regression-android-alarm-acceptance.mjs
       - run: node scripts/v139/apply.mjs
       - name: Prepared Life and global cancellation contracts
         run: |
           node scripts/regression-life-reminder-contract.mjs
+          node scripts/regression-life-reminder-planner.mjs
           node scripts/regression-native-reminder-cancellation.mjs
           node scripts/regression-android-alarm-acceptance.mjs
       - run: npx vite build
@@ -62,7 +68,7 @@ jobs:
           import xml.etree.ElementTree as E
           p='android-wrapper/app/build/test-results/testReleaseUnitTest/TEST-com.crewcheck.app.LifeReminderAndroidTest.xml'
           r=E.parse(p).getroot()
-          assert r.attrib['tests']=='15'
+          assert r.attrib['tests']=='17'
           assert all(r.attrib[k]=='0' for k in ['failures','errors','skipped'])
           PY
       - uses: actions/upload-artifact@v4

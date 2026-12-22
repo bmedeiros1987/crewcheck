@@ -36,8 +36,8 @@ public final class LifeReminderLedgerFixture {
         retry.device.now=NOW+60000;
         check(retry.update(accepted).getString("status").equals("accepted"),"identical armed retry at scheduled time reconciles receipt");
         check(retry.ledger.claim(retryKey,retry.owner.context,NOW+60000),"retry fixture consumes once");
-        retry.device.now+=120000;
-        check(retry.update(accepted).getString("status").equals("accepted"),"identical consumed retry at retention boundary reconciles receipt");
+        retry.device.now+=NotificationTiming.REMINDER_GRACE_MILLIS;
+        check(retry.update(accepted).getString("status").equals("accepted"),"identical consumed retry at reminder delivery boundary reconciles receipt");
         check(retry.device.arms==1,"late accepted retry never rearms");
         check(!retry.ledger.claim(retryKey,retry.owner.context,NOW+60000),"late retry cannot undo consumed claim");
         check(retry.update(retry.replace(ID,2,NOW+60000)).getString("status").equals("rejected"),"new revision cannot arm a past time");
@@ -45,7 +45,7 @@ public final class LifeReminderLedgerFixture {
         Fixture recovery=new Fixture();recovery.update(recovery.replace(ID,1,NOW+86400000));String tomorrow=recovery.key(ID);
         recovery.device.failCancel=true;
         check(recovery.update(recovery.replace(ID,2,NOW+60000)).getString("status").equals("partial"),"tomorrow to one minute cancellation partial");
-        recovery.device.now=NOW+180001;
+        recovery.device.now=NOW+60000+NotificationTiming.REMINDER_GRACE_MILLIS+1;
         check(new JSONObject(recovery.ledger.state()).getJSONObject("records").has(ID),"unconfirmed cleanup survives new revision expiry");
         recovery.ledger=new LifeReminderLedger(recovery.store,recovery.owner,recovery.device);
         recovery.device.failCancel=false;
@@ -54,7 +54,7 @@ public final class LifeReminderLedgerFixture {
         check(recovery.device.arms==1,"partial replacement never armed new alarm");recovery.other();
         Fixture resumeExpired=new Fixture();resumeExpired.update(resumeExpired.replace(ID,1,NOW+86400000));String pendingOld=resumeExpired.key(ID);
         resumeExpired.device.failCancel=true;JSONObject expiredRequest=resumeExpired.replace(ID,2,NOW+60000);resumeExpired.update(expiredRequest);
-        resumeExpired.device.now=NOW+180001;resumeExpired.device.failCancel=false;
+        resumeExpired.device.now=NOW+60000+NotificationTiming.REMINDER_GRACE_MILLIS+1;resumeExpired.device.failCancel=false;
         check(resumeExpired.update(expiredRequest).getString("status").equals("expired"),"same expired partial request cleans up without arming");
         check(!resumeExpired.device.alarms.containsKey(pendingOld),"expired partial retry cancels old future OS alarm");
         check(resumeExpired.device.arms==1,"expired partial retry never arms past replacement");resumeExpired.other();
@@ -109,7 +109,30 @@ public final class LifeReminderLedgerFixture {
             cancelDisk.store.failPhase="";check(cancelDisk.update(cancelDisk.request("cancel",ID,2)).getBoolean("ok"),"cancellation receipt recovers without touching another module");cancelDisk.other();
             check(cancelDisk.device.alarms.size()==1,"only the other module remains after confirmed recovery");
         }
-        Fixture expiry=new Fixture();expiry.update(expiry.replace(ID,1,NOW+60000));old=expiry.key(ID);expiry.device.now=NOW+180001;check(!expiry.ledger.claim(old,expiry.owner.context,NOW+60000),"120001ms late is still rejected");
+        long target=NOW+60000;
+        Fixture expiry=new Fixture();expiry.update(expiry.replace(ID,1,target));old=expiry.key(ID);
+        expiry.device.now=target+3_600_001;
+        check(!expiry.ledger.claim(old,expiry.owner.context,target),"one hour plus one ms is too late");
+        Fixture delayed=new Fixture();delayed.update(delayed.replace(ID,1,target));old=delayed.key(ID);
+        delayed.device.now=target+3_600_000;
+        check(delayed.ledger.claim(old,delayed.owner.context,target),"one hour inclusive for local reminders");
+        delayed.device.now++;
+        check(!delayed.ledger.claim(old,delayed.owner.context,target),"retained tray handle cannot extend delivery");
+        check(new JSONObject(delayed.ledger.state()).getJSONObject("records").has(ID),"earlier tray handle retained after grace");
+        delayed.device.now=target+86_400_001;
+        check(!new JSONObject(delayed.ledger.state()).getJSONObject("records").has(ID),"tray handle expires after one daily cycle");
+
+        Fixture two=new Fixture();
+        String secondId="hydration:2026-10-19:evening";
+        check(two.update(two.replace(ID,1,target)).getBoolean("ok"),"same-title first occurrence");
+        check(two.update(two.replace(secondId,1,target)).getBoolean("ok"),"same-title second occurrence");
+        String firstKey=two.key(ID),secondKey=two.key(secondId);
+        check(!firstKey.equals(secondKey),"identical payload, separate occurrence keys");
+        two.device.now=target;
+        check(two.ledger.claim(firstKey,two.owner.context,target),"first claimed once");
+        check(two.ledger.claim(secondKey,two.owner.context,target),"second claimed once");
+        check(!two.ledger.claim(firstKey,two.owner.context,target),"duplicate broadcast refused");
+        two.other();
         Fixture unavailable=new Fixture();unavailable.owner.context="";check(!new JSONObject(unavailable.ledger.state()).getBoolean("available"),"unknown owner/boot unavailable");check(!unavailable.update(unavailable.replace(ID,1,NOW+60000)).getBoolean("ok"),"no available context no arm");unavailable.other();
         System.out.println("PASS "+checks+" actual Life ledger assertions; idempotence, replacement, scoped cancellation, partial/disk/receipt faults, account/boot/process fences, invalid IDs, expiry, other-module preservation; synthetic OS/storage, no delivery proof");
     }

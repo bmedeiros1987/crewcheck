@@ -615,29 +615,96 @@ function periodReminderTime(period: Exclude<LifePeriod, 'auto'>): string {
   return '17:00';
 }
 
+type DailyReminder = { kind: 'hydration' | 'movement' | 'study'; title: string; body: string; time: Date };
+type ReminderRecord = { revision: number; phase: string; at: number };
+
+// The planner offers one daily slot per kind. The clock and text are editable
+// payload, never slot identity. Use the target's local day, not UTC or sort order.
+function dailyReminderId(item: DailyReminder): string {
+  const d = item.time;
+  const day = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+  return `${item.kind}:${day}:daily`;
+}
+
+function nativeLifeReminders() {
+  // MainActivity exposes the scoped contract on the raw bridge. The legacy
+  // CrewCheckPremium wrapper is still used by older shells and browsers.
+  const bridge = (window as any).AndroidCrewCheckNative;
+  if (bridge?.lifeReminderState === undefined && bridge?.updateLifeReminder === undefined) return null;
+  const state = JSON.parse(bridge.lifeReminderState());
+  if (state?.schemaVersion !== 1 || state.module !== 'life' || state.available !== true ||
+      typeof state.context !== 'string' || !state.context || !state.records || typeof state.records !== 'object' ||
+      Array.isArray(state.records) || typeof bridge.updateLifeReminder !== 'function') {
+    throw new Error('Life reminder scope unavailable');
+  }
+  const records: Record<string, ReminderRecord> = state.records;
+  function update(id: string, item?: DailyReminder): boolean {
+    const previous = records[id];
+    if (previous !== undefined && (!Number.isSafeInteger(previous?.revision) || previous.revision < 1 ||
+        !Number.isSafeInteger(previous.at) || !['armed', 'consumed', 'cancelled', 'cancel_pending', 'arm_pending', 'failed'].includes(previous.phase))) return false;
+    const at = item?.time.getTime();
+    const payload = item ? { op: 'replace', at, title: item.title, body: item.body } : { op: 'cancel' };
+    function send(revision: number) {
+      if (!Number.isSafeInteger(revision)) return '';
+      const reply = JSON.parse(bridge.updateLifeReminder(JSON.stringify({
+        schemaVersion: 1, context: state.context, id, revision, ...payload,
+      })));
+      if (reply?.schemaVersion !== 1 || reply.module !== 'life' || reply.id !== id ||
+          reply.revision !== revision || reply.deliveryConfirmed !== false) return '';
+      if (reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled')) return 'ok';
+      return reply.ok === false && reply.status === 'revision_conflict' ? 'conflict' : '';
+    }
+    // Same epoch: let the native fingerprint distinguish a retry from a text
+    // edit. A stale revision, wrong account or uncertain receipt never retries.
+    if (item && previous?.at === at && ['armed', 'arm_pending', 'cancel_pending'].includes(previous.phase)) {
+      const status = send(previous.revision);
+      if (status !== 'conflict' || previous.phase !== 'armed') return status === 'ok';
+    }
+    return send((previous?.revision ?? 0) + 1) === 'ok';
+  }
+  return { records, update };
+}
+
+export function cancelDailyLifeReminders(): boolean {
+  try {
+    const life = nativeLifeReminders();
+    if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
+    let ok = true;
+    for (const [id, record] of Object.entries(life.records)) {
+      if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
+      if (!life.update(id)) ok = false;
+    }
+    return ok;
+  } catch { return false; }
+}
+
 export function scheduleLifeRemindersForToday(): number {
   if (typeof window === 'undefined') return 0;
   const preferences = getLifeAdaptivePreferences();
   if (!preferences.remindersEnabled) return 0;
   const runtime = (window as any).CrewCheckPremium;
-  if (!runtime?.scheduleNotification) return 0;
+  let life: ReturnType<typeof nativeLifeReminders>;
+  try { life = nativeLifeReminders(); } catch { return 0; }
+  if (!life && !runtime?.scheduleNotification) return 0;
   const context = getLifeRoutineContext();
   const now = new Date();
-  const planned: Array<{ title: string; body: string; time: Date }> = [];
+  const planned: DailyReminder[] = [];
   const nextHydration = new Date(now.getTime() + 2 * 3_600_000);
   if (context.hydration.progress < 0.8 && nextHydration.getHours() < 21) {
-    planned.push({ title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: nextHydration });
+    planned.push({ kind: 'hydration', title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: nextHydration });
   }
   if (!context.exercise.goalReached) {
-    planned.push({ title: 'CrewCheck Life · Movimento', body: 'Existe uma janela possível para atividade. Confira a escala e escolha uma intensidade compatível com sua disposição.', time: timeToday(periodReminderTime(context.exercise.preferredPeriod)) });
+    planned.push({ kind: 'movement', title: 'CrewCheck Life · Movimento', body: 'Existe uma janela possível para atividade. Confira a escala e escolha uma intensidade compatível com sua disposição.', time: timeToday(periodReminderTime(context.exercise.preferredPeriod)) });
   }
   if (context.study.targetSessions > 0 && context.study.sessions7Days < context.study.targetSessions) {
-    planned.push({ title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
+    planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
   let count = 0;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime()).slice(0, 3).forEach((item) => {
     if (item.time.getTime() <= now.getTime() + 60_000) return;
-    if (runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
+    try {
+      if (life ? life.update(dailyReminderId(item), item) : runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
+    } catch { /* A failed native write must not also schedule a legacy timer. */ }
   });
   return count;
 }

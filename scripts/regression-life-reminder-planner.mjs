@@ -1,0 +1,77 @@
+// Synthetic clock and bridge. Android ledger, receiver and OS scheduling have separate tests.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+process.env.TZ = 'America/Sao_Paulo';
+const code = ts.transpileModule(fs.readFileSync('client/src/lib/lifeConcierge.ts','utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+let clock = Date.parse('2026-12-22T12:03:00-03:00');
+class Clock extends Date {
+  constructor(...args) { super(...(args.length ? args : [clock])); }
+  static now() { return clock; }
+}
+const storage = { getItem: key => key.includes('adaptive-preferences') ? '{"remindersEnabled":true}' : null };
+const records = {}, calls = [], scope = 'fixture-A';
+let legacy = 0, fault = '';
+const bridge = {
+  lifeReminderState: () => JSON.stringify({ schemaVersion:1, module:'life', available:true, context:scope, records }),
+  updateLifeReminder(s) {
+    const r=JSON.parse(s);
+    calls.push(r);
+    const status = fault || (r.op==='replace' ? 'accepted' : 'cancelled');
+    if (status==='revision_conflict') fault='';
+    return JSON.stringify({ schemaVersion:1, module:'life', id:r.id, revision:r.revision,
+      deliveryConfirmed:false, status, ok:['accepted','cancelled'].includes(status) });
+  },
+};
+const window = { localStorage:storage, AndroidCrewCheckNative:bridge,
+  CrewCheckPremium:{ scheduleNotification(){ legacy++;return true; } } };
+const api = {};
+vm.runInNewContext(code,{ window, exports:api, Date:Clock });
+const schedule=()=>{ calls.length=0;return api.scheduleLifeRemindersForToday(); };
+const water='hydration:2026-12-22:daily';
+const other='hydration:2026-12-22:evening';
+const at=clock+7200000;
+assert.equal(schedule(),3);
+assert.deepEqual(calls.map(r=>r.id).sort(),[water,'movement:2026-12-22:daily','study:2026-12-22:daily']);
+assert.ok(calls.every(r=>r.revision===1 && r.context===scope && r.op==='replace'));
+assert.equal(calls.find(r=>r.id===water).at,at);
+records[water]={revision:1, phase:'armed', at};
+records[other]={revision:8, phase:'armed', at};
+const revisions=()=>calls.filter(r=>r.id===water).map(r=>r.revision);
+assert.equal(schedule(),3);assert.deepEqual(revisions(),[1]);
+fault='revision_conflict';assert.equal(schedule(),3);assert.deepEqual(revisions(),[1,2]);
+for (const phase of ['arm_pending','cancel_pending']) {
+  records[water].phase=phase;
+  for (const status of ['uncertain','partial','revision_conflict']) {
+    fault=status; schedule(); assert.deepEqual(revisions(),[1]);
+  }
+}
+records[water].phase='armed';fault='';
+clock++;assert.equal(schedule(),3);assert.deepEqual(revisions(),[2]);
+assert.equal(calls.find(r=>r.id===water).at,at+1);
+for (const failure of ['stale_revision','wrong_context','partial','uncertain']) {
+  fault=failure;assert.equal(schedule(),0);assert.deepEqual(revisions(),[2]);
+}
+fault='';calls.length=0;
+assert.equal(api.cancelDailyLifeReminders(),true);
+assert.deepEqual(calls,[{schemaVersion:1,context:scope,id:water,revision:2,op:'cancel'}]);
+fault='partial';assert.equal(api.cancelDailyLifeReminders(),false);
+fault='';clock=Date.parse('2026-12-23T00:03:00+14:00');
+process.env.TZ='Pacific/Kiritimati';
+if (code.includes('function isLifeQuietTime(')) {
+  schedule();assert.ok(!calls.some(r=>r.id.startsWith('hydration:')), 'quiet time suppresses 02:03');
+}
+clock=Date.parse('2026-12-23T07:03:00+14:00'); // 09:03 local, still the previous date in UTC.
+schedule();assert.ok(calls.some(r=>r.id==='hydration:2026-12-23:daily'));
+bridge.updateLifeReminder=()=>JSON.stringify({ok:true,status:'accepted',deliveryConfirmed:true});
+assert.equal(schedule(),0);
+bridge.lifeReminderState=()=>'{invalid';
+assert.equal(schedule(),0);
+delete bridge.lifeReminderState;
+assert.equal(schedule(),0);assert.equal(legacy,0);
+delete bridge.updateLifeReminder;
+assert.ok(schedule()>0 && legacy>0,'unchanged legacy path only when neither API exists');
+console.log('PASS planner: local civil day, independent IDs, identical retry, changed text/time, selective cancellation, uncertain/rejected receipts, no native-to-legacy replay.');
