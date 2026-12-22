@@ -9,6 +9,8 @@ on:
       - 'client/src/components/v1391/HomeRosterPreview.tsx'
       - 'client/src/components/v1391/home-roster-preview.css'
       - 'client/src/lib/rosterDutySummary.ts'
+      - 'client/src/lib/dutyChoices.ts'
+      - 'client/src/lib/rosterPresentation.ts'
       - 'client/src/lib/regulationAutomaticScenario.ts'
       - 'scripts/regression-home-duty-summary.mjs'
       - 'scripts/regression-quick-roster-cards-browser.mjs'

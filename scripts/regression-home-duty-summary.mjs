@@ -4,7 +4,7 @@ import fs from 'node:fs';import path from 'node:path';import os from 'node:os';i
 const dir=fs.mkdtempSync(path.join(process.cwd(),'.home-duty-'));
 try{
  const out=path.join(dir,'fixture.cjs');
- await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {HomeRosterPreview} from './client/src/components/v1391/HomeRosterPreview';export {rosterDutySummary,rosterClockLabels} from './client/src/lib/rosterDutySummary';export {regulationAutomaticContext,regulationAutomaticAssessment} from './client/src/lib/regulationAutomaticScenario';export {regulationProgramDay} from './shared/regulationScenarioPrefill.mjs';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';export const render=events=>renderToStaticMarkup(React.createElement(HomeRosterPreview,{events,onNavigate(){}}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',jsx:'automatic',outfile:out,external:['react','react-dom','react-dom/server'],loader:{'.css':'empty'},define:{'import.meta.env':'{}'},plugins:[{name:'next',setup(b){b.onResolve({filter:/NextFlightGateCard$/},()=>({path:'next',namespace:'f'}));b.onLoad({filter:/.*/,namespace:'f'},()=>({contents:'export const NextFlightGateCard=()=>null;'}));}}],logLevel:'silent'});
+ await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {HomeRosterPreview} from './client/src/components/v1391/HomeRosterPreview';export {readDutyChoices,saveDutyChoice} from './client/src/lib/dutyChoices';export {rosterDutySummary,flightScope,defaultsToSimpleCrew} from './client/src/lib/rosterDutySummary';export {rosterClockLabels} from './client/src/lib/rosterPresentation';export {regulationAutomaticContext,regulationAutomaticAssessment} from './client/src/lib/regulationAutomaticScenario';export {regulationProgramDay} from './shared/regulationScenarioPrefill.mjs';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';export const render=events=>renderToStaticMarkup(React.createElement(HomeRosterPreview,{events,onNavigate(){}}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',jsx:'automatic',outfile:out,external:['react','react-dom','react-dom/server'],loader:{'.css':'empty'},define:{'import.meta.env':'{}'},plugins:[{name:'next',setup(b){b.onResolve({filter:/NextFlightGateCard$/},()=>({path:'next',namespace:'f'}));b.onLoad({filter:/.*/,namespace:'f'},()=>({contents:'export const NextFlightGateCard=()=>null;'}));}}],logLevel:'silent'});
  const m=createRequire(import.meta.url)(out);
  const RealDate=Date,now=RealDate.parse('2026-10-21T12:00:00Z');globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}};
  const leg={flightNumber:'QA1234',origin:'BSB',destination:'GRU',departureTime:'07:00',arrivalTime:'09:00',workType:'OP',aircraftType:'A320',presentationTime:'06:00'};
@@ -14,24 +14,49 @@ try{
  for(const zone of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
   process.env.TZ=zone;
   const events=ui(day),before=JSON.stringify(events),s=m.rosterDutySummary(events,events[0]);
-  assert.deepEqual([s.presentation,s.dutyEnd,s.dutyEndPublished,s.limitEnd,s.marginMinutes,s.simpleCrewAssumed],['2026-10-21T06:00','2026-10-21T16:15',true,'2026-10-21T17:00',45,false]);
+  assert.deepEqual([s.presentation,s.dutyEnd,s.dutyEndPublished,s.limitEnd,s.marginMinutes,s.toConfirm],['2026-10-21T06:00','2026-10-21T16:15',true,'2026-10-21T17:00',45,[]]);
   const context=m.regulationAutomaticContext(m.regulationProgramDay(events,events[0]),events[0].canonical),engine=m.regulationAutomaticAssessment(context,context.form);
   assert.equal(s.marginMinutes,engine.marginMinutes,'same number as Regulamentação');
   const html=text(m.render(events));
   assert.match(html,/Apresentação\|06:00\|Fim previsto da jornada\|16:15\|Publicado na escala/);
-  assert.match(html,/Limite de regulamentação \(calculado\)\|Margem de 45 min\|Limite: 17:00/);assert.match(html,/Referência, não autorização/);
+  assert.match(html,/Limite de regulamentação \(calculado\)\|Margem de 45 min\|Ajustar\|Limite: 17:00\|Corte dos motores até 16:30/);assert.match(html,/Voo doméstico · pós-voo de 30 min/);assert.match(html,/Referência, não autorização/);
   assert.match(html,/Decolagem\|07:00\|Pouso previsto\|09:00/);assert.doesNotMatch(html,/\|(?:Início|Fim)\|/);
   assert.equal(JSON.stringify(events),before,'source unchanged');
   // Release absent: an estimate, and labelled as one.
   const est=ui({...day,dutyDebrief:null,dutyDebriefSource:'absent'});assert.match(text(m.render(est)),/Fim previsto da jornada\|09:30\|Estimado: pouso \+ 30 min/);
+  // Origin/destination select the 45 min international reference; Mercosul has no rule of its own.
+  for(const [destination,label] of [['EZE','Voo internacional · América do Sul e Caribe'],['MIA','Voo internacional']]){
+   const abroad=text(m.render(ui({...day,dutyDebrief:null,dutyDebriefSource:'absent',legs:[{...leg,destination}]})));
+   assert.ok(abroad.includes(`|${label} · pós-voo de 45 min|`),abroad);assert.match(abroad,/09:45\|Estimado: pouso \+ 45 min/);if(destination==='EZE')assert.match(abroad,/Limite: 17:00\|Corte dos motores até 16:15/);else assert.match(abroad,/Margem a confirmar\|Ajustar\|Falta: aclimatação/);
+  }
+  assert.equal(m.flightScope(['BSB','EZE','MIA']),'international');assert.equal(m.flightScope(['BSB','ZZZ']),null);
+  assert.match(text(m.render(ui({...day,legs:[{...leg,destination:'ZZZ'}]}))),/Tipo de voo não identificado/);
   // Two legs of one journey: a single block, before the first leg.
   const two=ui({...day,legs:[leg,{...leg,flightNumber:'QA1235',origin:'GRU',destination:'BSB',departureTime:'10:00',arrivalTime:'12:00',presentationTime:undefined}]}),twoHtml=text(m.render(two));
   assert.equal(two.length,2);assert.equal(twoHtml.match(/Limite de regulamentação/g).length,1);assert.ok(twoHtml.indexOf('Apresentação')<twoHtml.indexOf('QA1234'));
   // Over the reference stays visible; unknown data never becomes a number.
   assert.match(text(m.render(ui({...day,dutyDebrief:'17:10'}))),/Passa 10 min do limite/);
-  const ps=ui({...day,legs:[{...leg,workType:'PS'}]});assert.equal(m.rosterDutySummary(ps,ps[0]).marginMinutes,null);assert.match(text(m.render(ps)),/Não calculado com os dados desta jornada/);
-  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});assert.match(text(m.render(wide)),/Supõe tripulação simples, não confirmada/);
+  const ps=ui({...day,legs:[{...leg,workType:'PS'}]});assert.equal(m.rosterDutySummary(ps,ps[0]).marginMinutes,null);assert.match(text(m.render(ps)),/Margem a confirmar\|Ajustar\|Falta: composição da tripulação/);
+  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});const wideHtml=text(m.render(wide));assert.match(wideHtml,/Margem a confirmar\|Ajustar\|Falta: composição da tripulação/);assert.doesNotMatch(wideHtml,/Margem de|Limite: |Corte dos motores/,'no number without proven premises');
+  assert.match(text(m.render(ui({...day,legs:[{...leg,aircraftType:''}]}))),/Margem a confirmar/);
+  assert.match(text(m.render(ui({...day,dutyReport:null,dutyReportSource:'absent',legs:[{...leg,presentationTime:undefined}]}))),/Falta: apresentação publicada/);
+  // Stated conditions: the one table on record calculates; every other combination stays without a number.
+  const ask=(list,choice)=>m.rosterDutySummary(list,list[0],null,{[m.rosterDutySummary(list,list[0]).choiceKey]:choice}),mia=ui({...day,legs:[{...leg,destination:'MIA'}]});
+  assert.equal(ask(ps,{composition:'simple'}).marginMinutes,45);assert.equal(ask(mia,{acclimatization:'acclimatized'}).marginMinutes,45);
+  for(const [choice,reason] of [[{composition:'relief'},'revezamento'],[{composition:'augmented'},'tripulação composta'],[{acclimatization:'not_acclimatized'},'tripulante não aclimatado']]){
+   const s=ask(events,choice);assert.equal(s.marginMinutes,null);assert.equal(s.limitEnd,'');assert.equal(s.engineStopLimit,'');assert.deepEqual(s.unsupported,[reason]);
+  }
   assert.equal(m.rosterDutySummary(events,{kind:'duty',canonical:{kind:'duty',journeyId:'x'}}),null);
+  // A320 family and Embraer start from a simple crew; other fleets, unknown codes and extras do not.
+  for(const aircraftType of ['320','32S','32N','321','A20N','E195','E295'])assert.equal(ask(ui({...day,legs:[{...leg,aircraftType}]}),{}).marginMinutes,45,aircraftType);
+  for(const aircraftType of ['789','77W','328','39R','ZZZ',''])assert.equal(ask(ui({...day,legs:[{...leg,aircraftType}]}),{}).marginMinutes,null,aircraftType);
+  assert.equal(m.defaultsToSimpleCrew([{aircraftType:'320',workType:'OP'},{aircraftType:'320',workType:'PS'}]),false);
+  // Saved per account and journey: never another account, never a republished journey.
+  const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>void store.set(k,v)},key=m.rosterDutySummary(events,events[0]).choiceKey;
+  assert.equal(m.saveDutyChoice(storage,'qa-1',key,{composition:'relief'}),true);assert.equal(m.saveDutyChoice(storage,null,key,{composition:'relief'}),false);
+  assert.deepEqual(m.rosterDutySummary(events,events[0],null,m.readDutyChoices(storage,'qa-1')).unsupported,['revezamento']);assert.deepEqual(m.readDutyChoices(storage,'qa-2'),{});
+  const moved=ui({...day,legs:[{...leg,arrivalTime:'09:10'}]});assert.equal(m.rosterDutySummary(moved,moved[0],null,m.readDutyChoices(storage,'qa-1')).marginMinutes,45);
+  store.set('crewcheck_duty_choices_v1:qa-1','{bad');assert.deepEqual(m.readDutyChoices(storage,'qa-1'),{});
  }
  for(const [a,b] of Object.values(m.rosterClockLabels))assert.ok(a!=='Início'&&b!=='Fim');
  console.log('PASS home duty block: engine parity, 45 min margin, estimate/over/unknown labels, one block per journey, 3 zones');

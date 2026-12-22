@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
-import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
-import { rosterClockLabels, rosterDutySummary } from '@/lib/rosterDutySummary';
+import { rosterCardPresentation, rosterClockLabels, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { getStoredUser } from '@/lib/authClient';
+import { readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
+import { flightScopeLabels, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
 import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
 import { NextFlightGateCard } from '@/components/nextflight/NextFlightGateCard';
@@ -31,19 +33,27 @@ function marginText(minutes: number) {
   return minutes < 0 ? `Passa ${text} do limite` : `Margem de ${text}`;
 }
 /** One block per journey: forecast on top, calculated limit below, never mixed. */
-function JourneySummary({ duty, presentation, selected }: { duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
+function JourneySummary({ duty, presentation, selected, choice, onChoice }: { choice: DutyChoice; onChoice: (choice: DutyChoice) => void; duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
   const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? '' : ` · ${iso === shiftDay(selected, 1) ? 'dia seguinte' : dayLabel(iso, { day: 'numeric', month: 'long' })}`; };
+  const [editing, setEditing] = useState(false), editorId = useId();
   const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null;
   return <div className="cc-home-roster-journey" role="group" aria-label="Resumo da jornada">
     <div className="cc-home-roster-journey-times">
       <span className="cc-home-roster-report"><small>Apresentação{suffix(report)}</small><strong>{report.slice(11) || presentation || '—'}</strong></span>
       {duty?.dutyEnd && <span><small>Fim previsto da jornada{suffix(duty.dutyEnd)}</small><strong>{duty.dutyEnd.slice(11)}</strong><small>{duty.dutyEndPublished ? 'Publicado na escala' : `Estimado: pouso + ${duty.postFlightMinutes} min`}</small></span>}
     </div>
+    {duty && <small>{duty.flightScope ? `${flightScopeLabels[duty.flightScope]} · pós-voo de ${duty.postFlightMinutes} min` : 'Tipo de voo não identificado pelos aeroportos'}</small>}
     {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < 60 ? 'tight' : 'ok'}>
       <small>Limite de regulamentação (calculado)</small>
+      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><strong>{margin === null ? 'Margem a confirmar' : marginText(margin)}</strong><small>{editing ? 'Fechar' : 'Ajustar'}</small></button>
+      {editing && <div id={editorId} className="cc-home-roster-choices">
+        {([['Tripulação', 'composition', [['simple', 'Simples'], ['augmented', 'Composta'], ['relief', 'Revezamento']]], ['Aclimatação', 'acclimatization', [['acclimatized', 'Aclimatado'], ['not_acclimatized', 'Não aclimatado']]]] as const).map(([label, field, options]) =>
+          <div key={field} role="group" aria-label={label}><small>{label}</small><div>{(options as readonly (readonly [string, string])[]).map(([value, text]) => <button key={value} type="button" aria-pressed={duty[field] === value} onClick={() => onChoice({ ...choice, [field]: value })}>{text}</button>)}</div></div>)}
+        <small>Vale só para esta jornada; não altera a escala.</small>
+      </div>}
       {margin === null
-        ? <span>Não calculado com os dados desta jornada. Veja em Regulamentação.</span>
-        : <><strong>{marginText(margin)}</strong><span>Limite: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span><small>{duty.simpleCrewAssumed ? 'Supõe tripulação simples, não confirmada, e aclimatada.' : 'Supõe tripulação simples e aclimatada.'} Referência, não autorização.</small></>}
+        ? <>{duty.toConfirm.length > 0 && <span>Falta: {duty.toConfirm.join(', ')}.</span>}{duty.unsupported.length > 0 && <span>O app ainda não tem a tabela de limite para {duty.unsupported.join(' e ')}.</span>}</>
+        : <><span>Limite: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span>{duty.engineStopLimit && <span>Corte dos motores até {duty.engineStopLimit.slice(11)}{suffix(duty.engineStopLimit)}</span>}<small>Jornada completa, tripulação simples e aclimatada{choice.composition || choice.acclimatization ? ' (informado por você)' : ' (padrão do app)'}. Referência, não autorização.</small></>}
     </div>}
   </div>;
 }
@@ -64,7 +74,15 @@ export function HomeRosterPreview({ events, legalProfile, onNavigate }: { events
   const signature = rosterSourceSignature(events);
   const ordered = useMemo(() => events.filter(event => !event.placeholder && !event.id.includes('placeholder') && event.canonical?.kind !== 'journey-rest').slice().sort(rosterDisplayCompare), [events, signature]);
   const dayEvents = ordered.filter(event => rosterDisplayIso(event) === selected);
-  const duties = useMemo(() => dayEvents.map(event => rosterDutySummary(ordered, event, legalProfile)), [ordered, selected, legalProfile]);
+  const [choices, setChoices] = useState<Record<string, DutyChoice>>({});
+  useEffect(() => {
+    const load = () => setChoices(readDutyChoices(window.localStorage, getStoredUser()?.id));
+    load();
+    window.addEventListener('crewcheck:auth-changed', load);
+    return () => window.removeEventListener('crewcheck:auth-changed', load);
+  }, []);
+  function choose(journey: string, choice: DutyChoice) { saveDutyChoice(window.localStorage, getStoredUser()?.id, journey, choice); setChoices(current => ({ ...current, [journey]: choice })); }
+  const duties = useMemo(() => dayEvents.map(event => rosterDutySummary(ordered, event, legalProfile, choices)), [ordered, selected, legalProfile, choices]);
   const unknown = ordered.filter(event => !rosterDisplayIso(event)).length;
   const nextDay = ordered.map(rosterDisplayIso).filter((iso): iso is string => Boolean(iso && iso > selected)).sort()[0];
   function open(event: HomeRosterEvent) {
@@ -88,7 +106,7 @@ export function HomeRosterPreview({ events, legalProfile, onNavigate }: { events
         const uncertainty = card.datesUnconfirmed ? 'Virada de dia indicada; datas a confirmar' : '';
         const [startLabel, endLabel] = rosterClockLabels[card.mode], duty = duties[index];
         const summary = duty ? duties.findIndex(item => item?.journeyId === duty.journeyId) === index : Boolean(card.presentation);
-        return <Fragment key={`${event.id}:${index}`}>{summary && <JourneySummary duty={duty} presentation={card.presentation} selected={selected}/>}<button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, ${endLabel.toLowerCase()} ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
+        return <Fragment key={`${event.id}:${index}`}>{summary && <JourneySummary key={duty?.choiceKey || event.id} choice={choices[duty?.choiceKey || ''] || {}} onChoice={choice => duty && choose(duty.choiceKey, choice)} duty={duty} presentation={card.presentation} selected={selected}/>}<button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, ${endLabel.toLowerCase()} ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
           <span className="cc-home-roster-icon"><RosterActivityIcon mode={card.mode}/></span>
           <span className="cc-home-roster-copy"><strong>{card.title}{!card.nonOperational && event.leg?.workType && <small> · {event.leg.workType}</small>}</strong>
             {card.context && <span>{card.context}</span>}

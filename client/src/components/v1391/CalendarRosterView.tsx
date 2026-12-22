@@ -1,4 +1,4 @@
-import { rosterCardPresentation } from '@/lib/rosterPresentation';
+import { rosterCardPresentation, rosterClockLabels } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 import { rosterDisplayIso, rosterInstantIso, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { AimsRosterTable } from './AimsRosterTable';
@@ -89,8 +89,8 @@ export function CalendarRosterView({ events, periodEvents = events, filtered = f
                       <button type="button" aria-label={`Abrir ${card.title} em ${iso}`} onClick={() => onSelectDay?.(iso)}><strong className="cc-roster-card-heading"><RosterActivityIcon mode={card.mode}/>{card.title}</strong></button>
                       {card.context && <span>{card.context}</span>}
                       {card.presentation && <small>Apresentação {card.presentation}</small>}
-                      <small className="cc-roster-clock-bound">Início{card.startDate && ` · ${card.startDate}`}: {card.start}</small>
-                      <small className="cc-roster-clock-bound">Fim{card.endDate && ` · ${card.endDate}`}: {card.end}</small>
+                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][0]}{card.startDate && ` · ${card.startDate}`}: {card.start}</small>
+                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][1]}{card.endDate && ` · ${card.endDate}`}: {card.end}</small>
                       {card.datesUnconfirmed && <small>Virada de dia indicada; datas a confirmar</small>}
                       {card.hotel && <small>Hotel · {card.hotel}</small>}
                     </article>; })}

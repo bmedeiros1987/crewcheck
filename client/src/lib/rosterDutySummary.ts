@@ -1,51 +1,97 @@
 import { regulationProgramDay } from '@shared/regulationScenarioPrefill.mjs';
 import { regulationAutomaticAssessment, regulationAutomaticContext } from './regulationAutomaticScenario';
 import type { LegalProfileSummary } from './actRules';
-import type { RosterMode } from './rosterPresentation';
+import { resolvePerDiemRule } from './financialRules';
 
-/** What each published clock bounds, per activity. "Início/Fim" alone says nothing. */
-export const rosterClockLabels: Record<RosterMode, readonly [string, string]> = {
-  operating: ['Decolagem', 'Pouso previsto'],
-  extra: ['Decolagem', 'Pouso previsto'],
-  stay: ['Início do pernoite', 'Fim do pernoite'],
-  rest: ['Início da folga', 'Fim da folga'],
-  'journey-rest': ['Início do descanso', 'Fim do descanso'],
-  reserve: ['Início da reserva', 'Fim da reserva'],
-  standby: ['Início do sobreaviso', 'Fim do sobreaviso'],
-  training: ['Início do treinamento', 'Fim do treinamento'],
-  duty: ['Início da atividade', 'Fim da atividade'],
+export type FlightScope = 'domestic' | 'regional' | 'international';
+export const flightScopeLabels: Record<FlightScope, string> = {
+  domestic: 'Voo doméstico',
+  regional: 'Voo internacional · América do Sul e Caribe',
+  international: 'Voo internacional',
 };
+const REGIONAL_RATES = ['south_america_caribbean', 'argentina', 'chile'];
+
+/** Descriptive only, from the existing airport catalogue. Regional flights follow
+ * the international reference: no separate Mercosul duty rule is on record. */
+export function flightScope(airports: readonly (string | null | undefined)[]): FlightScope | null {
+  const rules = airports.map(code => resolvePerDiemRule(code, code, {}));
+  if (!rules.length || rules.some(rule => rule.kind === 'pending')) return null;
+  const abroad = rules.filter(rule => rule.kind === 'international');
+  return !abroad.length ? 'domestic' : abroad.every(rule => REGIONAL_RATES.includes(String(rule.rateKey))) ? 'regional' : 'international';
+}
 
 /** Civil stamps are YYYY-MM-DDTHH:mm in the roster publication clock (BRT). */
+/** What the crew member states on the card for one journey. */
+export type DutyChoice = { composition?: 'simple' | 'augmented' | 'relief'; acclimatization?: 'acclimatized' | 'not_acclimatized' };
+// Roster PDFs print IATA codes (320, 32S, 32N), not only the A320 designator.
+const SIMPLE_CREW_FLEET = /^(?:A?3(?:18|19|20|21)|A(?:19|20|21)N|32[SNQAB]|31N|E?(?:170|175|190|195|290|295)|E(?:70|75|7W|90|95))$/;
+/** Product default for A320-family and Embraer operation, adjustable per journey.
+ * Any extra (PS), other fleet or unknown code leaves the crew to be confirmed. */
+export function defaultsToSimpleCrew(legs: ReadonlyArray<{ aircraftType?: string; workType?: string }>): boolean {
+  return legs.length > 0 && legs.every(leg => String(leg.workType || '').toUpperCase() === 'OP' && SIMPLE_CREW_FLEET.test(String(leg.aircraftType || '').trim().toUpperCase()));
+}
 export type RosterDutySummary = {
   journeyId: string;
+  /** Identity of the journey as published; a changed leg makes a new key. */
+  choiceKey: string;
   presentation: string;
   dutyEnd: string;
   dutyEndPublished: boolean;
   postFlightMinutes: number | null;
   limitEnd: string;
+  engineStopLimit: string;
+  flightScope: FlightScope | null;
   marginMinutes: number | null;
-  simpleCrewAssumed: boolean;
+  /** Why the margin is withheld; empty when it was calculated. */
+  toConfirm: string[];
+  /** Stated conditions for which the engine holds no limit table. */
+  unsupported: string[];
+  composition: string;
+  acclimatization: string;
 };
 
 const civil = (iso: string | null) => iso ? new Date(Date.parse(iso) - 180 * 60_000).toISOString().slice(0, 16) : '';
 
 /** Read-only view of the same engine and defaults used by Regulamentação.
  * Forecast and limit stay separate fields; neither is a legal authorization. */
-export function rosterDutySummary(events: readonly any[], event: any, profile?: LegalProfileSummary | null): RosterDutySummary | null {
+export function rosterDutySummary(events: readonly any[], event: any, profile?: LegalProfileSummary | null, choices: Record<string, DutyChoice> = {}): RosterDutySummary | null {
   if (event?.kind !== 'flight' || event.canonical?.kind !== 'flight' || !event.canonical.journeyId) return null;
   const context = regulationAutomaticContext(regulationProgramDay(events as any[], event) as any, event.canonical);
   if (!context.scoped) return null;
-  const assessment = regulationAutomaticAssessment(context, context.form, profile);
-  const limited = assessment.normalDutyEnd !== null && assessment.marginMinutes !== null;
+  const choiceKey = [event.canonical.journeyId, context.form.presentation, ...context.legs.map(leg => [leg.flightNumber, leg.origin, leg.departureTime, leg.destination, leg.arrivalTime, leg.aircraftType, leg.workType].join(','))].join('|');
+  const choice = choices[choiceKey] || {};
+  const form = { ...context.form, ...(!context.form.composition && defaultsToSimpleCrew(context.legs) ? { composition: 'simple' } : {}), ...choice };
+  const assessment = regulationAutomaticAssessment(context, form, profile);
+  const scope = flightScope(context.legs.flatMap(leg => [leg.origin, leg.destination]));
+  // A short card cannot carry unproven premises, so it withholds the number that
+  // Regulamentação still offers as an adjustable hypothesis.
+  const toConfirm: string[] = [];
+  if (!context.form.presentation) toConfirm.push('apresentação publicada');
+  if (!scope) toConfirm.push('tipo de voo');
+  if (context.form.workTypes.some(type => !['OP', 'PS'].includes(type.toUpperCase()))) toConfirm.push('função em cada etapa');
+  if (!form.composition) toConfirm.push('composição da tripulação');
+  if (scope === 'international' && !choice.acclimatization) toConfirm.push('aclimatação');
+  if (!context.form.plannedEnd) toConfirm.push('fim da jornada');
+  const unsupported: string[] = [];
+  if (form.composition === 'augmented') unsupported.push('tripulação composta');
+  if (form.composition === 'relief') unsupported.push('revezamento');
+  if (form.acclimatization === 'not_acclimatized') unsupported.push('tripulante não aclimatado');
+  if (!toConfirm.length && !unsupported.length && (assessment.normalDutyEnd === null || assessment.marginMinutes === null)) toConfirm.push('regra aplicável');
+  const limited = !toConfirm.length && !unsupported.length;
   return {
     journeyId: event.canonical.journeyId,
+    choiceKey,
     presentation: context.form.presentation,
     dutyEnd: context.form.plannedEnd,
     dutyEndPublished: context.plannedEndSource === 'published_release',
     postFlightMinutes: context.form.postFlight ? Number(context.form.postFlight) : null,
     limitEnd: limited ? civil(assessment.normalDutyEnd) : '',
+    engineStopLimit: limited ? civil(assessment.engineStopLimit) : '',
+    flightScope: scope,
     marginMinutes: limited ? Math.floor(assessment.marginMinutes!) : null,
-    simpleCrewAssumed: context.form.composition !== 'simple',
+    toConfirm,
+    unsupported,
+    composition: form.composition,
+    acclimatization: scope === 'international' && !choice.acclimatization ? '' : form.acclimatization,
   };
 }
