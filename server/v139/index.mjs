@@ -17,6 +17,9 @@ import { handleEmailHealthRoute } from '../v1412/emailHealth.mjs';
 import { handleMailerSendWebhook } from '../v1412/mailersendWebhook.mjs';
 import { handleAiswebHealthRoute } from '../v1412/aiswebHealth.mjs';
 import { handleCiriumHealthRoute } from '../v1412/ciriumHealth.mjs';
+import { handlePartnerGateSandbox, startPartnerGateSandbox } from '../v1413/partnerGateSandbox.mjs';
+
+startPartnerGateSandbox(); // Off unless CREWCHECK_PARTNER_GATE_SANDBOX_ENABLED is set.
 
 function normalizeTelegramIntentText(value = '') {
   return String(value || '')
@@ -40,6 +43,7 @@ export async function handleV139Route(req, res, url) {
     if (await handleCiriumHealthRoute(req, res, url)) return true;
     if (await handleAuthRoute(req, res, url)) return true;
     if (await handlePartnerAccountsRoute(req, res, url)) return true;
+    if (await handlePartnerGateSandbox(req, res, url)) return true;
     if (await handleEmergencyRoute(req, res, url)) return true;
     if (await handleStayProfileRoute(req, res, url)) return true;
     if (await handleBidsScheduler(req, res, url)) return true;
