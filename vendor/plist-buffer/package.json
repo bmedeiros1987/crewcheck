@@ -1,0 +1,11 @@
+{
+  "name": "plist",
+  "version": "5.1.2",
+  "description": "CrewCheck adapter: patched plist 5 whose parsed <data> stays a Node Buffer, as native-run expects",
+  "private": true,
+  "license": "MIT",
+  "main": "index.cjs",
+  "dependencies": {
+    "plist-upstream": "npm:plist@5.1.2"
+  }
+}
