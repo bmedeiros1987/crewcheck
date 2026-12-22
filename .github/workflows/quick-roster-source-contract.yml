@@ -7,6 +7,11 @@ on:
       - 'scripts/ci/test-browser-mirror-coverage.py'
       - 'client/src/lib/scheduleActivityClassification.ts'
       - 'client/src/components/v1391/HomeRosterPreview.tsx'
+      - 'client/src/components/v1391/home-roster-preview.css'
+      - 'client/src/lib/rosterDutySummary.ts'
+      - 'client/src/lib/regulationAutomaticScenario.ts'
+      - 'scripts/regression-home-duty-summary.mjs'
+      - 'scripts/regression-quick-roster-cards-browser.mjs'
       - 'scripts/p0-691-care-context/**'
       - 'scripts/regression-quick-roster-care-source.mjs'
       - 'scripts/roster-startup/**'
@@ -50,12 +55,14 @@ jobs:
           node scripts/regression-quick-roster-care-source.mjs --record "$RUNNER_TEMP/care-raw.json"
           node scripts/regression-p1-303-schedule-classification-counts.mjs
           node scripts/regression-home-continuity-contract.mjs
+          node scripts/regression-home-duty-summary.mjs
       - run: SOURCE_VERSION=$(git rev-parse HEAD) npm run build
       - run: npm run check
       - name: Compare prepared contract and preserve formal authority
         run: |
           node scripts/regression-quick-roster-care-source.mjs --compare "$RUNNER_TEMP/care-raw.json"
           node scripts/regression-home-continuity-contract.mjs
+          node scripts/regression-home-duty-summary.mjs
           node scripts/regression-owned-radar-supervisor.cjs
           node scripts/regression-home-history-session.mjs
           node scripts/regression-saved-roster-retry-session.mjs

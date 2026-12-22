@@ -58,3 +58,17 @@ html body #root .cz-app[data-version] .cc-home-roster-clock strong { font-size:c
 html body #root .cz-app[data-version] .cc-home-roster-days button>span { height:auto!important; line-height:1!important; font-size:.75rem!important; }
 
 html body #root .cz-app[data-version] .cc-home-roster-list>button.cc-roster-token { --cc-quick-accent:var(--cc-roster-accent); }
+
+/* Journey block: published/estimated times first, calculated limit apart. */
+.cc-home-roster-journey { display:grid; gap:10px; padding:12px; border:1px solid var(--cc-review-border,#294258); border-radius:10px; min-width:0; }
+.cc-home-roster-journey-times { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px 24px; }
+.cc-home-roster-journey span, .cc-home-roster-limit { display:grid; gap:2px; min-width:0; overflow-wrap:anywhere; }
+.cc-home-roster-journey strong { font-variant-numeric:tabular-nums; line-height:1.15; }
+html body #root .cz-app[data-version] .cc-home-roster-journey strong { font-size:calc(1.15rem * var(--cc-text-scale,1))!important; }
+html body #root .cz-app[data-version] .cc-home-roster-journey .cc-home-roster-report strong { font-size:calc(1.9rem * var(--cc-text-scale,1))!important; }
+html body #root .cz-app[data-version] .cc-home-roster-limit>span { font-size:calc(.85rem * var(--cc-text-scale,1))!important; }
+.cc-home-roster-limit { border-top:1px solid var(--cc-review-border,#294258); padding-top:10px; }
+.cc-home-roster-limit[data-margin="tight"] strong { color:#ffc861; }
+.cc-home-roster-limit[data-margin="over"] strong { color:#ff9d9d; }
+html[data-crew-theme="light"] .cc-home-roster-limit[data-margin="tight"] strong { color:#8a4b00; }
+html[data-crew-theme="light"] .cc-home-roster-limit[data-margin="over"] strong { color:#b3261e; }

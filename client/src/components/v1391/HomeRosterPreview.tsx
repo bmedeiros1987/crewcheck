@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { rosterClockLabels, rosterDutySummary } from '@/lib/rosterDutySummary';
+import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
 import { NextFlightGateCard } from '@/components/nextflight/NextFlightGateCard';
 import './home-roster-preview.css';
@@ -24,8 +26,29 @@ function shiftDay(iso: string, offset: number) {
 function dayLabel(iso: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('pt-BR', { ...options, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
 }
+function marginText(minutes: number) {
+  const value = Math.abs(minutes), text = value < 60 ? `${value} min` : `${Math.floor(value / 60)}h${String(value % 60).padStart(2, '0')}`;
+  return minutes < 0 ? `Passa ${text} do limite` : `Margem de ${text}`;
+}
+/** One block per journey: forecast on top, calculated limit below, never mixed. */
+function JourneySummary({ duty, presentation, selected }: { duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
+  const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? '' : ` · ${iso === shiftDay(selected, 1) ? 'dia seguinte' : dayLabel(iso, { day: 'numeric', month: 'long' })}`; };
+  const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null;
+  return <div className="cc-home-roster-journey" role="group" aria-label="Resumo da jornada">
+    <div className="cc-home-roster-journey-times">
+      <span className="cc-home-roster-report"><small>Apresentação{suffix(report)}</small><strong>{report.slice(11) || presentation || '—'}</strong></span>
+      {duty?.dutyEnd && <span><small>Fim previsto da jornada{suffix(duty.dutyEnd)}</small><strong>{duty.dutyEnd.slice(11)}</strong><small>{duty.dutyEndPublished ? 'Publicado na escala' : `Estimado: pouso + ${duty.postFlightMinutes} min`}</small></span>}
+    </div>
+    {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < 60 ? 'tight' : 'ok'}>
+      <small>Limite de regulamentação (calculado)</small>
+      {margin === null
+        ? <span>Não calculado com os dados desta jornada. Veja em Regulamentação.</span>
+        : <><strong>{marginText(margin)}</strong><span>Limite: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span><small>{duty.simpleCrewAssumed ? 'Supõe tripulação simples, não confirmada, e aclimatada.' : 'Supõe tripulação simples e aclimatada.'} Referência, não autorização.</small></>}
+    </div>}
+  </div>;
+}
 /** Read-only projection of the same events used by RosterLaunchView. */
-export function HomeRosterPreview({ events, onNavigate }: { events: HomeRosterEvent[]; onNavigate: (view: 'roster' | 'import') => void }) {
+export function HomeRosterPreview({ events, legalProfile, onNavigate }: { events: HomeRosterEvent[]; legalProfile?: LegalProfileSummary | null; onNavigate: (view: 'roster' | 'import') => void }) {
   const [now, setNow] = useState(() => Date.now());
   const today = rosterInstantIso(new Date(now), ROSTER_DISPLAY_TIME_ZONE)!;
   const [selected, setSelected] = useState(today);
@@ -41,6 +64,7 @@ export function HomeRosterPreview({ events, onNavigate }: { events: HomeRosterEv
   const signature = rosterSourceSignature(events);
   const ordered = useMemo(() => events.filter(event => !event.placeholder && !event.id.includes('placeholder') && event.canonical?.kind !== 'journey-rest').slice().sort(rosterDisplayCompare), [events, signature]);
   const dayEvents = ordered.filter(event => rosterDisplayIso(event) === selected);
+  const duties = useMemo(() => dayEvents.map(event => rosterDutySummary(ordered, event, legalProfile)), [ordered, selected, legalProfile]);
   const unknown = ordered.filter(event => !rosterDisplayIso(event)).length;
   const nextDay = ordered.map(rosterDisplayIso).filter((iso): iso is string => Boolean(iso && iso > selected)).sort()[0];
   function open(event: HomeRosterEvent) {
@@ -62,17 +86,18 @@ export function HomeRosterPreview({ events, onNavigate }: { events: HomeRosterEv
         const card = rosterCardPresentation(event, selected);
         const tone = ({ operating: 'flight', extra: 'extra', stay: 'layover', rest: 'off', 'journey-rest': 'rest', reserve: 'reserve', standby: 'standby', training: 'training', duty: 'duty' } as const)[card.mode];
         const uncertainty = card.datesUnconfirmed ? 'Virada de dia indicada; datas a confirmar' : '';
-        return <button type="button" key={`${event.id}:${index}`} data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, início ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, fim ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
+        const [startLabel, endLabel] = rosterClockLabels[card.mode], duty = duties[index];
+        const summary = duty ? duties.findIndex(item => item?.journeyId === duty.journeyId) === index : Boolean(card.presentation);
+        return <Fragment key={`${event.id}:${index}`}>{summary && <JourneySummary duty={duty} presentation={card.presentation} selected={selected}/>}<button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, ${endLabel.toLowerCase()} ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
           <span className="cc-home-roster-icon"><RosterActivityIcon mode={card.mode}/></span>
           <span className="cc-home-roster-copy"><strong>{card.title}{!card.nonOperational && event.leg?.workType && <small> · {event.leg.workType}</small>}</strong>
             {card.context && <span>{card.context}</span>}
             {uncertainty && <small>{uncertainty}</small>}
             {card.hotel && <small className="cc-home-roster-hotel">Hotel · {card.hotel}</small>}
-            {card.presentation && <small>Apresentação {card.presentation}</small>}
             {card.note && <small>{card.note}</small>}
           </span>
-          <span className="cc-home-roster-clock"><span><small>Início{card.startDate && ` · ${card.startDate}`}</small><strong>{card.start}</strong></span><span><small>Fim{card.endDate && ` · ${card.endDate}`}</small><strong>{card.end}</strong></span></span><ChevronRight aria-hidden="true"/>
-        </button>;
+          <span className="cc-home-roster-clock"><span><small>{startLabel}{card.startDate && ` · ${card.startDate}`}</small><strong>{card.start}</strong></span><span><small>{endLabel}{card.endDate && ` · ${card.endDate}`}</small><strong>{card.end}</strong></span></span><ChevronRight aria-hidden="true"/>
+        </button></Fragment>;
       })}
       {!dayEvents.length && <div className="cc-home-roster-empty"><CalendarDays aria-hidden="true"/><p>{ordered.length ? 'Sem atividades informadas para esta data.' : 'Importe uma escala para consultar sua programação.'}</p>{nextDay ? <button type="button" onClick={() => select(nextDay)}>Próxima data com programação</button> : !ordered.length ? <button type="button" onClick={() => onNavigate('import')}>Importar escala</button> : null}</div>}
     </div>

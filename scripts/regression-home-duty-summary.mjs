@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {build} from 'esbuild';import {createRequire} from 'node:module';
+// Synthetic journeys only. The home block must repeat the Regulamentação engine, never a second table.
+const dir=fs.mkdtempSync(path.join(process.cwd(),'.home-duty-'));
+try{
+ const out=path.join(dir,'fixture.cjs');
+ await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {HomeRosterPreview} from './client/src/components/v1391/HomeRosterPreview';export {rosterDutySummary,rosterClockLabels} from './client/src/lib/rosterDutySummary';export {regulationAutomaticContext,regulationAutomaticAssessment} from './client/src/lib/regulationAutomaticScenario';export {regulationProgramDay} from './shared/regulationScenarioPrefill.mjs';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';export const render=events=>renderToStaticMarkup(React.createElement(HomeRosterPreview,{events,onNavigate(){}}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',jsx:'automatic',outfile:out,external:['react','react-dom','react-dom/server'],loader:{'.css':'empty'},define:{'import.meta.env':'{}'},plugins:[{name:'next',setup(b){b.onResolve({filter:/NextFlightGateCard$/},()=>({path:'next',namespace:'f'}));b.onLoad({filter:/.*/,namespace:'f'},()=>({contents:'export const NextFlightGateCard=()=>null;'}));}}],logLevel:'silent'});
+ const m=createRequire(import.meta.url)(out);
+ const RealDate=Date,now=RealDate.parse('2026-10-21T12:00:00Z');globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}};
+ const leg={flightNumber:'QA1234',origin:'BSB',destination:'GRU',departureTime:'07:00',arrivalTime:'09:00',workType:'OP',aircraftType:'A320',presentationTime:'06:00'};
+ const day={date:'21/10/2026',year:2026,month:10,type:'VOO',base:'BSB',dutyReport:'06:00',dutyReportSource:'published',dutyDebrief:'16:15',dutyDebriefSource:'published',legs:[leg]};
+ const ui=raw=>m.buildCanonicalRosterEvents({days:[raw],year:2026,month:10,base:'BSB'}).filter(e=>e.kind==='flight').map(c=>({id:c.id,kind:c.kind,flightNumber:c.flightNumber,origin:c.origin,destination:c.destination,presentation:c.presentation,departure:c.departure,arrival:c.arrival,leg:c.leg,canonical:c,day:c.publishedDay}));
+ const text=html=>html.replace(/<[^>]+>/g,'|').replace(/\|+/g,'|');
+ for(const zone of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
+  process.env.TZ=zone;
+  const events=ui(day),before=JSON.stringify(events),s=m.rosterDutySummary(events,events[0]);
+  assert.deepEqual([s.presentation,s.dutyEnd,s.dutyEndPublished,s.limitEnd,s.marginMinutes,s.simpleCrewAssumed],['2026-10-21T06:00','2026-10-21T16:15',true,'2026-10-21T17:00',45,false]);
+  const context=m.regulationAutomaticContext(m.regulationProgramDay(events,events[0]),events[0].canonical),engine=m.regulationAutomaticAssessment(context,context.form);
+  assert.equal(s.marginMinutes,engine.marginMinutes,'same number as Regulamentação');
+  const html=text(m.render(events));
+  assert.match(html,/Apresentação\|06:00\|Fim previsto da jornada\|16:15\|Publicado na escala/);
+  assert.match(html,/Limite de regulamentação \(calculado\)\|Margem de 45 min\|Limite: 17:00/);assert.match(html,/Referência, não autorização/);
+  assert.match(html,/Decolagem\|07:00\|Pouso previsto\|09:00/);assert.doesNotMatch(html,/\|(?:Início|Fim)\|/);
+  assert.equal(JSON.stringify(events),before,'source unchanged');
+  // Release absent: an estimate, and labelled as one.
+  const est=ui({...day,dutyDebrief:null,dutyDebriefSource:'absent'});assert.match(text(m.render(est)),/Fim previsto da jornada\|09:30\|Estimado: pouso \+ 30 min/);
+  // Two legs of one journey: a single block, before the first leg.
+  const two=ui({...day,legs:[leg,{...leg,flightNumber:'QA1235',origin:'GRU',destination:'BSB',departureTime:'10:00',arrivalTime:'12:00',presentationTime:undefined}]}),twoHtml=text(m.render(two));
+  assert.equal(two.length,2);assert.equal(twoHtml.match(/Limite de regulamentação/g).length,1);assert.ok(twoHtml.indexOf('Apresentação')<twoHtml.indexOf('QA1234'));
+  // Over the reference stays visible; unknown data never becomes a number.
+  assert.match(text(m.render(ui({...day,dutyDebrief:'17:10'}))),/Passa 10 min do limite/);
+  const ps=ui({...day,legs:[{...leg,workType:'PS'}]});assert.equal(m.rosterDutySummary(ps,ps[0]).marginMinutes,null);assert.match(text(m.render(ps)),/Não calculado com os dados desta jornada/);
+  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});assert.match(text(m.render(wide)),/Supõe tripulação simples, não confirmada/);
+  assert.equal(m.rosterDutySummary(events,{kind:'duty',canonical:{kind:'duty',journeyId:'x'}}),null);
+ }
+ for(const [a,b] of Object.values(m.rosterClockLabels))assert.ok(a!=='Início'&&b!=='Fim');
+ console.log('PASS home duty block: engine parity, 45 min margin, estimate/over/unknown labels, one block per journey, 3 zones');
+}finally{fs.rmSync(dir,{recursive:true,force:true});}
