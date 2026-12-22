@@ -1,4 +1,5 @@
 import { radarFlightId, radarResultDecision } from '../shared/gate-query-day.mjs';
+import { radarAttemptDiagnostics } from './radar-attempt-diagnostics.mjs';
 
 // Cirium FlightStats Flex Flight Status (Commercial Plan) as the Radar primary.
 // Sky/Premium APIs need the Contract Plan and stay OFF. One origin-scoped call for
@@ -64,21 +65,44 @@ export function selectCiriumFlexOccurrence(payload, identity, now) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export async function fetchCiriumFlexOccurrence({ identity, credentials, fetchImpl = globalThis.fetch, timeoutMs = 4000, now = Date.now } = {}) {
+export async function fetchCiriumFlexOccurrence({ identity, credentials, fetchImpl = globalThis.fetch, timeoutMs = 4000, now = Date.now, diagnostics = radarAttemptDiagnostics } = {}) {
   const url = ciriumFlexStatusUrl(identity, credentials);
   if (!url || typeof fetchImpl !== 'function') return { ok: false, configured: false, provider: 'cirium-flex', providerState: 'not_configured' };
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
+  // This boundary runs only inside the existing paid admission/cache callback.
+  // Never pass URLs, response bodies, or exception text to diagnostics.
+  const provider = 'cirium-flex';
+  let phase = 'fetch';
   try {
+    diagnostics.transport(provider, 'attempt');
     const response = await fetchImpl(url, { method: 'GET', headers: { accept: 'application/json' }, redirect: 'error', signal: controller.signal });
+    diagnostics.transport(provider, 'http', response.status);
     if (response.status === 429) return { ok: false, configured: true, provider: 'cirium-flex', providerState: 'rate_limited', httpStatus: 429 };
     if (!response.ok) return { ok: false, configured: true, provider: 'cirium-flex', providerState: 'provider_error', httpStatus: response.status };
+    phase = 'body';
     const payload = await response.json();
+    phase = 'normalize';
+    // Flex may signal failure in a successful HTTP envelope. Do not classify
+    // that response as an empty result or admit rows from a failed envelope.
+    const providerError = payload?.error;
+    const hasError = providerError != null && (typeof providerError === 'string' ? Boolean(providerError.trim())
+      : typeof providerError === 'object' ? Object.keys(providerError).length > 0 : true);
+    if (hasError) {
+      diagnostics.transport(provider, 'provider-body-error');
+      return { ok: false, configured: true, provider, providerState: 'provider_error' };
+    }
     const receivedAt = now(), row = selectCiriumFlexOccurrence(payload, identity, receivedAt);
-    if (!row) return { ok: false, configured: true, provider: 'cirium-flex', providerState: 'not_found', message: 'Voo não localizado na fonte operacional.' };
+    if (!row) {
+      const unavailable = { ok: false, configured: true, provider, providerState: 'not_found', message: 'Voo não localizado na fonte operacional.' };
+      diagnostics.result(provider, unavailable);
+      return unavailable;
+    }
+    diagnostics.result(provider, row, radarResultDecision(row, identity, receivedAt));
     const fields = Object.fromEntries([['departureGate', row.gate], ['departureTerminal', row.terminal], ['status', row.status]].filter(([, value]) => value)
       .map(([field, value]) => [field, { value, provider: 'cirium-flex', observedAt: null, receivedAt: new Date(receivedAt).toISOString(), coverageState: 'provided_no_source_freshness' }]));
     return { ...row, sourceReceivedAt: receivedAt, gateUpdate: null, provenance: { occurrenceKey: '', matchedProviders: ['cirium-flex'], fields } };
-  } catch {
+  } catch (error) {
+    if (phase !== 'normalize') diagnostics.transport(provider, controller.signal.aborted ? 'timeout' : phase === 'body' && error?.name === 'SyntaxError' ? 'invalid-json' : 'transport');
     return { ok: false, configured: true, provider: 'cirium-flex', providerState: controller.signal.aborted ? 'timeout' : 'provider_error' };
   } finally {
     clearTimeout(timer);
