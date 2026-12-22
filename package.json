@@ -156,6 +156,7 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "18.2.79",
     "@types/react-dom": "18.2.25",
+    "plist": "file:vendor/plist-buffer",
     "typescript": "5.6.3"
   },
   "overrides": {
@@ -167,7 +168,7 @@
     "@capacitor/cli": {
       "tar": "8.0.2"
     },
-    "plist": "5.1.2"
+    "plist": "$plist"
   },
   "engines": {
     "node": ">=22.13.0"
