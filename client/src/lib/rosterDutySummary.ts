@@ -22,7 +22,7 @@ export function flightScope(airports: readonly (string | null | undefined)[]): F
 
 /** Civil stamps are YYYY-MM-DDTHH:mm in the roster publication clock (BRT). */
 /** What the crew member states on the card for one journey. */
-export type DutyChoice = { composition?: 'simple' | 'augmented' | 'relief'; acclimatization?: 'acclimatized' | 'not_acclimatized' };
+export type DutyChoice = { composition?: 'simple' | 'augmented' | 'relief'; acclimatization?: 'acclimatized' | 'not_acclimatized'; delay?: string };
 // Roster PDFs print IATA codes (320, 32S, 32N), not only the A320 designator.
 const SIMPLE_CREW_FLEET = /^(?:A?3(?:18|19|20|21)|A(?:19|20|21)N|32[SNQAB]|31N|E?(?:170|175|190|195|290|295)|E(?:70|75|7W|90|95))$/;
 /** Product default for A320-family and Embraer operation, adjustable per journey.
@@ -48,6 +48,10 @@ export type RosterDutySummary = {
   unsupported: string[];
   composition: string;
   acclimatization: string;
+  /** Both conditions stated by the crew member; otherwise the margin is provisional. */
+  confirmed: boolean;
+  delayMinutes: number;
+  ruleSource: string;
 };
 
 const civil = (iso: string | null) => iso ? new Date(Date.parse(iso) - 180 * 60_000).toISOString().slice(0, 16) : '';
@@ -82,7 +86,7 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     journeyId: event.canonical.journeyId,
     choiceKey,
     presentation: context.form.presentation,
-    dutyEnd: context.form.plannedEnd,
+    dutyEnd: civil(assessment.projectedDutyEnd) || context.form.plannedEnd,
     dutyEndPublished: context.plannedEndSource === 'published_release',
     postFlightMinutes: context.form.postFlight ? Number(context.form.postFlight) : null,
     limitEnd: limited ? civil(assessment.normalDutyEnd) : '',
@@ -91,6 +95,9 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     marginMinutes: limited ? Math.floor(assessment.marginMinutes!) : null,
     toConfirm,
     unsupported,
+    confirmed: Boolean(choice.composition && choice.acclimatization),
+    delayMinutes: assessment.projectedDutyEnd ? Number(form.delay) || 0 : 0,
+    ruleSource: assessment.reference?.source || '',
     composition: form.composition,
     acclimatization: scope === 'international' && !choice.acclimatization ? '' : form.acclimatization,
   };
