@@ -84,4 +84,6 @@ html[data-crew-theme="light"] .cc-home-roster-limit[data-margin="ok"] .cc-home-r
 html body #root .cz-app[data-version] .cc-home-roster-journey .cc-home-roster-level { display:flex; align-items:center; gap:6px; font-size:calc(.85rem * var(--cc-text-scale,1))!important; }
 .cc-home-roster-level svg { flex:none; width:1.1em; height:1.1em; }
 .cc-home-roster-delay { display:grid; gap:4px; }
-html body #root .cz-app[data-version] .cc-home-roster-delay input { width:100%; max-width:10rem; min-height:44px; padding:6px 12px; border:1px solid var(--cc-review-border,#294258); border-radius:10px; background:var(--cc-review-subtle,#172537); color:var(--cc-review-text,#edf4fb); font-size:max(16px,calc(1rem * var(--cc-text-scale,1))); }
+html body #root .cz-app[data-version] .cc-home-roster-journey :is(input,select) { width:100%; max-width:10rem; min-height:44px; padding:6px 12px; border:1px solid var(--cc-review-border,#294258); border-radius:10px; background:var(--cc-review-subtle,#172537); color:var(--cc-review-text,#edf4fb); font-size:max(16px,calc(1rem * var(--cc-text-scale,1))); }
+.cc-home-roster-departure { display:flex; flex-wrap:wrap; gap:6px; }
+html body #root .cz-app[data-version] .cc-home-roster-departure select { max-width:100%; }

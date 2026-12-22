@@ -1,6 +1,7 @@
 import { regulationProgramDay } from '@shared/regulationScenarioPrefill.mjs';
 import { regulationAutomaticAssessment, regulationAutomaticContext } from './regulationAutomaticScenario';
 import type { LegalProfileSummary } from './actRules';
+import type { DutyDelay } from './dutyDelay';
 import { resolvePerDiemRule } from './financialRules';
 
 export type FlightScope = 'domestic' | 'regional' | 'international';
@@ -23,8 +24,10 @@ export function flightScope(airports: readonly (string | null | undefined)[]): F
 /** Civil stamps are YYYY-MM-DDTHH:mm in the roster publication clock (BRT). */
 /** What the crew member states on the card for one journey. */
 export type DutyChoice = { composition?: 'simple' | 'augmented' | 'relief'; acclimatization?: 'acclimatized' | 'not_acclimatized'; delay?: string };
+/** Below this the margin is shown as low. A display choice, not a rule. */
+export const LOW_MARGIN_MINUTES = 60;
 // Roster PDFs print IATA codes (320, 32S, 32N), not only the A320 designator.
-const SIMPLE_CREW_FLEET = /^(?:A?3(?:18|19|20|21)|A(?:19|20|21)N|32[SNQAB]|31N|E?(?:170|175|190|195|290|295)|E(?:70|75|7W|90|95))$/;
+const SIMPLE_CREW_FLEET = /^(?:A?3(?:18|19|20|21)|A(?:19|20|21)N|32[SNQABF8]|3[19]R|31N|EMJ|E?(?:170|175|190|195|290|295)|E(?:70|75|7W|90|95))$/;
 /** Product default for A320-family and Embraer operation, adjustable per journey.
  * Any extra (PS), other fleet or unknown code leaves the crew to be confirmed. */
 export function defaultsToSimpleCrew(legs: ReadonlyArray<{ aircraftType?: string; workType?: string }>): boolean {
@@ -51,6 +54,9 @@ export type RosterDutySummary = {
   /** Both conditions stated by the crew member; otherwise the margin is provisional. */
   confirmed: boolean;
   delayMinutes: number;
+  /** Where the applied delay comes from: the crew member or the flight status. */
+  delayEvidence: DutyDelay | null;
+  legs: Array<{ id: string; flight: string; origin: string; startDateTime: string; departure: string }>;
   ruleSource: string;
 };
 
@@ -58,13 +64,16 @@ const civil = (iso: string | null) => iso ? new Date(Date.parse(iso) - 180 * 60_
 
 /** Read-only view of the same engine and defaults used by Regulamentação.
  * Forecast and limit stay separate fields; neither is a legal authorization. */
-export function rosterDutySummary(events: readonly any[], event: any, profile?: LegalProfileSummary | null, choices: Record<string, DutyChoice> = {}): RosterDutySummary | null {
+export function rosterDutySummary(events: readonly any[], event: any, profile?: LegalProfileSummary | null, choices: Record<string, DutyChoice> = {}, delays: Record<string, DutyDelay> = {}): RosterDutySummary | null {
   if (event?.kind !== 'flight' || event.canonical?.kind !== 'flight' || !event.canonical.journeyId) return null;
   const context = regulationAutomaticContext(regulationProgramDay(events as any[], event) as any, event.canonical);
   if (!context.scoped) return null;
   const choiceKey = [event.canonical.journeyId, context.form.presentation, ...context.legs.map(leg => [leg.flightNumber, leg.origin, leg.departureTime, leg.destination, leg.arrivalTime, leg.aircraftType, leg.workType].join(','))].join('|');
   const choice = choices[choiceKey] || {};
   const form = { ...context.form, ...(!context.form.composition && defaultsToSimpleCrew(context.legs) ? { composition: 'simple' } : {}), ...choice };
+  // The larger delay leads, so neither an old statement nor an old reading hides a tighter margin.
+  const stated = Number(choice.delay) || 0, source = delays[choiceKey] || null, delayEvidence = source && source.minutes > stated ? source : null;
+  form.delay = String(delayEvidence ? delayEvidence.minutes : stated);
   const assessment = regulationAutomaticAssessment(context, form, profile);
   const scope = flightScope(context.legs.flatMap(leg => [leg.origin, leg.destination]));
   // A short card cannot carry unproven premises, so it withholds the number that
@@ -97,8 +106,21 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     unsupported,
     confirmed: Boolean(choice.composition && choice.acclimatization),
     delayMinutes: assessment.projectedDutyEnd ? Number(form.delay) || 0 : 0,
+    delayEvidence,
+    // A leg without a readable instant cannot anchor a new departure.
+    legs: context.journey.filter(leg => Number.isFinite(Date.parse(leg.startDateTime))).map(leg => ({ id: leg.id, flight: leg.flightNumber || '', origin: leg.origin || '', startDateTime: leg.startDateTime, departure: civil(leg.startDateTime) })),
     ruleSource: assessment.reference?.source || '',
     composition: form.composition,
     acclimatization: scope === 'international' && !choice.acclimatization ? '' : form.acclimatization,
   };
+}
+
+/** One sentence on the applied delay, with the time of the reading. */
+export function delayReason(duty: RosterDutySummary): string {
+  if (!duty.delayMinutes) return '';
+  const evidence = duty.delayEvidence;
+  if (!evidence) return `Atraso de ${duty.delayMinutes} min informado por você.`;
+  const flight = duty.legs[evidence.leg]?.flight || 'Voo', read = civil(new Date(evidence.at).toISOString()).slice(11);
+  const state = evidence.kind === 'departed' ? 'saiu' : evidence.kind === 'waiting' ? 'ainda constava como não decolado' : 'está previsto';
+  return evidence.kind === 'waiting' ? `Às ${read}, ${flight} ${state}: atraso deduzido de ${duty.delayMinutes} min.` : `${flight} ${state} com ${duty.delayMinutes} min de atraso (status do voo às ${read}).`;
 }

@@ -4,8 +4,9 @@ import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictI
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import { rosterCardPresentation, rosterClockLabels, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { getStoredUser } from '@/lib/authClient';
-import { delayMinutes, readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
-import { flightScopeLabels, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
+import { delayFromDeparture, delayMinutes, readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
+import { DUTY_DELAY_EVENT, readDutyDelays, type DutyDelay } from '@/lib/dutyDelay';
+import { LOW_MARGIN_MINUTES, delayReason, flightScopeLabels, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
 import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
 import { NextFlightGateCard } from '@/components/nextflight/NextFlightGateCard';
@@ -28,12 +29,20 @@ function shiftDay(iso: string, offset: number) {
 function dayLabel(iso: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('pt-BR', { ...options, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
 }
-const LOW_MARGIN_MINUTES = 60;
 const DELAYS = [['0', 'Sem atraso'], ['15', '15 min'], ['30', '30 min'], ['60', '1 hora'], ['120', '2 horas']] as const;
 function marginText(minutes: number, confirmed: boolean) {
   const value = Math.abs(minutes), text = value < 60 ? `${value} min` : `${Math.floor(value / 60)}h${String(value % 60).padStart(2, '0')}`;
   const base = minutes < 0 ? `Passa ${text} do limite` : `Margem${confirmed ? '' : ' provisória'} de ${text}`;
   return minutes < 0 && !confirmed ? `${base} (provisório)` : base;
+}
+function NewDeparture({ legs, delay, onDelay }: { legs: Array<{ id: string; flight: string; departure: string }>; delay: number; onDelay: (delay: string) => void }) {
+  const [index, setIndex] = useState(0), [draft, setDraft] = useState<string | null>(null);
+  const leg = legs[index] || legs[0];
+  const clock = delay ? new Date(Date.parse(`${leg.departure}Z`) + delay * 60_000).toISOString().slice(11, 16) : '';
+  return <div role="group" aria-label="Nova decolagem"><small>Nova decolagem</small><div className="cc-home-roster-departure">
+    {legs.length > 1 && <select aria-label="Voo" value={index} onChange={event => { setIndex(Number(event.target.value)); setDraft(null); }}>{legs.map((item, position) => <option key={item.id} value={position}>{item.flight} · {item.departure.slice(11)}</option>)}</select>}
+    <input type="time" aria-label="Horário da nova decolagem" value={draft ?? clock} onBlur={() => setDraft(null)} onChange={event => { setDraft(event.target.value); if (!event.target.value) onDelay('0'); else onDelay(delayFromDeparture(leg.departure, event.target.value)); }}/>
+  </div><small>Publicada: {leg.departure.slice(11)}, horário de Brasília</small></div>;
 }
 /** One block per journey: forecast on top, calculated limit below, never mixed. */
 function JourneySummary({ duty, presentation, selected, choice, onChoice }: { choice: DutyChoice; onChoice: (choice: DutyChoice) => void; duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
@@ -43,9 +52,10 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
   return <div className="cc-home-roster-journey" role="group" aria-label="Resumo da jornada">
     <div className="cc-home-roster-journey-times">
       <span className="cc-home-roster-report"><small>Apresentação{suffix(report)}</small><strong>{report.slice(11) || presentation || '—'}</strong></span>
-      {duty?.dutyEnd && <span><small>Fim previsto da jornada{suffix(duty.dutyEnd)}</small><strong>{duty.dutyEnd.slice(11)}</strong><small>{duty.dutyEndPublished ? 'Publicado na escala' : `Estimado: pouso + ${duty.postFlightMinutes} min`}{duty.delayMinutes > 0 && ` + ${duty.delayMinutes} min de atraso informado`}</small></span>}
+      {duty?.dutyEnd && <span><small>Fim previsto da jornada{suffix(duty.dutyEnd)}</small><strong>{duty.dutyEnd.slice(11)}</strong><small>{duty.dutyEndPublished ? 'Publicado na escala' : `Estimado: pouso + ${duty.postFlightMinutes} min`}{duty.delayMinutes > 0 && ` + ${duty.delayMinutes} min de atraso ${duty.delayEvidence ? 'estimado' : 'informado'}`}</small></span>}
     </div>
     {duty && <small>{duty.flightScope ? `${flightScopeLabels[duty.flightScope]} · pós-voo de ${duty.postFlightMinutes} min` : 'Tipo de voo não identificado pelos aeroportos'}</small>}
+    {duty?.delayEvidence && <small role="status">{delayReason(duty)}</small>}
     {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < LOW_MARGIN_MINUTES ? 'tight' : 'ok'}>
       <small>Limite de regulamentação (calculado)</small>
       {duty.engineStopLimit && <span className="cc-home-roster-cut"><small>Corte dos motores até{suffix(duty.engineStopLimit)}</small><strong>{duty.engineStopLimit.slice(11)}</strong></span>}
@@ -54,7 +64,8 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
       {editing && <div id={editorId} className="cc-home-roster-choices">
         {([['Tripulação', 'composition', [['simple', 'Simples'], ['augmented', 'Composta'], ['relief', 'Revezamento']]], ['Aclimatação', 'acclimatization', [['acclimatized', 'Aclimatado'], ['not_acclimatized', 'Não aclimatado']]]] as const).map(([label, field, options]) =>
           <div key={field} role="group" aria-label={label}><small>{label}</small><div>{(options as readonly (readonly [string, string])[]).map(([value, text]) => <button key={value} type="button" aria-pressed={choice[field] === value} onClick={() => onChoice({ ...choice, [field]: value })}>{text}{!choice[field] && duty[field] === value ? ' (padrão)' : ''}</button>)}</div></div>)}
-        <div role="group" aria-label="Atraso previsto"><small>Atraso previsto</small><div>{DELAYS.map(([value, text]) => <button key={value} type="button" aria-pressed={(choice.delay || '0') === value} onClick={() => onChoice({ ...choice, delay: value })}>{text}</button>)}</div>
+        {duty.legs.length > 0 && <NewDeparture legs={duty.legs} delay={Number(choice.delay) || 0} onDelay={delay => onChoice({ ...choice, delay })}/>}
+        <div role="group" aria-label="Atraso previsto"><small>Ou o atraso</small><div>{DELAYS.map(([value, text]) => <button key={value} type="button" aria-pressed={(choice.delay || '0') === value} onClick={() => onChoice({ ...choice, delay: value })}>{text}</button>)}</div>
           <label className="cc-home-roster-delay"><small>Minutos exatos</small><input type="number" inputMode="numeric" min="0" max="1440" step="1" placeholder="0" value={choice.delay && choice.delay !== '0' ? choice.delay : ''} onChange={event => onChoice({ ...choice, delay: delayMinutes(event.target.value) })}/></label></div>
         <small>Vale só para esta jornada; não altera a escala.</small>
         {duty.ruleSource && <small>Regra: {duty.ruleSource}</small>}
@@ -82,15 +93,15 @@ export function HomeRosterPreview({ events, legalProfile, onNavigate }: { events
   const signature = rosterSourceSignature(events);
   const ordered = useMemo(() => events.filter(event => !event.placeholder && !event.id.includes('placeholder') && event.canonical?.kind !== 'journey-rest').slice().sort(rosterDisplayCompare), [events, signature]);
   const dayEvents = ordered.filter(event => rosterDisplayIso(event) === selected);
-  const [choices, setChoices] = useState<Record<string, DutyChoice>>({});
+  const [choices, setChoices] = useState<Record<string, DutyChoice>>({}), [delays, setDelays] = useState<Record<string, DutyDelay>>({});
   useEffect(() => {
-    const load = () => setChoices(readDutyChoices(window.localStorage, getStoredUser()?.id));
+    const load = () => { const account = getStoredUser()?.id; setChoices(readDutyChoices(window.localStorage, account)); setDelays(readDutyDelays(window.localStorage, account)); };
     load();
-    window.addEventListener('crewcheck:auth-changed', load);
-    return () => window.removeEventListener('crewcheck:auth-changed', load);
+    for (const name of ['crewcheck:auth-changed', DUTY_DELAY_EVENT]) window.addEventListener(name, load);
+    return () => { for (const name of ['crewcheck:auth-changed', DUTY_DELAY_EVENT]) window.removeEventListener(name, load); };
   }, []);
-  function choose(journey: string, choice: DutyChoice) { saveDutyChoice(window.localStorage, getStoredUser()?.id, journey, choice); setChoices(current => ({ ...current, [journey]: choice })); }
-  const duties = useMemo(() => dayEvents.map(event => rosterDutySummary(ordered, event, legalProfile, choices)), [ordered, selected, legalProfile, choices]);
+  function choose(journey: string, choice: DutyChoice) { saveDutyChoice(window.localStorage, getStoredUser()?.id, journey, choice); setChoices(current => ({ ...current, [journey]: choice })); window.dispatchEvent(new Event('crewcheck:duty-choice')); }
+  const duties = useMemo(() => dayEvents.map(event => rosterDutySummary(ordered, event, legalProfile, choices, delays)), [ordered, selected, legalProfile, choices, delays]);
   const unknown = ordered.filter(event => !rosterDisplayIso(event)).length;
   const nextDay = ordered.map(rosterDisplayIso).filter((iso): iso is string => Boolean(iso && iso > selected)).sort()[0];
   function open(event: HomeRosterEvent) {

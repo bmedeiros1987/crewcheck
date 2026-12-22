@@ -48,8 +48,8 @@ try{
   }
   assert.equal(m.rosterDutySummary(events,{kind:'duty',canonical:{kind:'duty',journeyId:'x'}}),null);
   // A320 family and Embraer start from a simple crew; other fleets, unknown codes and extras do not.
-  for(const aircraftType of ['320','32S','32N','321','A20N','E195','E295'])assert.equal(ask(ui({...day,legs:[{...leg,aircraftType}]}),{}).marginMinutes,45,aircraftType);
-  for(const aircraftType of ['789','77W','328','39R','ZZZ',''])assert.equal(ask(ui({...day,legs:[{...leg,aircraftType}]}),{}).marginMinutes,null,aircraftType);
+  for(const aircraftType of ['320','32S','32N','321','A20N','E195','E295','31R','39R','328','290','295'])assert.equal(ask(ui({...day,legs:[{...leg,aircraftType}]}),{}).marginMinutes,45,aircraftType);
+  for(const aircraftType of ['789','77W','330','ZZZ',''])assert.equal(ask(ui({...day,legs:[{...leg,aircraftType}]}),{}).marginMinutes,null,aircraftType);
   assert.equal(m.defaultsToSimpleCrew([{aircraftType:'320',workType:'OP'},{aircraftType:'320',workType:'PS'}]),false);
   // Stating both conditions ends the provisional state; a stated delay moves the forecast, never the limit.
   const sure=ask(events,{composition:'simple',acclimatization:'acclimatized'}),late=ask(events,{composition:'simple',acclimatization:'acclimatized',delay:'60'});

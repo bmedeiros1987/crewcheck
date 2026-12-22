@@ -13,6 +13,7 @@ on:
       - 'client/src/lib/rosterPresentation.ts'
       - 'client/src/lib/regulationAutomaticScenario.ts'
       - 'scripts/regression-home-duty-summary.mjs'
+      - 'scripts/regression-duty-delay.mjs'
       - 'scripts/regression-quick-roster-cards-browser.mjs'
       - 'scripts/p0-691-care-context/**'
       - 'scripts/regression-quick-roster-care-source.mjs'
@@ -58,6 +59,7 @@ jobs:
           node scripts/regression-p1-303-schedule-classification-counts.mjs
           node scripts/regression-home-continuity-contract.mjs
           node scripts/regression-home-duty-summary.mjs
+          node scripts/regression-duty-delay.mjs
       - run: SOURCE_VERSION=$(git rev-parse HEAD) npm run build
       - run: npm run check
       - name: Compare prepared contract and preserve formal authority
@@ -65,6 +67,7 @@ jobs:
           node scripts/regression-quick-roster-care-source.mjs --compare "$RUNNER_TEMP/care-raw.json"
           node scripts/regression-home-continuity-contract.mjs
           node scripts/regression-home-duty-summary.mjs
+          node scripts/regression-duty-delay.mjs
           node scripts/regression-owned-radar-supervisor.cjs
           node scripts/regression-home-history-session.mjs
           node scripts/regression-saved-roster-retry-session.mjs
