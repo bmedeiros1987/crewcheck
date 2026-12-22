@@ -134,7 +134,7 @@
     "jspdf-autotable": "^5.0.7",
     "jszip": "^3.10.1",
     "lucide-react": "^0.453.0",
-    "mysql2": "^3.23.1",
+    "mysql2": "^3.25.0",
     "pdf-parse": "^1.1.1",
     "pdfjs-dist": "6.2.108",
     "qrcode": "^1.5.4",
@@ -166,7 +166,8 @@
     },
     "@capacitor/cli": {
       "tar": "8.0.2"
-    }
+    },
+    "plist": "5.1.2"
   },
   "engines": {
     "node": ">=22.13.0"
