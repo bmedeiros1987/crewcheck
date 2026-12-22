@@ -23,9 +23,11 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { captureAuthSession } from '@/lib/authClient';
 import {
   buildLifeConciergeRecommendation,
   cancelLifeSession,
+  cancelDailyLifeReminders,
   finishLifeSession,
   getActiveLifeSession,
   getLifeAdaptivePreferences,
@@ -85,6 +87,11 @@ export default function LifeConciergePanel({ nextProgram, healthSummary, profile
   const [patternsOpen, setPatternsOpen] = useState(true);
   const [feedback, setFeedback] = useState<'yes' | 'no' | ''>('');
   const [tick, setTick] = useState(Date.now());
+  const [reminderSession] = useState(() => {
+    try { return captureAuthSession(); } catch { return null; }
+  });
+  const android = typeof window === 'undefined' ? undefined : (window as any).AndroidCrewCheckNative;
+  const selective = typeof android?.lifeReminderState === 'function' && typeof android?.updateLifeReminder === 'function';
 
   const refresh = useCallback(() => {
     setPreferences(getLifeAdaptivePreferences());
@@ -149,14 +156,30 @@ export default function LifeConciergePanel({ nextProgram, healthSummary, profile
     } catch {}
   }
 
+  // A stale panel must never ask the bridge for the next account's context.
+  function currentReminderSession() {
+    if (!(window as any).AndroidCrewCheckNative) return true;
+    try {
+      if (reminderSession?.token && reminderSession.owner && reminderSession.isCurrent()) return true;
+    } catch { /* The local account cannot be confirmed. */ }
+    toast.warning('Abra o CrewCheck Life novamente para confirmar a conta antes de alterar os lembretes.');
+    return false;
+  }
+
   function savePreferences() {
+    if (!currentReminderSession()) return;
     const saved = saveLifeAdaptivePreferences(preferences);
     setPreferences(saved);
     setContext(getLifeRoutineContext());
+    if (!saved.remindersEnabled && !cancelDailyLifeReminders()) {
+      toast.warning('Preferências salvas. Não foi possível confirmar o cancelamento de todos os lembretes da rotina.');
+      return;
+    }
     toast.success('Preferências salvas. O concierge continuará aprendendo sem deixar a rotina rígida.');
   }
 
   function scheduleReminders() {
+    if (!currentReminderSession()) return;
     const count = scheduleLifeRemindersForToday();
     const native = (window as any).CrewCheckNative || (window as any).AndroidCrewCheckNative;
     if (typeof native?.scheduleNotification === 'function') {
@@ -274,6 +297,11 @@ export default function LifeConciergePanel({ nextProgram, healthSummary, profile
           <label><input type="checkbox" checked={preferences.shareGymCheckins} onChange={(event) => setPreferences({ ...preferences, shareGymCheckins: event.target.checked })}/><span><strong>Oferecer compartilhamento no check-in</strong><small>Nunca compartilha automaticamente.</small></span></label>
           <label><input type="checkbox" checked={preferences.remindersEnabled} onChange={(event) => setPreferences({ ...preferences, remindersEnabled: event.target.checked })}/><span><strong>Lembretes adaptativos</strong><small>Opcional e limitado; sem notificações pequenas em excesso.</small></span></label>
         </div>
+        {typeof android?.scheduleNotification === 'function' && <small>
+          {selective
+            ? 'Reprogramar ou desativar só altera os lembretes da rotina criados com o novo agendador. Avisos de versões anteriores ainda podem chegar.'
+            : 'Esta versão do app não permite substituir ou cancelar lembretes da rotina separadamente. Se programar de novo, você pode receber avisos repetidos.'}
+        </small>}
         <div className="cc-life-ai-settings-actions"><button className="primary" onClick={savePreferences}><Save/> Salvar personalização</button><button onClick={scheduleReminders}><BellRing/> Programar lembretes de hoje</button></div>
       </div>}
     </section>
