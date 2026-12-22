@@ -38,9 +38,15 @@ for (const rows of [[{ ...base, flightNumber: '4775' }], [{ ...base, departureAi
   assert.equal(result.ok, false);
   assert.equal(result.providerState, 'not_found');
 }
+// Only the source's effective gate departure is evidence; estimates and schedules are not.
+const { ciriumRadarProjection } = await import('../server/cirium-radar-injection.mjs');
+const departed = await read({ ...base, status: 'A', operationalTimes: { ...base.operationalTimes, actualGateDeparture: { dateUtc: '2032-10-31T15:20:00.000' } } });
+assert.deepEqual(ciriumRadarProjection(departed), { actualDepartureUtc: '2032-10-31T15:20:00.000Z' });
+const estimated = await read({ ...base, status: 'A', operationalTimes: { ...base.operationalTimes, estimatedGateDeparture: { dateUtc: '2032-10-31T15:20:00Z', dateLocal: '2032-10-31T12:20:00' } } });
+assert.deepEqual([estimated.departure, estimated.actualDepartureUtc, ciriumRadarProjection(estimated)], ['2032-10-31T12:20:00', '', {}]);
 const noGate = await read({ ...base, status: 'S', airportResources: { arrivalGate: '99' } });
 assert.equal(noGate.gate, '');
 assert.equal(noGate.provenance.fields.departureGate, undefined);
 assert.equal(noGate.status, 'Programado');
-assert.equal(calls, 20);
+assert.equal(calls, 22);
 console.log('PASS Cirium Flex: missing/invalid status has no invented provenance; eight explicit codes, exact occurrence, arrival gate isolation, no external calls');

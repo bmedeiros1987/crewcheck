@@ -1677,6 +1677,7 @@ type RadarSnapshot = {
   departure?: string;
   scheduledDepartureUtc?: string;
   operationalDeparture?: string;
+  actualDepartureUtc?: string;
   sourceReceivedAt?: number;
   sourceOrigin?: string;
   sourceDestination?: string;

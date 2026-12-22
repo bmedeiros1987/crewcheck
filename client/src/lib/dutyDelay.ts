@@ -3,10 +3,10 @@ import { airportTimeZone } from '../../../shared/airport-timezones.mjs';
 /** Delay of a journey deduced from the flight status the app already receives.
  * It moves the forecast only; the regulation limit never depends on it. */
 export type FlightStatusSnapshot = {
-  statusCode?: string; status?: string; cancelled?: boolean; operationalDeparture?: string; updatedAt?: number;
+  statusCode?: string; status?: string; cancelled?: boolean; operationalDeparture?: string; actualDepartureUtc?: string; updatedAt?: number;
   provenance?: { fields?: { status?: { receivedAt?: unknown } } } | null;
 };
-export type DutyDelay = { leg: number; minutes: number; kind: 'departed' | 'waiting' | 'estimated'; at: number };
+export type DutyDelay = { leg: number; minutes: number; kind: 'departed' | 'waiting' | 'estimated'; at: number; /** The source named an effective departure time. */ proven?: true };
 type Leg = { startDateTime: string; origin?: string };
 
 export const DUTY_DELAY_EVENT = 'crewcheck:duty-delay';
@@ -42,25 +42,27 @@ export function legDelay(leg: Leg, index: number, snapshot: FlightStatusSnapshot
   if (!state || !Number.isFinite(scheduled) || !Number.isFinite(at) || at > now || now - at > MAX_AGE_MS) return null;
   const departure = departureInstant(snapshot.operationalDeparture, leg, scheduled);
   const late = (value: number) => Math.min(MAX_DELAY, Math.max(0, Math.floor((value - scheduled) / 60_000)));
+  if (state === 'gone' && /(?:Z|[+-]\d{2}:\d{2})$/.test(String(snapshot.actualDepartureUtc || ''))) {
+    const actual = Date.parse(snapshot.actualDepartureUtc!);
+    if (actual <= reading && Math.abs(actual - scheduled) <= MAX_DELAY * 60_000) return { leg: index, minutes: late(actual), kind: 'departed', at, proven: true };
+  }
   if (state === 'gone') return Number.isFinite(departure) && departure <= reading ? { leg: index, minutes: late(departure), kind: 'departed', at } : null;
   const estimated = Number.isFinite(departure) ? late(departure) : 0;
   // Overdue is measured at the reading, the last moment the source said "not departed".
   const overdue = late(at);
   return overdue > estimated ? { leg: index, minutes: overdue, kind: 'waiting', at } : { leg: index, minutes: estimated, kind: 'estimated', at };
 }
-/** The latest leg with evidence leads. A leg still on the ground keeps an earlier
- * known delay, because sources seldom carry it to the next flight in advance. */
+/** Only an effective departure time may lower a known delay, on the same flight or
+ * on the next one. Conflicting readings without it can raise the delay, never give
+ * margin back: a source may echo the schedule for a flight already gone. */
 export function journeyDelay(legs: readonly Leg[], read: (index: number) => FlightStatusSnapshot | null | undefined, now: number, previous?: DutyDelay | null): DutyDelay | null {
   let current = previous || null;
   legs.forEach((leg, index) => {
     if (current && index < current.leg) return;
     const next = legDelay(leg, index, read(index), now);
     if (!next) return;
-    // A flight seen on the ground cannot have left before that reading: a smaller
-    // "departure" is the schedule echoed by a source that lacks the actual time.
-    const contradicts = current?.leg === index && current.kind === 'waiting' && next.minutes < current.minutes;
-    const inherited = current && index > current.leg && next.kind !== 'departed' && current.minutes > next.minutes;
-    if (!contradicts && !inherited) current = next;
+    if (current?.leg === index && (next.at < current.at || current.proven && !next.proven)) return;
+    if (!current || next.proven || next.minutes >= current.minutes) current = next;
   });
   return current;
 }
@@ -72,7 +74,7 @@ export function readDutyDelays(storage: Pick<Storage, 'getItem'>, accountId?: st
   try {
     const saved = JSON.parse(storage.getItem(key) || '{}');
     return Object.fromEntries(Object.entries((saved || {}) as Record<string, any>).filter(([, item]) => Number.isInteger(item?.leg) && Number.isInteger(item?.minutes)
-      && item.minutes >= 0 && item.minutes <= MAX_DELAY && Number.isFinite(item?.at) && ['departed', 'waiting', 'estimated'].includes(item?.kind))) as Record<string, DutyDelay>;
+      && item.minutes >= 0 && item.minutes <= MAX_DELAY && Number.isFinite(item?.at) && [undefined, true].includes(item?.proven) && ['departed', 'waiting', 'estimated'].includes(item?.kind))) as Record<string, DutyDelay>;
   } catch { return {}; }
 }
 export function saveDutyDelay(storage: Pick<Storage, 'getItem' | 'setItem'>, accountId: string | null | undefined, journey: string, delay: DutyDelay): boolean {

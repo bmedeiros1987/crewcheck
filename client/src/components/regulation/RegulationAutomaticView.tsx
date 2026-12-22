@@ -2,8 +2,10 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {Calculator,ChevronDown,RotateCcw,Clock,PlaneLanding,SlidersHorizontal,Info,Power} from 'lucide-react';
 import {explicitInstant} from '@shared/regulationTemporalScenario.mjs';
 import {captureAuthSession} from '@/lib/authClient';
-import {regulationAutomaticContext,regulationAutomaticAssessment,automaticCompositionDefault,type AutomaticRegulationForm} from '@/lib/regulationAutomaticScenario';
+import {regulationAutomaticContext,type AutomaticRegulationForm} from '@/lib/regulationAutomaticScenario';
 import {useRegulationOperationalArrival,type RegulationOperationalArrivalInput} from '@/lib/useRegulationOperationalArrival';
+import {defaultComposition,delayReason,dutyScenario,gatedDutyAssessment} from '@/lib/rosterDutySummary';
+import {useDutyInputs} from '@/lib/useDutyInputs';
 import type {CanonicalRosterEvent} from '@/lib/canonicalRoster';
 import type {RosterDay} from '@/lib/pdfParser';
 import type {LegalProfileSummary} from '@/lib/actRules';
@@ -20,8 +22,11 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
  const signature=JSON.stringify([scheduleDay,program,compliance?.legalProfile]);
  const context=useMemo(()=>regulationAutomaticContext(current?scheduleDay as RosterDay:null,current?program:null),[current,signature]);
  const [draft,setDraft]=useState<{key:string;overrides:Partial<AutomaticRegulationForm>;compositionEdited?:boolean}>({key:signature,overrides:{}});
- const form={...context.form,...(current&&draft.key===signature?draft.overrides:{})};
- const baseAssessment=regulationAutomaticAssessment(context,form,current?compliance?.legalProfile:null);
+ // Same starting inputs as the home card; edits here stay in this scenario.
+ const inputs=useDutyInputs(),start=dutyScenario(context,program?.journeyId||'',inputs.choices,inputs.delays);
+ const form={...start.form,...(current&&draft.key===signature?draft.overrides:{})};
+ const {assessment:baseAssessment,toConfirm}=gatedDutyAssessment(context,form,current?compliance?.legalProfile:null);
+ const startDelay=!Object.hasOwn(current&&draft.key===signature?draft.overrides:{},'delay'),delayNote=startDelay?delayReason({delayMinutes:Number(form.delay)||0,delayEvidence:start.delayEvidence,legs:start.legs}):'';
  const [forecastMode,setForecastMode]=useState('automatic');
  const finalProgram=context.journey.at(-1),lastActivity=form.workTypes.at(-1)==='OP'?'operating':form.workTypes.at(-1)==='PS'?'positioning':'unknown';
  const {read:operationalRead,projection:operationalProjection}=useRegulationOperationalArrival({input:operationalArrival,sourceAllowed:current&&form.workTypes.every((type,i)=>type===context.form.workTypes[i]),finalProgram,lastActivity,form});
@@ -39,10 +44,10 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
   const edited=Boolean(same&&previous.compositionEdited)||Object.hasOwn(changes,'composition');
   // Activity changes invalidate the crew scenario, including mere selector intent.
   const activityChanged=Object.hasOwn(changes,'workTypes');
-  if(activityChanged)overrides.composition=automaticCompositionDefault(context.legs.map((leg,i)=>({...leg,aircraftType:overrides.equipment?.[i]??context.form.equipment[i],workType:overrides.workTypes?.[i]??context.form.workTypes[i]})));
+  if(activityChanged)overrides.composition=defaultComposition(context.legs.map((leg,i)=>({...leg,aircraftType:overrides.equipment?.[i]??context.form.equipment[i],workType:overrides.workTypes?.[i]??context.form.workTypes[i]})));
   return {key:signature,overrides,compositionEdited:activityChanged?false:edited};
  });
- function equipmentAt(index:number,value:string){const equipment=[...form.equipment];equipment[index]=value;const composition=automaticCompositionDefault(context.legs.map((leg,i)=>({...leg,aircraftType:equipment[i],workType:form.workTypes[i]})));setDraft(previous=>{const same=previous.key===signature,edited=Boolean(same&&previous.compositionEdited);return {key:signature,compositionEdited:edited,overrides:{...(same?previous.overrides:{}),equipment,...(!edited?{composition}:{})}};});}
+ function equipmentAt(index:number,value:string){const equipment=[...form.equipment];equipment[index]=value;const composition=defaultComposition(context.legs.map((leg,i)=>({...leg,aircraftType:equipment[i],workType:form.workTypes[i]})));setDraft(previous=>{const same=previous.key===signature,edited=Boolean(same&&previous.compositionEdited||start.choice.composition);return {key:signature,compositionEdited:edited,overrides:{...(same?previous.overrides:{}),equipment,...(!edited?{composition}:{})}};});}
  function edit(){setEditing(value=>!value);}
  useEffect(()=>{if(editing){details.current?.scrollIntoView({block:'start'});details.current?.querySelector<HTMLInputElement>('input')?.focus({preventScroll:true});}},[editing]);
  if(!current)return <section className="cc-regulation-scenario"><h1>Regulamentação</h1><p>Sessão alterada. Reabra a programação para carregar os dados atuais.</p></section>;
@@ -61,20 +66,20 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
    </div>
    <div className="cc-reg-chips" aria-label="Hipóteses do cenário"><span title="Equipamentos reconhecidos somente nesta jornada">{assessment.aircraft.group==='NB'?'NB':assessment.aircraft.group==='WB'?'WB':assessment.aircraft.group==='mixed'?'Misto':'Equipamento ?'}</span><span title={composition}>{form.composition==='augmented'?'Composta':form.composition==='relief'?'Revezamento':form.composition==='simple'?'Simples*':'Composição ?'}</span><span title={clockSource}>{form.offset==='-03:00'?'BRT*':'UTC'+form.offset}</span><span title="Aclimatado é padrão ajustável do cenário, sem confirmação operacional">{form.acclimatization==='acclimatized'?'Aclimatado*':'Aclimatação ?'}</span></div>
    <small className="cc-reg-hypothesis"><Info size={14} aria-hidden="true"/> * Hipóteses ajustáveis</small>
-   {assessment.projectedDutyEnd&&<div className="cc-reg-forecast"><span><PlaneLanding size={16} aria-hidden="true"/> Encerramento previsto</span><b>{localClock(assessment.projectedDutyEnd,form.offset)}</b><small>{useOperational?`${operationalRead.kind==='actual'?'Real':'Estimado'} · ${operationalRead.provider} · obs. ${localClock(operationalRead.observedAt,form.offset)}`:'Escala + atraso manual'}</small></div>}
+   {assessment.projectedDutyEnd&&<div className="cc-reg-forecast"><span><PlaneLanding size={16} aria-hidden="true"/> Encerramento previsto</span><b>{localClock(assessment.projectedDutyEnd,form.offset)}</b><small>{useOperational?`${operationalRead.kind==='actual'?'Real':'Estimado'} · ${operationalRead.provider} · obs. ${localClock(operationalRead.observedAt,form.offset)}`:start.delayEvidence&&startDelay?'Escala + atraso deduzido do status do voo':'Escala + atraso manual'}</small></div>}
    {assessment.marginMinutes!==null&&<p className="cc-reg-margin"><span>Margem*</span> <b>{displayedMargin!==null&&displayedMargin>=0?'+':''}{displayedMargin} min</b></p>}
-   {(assessment.missing.length>0||!assessment.normalDutyEnd)&&<p role="status">{assessment.missing[0]||assessment.conditions[0]||'Dados do cenário a completar'}.</p>}
+   {(assessment.missing.length>0||!assessment.normalDutyEnd)&&<p role="status">{assessment.missing[0]||(toConfirm.length?`Falta confirmar: ${toConfirm.join(', ')}`:assessment.conditions[0])||'Dados do cenário a completar'}.</p>}
    {form.workTypes.includes('PS')&&<p role="status">PS conta nas etapas desta comparação; suas horas não são voo operado. Operador e regime não comprovados.</p>}
    {!assessment.engineStopLimit&&assessment.normalDutyEnd&&<p role="status">Corte depende de pós-voo, tarefas e última etapa operada conhecidos.</p>}
    <button type="button" aria-expanded={editing} onClick={edit}><SlidersHorizontal size={16} aria-hidden="true"/> Ajustar dados</button>
   </section>
-  <section className="cc-reg-scenario-actions" aria-label="Atraso do cenário"><h2>Atraso previsto</h2><label>Minutos de atraso<input aria-label="Atraso previsto em minutos" disabled={useOperational} type="number" inputMode="numeric" min="0" max="1440" value={form.delay} onChange={e=>update({delay:e.target.value})}/></label><div className="cc-reg-delay-options">{[0,15,30,60].map(value=><button type="button" key={value} disabled={useOperational} aria-pressed={form.delay===String(value)} onClick={()=>update({delay:String(value)})}>{value?`+${value} min`:'Sem atraso'}</button>)}</div></section>
+  <section className="cc-reg-scenario-actions" aria-label="Atraso do cenário"><h2>Atraso previsto</h2><label>Minutos de atraso<input aria-label="Atraso previsto em minutos" disabled={useOperational} type="number" inputMode="numeric" min="0" max="1440" value={form.delay} onChange={e=>update({delay:e.target.value})}/></label><div className="cc-reg-delay-options">{[0,15,30,60].map(value=><button type="button" key={value} disabled={useOperational} aria-pressed={form.delay===String(value)} onClick={()=>update({delay:String(value)})}>{value?`+${value} min`:'Sem atraso'}</button>)}</div>{delayNote&&!useOperational&&<small role="status">{delayNote}</small>}</section>
   {editing&&<section ref={details} className="cc-reg-scenario-details" aria-label="Dados do cenário"><h2>Dados do cenário</h2>
    <p>Ajustes valem apenas para este cenário. Dados importados e valores padrão permanecem distinguíveis; nada é gravado na escala.</p>
    <div className="cc-reg-scenario-inputs">
     <label>Apresentação<input aria-label="Apresentação da jornada" type="datetime-local" value={form.presentation} onChange={e=>update({presentation:e.target.value})}/><small>{assessment.evidence.presentation==='published'?'Publicada na jornada selecionada':'Informada para o cenário; origem publicada não comprovada'}</small></label>
     <label>Fuso<input aria-label="Deslocamento UTC" value={form.offset} onChange={e=>update({offset:e.target.value})}/><small>BRT é convenção do importador, não confirmação documental nem hora aclimatada.</small></label>
-    <label>Composição<select aria-label="Composição da tripulação" value={form.composition} onPointerDown={e=>{if(e.button===0)update({composition:form.composition});}} onKeyDown={e=>{if(['Enter',' ','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))update({composition:form.composition});}} onChange={e=>update({composition:e.target.value})}><option value="">Não comprovada · comparação simples</option><option value="simple">Simples</option><option value="augmented">Composta</option><option value="relief">Revezamento</option></select><small>Etapas OP em NB: padrão ajustável. Com PS, escolha a composição apenas para comparação B.1; não comprova o regime aplicável.</small></label>
+    <label>Composição<select aria-label="Composição da tripulação" value={form.composition} onPointerDown={e=>{if(e.button===0)update({composition:form.composition});}} onKeyDown={e=>{if(['Enter',' ','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))update({composition:form.composition});}} onChange={e=>update({composition:e.target.value})}><option value="">Não comprovada</option><option value="simple">Simples</option><option value="augmented">Composta</option><option value="relief">Revezamento</option></select><small>Etapas OP em NB: padrão ajustável. Com PS, escolha a composição apenas para comparação B.1; não comprova o regime aplicável.</small></label>
     <label>Aclimatação<select aria-label="Condição de aclimatação" value={form.acclimatization} onChange={e=>update({acclimatization:e.target.value})}><option value="acclimatized">Aclimatado · cenário padrão</option><option value="not_acclimatized">Não aclimatado</option><option value="unknown">Indeterminado</option></select></label>
     <label>Tipo de voo<select aria-label="Tipo de voo" value={form.operation} onChange={e=>update({operation:e.target.value,postFlight:e.target.value==='domestic'?'30':e.target.value==='international'?'45':''})}><option value="">Não identificado</option><option value="domestic">Doméstico</option><option value="international">Internacional</option></select></label>
     <label>Pós-voo do cenário<input aria-label="Pós-voo em minutos" type="number" min="0" max="360" value={form.postFlight} onChange={e=>update({postFlight:e.target.value})}/><small>30/45 min são parâmetros do cenário existente; não comprovam pós-voo real nem regra aplicável.</small></label>

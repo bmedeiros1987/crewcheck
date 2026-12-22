@@ -14,6 +14,11 @@ on:
       - 'client/src/lib/regulationAutomaticScenario.ts'
       - 'scripts/regression-home-duty-summary.mjs'
       - 'scripts/regression-duty-delay.mjs'
+      - 'scripts/regression-duty-delay-browser.mjs'
+      - 'client/src/lib/dutyDelay.ts'
+      - 'client/src/lib/useDutyMarginPulse.ts'
+      - 'client/src/lib/useDutyInputs.ts'
+      - 'client/src/components/regulation/RegulationAutomaticView.tsx'
       - 'scripts/regression-quick-roster-cards-browser.mjs'
       - 'scripts/p0-691-care-context/**'
       - 'scripts/regression-quick-roster-care-source.mjs'
@@ -95,6 +100,10 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/cards-browser/package.json
           UI_EVIDENCE_REQUIRE_COMMIT: '1'
         run: node scripts/regression-quick-roster-cards-browser.mjs
+      - name: Verify the deduced delay in the card, the notice and Regulamentação
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/cards-browser/package.json
+        run: node scripts/regression-duty-delay-browser.mjs
       - name: Verify authenticated cross-month HOME continuity
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/cards-browser/package.json

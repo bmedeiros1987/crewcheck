@@ -1,5 +1,5 @@
 import { regulationProgramDay } from '@shared/regulationScenarioPrefill.mjs';
-import { regulationAutomaticAssessment, regulationAutomaticContext } from './regulationAutomaticScenario';
+import { automaticCompositionDefault, regulationAutomaticAssessment, regulationAutomaticContext, type AutomaticRegulationForm } from './regulationAutomaticScenario';
 import type { LegalProfileSummary } from './actRules';
 import type { DutyDelay } from './dutyDelay';
 import { resolvePerDiemRule } from './financialRules';
@@ -62,35 +62,54 @@ export type RosterDutySummary = {
 
 const civil = (iso: string | null) => iso ? new Date(Date.parse(iso) - 180 * 60_000).toISOString().slice(0, 16) : '';
 
-/** Read-only view of the same engine and defaults used by Regulamentação.
+type Context = ReturnType<typeof regulationAutomaticContext>;
+
+/** Starting inputs of one journey, shared by the home card and Regulamentação:
+ * what the roster publishes, what the crew member stated and the deduced delay. */
+export function dutyScenario(context: Context, journeyId: string, choices: Record<string, DutyChoice> = {}, delays: Record<string, DutyDelay> = {}) {
+  const choiceKey = [journeyId, context.form.presentation, ...context.legs.map(leg => [leg.flightNumber, leg.origin, leg.departureTime, leg.destination, leg.arrivalTime, leg.aircraftType, leg.workType].join(','))].join('|');
+  const choice = choices[choiceKey] || {}, scope = flightScope(context.legs.flatMap(leg => [leg.origin, leg.destination]));
+  // The larger delay leads, so neither an old statement nor an old reading hides a tighter margin.
+  const stated = Number(choice.delay) || 0, source = delays[choiceKey] || null, delayEvidence = source && source.minutes > stated ? source : null;
+  const form: AutomaticRegulationForm = { ...context.form,
+    composition: choice.composition || defaultComposition(context.legs),
+    acclimatization: choice.acclimatization || (scope === 'international' ? 'unknown' : context.form.acclimatization),
+    delay: String(delayEvidence ? delayEvidence.minutes : stated) };
+  // A leg without a readable instant cannot anchor a new departure.
+  const legs = context.journey.filter(leg => Number.isFinite(Date.parse(leg.startDateTime))).map(leg => ({ id: leg.id, flight: leg.flightNumber || '', origin: leg.origin || '', startDateTime: leg.startDateTime, departure: civil(leg.startDateTime) }));
+  return { choiceKey, choice, scope, form, delayEvidence, legs };
+}
+export function defaultComposition(legs: ReadonlyArray<{ aircraftType?: string; workType?: string }>): string {
+  return automaticCompositionDefault(legs as any) || (defaultsToSimpleCrew(legs) ? 'simple' : '');
+}
+
+/** One gate for both screens: with a premise missing there is no limit or margin.
+ * The forecast end is not a premise of the limit; without it only the margin waits. */
+export function gatedDutyAssessment(context: Context, form: AutomaticRegulationForm, profile?: LegalProfileSummary | null) {
+  const assessment = regulationAutomaticAssessment(context, form, profile);
+  const toConfirm: string[] = [], unsupported: string[] = [];
+  if (!form.presentation) toConfirm.push('apresentação publicada');
+  if (!form.operation) toConfirm.push('tipo de voo');
+  if (form.workTypes.some(type => !['OP', 'PS'].includes(type.toUpperCase()))) toConfirm.push('função em cada etapa');
+  if (!form.composition) toConfirm.push('composição da tripulação');
+  if (!['acclimatized', 'not_acclimatized'].includes(form.acclimatization)) toConfirm.push('aclimatação');
+  if (form.composition === 'augmented') unsupported.push('tripulação composta');
+  if (form.composition === 'relief') unsupported.push('revezamento');
+  if (form.acclimatization === 'not_acclimatized') unsupported.push('tripulante não aclimatado');
+  if (!toConfirm.length && !unsupported.length && assessment.normalDutyEnd === null) toConfirm.push('regra aplicável');
+  const limited = !toConfirm.length && !unsupported.length;
+  if (assessment.projectedDutyEnd === null) toConfirm.push('fim da jornada');
+  return { toConfirm, unsupported, limited, assessment: limited ? assessment : { ...assessment, normalDutyEnd: null, referenceDutyEnd: null, engineStopLimit: null, marginMinutes: null, state: 'unavailable' } };
+}
+
+/** Read-only view of the same engine, inputs and gate used by Regulamentação.
  * Forecast and limit stay separate fields; neither is a legal authorization. */
 export function rosterDutySummary(events: readonly any[], event: any, profile?: LegalProfileSummary | null, choices: Record<string, DutyChoice> = {}, delays: Record<string, DutyDelay> = {}): RosterDutySummary | null {
   if (event?.kind !== 'flight' || event.canonical?.kind !== 'flight' || !event.canonical.journeyId) return null;
   const context = regulationAutomaticContext(regulationProgramDay(events as any[], event) as any, event.canonical);
   if (!context.scoped) return null;
-  const choiceKey = [event.canonical.journeyId, context.form.presentation, ...context.legs.map(leg => [leg.flightNumber, leg.origin, leg.departureTime, leg.destination, leg.arrivalTime, leg.aircraftType, leg.workType].join(','))].join('|');
-  const choice = choices[choiceKey] || {};
-  const form = { ...context.form, ...(!context.form.composition && defaultsToSimpleCrew(context.legs) ? { composition: 'simple' } : {}), ...choice };
-  // The larger delay leads, so neither an old statement nor an old reading hides a tighter margin.
-  const stated = Number(choice.delay) || 0, source = delays[choiceKey] || null, delayEvidence = source && source.minutes > stated ? source : null;
-  form.delay = String(delayEvidence ? delayEvidence.minutes : stated);
-  const assessment = regulationAutomaticAssessment(context, form, profile);
-  const scope = flightScope(context.legs.flatMap(leg => [leg.origin, leg.destination]));
-  // A short card cannot carry unproven premises, so it withholds the number that
-  // Regulamentação still offers as an adjustable hypothesis.
-  const toConfirm: string[] = [];
-  if (!context.form.presentation) toConfirm.push('apresentação publicada');
-  if (!scope) toConfirm.push('tipo de voo');
-  if (context.form.workTypes.some(type => !['OP', 'PS'].includes(type.toUpperCase()))) toConfirm.push('função em cada etapa');
-  if (!form.composition) toConfirm.push('composição da tripulação');
-  if (scope === 'international' && !choice.acclimatization) toConfirm.push('aclimatação');
-  if (!context.form.plannedEnd) toConfirm.push('fim da jornada');
-  const unsupported: string[] = [];
-  if (form.composition === 'augmented') unsupported.push('tripulação composta');
-  if (form.composition === 'relief') unsupported.push('revezamento');
-  if (form.acclimatization === 'not_acclimatized') unsupported.push('tripulante não aclimatado');
-  if (!toConfirm.length && !unsupported.length && (assessment.normalDutyEnd === null || assessment.marginMinutes === null)) toConfirm.push('regra aplicável');
-  const limited = !toConfirm.length && !unsupported.length;
+  const { choiceKey, choice, scope, form, delayEvidence, legs } = dutyScenario(context, event.canonical.journeyId, choices, delays);
+  const { assessment, toConfirm, unsupported, limited } = gatedDutyAssessment(context, form, profile);
   return {
     journeyId: event.canonical.journeyId,
     choiceKey,
@@ -101,22 +120,21 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     limitEnd: limited ? civil(assessment.normalDutyEnd) : '',
     engineStopLimit: limited ? civil(assessment.engineStopLimit) : '',
     flightScope: scope,
-    marginMinutes: limited ? Math.floor(assessment.marginMinutes!) : null,
+    marginMinutes: assessment.marginMinutes === null ? null : Math.floor(assessment.marginMinutes),
     toConfirm,
     unsupported,
     confirmed: Boolean(choice.composition && choice.acclimatization),
     delayMinutes: assessment.projectedDutyEnd ? Number(form.delay) || 0 : 0,
     delayEvidence,
-    // A leg without a readable instant cannot anchor a new departure.
-    legs: context.journey.filter(leg => Number.isFinite(Date.parse(leg.startDateTime))).map(leg => ({ id: leg.id, flight: leg.flightNumber || '', origin: leg.origin || '', startDateTime: leg.startDateTime, departure: civil(leg.startDateTime) })),
+    legs,
     ruleSource: assessment.reference?.source || '',
     composition: form.composition,
-    acclimatization: scope === 'international' && !choice.acclimatization ? '' : form.acclimatization,
+    acclimatization: form.acclimatization === 'unknown' ? '' : form.acclimatization,
   };
 }
 
 /** One sentence on the applied delay, with the time of the reading. */
-export function delayReason(duty: RosterDutySummary): string {
+export function delayReason(duty: Pick<RosterDutySummary, 'delayMinutes' | 'delayEvidence' | 'legs'>): string {
   if (!duty.delayMinutes) return '';
   const evidence = duty.delayEvidence;
   if (!evidence) return `Atraso de ${duty.delayMinutes} min informado por você.`;
