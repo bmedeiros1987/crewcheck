@@ -4,7 +4,7 @@ import fs from 'node:fs';import path from 'node:path';import os from 'node:os';i
 const dir=fs.mkdtempSync(path.join(process.cwd(),'.home-duty-'));
 try{
  const out=path.join(dir,'fixture.cjs');
- await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {HomeRosterPreview} from './client/src/components/v1391/HomeRosterPreview';export {readDutyChoices,saveDutyChoice} from './client/src/lib/dutyChoices';export {rosterDutySummary,flightScope,defaultsToSimpleCrew} from './client/src/lib/rosterDutySummary';export {rosterClockLabels} from './client/src/lib/rosterPresentation';export {regulationAutomaticContext,regulationAutomaticAssessment} from './client/src/lib/regulationAutomaticScenario';export {regulationProgramDay} from './shared/regulationScenarioPrefill.mjs';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';export const render=events=>renderToStaticMarkup(React.createElement(HomeRosterPreview,{events,onNavigate(){}}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',jsx:'automatic',outfile:out,external:['react','react-dom','react-dom/server'],loader:{'.css':'empty'},define:{'import.meta.env':'{}'},plugins:[{name:'next',setup(b){b.onResolve({filter:/NextFlightGateCard$/},()=>({path:'next',namespace:'f'}));b.onLoad({filter:/.*/,namespace:'f'},()=>({contents:'export const NextFlightGateCard=()=>null;'}));}}],logLevel:'silent'});
+ await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {HomeRosterPreview} from './client/src/components/v1391/HomeRosterPreview';export {delayMinutes,readDutyChoices,saveDutyChoice} from './client/src/lib/dutyChoices';export {rosterDutySummary,flightScope,defaultsToSimpleCrew} from './client/src/lib/rosterDutySummary';export {rosterClockLabels} from './client/src/lib/rosterPresentation';export {regulationAutomaticContext,regulationAutomaticAssessment} from './client/src/lib/regulationAutomaticScenario';export {regulationProgramDay} from './shared/regulationScenarioPrefill.mjs';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';export const render=events=>renderToStaticMarkup(React.createElement(HomeRosterPreview,{events,onNavigate(){}}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',jsx:'automatic',outfile:out,external:['react','react-dom','react-dom/server'],loader:{'.css':'empty'},define:{'import.meta.env':'{}'},plugins:[{name:'next',setup(b){b.onResolve({filter:/NextFlightGateCard$/},()=>({path:'next',namespace:'f'}));b.onLoad({filter:/.*/,namespace:'f'},()=>({contents:'export const NextFlightGateCard=()=>null;'}));}}],logLevel:'silent'});
  const m=createRequire(import.meta.url)(out);
  const RealDate=Date,now=RealDate.parse('2026-10-21T12:00:00Z');globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}};
  const leg={flightNumber:'QA1234',origin:'BSB',destination:'GRU',departureTime:'07:00',arrivalTime:'09:00',workType:'OP',aircraftType:'A320',presentationTime:'06:00'};
@@ -19,7 +19,7 @@ try{
   assert.equal(s.marginMinutes,engine.marginMinutes,'same number as Regulamentação');
   const html=text(m.render(events));
   assert.match(html,/Apresentação\|06:00\|Fim previsto da jornada\|16:15\|Publicado na escala/);
-  assert.match(html,/Limite de regulamentação \(calculado\)\|Margem provisória de 45 min\|Confirmar\|Horário de Brasília \(UTC−3\)\|Limite: 17:00\|Corte dos motores até 16:30/);assert.match(html,/Voo doméstico · pós-voo de 30 min/);assert.match(html,/Referência, não autorização/);
+  assert.match(html,/Limite de regulamentação \(calculado\)\|Corte dos motores até\|16:30\|Margem provisória de 45 min\|Lastro baixo\|Confirmar\|Horário de Brasília \(UTC−3\)\|Limite da jornada: 17:00/);assert.match(html,/Voo doméstico · pós-voo de 30 min/);assert.match(html,/Referência, não autorização/);
   assert.match(html,/Decolagem\|07:00\|Pouso previsto\|09:00/);assert.doesNotMatch(html,/\|(?:Início|Fim)\|/);
   assert.equal(JSON.stringify(events),before,'source unchanged');
   // Release absent: an estimate, and labelled as one.
@@ -27,7 +27,7 @@ try{
   // Origin/destination select the 45 min international reference; Mercosul has no rule of its own.
   for(const [destination,label] of [['EZE','Voo internacional · América do Sul e Caribe'],['MIA','Voo internacional']]){
    const abroad=text(m.render(ui({...day,dutyDebrief:null,dutyDebriefSource:'absent',legs:[{...leg,destination}]})));
-   assert.ok(abroad.includes(`|${label} · pós-voo de 45 min|`),abroad);assert.match(abroad,/09:45\|Estimado: pouso \+ 45 min/);if(destination==='EZE')assert.match(abroad,/Limite: 17:00\|Corte dos motores até 16:15/);else assert.match(abroad,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: aclimatação/);
+   assert.ok(abroad.includes(`|${label} · pós-voo de 45 min|`),abroad);assert.match(abroad,/09:45\|Estimado: pouso \+ 45 min/);if(destination==='EZE')assert.match(abroad,/Corte dos motores até\|16:15[\s\S]*Limite da jornada: 17:00/);else assert.match(abroad,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: aclimatação/);
   }
   assert.equal(m.flightScope(['BSB','EZE','MIA']),'international');assert.equal(m.flightScope(['BSB','ZZZ']),null);
   assert.match(text(m.render(ui({...day,legs:[{...leg,destination:'ZZZ'}]}))),/Tipo de voo não identificado/);
@@ -35,9 +35,9 @@ try{
   const two=ui({...day,legs:[leg,{...leg,flightNumber:'QA1235',origin:'GRU',destination:'BSB',departureTime:'10:00',arrivalTime:'12:00',presentationTime:undefined}]}),twoHtml=text(m.render(two));
   assert.equal(two.length,2);assert.equal(twoHtml.match(/Limite de regulamentação/g).length,1);assert.ok(twoHtml.indexOf('Apresentação')<twoHtml.indexOf('QA1234'));
   // Over the reference stays visible; unknown data never becomes a number.
-  assert.match(text(m.render(ui({...day,dutyDebrief:'17:10'}))),/Passa 10 min do limite \(provisório\)/);
+  assert.match(text(m.render(ui({...day,dutyDebrief:'17:10'}))),/Passa 10 min do limite \(provisório\)\|Acima do limite/);assert.match(text(m.render(ui({...day,dutyDebrief:'16:00'}))),/Margem provisória de 1h00\|Lastro confortável/);
   const ps=ui({...day,legs:[{...leg,workType:'PS'}]});assert.equal(m.rosterDutySummary(ps,ps[0]).marginMinutes,null);assert.match(text(m.render(ps)),/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: composição da tripulação/);
-  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});const wideHtml=text(m.render(wide));assert.match(wideHtml,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: composição da tripulação/);assert.doesNotMatch(wideHtml,/Margem de|Limite: |Corte dos motores/,'no number without proven premises');
+  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});const wideHtml=text(m.render(wide));assert.match(wideHtml,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: composição da tripulação/);assert.doesNotMatch(wideHtml,/Margem de|Lastro|Limite da jornada: |Corte dos motores/,'no number without proven premises');
   assert.match(text(m.render(ui({...day,legs:[{...leg,aircraftType:''}]}))),/Margem a confirmar/);
   assert.match(text(m.render(ui({...day,dutyReport:null,dutyReportSource:'absent',legs:[{...leg,presentationTime:undefined}]}))),/Falta: apresentação publicada/);
   // Stated conditions: the one table on record calculates; every other combination stays without a number.
@@ -55,11 +55,14 @@ try{
   const sure=ask(events,{composition:'simple',acclimatization:'acclimatized'}),late=ask(events,{composition:'simple',acclimatization:'acclimatized',delay:'60'});
   assert.equal(ask(events,{composition:'simple'}).confirmed,false);assert.equal(sure.confirmed,true);assert.match(sure.ruleSource,/117/);
   assert.deepEqual([late.dutyEnd,late.marginMinutes,late.limitEnd,late.engineStopLimit],['2026-10-21T17:15',-15,sure.limitEnd,sure.engineStopLimit]);
+  const moved0=ui({...day,legs:[{...leg,arrivalTime:'09:20'}]});
   // Saved per account and journey: never another account, never a republished journey.
   const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>void store.set(k,v)},key=m.rosterDutySummary(events,events[0]).choiceKey;
   assert.equal(m.saveDutyChoice(storage,'qa-1',key,{composition:'relief'}),true);assert.equal(m.saveDutyChoice(storage,null,key,{composition:'relief'}),false);
   assert.deepEqual(m.rosterDutySummary(events,events[0],null,m.readDutyChoices(storage,'qa-1')).unsupported,['revezamento']);assert.deepEqual(m.readDutyChoices(storage,'qa-2'),{});
-  m.saveDutyChoice(storage,'qa-3',key,{composition:'simple',delay:'60'});assert.deepEqual(m.readDutyChoices(storage,'qa-3')[key],{composition:'simple'},'a delay is never kept');
+  m.saveDutyChoice(storage,'qa-3',key,{composition:'simple',delay:'60'});assert.deepEqual(m.readDutyChoices(storage,'qa-3')[key],{composition:'simple',delay:'60'},'a stated delay stays with its journey');
+  assert.equal(m.rosterDutySummary(moved0,moved0[0],null,m.readDutyChoices(storage,'qa-3')).delayMinutes,0,'a changed journey drops the delay');
+  assert.deepEqual(['37','','-5','1.5','9999','abc'].map(m.delayMinutes),['37','0','0','0','1440','0']);assert.equal(ask(events,{delay:'37'}).marginMinutes,8);
   const moved=ui({...day,legs:[{...leg,arrivalTime:'09:10'}]});assert.equal(m.rosterDutySummary(moved,moved[0],null,m.readDutyChoices(storage,'qa-1')).marginMinutes,45);
   store.set('crewcheck_duty_choices_v1:qa-1','{bad');assert.deepEqual(m.readDutyChoices(storage,'qa-1'),{});
  }

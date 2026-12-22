@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, CircleCheck, OctagonAlert, TriangleAlert } from 'lucide-react';
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import { rosterCardPresentation, rosterClockLabels, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { getStoredUser } from '@/lib/authClient';
-import { readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
+import { delayMinutes, readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
 import { flightScopeLabels, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
 import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
@@ -28,6 +28,7 @@ function shiftDay(iso: string, offset: number) {
 function dayLabel(iso: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('pt-BR', { ...options, timeZone: 'UTC' }).format(new Date(`${iso}T12:00:00Z`));
 }
+const LOW_MARGIN_MINUTES = 60;
 const DELAYS = [['0', 'Sem atraso'], ['15', '15 min'], ['30', '30 min'], ['60', '1 hora'], ['120', '2 horas']] as const;
 function marginText(minutes: number, confirmed: boolean) {
   const value = Math.abs(minutes), text = value < 60 ? `${value} min` : `${Math.floor(value / 60)}h${String(value % 60).padStart(2, '0')}`;
@@ -45,20 +46,22 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
       {duty?.dutyEnd && <span><small>Fim previsto da jornada{suffix(duty.dutyEnd)}</small><strong>{duty.dutyEnd.slice(11)}</strong><small>{duty.dutyEndPublished ? 'Publicado na escala' : `Estimado: pouso + ${duty.postFlightMinutes} min`}{duty.delayMinutes > 0 && ` + ${duty.delayMinutes} min de atraso informado`}</small></span>}
     </div>
     {duty && <small>{duty.flightScope ? `${flightScopeLabels[duty.flightScope]} · pós-voo de ${duty.postFlightMinutes} min` : 'Tipo de voo não identificado pelos aeroportos'}</small>}
-    {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < 60 ? 'tight' : 'ok'}>
+    {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < LOW_MARGIN_MINUTES ? 'tight' : 'ok'}>
       <small>Limite de regulamentação (calculado)</small>
-      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><strong>{margin === null ? 'Margem a confirmar' : marginText(margin, duty.confirmed)}</strong><small>{editing ? 'Fechar' : duty.confirmed ? 'Ajustar' : 'Confirmar'}</small></button>
+      {duty.engineStopLimit && <span className="cc-home-roster-cut"><small>Corte dos motores até{suffix(duty.engineStopLimit)}</small><strong>{duty.engineStopLimit.slice(11)}</strong></span>}
+      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><span><strong>{margin === null ? 'Margem a confirmar' : marginText(margin, duty.confirmed)}</strong>{margin !== null && <span className="cc-home-roster-level">{margin < 0 ? <OctagonAlert aria-hidden="true"/> : margin < LOW_MARGIN_MINUTES ? <TriangleAlert aria-hidden="true"/> : <CircleCheck aria-hidden="true"/>}{margin < 0 ? 'Acima do limite' : margin < LOW_MARGIN_MINUTES ? 'Lastro baixo' : 'Lastro confortável'}</span>}</span><small>{editing ? 'Fechar' : duty.confirmed ? 'Ajustar' : 'Confirmar'}</small></button>
       <small>Horário de Brasília (UTC−3){duty.flightScope && duty.flightScope !== 'domestic' && '; confira o horário local'}</small>
       {editing && <div id={editorId} className="cc-home-roster-choices">
         {([['Tripulação', 'composition', [['simple', 'Simples'], ['augmented', 'Composta'], ['relief', 'Revezamento']]], ['Aclimatação', 'acclimatization', [['acclimatized', 'Aclimatado'], ['not_acclimatized', 'Não aclimatado']]]] as const).map(([label, field, options]) =>
           <div key={field} role="group" aria-label={label}><small>{label}</small><div>{(options as readonly (readonly [string, string])[]).map(([value, text]) => <button key={value} type="button" aria-pressed={choice[field] === value} onClick={() => onChoice({ ...choice, [field]: value })}>{text}{!choice[field] && duty[field] === value ? ' (padrão)' : ''}</button>)}</div></div>)}
-        <div role="group" aria-label="Atraso previsto"><small>Atraso previsto</small><div>{DELAYS.map(([value, text]) => <button key={value} type="button" aria-pressed={(choice.delay || '0') === value} onClick={() => onChoice({ ...choice, delay: value })}>{text}</button>)}</div></div>
-        <small>Vale só para esta jornada; não altera a escala. O atraso não fica salvo.</small>
+        <div role="group" aria-label="Atraso previsto"><small>Atraso previsto</small><div>{DELAYS.map(([value, text]) => <button key={value} type="button" aria-pressed={(choice.delay || '0') === value} onClick={() => onChoice({ ...choice, delay: value })}>{text}</button>)}</div>
+          <label className="cc-home-roster-delay"><small>Minutos exatos</small><input type="number" inputMode="numeric" min="0" max="1440" step="1" placeholder="0" value={choice.delay && choice.delay !== '0' ? choice.delay : ''} onChange={event => onChoice({ ...choice, delay: delayMinutes(event.target.value) })}/></label></div>
+        <small>Vale só para esta jornada; não altera a escala.</small>
         {duty.ruleSource && <small>Regra: {duty.ruleSource}</small>}
       </div>}
       {margin === null
         ? <>{duty.toConfirm.length > 0 && <span>Falta: {duty.toConfirm.join(', ')}.</span>}{duty.unsupported.length > 0 && <span>O app ainda não tem a tabela de limite para {duty.unsupported.join(' e ')}.</span>}</>
-        : <><span>Limite: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span>{duty.engineStopLimit && <span>Corte dos motores até {duty.engineStopLimit.slice(11)}{suffix(duty.engineStopLimit)}</span>}<small>{duty.confirmed ? 'Tripulação simples e aclimatada, informado por você.' : `Falta confirmar: ${[!choice.composition && 'tripulação simples', !choice.acclimatization && 'aclimatação'].filter(Boolean).join(' e ')}.`} Referência, não autorização.</small></>}
+        : <><span>Limite da jornada: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span><small>{duty.confirmed ? 'Tripulação simples e aclimatada, informado por você.' : `Falta confirmar: ${[!choice.composition && 'tripulação simples', !choice.acclimatization && 'aclimatação'].filter(Boolean).join(' e ')}.`} Referência, não autorização.</small></>}
     </div>}
   </div>;
 }

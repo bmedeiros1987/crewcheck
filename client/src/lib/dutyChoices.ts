@@ -6,6 +6,9 @@ const MAX_JOURNEYS = 60;
 const storageKey = (accountId?: string | null) => accountId ? `crewcheck_duty_choices_v1:${accountId}` : '';
 const composition = new Set(['simple', 'augmented', 'relief']), acclimatization = new Set(['acclimatized', 'not_acclimatized']);
 
+/** Whole minutes, 0 to 24 h; anything else is no stated delay. */
+export const delayMinutes = (value: unknown) => /^\d{1,6}$/.test(String(value ?? '')) ? String(Math.min(1440, Number(value))) : '0';
+
 export function readDutyChoices(storage: Pick<Storage, 'getItem'>, accountId?: string | null): Record<string, DutyChoice> {
   const key = storageKey(accountId);
   if (!key) return {};
@@ -15,6 +18,7 @@ export function readDutyChoices(storage: Pick<Storage, 'getItem'>, accountId?: s
     return Object.fromEntries(Object.entries(saved as Record<string, any>).map(([journey, value]) => [journey, {
       ...(composition.has(value?.composition) ? { composition: value.composition } : {}),
       ...(acclimatization.has(value?.acclimatization) ? { acclimatization: value.acclimatization } : {}),
+      ...(delayMinutes(value?.delay) !== '0' ? { delay: delayMinutes(value.delay) } : {}),
     }]));
   } catch { return {}; }
 }
