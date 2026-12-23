@@ -75,6 +75,8 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
   }
   const port = new w.EventTarget();
   let releaseCancel;
+  const heldPermissions = [];
+  let holdPermissions = false;
   port.postMessage = raw => {
     const body = JSON.parse(raw);
     calls.push(body.payload ? JSON.parse(body.payload) : { action: body.action });
@@ -86,7 +88,8 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
         delete value.acknowledgement;
         reply.payload = JSON.stringify(value);
       }
-      if (isCancel && holdCancel) releaseCancel = send;
+      if (body.action === 'capabilities' && holdPermissions) heldPermissions.push(send);
+      else if (isCancel && holdCancel) releaseCancel = send;
       else send();
     }).catch(e => errors.push(e.message));
   };
@@ -169,6 +172,11 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
   };
   const program = async () => assert.match(await click(confirm), /programada; entrega não confirmada/);
   return { w, calls, button, click, program, select, selectOwner, until,
+    returnFromSettings(detail = {}) {
+      w.dispatchEvent(new w.CustomEvent('crewcheck:permissions-updated', { detail }));
+    },
+    holdPermissions(value) { holdPermissions = value; },
+    heldPermissions,
     async shutdown() {
       w.dispatchEvent(new w.Event('pagehide'));
       const result=await exchange({id:'restart',action:'fixture',callbacks:true});
@@ -519,3 +527,68 @@ for (const cached of [false, true]) for (const action of ['room', 'save', 'progr
     }
   });
 }
+
+test('Settings return: sample Android permission without replacing, revoking or acknowledging any alarm', async t => {
+  const h = await open(t);
+  await h.program();
+  let authEvents = 0;
+  h.w.addEventListener('crewcheck:stay-host-state', () => authEvents++);
+  const initial = h.calls.length;
+  const snapshot = async () => [await h.probe(), await h.probe({ callbacks: true }), await h.probe({ counters: true }),
+    readStayEditor(h.w.localStorage, 'A')];
+  const before = await snapshot();
+  await h.probe({ permitted: false });
+  h.returnFromSettings({ permissionGranted: true });
+  await h.until(() => h.w.document.body.textContent.includes('Confira as notificações'), 'denial missing');
+  assert.equal(h.button(confirm), undefined);
+  assert.equal(h.button(cancel).disabled, false);
+  assert.deepEqual(await snapshot(), before);
+  await h.probe({ permitted: true });
+  h.returnFromSettings({ permissionGranted: false });
+  await h.until(() => h.button(confirm)?.disabled === false, 'access not restored');
+  h.returnFromSettings();
+  await h.until(() => h.calls.length === initial + 3 && h.button(confirm)?.disabled === false, 'refresh missing');
+  assert.deepEqual(h.calls.slice(initial), Array(3).fill({action:'capabilities'}));
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(authEvents, 0, 'permission reads must not reset spoken consent');
+  await h.select('second');
+  await h.program();
+  await h.select('first');
+  assert.equal(await h.click(cancel), 'Cancelamento confirmado.');
+  h.returnFromSettings();
+  assert.deepEqual((await h.probe()).states, { [first]: 'cancelled', [second]: 'scheduled' });
+  assert.equal(h.button(confirm), undefined);
+  assert.equal((await h.probe({due:'first'})).attempts,0);
+  assert.equal((await h.probe({due:'second'})).attempts,1);
+});
+
+test('Settings return: a delayed grant from the previous stay cannot enable another stay', async t => {
+  const h = await open(t);
+  h.holdPermissions(true);
+  h.returnFromSettings();
+  await h.until(() => h.heldPermissions.length && !h.button(confirm), 'not waiting for permission');
+  await h.probe({ permitted:false });
+  h.holdPermissions(false);
+  await h.select('second');
+  await h.until(() => h.w.document.body.textContent.includes('Confira as notificações'), 'new permission not sampled');
+  h.heldPermissions.shift()();
+  await wait(30);
+  assert.equal(h.button(confirm),undefined);
+  assert.equal(h.calls.filter(c => c.action === 'capabilities').length, 2);
+  assert.equal(h.calls.filter(c => c.action === 'replace' || c.action === 'cancel').length,0);
+});
+
+test('Settings return: permission denial blocks new writes but explicit cancellation remains available', async t => {
+  const h = await open(t);
+  await h.program();
+  await h.probe({permitted:false});
+  h.returnFromSettings();
+  await h.until(() => !h.button(confirm), 'program action was not blocked');
+  assert.equal(await h.click(cancel), 'Cancelamento confirmado.');
+  await h.probe({permitted:true});
+  h.returnFromSettings();
+  assert.equal((await h.probe()).states[first],'cancelled');
+  assert.equal(h.calls.filter(c=>c.action==='replace').length,1);
+  assert.equal(h.calls.filter(c=>c.action==='cancel').length,1);
+  assert.equal((await h.probe({due:'first'})).attempts,0);
+});
