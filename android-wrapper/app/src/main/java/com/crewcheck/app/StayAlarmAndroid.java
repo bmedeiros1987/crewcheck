@@ -21,7 +21,17 @@ import java.util.List;
 /** Real API driver compiled separately from the mock engine fixture. Runtime
  * remains off: this PR does not install a bridge or issue a verified owner lease. */
 public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEngine.Device {
-    private static final String CHANNEL="crewcheck_alerts";
+    private static final String GENERAL_ALERTS_CHANNEL="crewcheck_alerts";
+    static final String SYNTHETIC_ALARM_CHANNEL="crewcheck_stay_alarm_qa_v1";
+    /** Preserve the shipped notification channel. Opt in only for the exact
+     * debug acceptance package with its synthetic marker, never for production. */
+    static boolean usesSyntheticAlarmChannel(Context context) {
+        return StayAlarmHostAndroid.acceptancePackage(context.getPackageName())
+            && StayAlarmPhysicalFixture.enabled(context);
+    }
+    private String channelId() {
+        return usesSyntheticAlarmChannel(context)?SYNTHETIC_ALARM_CHANNEL:GENERAL_ALERTS_CHANNEL;
+    }
     static final String ACTION="com.crewcheck.app.STAY_HOTEL_ALARM";
     private final Context context;
     private final SharedPreferences journal;
@@ -53,7 +63,7 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
         try{notifications=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);notificationService=notifications==null?0:1;}catch(Exception ignored){}
         if(notifications!=null){
             try{enabled=notifications.areNotificationsEnabled()?1:0;}catch(Exception ignored){}
-            try{NotificationChannel value=notifications.getNotificationChannel(CHANNEL);
+            try{NotificationChannel value=notifications.getNotificationChannel(channelId());
                 channel=value!=null&&value.getImportance()!=NotificationManager.IMPORTANCE_NONE?1:0;}catch(Exception ignored){}
         }
         try{post=Build.VERSION.SDK_INT<33||context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED?1:0;}catch(Exception ignored){}
@@ -84,7 +94,9 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
         if(open==null)throw new IllegalStateException("app unavailable");
         open.setData(Uri.parse("crewcheck-stay-alarm://open/"+digest(r.key)));
         PendingIntent tap=PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification value=new Notification.Builder(context,CHANNEL).setContentTitle("Despertador do pernoite")
+        Notification.Builder builder=new Notification.Builder(context,channelId());
+        if(usesSyntheticAlarmChannel(context))builder.setCategory(Notification.CATEGORY_ALARM);
+        Notification value=builder.setContentTitle("Despertador do pernoite")
             .setContentText("Confira sua programação no CrewCheck.").setVisibility(Notification.VISIBILITY_PRIVATE)
             .setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(tap).setAutoCancel(true).build();
         notifications.notify(digest(r.key),0,value);

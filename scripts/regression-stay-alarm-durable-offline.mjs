@@ -91,3 +91,26 @@ test('read-only diagnostic identifies individual missing capabilities without gr
  assert.ok(fixture.includes('button(box,"Atualizar diagnóstico",this::render)'));
  assert.ok(fixture.includes('permissions.describe(android.os.Build.VERSION.SDK_INT>=33,android.os.Build.VERSION.SDK_INT>=31)'));
 });
+
+test('marked acceptance APK configures a separate alarm-sound channel; official channel and gates stay unchanged',()=>{
+ const path='android-wrapper/app/src/main/java/com/crewcheck/app/';
+ const driver=readFileSync(path+'StayAlarmAndroid.java','utf8');
+ const fixture=readFileSync(path+'StayAlarmPhysicalFixtureActivity.java','utf8');
+ const host=readFileSync(path+'StayAlarmHostAndroid.java','utf8');
+ const main=readFileSync(path+'MainActivity.java','utf8');
+ assert.match(driver,/GENERAL_ALERTS_CHANNEL="crewcheck_alerts"/);
+ assert.match(driver,/SYNTHETIC_ALARM_CHANNEL="crewcheck_stay_alarm_qa_v1"/);
+ assert.match(driver,/return StayAlarmHostAndroid\.acceptancePackage\(context\.getPackageName\(\)\)\s*&& StayAlarmPhysicalFixture\.enabled\(context\)/);
+ assert.match(driver,/return usesSyntheticAlarmChannel\(context\)\?SYNTHETIC_ALARM_CHANNEL:GENERAL_ALERTS_CHANNEL/);
+ assert.match(fixture,/if\(!StayAlarmAndroid\.usesSyntheticAlarmChannel\(context\)\)return;/);
+ assert.match(fixture,/setUsage\(AudioAttributes\.USAGE_ALARM\)/);
+ assert.match(fixture,/setSound\(RingtoneManager\.getDefaultUri\(RingtoneManager\.TYPE_ALARM\),audio\)/);
+ assert.match(fixture,/channel\.enableVibration\(true\)/);
+ assert.match(driver,/getNotificationChannel\(channelId\(\)\)/);
+ assert.match(driver,/new Notification\.Builder\(context,channelId\(\)\)/);
+ assert.match(driver,/if\(usesSyntheticAlarmChannel\(context\)\)builder\.setCategory\(Notification\.CATEGORY_ALARM\)/);
+ assert.match(fixture,/if\(!StayAlarmPhysicalFixture\.enabled\(this\)\)\{finish\(\);return;\}\s*prepareSyntheticAlarmChannel\(this\)/);
+ assert.match(host,/PREPARED_HOST_ENABLED=false/);
+ assert.match(host,/PREPARED_OVERNIGHT_LEASE_ENABLED=false/);
+ assert.doesNotMatch(main,/prepareSyntheticAlarmChannel|crewcheck_stay_alarm_qa_v1/);
+});
