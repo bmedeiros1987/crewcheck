@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStayAlarmController } from '../shared/stay-alarm-adapter.mjs';
 import { createStayHostRuntime } from '../shared/stay-alarm-host-runtime.mjs';
-function fixture(){let account='account-a',token='candidate-a';const listeners=new Set(),messages=[],timers=new Map();let timer=0;
+function fixture(){let now=10000;let account='account-a',token='candidate-a';const listeners=new Set(),messages=[],timers=new Map();let timer=0;
  const port={addEventListener:(type,fn)=>listeners.add(fn),removeEventListener:(type,fn)=>listeners.delete(fn),postMessage:raw=>messages.push(JSON.parse(raw))};
- const runtime=createStayHostRuntime({port,readAccount:()=>account,readToken:()=>token,setTimer:fn=>{timers.set(++timer,fn);return timer;},clearTimer:id=>timers.delete(id)});
+ const runtime=createStayHostRuntime({port,readAccount:()=>account,readToken:()=>token,now:()=>now,setTimer:fn=>{timers.set(++timer,fn);return timer;},clearTimer:id=>timers.delete(id)});
  const reply=(request,state,payload)=>listeners.forEach(fn=>fn({data:JSON.stringify({id:request.id,state,payload})}));
  const caps=(owner=account,epoch='epoch-1')=>JSON.stringify({protocol:'crewcheck-stay-alarm-v1',featureEnabled:true,atomicReplace:true,acknowledgedCancel:true,deliveryConfirmed:false,ownerId:owner,ownerEpoch:epoch,permissionGranted:true});
- return {runtime,messages,reply,caps,timers,switchAccount(){account='account-b';token='candidate-b';},logout(){account=null;token=null;}};
+ return {runtime,messages,reply,caps,timers,advance(ms){now+=ms;},changeToken(){token='renewed-candidate';},switchAccount(){account='account-b';token='candidate-b';},logout(){account=null;token=null;}};
 }
 test('OFF: absent scoped port constructs no adapter',()=>assert.equal(createStayHostRuntime({}),null));
 test('verified native identity establishes adapter; candidate token only goes to authenticate',async()=>{const f=fixture(),p=f.runtime.authenticate();assert.equal(f.runtime.ready(),false);assert.equal(f.messages[0].token,'candidate-a');f.reply(f.messages[0],'verified',f.caps());assert.equal(await p,true);assert.equal(f.runtime.permission(),true);});
@@ -315,4 +315,122 @@ test('same-account login after transmitting an unconfirmed cancellation still fe
   assert.equal((await result).state,'unknown');
   assert.equal(await login,false);
   assert.equal(f.runtime.ready(),false);
+});
+
+function sample(f, patch={}) {
+  return JSON.stringify({...JSON.parse(f.caps()), leaseRemainingMillis: 120000, ...patch});
+}
+async function verifiedFixture() {
+  const f=fixture(), auth=f.runtime.authenticate();
+  f.reply(f.messages[0],'verified',sample(f));
+  assert.equal(await auth,true);
+  return f;
+}
+test('a permission read is tokenless, correlated, non-renewing and fails closed for malformed replies',async()=>{
+  const f=await verifiedFixture(), [expiry]=f.timers.values();
+  for(const patch of [
+    {protocol:'wrong'}, {featureEnabled:false}, {ownerId:'foreign'}, {ownerEpoch:'new'},
+    {atomicReplace:false}, {acknowledgedCancel:false}, {deliveryConfirmed:true},
+    {leaseRemainingMillis:0}, {leaseRemainingMillis:0.5}, {leaseRemainingMillis:120001}, {leaseRemainingMillis:18*3600000+1},
+    {leaseRemainingMillis:undefined}, {permissionGranted:'true'}
+  ]){
+    const read=f.runtime.refreshPermission(), msg=f.messages.at(-1);
+    assert.deepEqual(msg,{id:msg.id,action:'capabilities'});
+    assert.equal(f.runtime.permission(),false);
+    f.reply(msg,'ok',sample(f,patch)); await read;
+    assert.equal(f.runtime.permissionState(),'unknown');
+    assert.equal(f.runtime.ready(),true);
+    assert.deepEqual([...f.timers.values()],[expiry]);
+  }
+  const read=f.runtime.refreshPermission(), last=f.messages.at(-1);
+  [...f.timers.values()].at(-1)();await read;
+  f.reply(last,'ok',sample(f));
+  assert.equal(f.runtime.permission(),false);
+  const blocked=await f.runtime.replace({key:'stay-hotel-apz:account-a:x'});
+  assert.equal(blocked.state,'not-programmed');
+  assert.equal(f.messages.at(-1),last);
+});
+test('latest permission read wins even on timeout, refusal and same-session races',async()=>{
+  for(const mode of ['denied','timeout','rejected']){
+    const f=await verifiedFixture();
+    const old=f.runtime.refreshPermission(), late=f.messages.at(-1);
+    const fresh=f.runtime.refreshPermission(), last=f.messages.at(-1);
+    if(mode==='timeout') [...f.timers.values()].at(-1)();
+    else f.reply(last,mode==='denied'?'ok':'rejected',sample(f,{permissionGranted:false}));
+    await fresh;
+    f.reply(late,'ok',sample(f));await old;
+    assert.equal(f.runtime.permissionState(),mode==='denied'?'denied':'unknown');
+    assert.equal(f.runtime.permission(),false);
+  }
+});
+for(const queued of [false,true])test('Settings during authentication invalidates initial permission, queued='+queued,async()=>{
+  const f=fixture(), auth=f.runtime.authenticate();
+  if(!queued)await f.runtime.refreshPermission();
+  f.reply(f.messages[0],'verified',sample(f));
+  if(queued)void f.runtime.refreshPermission();
+  assert.equal(await auth,true);
+  assert.equal(f.runtime.permission(),false);
+  assert.deepEqual(f.messages.map(m=>m.action),['authenticate','capabilities']);
+  f.reply(f.messages.at(-1),'ok',sample(f));
+  await Promise.resolve();
+  assert.equal(f.runtime.permission(),true);
+});
+test('logout, same-account relogin, account switch, expiry and token changes discard a pending grant',async()=>{
+  for(const mode of ['logout','reauth','switch','expiry','token']){
+    const f=await verifiedFixture();
+    const read=f.runtime.refreshPermission(), stale=f.messages.at(-1), old=sample(f);
+    if(mode==='logout'){
+      f.logout();const end=f.runtime.revoke();f.reply(f.messages.at(-1),'revoked',null);await end;
+    } else if(mode==='expiry'){
+      [...f.timers.values()][0]();f.reply(f.messages.at(-1),'suspended',null);
+    } else if(mode==='token') f.changeToken();
+    else {
+      if(mode==='switch')f.switchAccount();
+      const login=f.runtime.authenticate();
+      f.reply(f.messages.at(-1),'verified',sample(f,{ownerEpoch:'new',permissionGranted:false}));
+      assert.equal(await login,true);
+    }
+    f.reply(stale,'ok',old);await read;
+    assert.equal(f.runtime.permission(),false,mode);
+    assert.equal(f.runtime.ready(),['switch','reauth','token'].includes(mode));
+  }
+});
+test('a settings change during the revision read cannot dispatch a now-blocked replacement',async()=>{
+  const f=await verifiedFixture();
+  const schedule=f.runtime.replace({key:'stay-hotel-apz:account-a:x',mode:'relative',
+    alarmAt:'2031-01-17T06:00:00Z',hotelReportAt:'2031-01-17T07:30:00Z',confirmed:true,apzConfirmed:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  const inspect=f.messages.at(-1);
+  assert.equal(JSON.parse(inspect.payload).action,'inspect');
+  const refresh=f.runtime.refreshPermission();
+  f.reply(f.messages.at(-1),'ok',sample(f,{permissionGranted:false}));await refresh;
+  receipt(f,inspect,'not-programmed',0);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.messages.at(-1).action,'capabilities');
+  assert.notEqual((await schedule).state,'scheduled');
+});
+
+test('a shorter native remaining lease closes permission without revoking or extending the original session',async()=>{
+  const f=await verifiedFixture(), initial=f.runtime.session();
+  const first=f.runtime.refreshPermission();
+  f.reply(f.messages.at(-1),'ok',sample(f,{leaseRemainingMillis:500}));await first;
+  f.advance(400);
+  const later=f.runtime.refreshPermission();
+  f.reply(f.messages.at(-1),'ok',sample(f,{leaseRemainingMillis:100000}));await later;
+  assert.equal(f.runtime.permission(),true);
+  f.advance(101);
+  assert.equal(f.runtime.permission(),false);
+  assert.equal(f.runtime.permissionState(),'unknown');
+  [...f.timers.values()].at(-1)();
+  assert.equal(f.runtime.session(),initial);
+  assert.deepEqual(f.messages.map(m=>m.action),['authenticate','capabilities','capabilities']);
+});
+test('permission sampled before a clock rollback or after a lease expires in transit cannot enable scheduling',async()=>{
+  for(const delta of [-5,501]){
+    const f=await verifiedFixture();
+    f.advance(50);
+    const refresh=f.runtime.refreshPermission();f.advance(delta);
+    f.reply(f.messages.at(-1),'ok',sample(f,{leaseRemainingMillis:500}));await refresh;
+    assert.equal(f.runtime.permissionState(),'unknown');
+  }
 });
