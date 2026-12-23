@@ -60,9 +60,12 @@ try{
  const first=await issue(a,{owner:'attacker',session:'attacker',epoch:'attacker'});assert(first.ok);assert.equal(first.record.owner,user.id);assert.notEqual(first.record.session,'attacker');
  const request={...first.record,redemption:'synthetic-attempt-A'};
  const winners=await Promise.all([host.consumeNativeProof(request),host.consumeNativeProof({...request,redemption:'competitor'})]);assert.equal(winners.filter(x=>x.ok).length,1);
- host=createCanonicalWatchHost({pool,verifyJwt:common.verifyJwt,requestToken:common.requestToken,clock:()=>clock});const retry=await host.consumeNativeProof(request);assert(retry.ok&&retry.idempotent);assert.equal(retry.record.leaseDeadline,first.record.leaseDeadline);
+ const [winner,loser]=winners[0].ok?[request,{...request,redemption:'competitor'}]:[{...request,redemption:'competitor'},request];
+ host=createCanonicalWatchHost({pool,verifyJwt:common.verifyJwt,requestToken:common.requestToken,clock:()=>clock});
+ const retry=await host.consumeNativeProof(winner);assert(retry.ok&&retry.idempotent);assert.equal(retry.record.leaseDeadline,first.record.leaseDeadline);
+ assert.equal((await host.consumeNativeProof(loser)).ok,false);
  const sibling=await issue(b);assert(sibling.ok);assert.notEqual(sibling.record.session,first.record.session);
- const staleGetMe=await resolve(a);assert((await host.invalidateCanonicalLogout(a)).ok);assert.equal((await host.issueAfterCanonicalGetMe(a,staleGetMe,native)).ok,false,'logout after getMe before issue is durable');assert.equal((await host.consumeNativeProof(request)).ok,false);assert((await host.consumeNativeProof({...sibling.record,redemption:'B'})).ok,'same owner other login remains independent');
+ const staleGetMe=await resolve(a);assert((await host.invalidateCanonicalLogout(a)).ok);assert.equal((await host.issueAfterCanonicalGetMe(a,staleGetMe,native)).ok,false,'logout after getMe before issue is durable');assert.equal((await host.consumeNativeProof(winner)).ok,false);assert((await host.consumeNativeProof({...sibling.record,redemption:'B'})).ok,'same owner other login remains independent');
  const c=req();await host.invalidateCanonicalLogout(c);assert.equal((await issue(c)).ok,false,'logout before first proof leaves tombstone');
  const d=req(),grant=await issue(d);const race=await Promise.all([host.invalidateCanonicalLogout(d),host.consumeNativeProof({...grant.record,redemption:'D'})]);assert(race[0].ok);assert.equal((await host.consumeNativeProof({...grant.record,redemption:'D'})).ok,false,'no use after logout commit regardless race winner');
  if(!mysqlMode){const e=req(),g=await issue(e),r={...g.record,redemption:'E'};failCommit=true;await assert.rejects(host.consumeNativeProof(r),/commit/);failCommit=false;lostAck=true;await assert.rejects(host.consumeNativeProof(r),/uncertain/);lostAck=false;assert((await host.consumeNativeProof(r)).idempotent);}
