@@ -15,18 +15,33 @@ export function createMysqlWatchGrantAdapter({ pool, authorityProducer, clock, n
     throw new TypeError('Explicit transaction pool, clock and REAL authority producer required');
   // The host producer MUST authenticate getMeContext itself. Never pass request
   // JSON as an authority; the adapter accepts only a host capability/context.
-  async function transaction(work) {
+  async function transaction(work, {rollbackDenied = false} = {}) {
     const c = await pool.getConnection();
+    let reusable = true;
     try {
       // Fresh committed epoch after waiting on its lock, including under MySQL's
       // default REPEATABLE READ. No state/authority cached across transactions.
       await c.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
       await c.beginTransaction();
       const result = await work(c);
+      // The issuer may have inserted or renewed the registry row before
+      // validating the binding and the remaining lease. Reject atomically.
+      if (rollbackDenied && result?.ok !== true) {
+        reusable = false;
+        await c.rollback();
+        reusable = true;
+        return result;
+      }
       await c.commit(); // uncertain commit throws; never expose an accepted grant
       return result;
-    } catch (error) { try { await c.rollback(); } catch {} throw error; }
-    finally { c.release(); }
+    } catch (error) {
+      if (reusable) {
+        try { await c.rollback(); }
+        catch { reusable = false; }
+      }
+      if (!reusable) c.destroy();
+      throw error;
+    } finally { if (reusable) c.release(); }
   }
   async function read(c,id,locked=false) {
     const [rows] = await c.execute(locked?SQL.lock:SQL.find,[id]);
@@ -59,7 +74,7 @@ export function createMysqlWatchGrantAdapter({ pool, authorityProducer, clock, n
         if(!result.ok)return result;
         await c.execute(SQL.insert,[proofId,JSON.stringify(result.record)]);
         return result;
-      });
+      }, {rollbackDenied:true});
     },
     async consume(request) {
       if(!validId(request?.proofId))return denied('invalid_proof');

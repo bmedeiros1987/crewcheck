@@ -48,7 +48,14 @@ async function canonicalLogout(req,res,db){
  if(req.method!=='POST')return sendJson(res,405,{ok:false,code:'METHOD_NOT_ALLOWED'});
  // Turning admission OFF must not skip cleanup of a previously issued JTI.
  let priorWatchSession=false;
- try{const p=verifyJwt(requestToken(req));priorWatchSession=typeof p?.jti==='string'&&/^watch1_[0-9a-f]{64}$/.test(p.jti);}catch{}
+ try {
+  const p=verifyJwt(requestToken(req));
+  priorWatchSession=typeof p?.jti==='string'&&/^watch1_[0-9a-f]{64}$/.test(p.jti);
+ } catch {
+  // An unavailable verifier is not evidence of a legacy (JTI-less) login.
+  clearAuthCookie(res);
+  return sendJson(res,503,{ok:false,watchAuthorityRevoked:false,code:'WATCH_REVOCATION_UNCONFIRMED'});
+ }
  if(flag('CREWCHECK_WATCH_AUTHORITY_ENABLED')||priorWatchSession){
   try{const result=await watchHost(db).invalidateCanonicalLogout(req);clearAuthCookie(res);return sendJson(res,result.ok?200:401,{ok:result.ok,watchAuthorityRevoked:result.ok,message:result.ok?'Sessão encerrada.':'Não foi possível confirmar a revogação Watch.'});}
   catch{clearAuthCookie(res);return sendJson(res,503,{ok:false,watchAuthorityRevoked:false,code:'WATCH_REVOCATION_UNCONFIRMED'});}
@@ -1324,7 +1331,16 @@ export async function handleAuthRoute(req, res, url) {
     await config(res);
     return true;
   }
-  const db = await dbPool();
+  const exiting = url.pathname === '/api/auth/logout' && req.method === 'POST';
+  let db;
+  try { db = await dbPool(); } catch (error) {
+    if (!exiting) throw error;
+  }
+  if (!db && exiting) {
+    clearAuthCookie(res);
+    sendJson(res, 503, { ok: false, watchAuthorityRevoked: false, code: 'WATCH_REVOCATION_UNCONFIRMED' });
+    return true;
+  }
   if (!db) {
     sendJson(res, 503, { ok: false, message: 'Banco Aiven indisponível.' });
     return true;

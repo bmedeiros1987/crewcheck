@@ -12,7 +12,7 @@ export function createCanonicalWatchHost({pool,verifyJwt,requestToken,clock=Date
   const held=contexts.get(context);if(!held)return null;
   const live=principal(held.req);if(!live||live.token!==held.token||live.owner!==held.owner||live.session!==held.session)return null;
   if(accountRequired){
-   const [rows]=await c.execute('SELECT p.public_id, a.must_change_password FROM crewcheck_platform_profiles p JOIN crewcheck_platform_accounts a ON a.email=p.email WHERE p.email=? LIMIT 1',[live.email]);
+   const [rows]=await c.execute('SELECT p.public_id, a.must_change_password FROM crewcheck_platform_profiles p JOIN crewcheck_platform_accounts a ON a.email=p.email WHERE p.email=? LIMIT 1 FOR UPDATE',[live.email]);
    if(rows.length!==1||rows[0].public_id!==live.owner||rows[0].must_change_password)return null;
   }
   return live;
@@ -35,5 +35,6 @@ export async function captureCanonicalGetMe(me,req,db){
  let status=0,payload=null;
  const sink={writeHead(code){status=code;},end(raw){try{payload=JSON.parse(raw);}catch{payload=null;}}};
  await me(req,sink,db);
+ if(!status||status>=500)throw new Error('Canonical session check unavailable');
  return status===200&&payload?.ok===true&&payload?.authenticated===true?payload.user:null;
 }
