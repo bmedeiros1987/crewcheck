@@ -29,6 +29,7 @@ try {
   await Promise.all([seenOld.reload(), current.reload()]);
   const dialog = page => page.getByRole('dialog', { name: 'O que mudou no CrewCheck' });
   await Promise.all([returning, seenOld, admin].map(p => dialog(p).waitFor({ timeout: 8000 })));
+  assert.equal(await returning.evaluate(() => document.activeElement?.textContent), 'Entendi', 'foco inicial no botão');
   await returning.waitForTimeout(3500);
   for (const [name, p] of Object.entries({ fresh, current, guest, elsewhere, busy })) assert.equal(await dialog(p).count(), 0, `não abre: ${name}`);
   assert.equal(await fresh.evaluate(k => localStorage.getItem(k), SEEN), ids[0], 'primeira visita só registra a versão');
