@@ -19,8 +19,8 @@ const names = ['positioningContext', 'positioningSearchKey', 'readPositioningSea
 const constants = source.statements.filter(ts.isVariableStatement).filter(node => node.declarationList.declarations.some(decl => ['POSITIONING_ERROR_CACHE_MS', 'SMART_DEPARTURE_FLIGHT_THRESHOLD_KM'].includes(decl.name.getText(source))));
 const cached = new Map();
 const storage = { get: (key, fallback) => cached.get(key) ?? fallback, set: (key, value) => cached.set(key, value) };
-const runtime = new Function('storage', 'getStoredUser', 'departureConfirmedSameDayPositioning', 'departurePresentationDateTime', 'nearestDepartureAirport', 'eventRouteOrigin', compile([...names.map(name => functions.get(name).getText(source)), ...constants.map(node => node.getText(source))].join('\n')) + '; return { readPositioningSearch, writePositioningSearch, departurePositioningPlan, POSITIONING_ERROR_CACHE_MS };')(
-  storage, () => ({id:'synthetic-A'}), event => Boolean(event.confirmed), () => new Date('2026-10-03T12:00:00Z'), () => null, () => 'synthetic-origin',
+const runtime = new Function('storage', 'getStoredUser', 'departureConfirmedSameDayPositioning', 'departurePresentationDateTime', 'nearestDepartureAirport', 'eventRouteOrigin', 'departureAreaKey', compile([...names.map(name => functions.get(name).getText(source)), ...constants.map(node => node.getText(source))].join('\n')) + '; return { readPositioningSearch, writePositioningSearch, departurePositioningPlan, POSITIONING_ERROR_CACHE_MS };')(
+  storage, () => ({id:'synthetic-A'}), event => Boolean(event.confirmed), () => new Date('2026-10-03T12:00:00Z'), () => null, () => 'synthetic-origin', () => 'synthetic-origin',
 );
 // Execute the actual component decision expressions, including their confirmed-record precedence.
 const departureFunction = functions.has('AirportDeparture') ? 'AirportDeparture' : 'Departure';

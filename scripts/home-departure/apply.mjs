@@ -15,6 +15,26 @@ if (!source.includes('function homeDepartureFor(')) {
     '  const positioningRecord = departurePositioningRecord(event);\n  const positioningDeparture = positioningPlan.requiresFlight && positioningPlan.sameDayConfirmed ? positioningDepartureFor(positioningRecord, route?.clientOrigin ?? eventRouteOrigin(event)) : null;\n', 2);
   replace(': departureCivilDateLabel(event, estimate.leaveDate);', ': departureCivilDateLabel(event, positioningDeparture?.leaveAt || estimate.leaveDate);');
   replace('<strong>{estimate.travelLabel}</strong>', "<strong>{positioningDeparture ? `${positioningDeparture.travelMinutes} min + ${FLIGHT_CHECK_IN_MINUTES} min no aeroporto` : estimate.travelLabel}</strong>");
+  // O GPS muda a cada leitura; o voo encontrado vale para a região do aeroporto, não para um ponto exato.
+  replace("event.canonical?.startDateTime || '', eventRouteOrigin(event)]);", "event.canonical?.startDateTime || '', departureAreaKey(event)]);");
+  replace('function positioningContext(', `const DEPARTURE_AREA_KEY = 'crewcheck_departure_area';
+/** Só o código do aeroporto mais próximo fica guardado, por conta e por 12 h. */
+function departureArea(event: ZeroLeg): { origin: string; airport: AirportMapPoint | null } {
+  const origin = eventRouteOrigin(event), account = String(getStoredUser()?.id || '');
+  const airport = nearestDepartureAirport(origin);
+  if (airport) { storage.set(DEPARTURE_AREA_KEY, JSON.stringify({ account, code: airport.code, at: Date.now() })); return { origin, airport }; }
+  if (origin) return { origin, airport: null };
+  try {
+    const saved = JSON.parse(storage.get(DEPARTURE_AREA_KEY, 'null'));
+    if (saved?.account === account && Date.now() - saved.at >= 0 && Date.now() - saved.at < 12 * 60 * 60_000) return { origin: '', airport: airportPoint(saved.code) };
+  } catch {}
+  return { origin: '', airport: null };
+}
+function departureAreaKey(event: ZeroLeg): string {
+  const area = departureArea(event);
+  return area.airport?.code || area.origin;
+}
+function positioningContext(`);
   replace('function AirportDeparture(', `function positioningDepartureFor(record: any, origin: string) {
   if (!record) return null;
   return positioningLeave(record.departureAt, departureOriginAirportDistanceKm({ origin: record.origin } as ZeroLeg, origin));
@@ -23,13 +43,14 @@ if (!source.includes('function homeDepartureFor(')) {
 function homeDepartureFor(events: ZeroLeg[], now = Date.now()) {
   const event = nextDepartureEvent(events, new Date(now));
   if (event.placeholder || !isDepartureEligibleEvent(event)) return null;
-  const origin = eventRouteOrigin(event), estimate = smartDepartureEstimate(event, null, Number(storage.get('crewcheck_departure_margin', '15')) || 15);
+  const area = departureArea(event), origin = area.origin || (area.airport ? coordsLabel(area.airport.lat, area.airport.lon) : '');
+  const estimate = smartDepartureEstimate(event, { ok: false, clientOrigin: origin } as RoutePreviewInfo, Number(storage.get('crewcheck_departure_margin', '15')) || 15);
   const record = departureConfirmedSameDayPositioning(event) ? departurePositioningRecord(event) : null;
   const summary = homeDepartureSummary({
     now, presentationAt: estimate.presentationDate.getTime(), airport: event.origin, originKnown: Boolean(origin),
     distanceKm: origin ? departureOriginAirportDistanceKm(event, origin) : null, flightThresholdKm: SMART_DEPARTURE_FLIGHT_THRESHOLD_KM,
     ground: { leaveAt: estimate.leaveDate, clock: estimate.leaveLabel, travelLabel: estimate.travelLabel, live: estimate.source !== 'estimated' },
-    flight: record ? { label: positioningRecordLabel(record), leave: positioningDepartureFor(record, origin) } : null,
+    flight: record ? { label: positioningRecordLabel(record), leave: positioningDepartureFor(record, area.origin) } : null,
   });
   return summary && { event, summary };
 }
@@ -37,6 +58,8 @@ function HomeDepartureEntry({ events, setView }: { events: ZeroLeg[]; setView: (
   const [, refresh] = useState(0);
   useEffect(() => {
     const update = () => refresh((value) => value + 1), timer = window.setInterval(update, 60_000);
+    // Nunca pede permissão ao abrir o app; só usa a que você já deu.
+    navigator.permissions?.query({ name: 'geolocation' }).then((permission) => permission.state === 'granted' ? getCurrentGeoPosition().then((position) => { storage.set('crewcheck_last_geo', coordsLabel(position.lat, position.lng)); update(); }) : undefined).catch(() => undefined);
     window.addEventListener('crewcheck:positioning-updated', update);
     return () => { window.clearInterval(timer); window.removeEventListener('crewcheck:positioning-updated', update); };
   }, []);
