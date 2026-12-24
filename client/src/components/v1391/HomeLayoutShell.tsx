@@ -133,8 +133,8 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
   const headingHost = editorOnly ? document.getElementById('cc-menu-fixed-heading') : null;
   return <section className="cc-home-layout" data-home-mode={preference.mode} data-home-preview={editing ? 'true' : 'false'}>
     <header className="cc-home-layout-heading">
-      <div><small>INÍCIO</small><strong>{modeCopy[preference.mode].label}</strong><span>{modeCopy[preference.mode].detail}</span></div>
-      <button type="button" ref={personalizeRef} onClick={beginEdit}><SlidersHorizontal aria-hidden="true"/> Personalizar início</button>
+      <div><strong>{modeCopy[preference.mode].label}</strong></div>
+      <button type="button" ref={personalizeRef} className="cc-home-personalize" aria-label="Personalizar início" title="Personalizar início" onClick={beginEdit}><SlidersHorizontal aria-hidden="true"/></button>
     </header>
 
     {editing && <section className="cc-home-layout-editor" aria-labelledby="cc-home-layout-editor-title">
@@ -156,7 +156,7 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
           </article>;
         })}
       </div>}
-      <footer><button type="button" onClick={restore}><RotateCcw/> Restaurar padrão</button><span/><button type="button" onClick={cancel}>Cancelar</button><button type="button" className="primary" onClick={save}><Check/> Salvar</button></footer>
+      <footer className="cc-home-editor-actions"><button type="button" className="primary" onClick={save}><Check aria-hidden="true"/> Salvar</button><button type="button" onClick={cancel}><X aria-hidden="true"/> Cancelar</button><button type="button" className="restore" onClick={restore}><RotateCcw aria-hidden="true"/> Restaurar padrão</button></footer>
     </section>}
 
     <p className="cc-home-layout-status" role="status" aria-live="polite">{status}</p>

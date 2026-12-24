@@ -58,3 +58,6 @@ html body #root .cz-app[data-version] .cc-home-roster-clock strong { font-size:c
 html body #root .cz-app[data-version] .cc-home-roster-days button>span { height:auto!important; line-height:1!important; font-size:.75rem!important; }
 
 html body #root .cz-app[data-version] .cc-home-roster-list>button.cc-roster-token { --cc-quick-accent:var(--cc-roster-accent); }
+
+html body #root .cz-app[data-version] .cc-home-roster .cc-home-roster-today { display:grid; place-items:center; width:52px; min-height:52px!important; padding:0!important; color:#3b9bed!important; }
+html[data-crew-theme="light"] body #root .cz-app[data-version] .cc-home-roster .cc-home-roster-today { color:#0b65c2!important; }

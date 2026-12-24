@@ -19,6 +19,7 @@ import CrewCheckPulse from '${path.resolve('client/src/components/pulse/CrewChec
 import {FlightDeckContextUnavailable} from '${path.resolve('client/src/components/navigation/FlightDeckNavigationContext.tsx')}';
 import {InternalHeaderFrame} from '${path.resolve('client/src/components/navigation/InternalHeaderFrame.tsx')}';
 import {AlertCenter} from '${path.resolve('client/src/components/alerts/AlertCenter.tsx')}';
+import {BackSymbol,TodayCalendarIcon} from '${path.resolve('client/src/components/navigation/HeaderSymbols.tsx')}';
 import * as reviews from '${path.resolve('client/src/lib/alertReviewStore.ts')}';
 import * as ground from '${path.resolve('client/src/lib/groundAlertDispositions.ts')}';
 const {isGroundAlertIgnored,GROUND_DISPOSITION_EVENT}=ground;

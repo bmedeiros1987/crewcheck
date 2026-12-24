@@ -49,6 +49,7 @@ import '@/launch-v13-9-1.css';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import '@/components/v1397/roster-premium.css';
 import { useRosterLayout } from './useRosterLayout';
+import { TodayCalendarIcon } from '@/components/navigation/HeaderSymbols';
 import './roster-layout.css';
 
 type RosterEvent = {
@@ -197,7 +198,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const privacy = useFinancialPrivacy();
   const money = (value: number | null) => privacy.text(formatMoney(value));
   const currencyMoney = (value: number, currency = 'BRL') => privacy.text(formatCurrencyMoney(value, currency));
-  const { layout, zoom, choose, chooseZoom, message } = useRosterLayout();
+  const { layout, zoom, choose, chooseZoom, showOnce, message } = useRosterLayout();
   const categoryFilter = useRosterCategoryFilter(events);
   const allOrdered = useMemo(() => [...events]
     .filter((event) => !event.placeholder && !event.id?.includes('placeholder'))
@@ -216,6 +217,11 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   useEffect(() => {
     const context = peekPendingNavigationContext('roster');
     if (context?.sourceView === 'alerts') return;
+    if (context?.sourceView === 'home-today' || context?.sourceView === 'footer') {
+      consumePendingRosterFocus();
+      if (context.sourceView === 'home-today') showToday(); else showFullRoster();
+      return;
+    }
     const focus = consumePendingRosterFocus();
     if (!focus && !context?.programId) return;
     categoryFilter.reset();
@@ -231,6 +237,23 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     setSelectedDay(iso);
     setPendingRosterFocusIso(iso);
     if (selectedMonth !== month) setSelectedMonth(month);
+  }, []);
+  // Home's calendar: today's program. Footer: the whole month from the top.
+  function showToday() {
+    const iso = isoFromDate(new Date());
+    categoryFilter.reset();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (!months.includes(iso.slice(0, 7))) { showOnce('month'); setRosterFocusStatus('Sua escala não inclui a data de hoje.'); return; }
+    setSelectedMonth(iso.slice(0, 7)); setSelectedDay(iso); showOnce('day');
+  }
+  function showFullRoster() {
+    setRosterFocusStatus(''); setSelectedDay(''); showOnce('month');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+  useEffect(() => {
+    // Footer tap while the roster is already open: no remount, so listen for it.
+    window.addEventListener('crewcheck:roster-full', showFullRoster);
+    return () => window.removeEventListener('crewcheck:roster-full', showFullRoster);
   }, []);
   function focusAlertDate(date: string) {
     categoryFilter.reset();
@@ -327,14 +350,14 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   }
 
   return <div className="cc-roster-premium-v1397">
-    <V139Header title="Escala" detail=""/>
+    <V139Header title="Escala" detail="" hideBrand/>
     {roster && <AlertRosterNavigation roster={roster} onFocus={focusAlertDate}/>}
 
     <section className="cc-roster-period-v1399" aria-label="Período da escala">
 
       <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, ' $1')}</option>)}</select></label>
-      <button type="button" onClick={goToday}><Clock/> Hoje</button>
-      <p className="cc-roster-period-count" role="status">{periodEvents.length} programações {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
+      <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
+      <p className="cc-roster-period-count" role="status">{periodEvents.length} {periodEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
 
     <div className="cc-roster-top-controls cc-roster-compact-actions">

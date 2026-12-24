@@ -3,7 +3,7 @@ import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';
 const source=ts.createSourceFile('Home.tsx',fs.readFileSync('client/src/pages/Home.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const fn=source.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='BottomNav');assert(fn,'real BottomNav required');
 const code=ts.transpileModule(fn.getText(source),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText;
-const scope={React,...React,...icons,HomeIcon:icons.Home,storage:{get:(_k,f)=>f,set:()=>{}},document:{body:{}},createPortal:n=>n};vm.runInNewContext(code+'\nthis.Nav=BottomNav;',scope);
+const scope={React,...React,...icons,HomeIcon:icons.Home,TodayCalendarIcon:icons.CalendarDays,storage:{get:(_k,f)=>f,set:()=>{}},document:{body:{}},createPortal:n=>n};vm.runInNewContext(code+'\nthis.Nav=BottomNav;',scope);
 const items=[...fn.getText(source).matchAll(/\['(\w+)','([^']+)',\w+\]/g)].map(m=>m[1]);assert.equal(items.length,5);
 let cases=0;for(const view of [...items,'salary','routine','radar']){
  const html=renderToStaticMarkup(React.createElement(scope.Nav,{view,setView:()=>{},openMenu:()=>{},alertCount:2}));

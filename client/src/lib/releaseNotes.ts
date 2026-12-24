@@ -5,6 +5,22 @@ export type ReleaseNote = { id: string; date: string; title: string; items: stri
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    id: '2026-12-24-simbolos', date: '24/12/2026', title: 'Telas mais limpas e com símbolos',
+    items: [
+      'Início: o calendário com o dia de hoje abre a escala direto em hoje.',
+      'Rodapé: "Escala" mostra o dia de hoje no ícone e abre o mês completo.',
+      'Voltar: o botão mostra o símbolo da tela para onde você vai.',
+      'Radar: os botões não são mais cortados, e "Acompanhados" ficou mais espaçado.',
+      'Personalizar: Salvar e Cancelar lado a lado, com Restaurar padrão embaixo.',
+      'Menos textos e explicações nas telas principais.',
+    ],
+    technical: [
+      'O corte no hover vinha de overflow:hidden em .cz-tool-actions somado a translateY(-1px).',
+      'Abrir em hoje ou pelo rodapé não altera a preferência de visualização salva.',
+      'scripts/ui-symbols roda por último na preparação e falha se Brand ou BottomNav mudarem.',
+    ],
+  },
+  {
     id: '2026-12-24-radar-diarias', date: '24/12/2026', title: 'Radar, diárias e avisos mais claros',
     items: [
       'Radar: o portão informado aparece direto no cartão. Toque no ícone de informação para lembrar que ele pode mudar.',
