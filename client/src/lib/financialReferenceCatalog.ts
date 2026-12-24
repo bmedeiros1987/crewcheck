@@ -4,27 +4,31 @@ export const FINANCIAL_SOURCES = Object.freeze({
   cabin:'https://aeronautas.org.br/wp-content/uploads/2025/12/20251208-ACT-Aeronautas-Comissarios-25-27_v9-site.pdf',
   pilots:'https://aeronautas.org.br/wp-content/uploads/2025/12/20251209-ACT-Aeronautas-Pilotos-25-27_v13-site.pdf',
   inpc:'https://ftp.ibge.gov.br/Precos_Indices_de_Precos_ao_Consumidor/IPCA/Fasciculo_Indicadores_IBGE/2025/ipca-inpc_202511caderno.pdf',
+  inpc2026:'https://ftp.ibge.gov.br/Precos_Indices_de_Precos_ao_Consumidor/IPCA/Fasciculo_Indicadores_IBGE/ipca-inpc_202611caderno.pdf',
   inss:'https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal',
   irrf:'https://www.gov.br/receitafederal/pt-br/assuntos/meu-imposto-de-renda/tabelas/2026',
 });
 export type FinancialCrewRole='cabin'|'copilot'|'captain';
 export type EmploymentStage='probation'|'regular';
 export const FLOOR_REFERENCE_VERSION='tam-floor-with-co:2025-12:inpc-2025-11:v1';
+/** Second ACT year: full INPC 4.89% on top of the first adjustment, without intermediate rounding. Estimate. */
+export const FLOOR_ESTIMATE_VERSION='tam-floor-with-co:2026-12:inpc-2026-11:estimate-v1';
 const printedFloors = {cabin:{probation:269480,regular:301365},copilot:{probation:579800,regular:953360},captain:{probation:1112271,regular:1638463}} as const;
 const roles=new Set(Object.keys(printedFloors));
 
 /** A floor including CO is not a guaranteed individual base salary. No writes,
  * automatic adoption, annual carry-forward or second indexation take place. */
 export function salaryFloorReference(args:{company:string;role:FinancialCrewRole;stage:EmploymentStage;month:string}) {
-  if(args.company!=='TAM'||!roles.has(args.role)||!['probation','regular'].includes(args.stage)||!payrollMonthBounds(args.month)||args.month<'2025-12'||args.month>'2026-11')return null;
+  if(args.company!=='TAM'||!roles.has(args.role)||!['probation','regular'].includes(args.stage)||!payrollMonthBounds(args.month)||args.month<'2025-12'||args.month>'2027-11')return null;
+  const secondYear=args.month>='2026-12',version=secondYear?FLOOR_ESTIMATE_VERSION:FLOOR_REFERENCE_VERSION;
   const printedMinor=printedFloors[args.role][args.stage];
-  const amountMinor=Number((BigInt(printedMinor)*10209n+5000n)/10000n);
-  return Object.freeze({id:`${FLOOR_REFERENCE_VERSION}:${args.role}:${args.stage}`,version:FLOOR_REFERENCE_VERSION,
+  const amountMinor=secondYear?Number((BigInt(printedMinor)*10209n*10489n+50000000n)/100000000n):Number((BigInt(printedMinor)*10209n+5000n)/10000n);
+  return Object.freeze({id:`${version}:${args.role}:${args.stage}`,version,estimated:secondYear,
     company:'TAM' as const,role:args.role,stage:args.stage,month:args.month,currency:'BRL' as const,amountMinor,
     kind:'derived_floor_including_co' as const,includesCO:true as const,individualSalaryGuaranteed:false as const,
-    requiresConfirmation:true as const,effectiveFrom:'2025-12-01',effectiveTo:'2026-11-30',
-    printedMinor,adjustmentBasisPoints:209,inpcBasisPoints:418,
-    sources:Object.freeze([args.role==='cabin'?FINANCIAL_SOURCES.cabin:FINANCIAL_SOURCES.pilots,FINANCIAL_SOURCES.inpc]),
+    requiresConfirmation:true as const,effectiveFrom:secondYear?'2026-12-01':'2025-12-01',effectiveTo:secondYear?'2027-11-30':'2026-11-30',
+    printedMinor,adjustmentBasisPoints:209,inpcBasisPoints:418,secondAdjustmentBasisPoints:secondYear?489:null,
+    sources:Object.freeze([args.role==='cabin'?FINANCIAL_SOURCES.cabin:FINANCIAL_SOURCES.pilots,FINANCIAL_SOURCES.inpc,...(secondYear?[FINANCIAL_SOURCES.inpc2026]:[])]),
     clauses:'2.3.1/2.3.2',unconfigured:Object.freeze(['chiefSupplement','personalDeductions'])});
 }
 

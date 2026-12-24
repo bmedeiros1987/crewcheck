@@ -3,7 +3,7 @@ import { formatWeatherNoticeDetails } from '../../../shared/weatherNoticeDetails
 import { openStayProgramEditor as editOperationalStay } from '@/lib/stayEditorNavigation';
 import { readStayOperationalProjection, selectCurrentStayOperationalProjection } from '@/lib/stayOperationalProjection';
 import {resolveRegulationProgram,regulationProgramDay} from '@shared/regulationScenarioPrefill.mjs';
-import {cabinSalaryRateReference,cabinSalaryRatePendingScope} from '@/lib/cabinSalaryRateReference';
+import {defaultSalaryRates} from '@/lib/cabinSalaryRateReference';
 import { EscalaContactButton } from '@/components/EscalaContact';
 import ConciergeFinancialPreview from '@/components/finance/ConciergeFinancialPreview';
 import {HomeFinancialEstimateProvider} from '@/components/finance/HomeFinancialEstimate';
@@ -3728,7 +3728,7 @@ type ActCompensationConfig = {
   configured: boolean;
   source: string;
   requiresManualFunction: boolean;
-  pendingTariff?: { productionMonth: string; rateMonth: string; reason: 'awaiting_december_2026_inpc' };
+  tariffEstimate?: { rateMonth: string; km: boolean };
 };
 type FlightEarningRow = {
   iso: string;
@@ -3825,8 +3825,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const act = resolveActFinancialRules(roster);
   const effectiveDate = rosterFinancialDate(roster);
   const cabin=act.profileLabel==='Comissário(a) - ACT 2025/2027';
-  const variableReference=cabin?cabinSalaryRateReference(`${roster.year}-${String(roster.month).padStart(2,'0')}`):null;
-  const defaultRates=cabin?(variableReference||{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN}):act.salary;
+  const {rates:defaultRates,estimatedRateMonth:estimatedMonth,description:rateDescription}=defaultSalaryRates(`${roster.year}-${String(roster.month).padStart(2,'0')}`,{printed:act.salary,cabin,requiresManualFunction:act.requiresManualFunction});
   const legacyMetric = readOptionalNumberSetting('crewcheck_act_km_metric_brl');
   const dayOverride = readOptionalNumberSetting('crewcheck_act_day_km_metric_brl');
   const nightOverride = readOptionalNumberSetting('crewcheck_act_night_km_metric_brl');
@@ -3841,6 +3840,10 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const nightKmMetric = nightOverride ?? learnedNight ?? defaultRates.nightKm;
   const reserveHourMetric = reserveOverride ?? learnedReserve ?? defaultRates.reserveHour;
   const standbyHourMetric = standbyOverride ?? learnedStandby ?? defaultRates.standbyHour;
+  const dayKmDefault = (dayOverride ?? legacyMetric ?? learnedDay) === null;
+  const nightKmDefault = (nightOverride ?? learnedNight) === null;
+  const reserveDefault = (reserveOverride ?? learnedReserve) === null;
+  const standbyDefault = (standbyOverride ?? learnedStandby) === null;
   const chiefPerSector = readNumberSetting('crewcheck_act_chief_sector_brl', 0);
   const instructorPerSector = readNumberSetting('crewcheck_act_instructor_sector_brl', 0);
   const basePay = readOptionalNumberSetting('crewcheck_salary_base_brl') ?? learnedBase ?? 0;
@@ -3855,11 +3858,9 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const hasOverride = [dayOverride, nightOverride, reserveOverride, standbyOverride, legacyMetric].some((value) => value !== null);
   const hasLearned = [learnedDay, learnedNight, learnedReserve, learnedStandby, learnedBase].some((value) => value !== null);
   return applyMonthlySalaryInputs({
-    // This reason is specific to the documented December/2026 adjustment;
-    // it neither supplies a tariff nor extends the previous reference window.
-    pendingTariff: cabin && !act.requiresManualFunction && roster.year === 2026 && roster.month === 11 && cabinSalaryRatePendingScope(roster)
-      && (!Number.isFinite(dayKmMetric) || !Number.isFinite(nightKmMetric))
-      ? {productionMonth:'2026-11',rateMonth:'2026-12',reason:'awaiting_december_2026_inpc' as const} : undefined,
+    // Marks defaults still in use; reviewed or manual rates are not estimates.
+    ...(estimatedMonth && [dayKmDefault, nightKmDefault, reserveDefault, standbyDefault].some(Boolean)
+      ? { tariffEstimate: { rateMonth: estimatedMonth, km: dayKmDefault || nightKmDefault } } : {}),
     kmMetric: dayKmMetric,
     dayKmMetric,
     nightKmMetric,
@@ -3879,7 +3880,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     configured,
     source: act.profileLabel + ' · ' + act.legalReference
       + (hasOverride ? ' · calibração manual da conta' : '') + (hasLearned ? ' · demonstrativo revisado da conta' : '')
-      + (cabin?' · '+(variableReference?.description||'Reajuste/tarifa da competência sem evidência; não calculável'):' · referência ACT impressa; conferir competência')
+      + ' · ' + rateDescription
       + ' · estimativa atual usa janela operacional 22:00–05:00; enquadramento remuneratório corporativo pendente. Grupos de tarifa base/majorada não equivalem a KM diurno/noturno físico',
     requiresManualFunction: act.requiresManualFunction,
   },`${roster.year}-${String(roster.month).padStart(2,'0')}`,readMonthlyFinancialSettings(`${roster.year}-${String(roster.month).padStart(2,'0')}`));
@@ -4427,6 +4428,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
   const calculated = useMemo(() => calculatePerDiem(events, bundle.roster), [bundle.roster, revision]);
   const forecast = forecastOverride || calculated;
 
+  const isEstimatedAllowance = (row: { rateSource?: string }) => Boolean(row.rateSource?.endsWith('indexed_enterprise_estimate'));
   const pendingTaxiRows = forecast.monthlyUnclassifiedItems.filter(item => item.pendingKind === 'taxi_rate');
   const itemCount = forecast.monthlyRows.length + pendingTaxiRows.length;
   const itemLabel = `${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`;
@@ -4464,6 +4466,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
       {!controls && <p className="cc-per-diem-competence">Competência: {competence}</p>}
       {rangeLabel && !controls && <p>{rangeLabel}</p>}
       <p>Estimativa por moeda · sem confirmação de pagamento.</p>
+      {forecast.monthlyRows.some(isEstimatedAllowance) && <p data-tariff-estimate>Diária nacional de dezembro/2026 estimada com o INPC de 4,89%. Confira com o demonstrativo da LATAM.</p>}
     </section>
     </FinancialScreen>
     <FinancialActApplicability pending={forecast.monthlyUnclassifiedItems.filter(item => item.actCause && item.iso)} preset={forecast.monthlyRows.some(item=>item.rateSource?.startsWith('system_default:'))}/>
@@ -4511,7 +4514,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
       {forecast.monthlyRows.length ? [...forecast.monthlyRows].sort((a,b)=>a.iso.localeCompare(b.iso)).map((row, index) =>
         <div className="cz-finance-row" data-financial-iso={row.iso} data-financial-currency={row.currency} key={row.iso + '-' + row.label + '-' + index}>
           <span>{row.date}</span>
-          <strong>{row.label} · {row.airport}</strong>
+          <strong>{row.label} · {row.airport}{isEstimatedAllowance(row) ? ' · estimativa' : ''}</strong>
           <b><MoneyText value={moneyCurrency(row.value, row.currency)}/></b>
           <details className="cc-per-diem-source"><summary>Origem e regra{row.convertedBRL === null ? ' · cotação pendente' : ''}</summary><small>{privacy.text(row.source)}</small>{row.currency!=='BRL'&&row.convertedBRL!==null&&<small>Estimativa em reais: {moneyBRL(row.convertedBRL)}</small>}{row.fxReferences?.map((quote,index)=><small key={index}>{quote.source} · referência {quote.asOf}{quote.retrievedAt?` · consulta ${quote.retrievedAt}`:''}</small>)}</details>
         </div>
@@ -4625,7 +4628,7 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
       const rows = financialRowsInRange(snapshots.flatMap(item=>item.snapshot.salary.rows),range);
       const rowAvailable = (row: FlightEarningRow) => row.distanceKnown && row.timeKnown && Number.isFinite(row.total) && selected.some(item=>item.snapshot.salary.rows.includes(row) && item.snapshot.salary.configured && !item.snapshot.salary.config.requiresManualFunction);
       return <><Brand back/><section className="cc-per-diem-content cc-salary-history" aria-label="Previsão salarial">
-        <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact"><h1>Salário</h1><p>Estimativa do próximo ciclo</p></section></FinancialScreen>
+        <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact"><h1>Salário</h1><p>Estimativa do próximo ciclo</p>{selected.some(item=>item.snapshot.salary.config.tariffEstimate)&&<p data-tariff-estimate>Tarifas de dezembro/2026 estimadas com o INPC de 4,89%. Confira com a folha da LATAM.</p>}</section></FinancialScreen>
         <PayrollPaymentCard basis={basis} chooseBasis={chooseBasis} availableMonths={availableMonths} selectReferenceMonth={selectReferenceMonth} snapshots={snapshots.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary:item.snapshot.salary,publishedDays:item.roster.days.map(day=>day.date),presetScope:financialPresetScope(item.roster,readFinancialActApplicability())}))} requestRange={requestRange} extraDetails={<><SalaryBreakdownChart gross={gross} deductions={deductionScopeReady?selected.reduce((sum,item)=>sum+item.snapshot.salary.inss+item.snapshot.salary.irrf+item.snapshot.salary.otherDeductions,0):null} net={completeNetScope?selected.reduce((sum,item)=>sum+item.snapshot.salary.net,0):null} period={`${range.start} a ${range.end}`} entries={deductionScopeReady?selected.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,inss:item.snapshot.salary.inss,irrf:item.snapshot.salary.irrf,otherDeductions:item.snapshot.salary.otherDeductions})):[]}/>{graph}</>}/>
         <FinancialScreen names={['overview','payment']}><VacationForecast/></FinancialScreen>
         <FinancialScreen names={['overview','payment']}><ThirteenthForecast/></FinancialScreen>

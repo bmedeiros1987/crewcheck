@@ -53,7 +53,7 @@ export function resolveSharedAllowanceSlot(args: {
   const role=selection?.state==='applicable'?selection.event.role:defaultProfile!.role;
   const reference = resolveLatamAllowanceReference({ role, category: args.category, slot: args.slot, date: args.date });
   if (reference.amountMinor === null || !reference.calculableReference) return pending(reference.reason, reference);
-  return { kind: reference.state === 'resolved_enterprise_reference' ? 'forecast' : 'reference',
+  return { kind: reference.state === 'resolved_enterprise_reference' || reference.state === 'estimated_enterprise_reference' ? 'forecast' : 'reference',
     value: reference.amountMinor / 100, currency: reference.currency, source: (defaultProfile?'system_default:':'')+(reference.sourceKind || 'pending'),
     version: reference.version + ':' + role+(defaultProfile?':system-default-TAM-cabin':''), reason: (defaultProfile?'Padrão de cálculo LATAM Brasil/comissários; vínculo individual não confirmado. ':'')+reference.reason, reference };
 }

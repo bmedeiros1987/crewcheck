@@ -12,7 +12,7 @@ The existing historical roster reader supplies available month metadata. Opening
 
 The ACT source in `client/public/legal/ACT-Comissarios-2025-2027.pdf` has SHA-256 `79d568813993a0d9f84c7adb915cebe4aa548655b7087fcb4efa50f2d4360628`. Independent comparison verified the extracted text against the user-supplied original (different PDF encoding). The implementer did not read original Library pixels after its transfer failed. Public source: https://aeronautas.org.br/wp-content/uploads/2025/12/20251208-ACT-Aeronautas-Comissarios-25-27_v9-site.pdf . Specific monetary notes, rather than the inconsistent generic index-period wording, support the existing one-time 2.09% adjustment. No new adjustment is introduced here.
 
-Floors include CO and are references, not observed individual fixed pay. Unknown experience stage shows both references and adds neither to the salary subtotal. Printed amounts, exact internal precision and displayed cents remain separate. The five variable defaults already exist in `cabinSalaryRateReference.ts`; this increment does not index them again. November2026 production needs December2026 tariffs, which remain unknown until sufficient economic evidence exists. October's known tariff month must not be replaced by November's unknown one merely because the November roster was imported most recently.
+Floors include CO and are references, not observed individual fixed pay. Unknown experience stage shows both references and adds neither to the salary subtotal. Printed amounts, exact internal precision and displayed cents remain separate. The five variable defaults already exist in `cabinSalaryRateReference.ts`; this increment does not index them again. November2026 production needs December2026 tariffs, which are now an identified estimate (see below). October keeps its own tariff month and is not recalculated.
 
 The existing local PDF importer remains the personal-calibration path: PDF.js extraction, per-page provenance, candidate/conflict review, explicit owner/competence confirmation, printed base and individually reviewed deduction groups. Prior-month amounts do not automatically configure later months. No real statement, source text, identity or document is a public fixture. This increment does not claim exhaustive category inventory, integral gross/net, remunerable corporate KM, corporate night classification or actual payment.
 
@@ -35,3 +35,15 @@ Ambiguous/historical section state survives page boundaries. Report/period heade
 A line total or quantity is not a unit tariff. Quantity markers, unsupported numeric prefixes, unit/subtotal columns or ambiguous multiple monetary fields fail closed; the importer does not divide an extended amount or guess quantity. ISO dates are excluded from quantity-prefix checks. A coincident deposit/line sum cannot override this conflict or authorize saving. Valid unit observations and the previous reviewed record remain distinct from unsupported source rows.
 
 Supported unit lines use an optional ISO date/flight/route prefix, one or more explicit rubric–BRL-price pairs and known separators only. The extractor validates all residual tokens before, between and after those pairs. Unknown trailing numeric columns cannot become unit prices; equal coffee/taxi pairs on one line remain separate. Richer quantity/unit/subtotal layouts require a separately proved layout contract rather than a blacklist, guessed division or first/last-price choice.
+
+## December 2026 estimate
+
+At the user's request (2026-12-24), values from 2026-12-01 use the INPC of 4.89% (December 2025 to November 2026) and are shown as estimates. They are not LATAM's payroll table, which has not been checked.
+
+- Domestic allowance: the BRL109.44 November reference × 1.0489 = BRL114.79; breakfast BRL28.70. Taxi stays pending because the ACT has no adjustment rule for it.
+- Mexico (USD23.00) and England (GBP24.00) keep their printed amounts from 2026-12-01 as minimum references. The earlier period stays unresolved.
+- Cabin and pilot KM, reserve and standby: printed amount × 1.0209 × 1.0489, once each, without intermediate rounding, for rate months 2026-12 to 2027-11. Production of November 2026 is therefore the first one affected.
+- Pilot rate months before 2026-12 still use the printed amounts, without the 2.09% adjustment. Changing them would alter past months and needs a separate decision.
+- Salary floors use the same two factors and remain references, never an individual salary.
+
+Reviewed statements and manual values, including zero, keep precedence and are never indexed or marked as estimates. Nothing is carried past 2027-11-30. When LATAM's table is available, replace the estimate instead of applying another index to it.

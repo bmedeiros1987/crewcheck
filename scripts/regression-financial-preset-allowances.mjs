@@ -17,9 +17,10 @@ try{
  assert.equal(resolve({archiveIssue:'SYNTHETIC unreadable archive'}).kind,'pending');
  const manual=resolve({owned:{value:0,source:'manual',description:'SYNTHETIC explicit zero',version:'SYN-zero'}});assert.equal(manual.value,0);assert.equal(manual.source,'manual');
  const foreign=resolve({category:'argentina'});assert.equal(foreign.kind,'reference');assert.equal(foreign.value,22.05,'foreign floor remains reference only, not a paid international rate');
- assert.equal(resolve({date:'2026-12-04'}).kind,'pending','future index not invented');
+ const estimate=resolve({date:'2026-12-04'});assert.equal(estimate.kind,'forecast');assert.equal(estimate.value,114.79);assert.equal(estimate.source,'system_default:indexed_enterprise_estimate');assert.match(estimate.reason,/Estimativa/);
+ assert.equal(resolve({date:'2026-12-04',slot:'taxi'}).kind,'pending','taxi index not invented');assert.equal(resolve({date:'2027-12-01'}).kind,'pending','nothing past the ACT');
  const captured=j.readFinancialActApplicability();data.set(j.financialActStorageKey('SYN-A'),'corrupt');assert.equal(r.resolveSharedAllowanceSlot({...args,context:captured}).kind,'pending','captured default cannot ignore same-owner corrupt bytes');assert.equal(resolve().actCause,'act_invalid');
  const declaration={schema:1,ownerId:'SYN-A',revision:1,events:[{revision:1,from:'2026-11-01',through:'2026-11-30',active:false,confirmed:true,source:'owner_financial_confirmation'}]};data.set(j.financialActStorageKey('SYN-A'),JSON.stringify(declaration));assert.equal(resolve().actCause,'act_revoked');
  data.delete(j.financialActStorageKey('SYN-A'));window.dispatchEvent(new Event('crewcheck:auth-will-change'));data.set('crewcheck_auth_user',JSON.stringify({id:'SYN-B',role:'user'}));data.set('crewcheck_auth_token','SYN-B');window.dispatchEvent(new Event('crewcheck:auth-changed'));assert.equal(r.resolveSharedAllowanceSlot({...args,context:captured}).kind,'pending');
- console.log('PASS synthetic allowance preset: enterprise versus floor, unknown role/company, manual zero, archive/read/revision/account fences, no declaration writes, no future index or international tariff promotion');
+ console.log('PASS synthetic allowance preset: enterprise versus floor, unknown role/company, manual zero, archive/read/revision/account fences, no declaration writes, dated December2026 estimate or international tariff promotion');
 }finally{h.cleanup();Object.assign(globalThis,old);}

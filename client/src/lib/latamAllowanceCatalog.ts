@@ -4,15 +4,19 @@ export type AllowanceRole = 'cabin' | 'pilot';
 export type AllowanceCurrency = 'BRL' | 'USD' | 'EUR' | 'GBP';
 export type AllowanceCategory = 'domestic' | 'north_america' | 'mexico' | 'south_america_caribbean' | 'argentina' | 'chile' | 'england' | 'europe' | 'africa' | 'other_international';
 export type AllowanceSlot = 'mainMeal' | 'breakfast' | 'taxi';
-export type AllowanceReferenceState = 'resolved_enterprise_reference' | 'calculable_minimum_reference' | 'printed_reference_only' | 'unresolved_scope' | 'unresolved_index' | 'expired' | 'inapplicable';
+export type AllowanceReferenceState = 'resolved_enterprise_reference' | 'estimated_enterprise_reference' | 'calculable_minimum_reference' | 'printed_reference_only' | 'unresolved_scope' | 'unresolved_index' | 'expired' | 'inapplicable';
 export const LATAM_ACT_FROM = '2025-12-01';
 export const LATAM_ACT_THROUGH = '2027-11-30';
 export const LATAM_ADMIN_FROM = '2026-01-01';
 export const LATAM_ADMIN_REVIEW_THROUGH = '2026-11-30';
+/** INPC Dec/2025–Nov/2026 (4.89%), applied once to the November/2026 reference.
+ * Estimate only: LATAM's own table from 2026-12-01 has not been observed. */
+export const LATAM_DECEMBER_2026_INPC = Object.freeze({ numerator: 10489, denominator: 10000 });
 export const LATAM_ALLOWANCE_SOURCES = Object.freeze({
   cabin: 'https://aeronautas.org.br/wp-content/uploads/2025/12/20251208-ACT-Aeronautas-Comissarios-25-27_v9-site.pdf',
   pilot: 'https://aeronautas.org.br/wp-content/uploads/2025/12/20251209-ACT-Aeronautas-Pilotos-25-27_v13-site.pdf',
   inpc: 'https://api.sidra.ibge.gov.br/values/t/1736/n1/all/v/all/p/202411,202511?formato=json',
+  inpc2026: 'https://ftp.ibge.gov.br/Precos_Indices_de_Precos_ao_Consumidor/IPCA/Fasciculo_Indicadores_IBGE/ipca-inpc_202611caderno.pdf',
 });
 export const LATAM_PRINTED_ALLOWANCES = Object.freeze({
   domestic: Object.freeze({ label: 'Nacional', currency: 'BRL', minor: 10504 }),
@@ -50,7 +54,7 @@ export interface LatamAllowanceReference {
   publishedFloorMinor: number | null;
   publishedFloorBasis: 'main_meal';
   computedFloorMinor: number | null;
-  sourceKind: 'published_act_floor' | 'computed_act_floor' | 'admin_enterprise_reference' | null;
+  sourceKind: 'published_act_floor' | 'computed_act_floor' | 'admin_enterprise_reference' | 'indexed_enterprise_estimate' | null;
   version: string;
   from: string | null;
   through: string | null;
@@ -81,7 +85,12 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
   const secondYear = date >= '2026-12-01';
   const period = { from: secondYear ? '2026-12-01' : LATAM_ACT_FROM, through: secondYear ? LATAM_ACT_THROUGH : '2026-11-30' };
   if (category === 'domestic') {
-    if (secondYear) return { ...base, ...period, state: 'unresolved_index', reason: 'Reajuste nacional de dezembro/2026 ainda sem índice consolidado; a referência anterior não foi prorrogada.' };
+    if (secondYear && slot === 'taxi') return { ...base, ...period, state: 'unresolved_index', reason: 'Táxi sem regra de reajuste no ACT; a referência anterior não foi prorrogada para dezembro/2026.' };
+    if (secondYear) return { ...base, ...period, state: 'estimated_enterprise_reference',
+      amountMinor: amountForSlot(allowanceRatioMinor(10944, LATAM_DECEMBER_2026_INPC.numerator, LATAM_DECEMBER_2026_INPC.denominator)),
+      sourceKind: 'indexed_enterprise_estimate', version: 'tam-allowance-estimate-2026-12-v1', sourceUrls: [...base.sourceUrls, LATAM_ALLOWANCE_SOURCES.inpc2026],
+      reason: 'Estimativa: referência empresarial de novembro/2026 (R$ 109,44) × INPC de 4,89%; tabela da LATAM de 01/12/2026 ainda não conferida. Pagamento não confirmado.',
+      calculableReference: true };
     const computed = slot === 'taxi' ? null : amountForSlot(allowanceRatioMinor(10504, 755450, 725154));
     if (date >= LATAM_ADMIN_FROM) return {
       ...base, state: 'resolved_enterprise_reference', amountMinor: slot === 'mainMeal' ? 10944 : 2736, computedFloorMinor: computed,
@@ -97,7 +106,8 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
       sourceKind: 'computed_act_floor', version: 'tam-allowance-act-2025-12-v1', sourceUrls: [...base.sourceUrls, LATAM_ALLOWANCE_SOURCES.inpc],
       reason: 'Piso calculado: valor impresso × INPC novembro/2025 ÷ novembro/2024; arredondamento operacional ao centavo. Não confirma tarifa empresarial.', calculableReference: true };
   }
-  if (category === 'mexico' || category === 'england') return {
+  // The second-year table keeps both printed amounts unchanged; the first year stays unresolved.
+  if ((category === 'mexico' || category === 'england') && !secondYear) return {
     ...base, ...period, state: 'unresolved_scope', sourceKind: 'published_act_floor', version: 'tam-allowance-act-printed-2025-v1',
     reason: category === 'mexico'
       ? 'México: interação entre a rubrica específica e o reajuste regional não esclarecida; piso impresso apenas para consulta.'

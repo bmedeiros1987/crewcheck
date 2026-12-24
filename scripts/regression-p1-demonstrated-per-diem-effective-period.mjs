@@ -140,9 +140,9 @@ try {
   const before=at('2025-12-31'),jan=at('2026-01-01'),nextIndex=at('2026-12-01');
   check('Home usa resolvedor date-aware em vez de constante global',
     before.resolveSlot('domestic','mainMeal').kind==='reference'&&before.resolveSlot('domestic','mainMeal').value===109.43
-    &&jan.rates.domestic.mainMeal===109.44&&Number.isNaN(nextIndex.rates.domestic.mainMeal));
+    &&jan.rates.domestic.mainMeal===109.44&&nextIndex.rates.domestic.mainMeal===114.79&&nextIndex.domesticMainMealSource==='indexed_enterprise_estimate');
   check('café nacional vem da resolução efetiva',
-    jan.domesticBreakfast===27.36&&jan.resolveSlot('domestic','breakfast').value===27.36&&Number.isNaN(nextIndex.domesticBreakfast));
+    jan.domesticBreakfast===27.36&&jan.resolveSlot('domestic','breakfast').value===27.36&&nextIndex.domesticBreakfast===28.7&&nextIndex.taxiRate===null);
   const unconfirmed=context.perDiemConfig({},'2026-01-01',{...scope,history:empty});
   check('Home não aplica piso atemporal sem abrangência declarada',Number.isNaN(unconfirmed.rates.domestic.mainMeal)&&Number.isNaN(unconfirmed.domesticBreakfast));
 } finally {
