@@ -16,6 +16,8 @@ export function syntheticTabularPayroll(options={}){
  if(options.orphanBeforeTable)row(135,[[10,'9999'],[195,'Provento sem cabeçalho'],[390,'777,00']]);
  const xs=options.tightColumns?[10,45,80,125,370,465]:[10,65,125,195,390,480];row(145,xs.map((x,i)=>[x,['Rubrica','Qtde.','Razão','Descrição','Proventos','Descontos'][i]]));
  const items=[['100','15,00','120.0000','Salário proporcional','1.800,00',null],['200','1.000,00','0.10000','KM V CMS - D','100,00',null],['300',null,null,'Provisão Contr. INSS rec.','50,00',null],['400',null,null,'Adicional sintético','150,00',null],['500',null,null,'INSS',null,'100,00'],['600',null,null,'IRRF',null,'0,00'],['700',null,null,'Desconto sintético',null,'50,00']];
+ // Same synthetic gross. The printed quantities have no leg-level identity.
+ if(options.splitKm)items[3]=['400','750,00','0.20000','KM V CMS - N','150,00',null];
  if(options.mixedCodes){items[1][0]='AB12';items[2][0]='/123';}
  if(options.inventorySize){while(items.length<options.inventorySize){const i=items.length-7;items.push([i%3===0?'XZ'+String(i).padStart(2,'0'):i%3===1?'/'+String(100+i):String(800+i),null,null,'Rubrica sintética '+i,i%2===0?'10,00':null,i%2===1?'2,00':null]);}}
  if(options.badCode)items[1][0]='AB/12/';

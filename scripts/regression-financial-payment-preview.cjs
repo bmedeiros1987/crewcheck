@@ -144,7 +144,11 @@ async function waitForCompleteHomeAllowance(home){
   if(scenario==='complete'){await page.waitForFunction(()=>document.querySelector('.cc-payment-value').textContent.includes('R$'),null,{timeout:10000}).catch(async error=>{console.log('Synthetic allowance state:',await page.locator('.cc-payment-overview').innerText());console.log('Synthetic inventory:',await page.getByLabel('Competência de referência').innerText());await page.screenshot({path:path.join(out,'allowance-debug.png'),fullPage:true});throw error;});assert.match(await hero.innerText(),/1\.728,30/,'only the seven days of the eligible cycle, not the monthly total');}
   else if(scenario==='partial'){assert.match(await hero.innerText(),/740,70/,'exact known domestic subtotal remains visible');assert.match(await hero.innerText(),/subtotal estimado · parcial/);assert.equal(await hero.locator('.cc-payment-value').first().getAttribute('data-calculation-partial'),'true');}
   else assert.match(await hero.innerText(),/Previsão incompleta/);
-  assert.match(await hero.innerText(),/Data a confirmar/);assert(!/saldo disponível|recebido R\$/i.test(await hero.innerText()));
+  // An unpriced cycle has no credit date. Priced cycles still show
+  // uncertain timing outside the verified banking calendar.
+  if(scenario==='empty')assert.doesNotMatch(await hero.innerText(),/Data a confirmar|Crédito previsto|R\$\s*\d/i);
+  else assert.match(await hero.innerText(),/Data a confirmar/);
+  assert(!/saldo disponível|recebido R\$/i.test(await hero.innerText()));
   await page.locator('.cc-payment-hero .cc-financial-privacy-toggle').focus();await page.keyboard.press('Enter');
   await page.waitForFunction(()=>document.querySelector('.cc-payment-hero .cc-financial-privacy-toggle').getAttribute('aria-pressed')==='true');
   await page.evaluate(()=>scrollTo({top:0,left:0,behavior:'instant'}));
