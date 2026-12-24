@@ -239,6 +239,18 @@ async function jsonFetch<T>(url: string, init?: RequestInit, session?: { isCurre
   return payload as T;
 }
 
+// Credential-issuing responses (login/register/verify-email) are admitted only for the
+// newest attempt and only if no auth change (logout, expiry, other tab, newer login)
+// happened while the request was in flight. Read fences above stay unchanged.
+let sessionAttempt = 0;
+function beginSessionAttempt(): () => boolean {
+  const attempt = ++sessionAttempt, generation = authGeneration;
+  return () => attempt === sessionAttempt && generation === authGeneration;
+}
+function staleSessionAttempt(): AuthClientError {
+  return new AuthClientError('O acesso mudou enquanto a resposta chegava. Tente entrar novamente.', 0, 'STALE_SESSION', null, 'other');
+}
+
 export async function getAuthConfig(): Promise<{ ok: boolean; emailVerificationRequired: boolean; captchaRequired: boolean; turnstileSiteKey?: string | null; captchaProvider?: string | null }> {
   return jsonFetch('/api/auth/config');
 }
@@ -262,19 +274,25 @@ export async function register(payload: {
   phoneLocal?: string;
   phoneE164?: string;
 }): Promise<AuthSession | { ok: boolean; verificationRequired: true; emailSent?: boolean; message?: string }> {
+  const admit = beginSessionAttempt();
   const response = await jsonFetch<(AuthSession & { ok: boolean }) | { ok: boolean; verificationRequired: true; emailSent?: boolean; message?: string }>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  if ('token' in response && response.token) persistSession(response);
+  if ('token' in response && response.token) {
+    if (!admit()) throw staleSessionAttempt();
+    persistSession(response);
+  }
   return response;
 }
 
 export async function verifyEmail(email: string, code: string): Promise<AuthSession> {
+  const admit = beginSessionAttempt();
   const session = await jsonFetch<AuthSession & { ok: boolean }>('/api/auth/verify-email', {
     method: 'POST',
     body: JSON.stringify({ email, code }),
   });
+  if (!admit()) throw staleSessionAttempt();
   persistSession(session);
   return session;
 }
@@ -286,10 +304,12 @@ export async function resendVerification(email: string): Promise<{ ok: boolean; 
 export async function login(email: string, password: string): Promise<AuthSession> {
   // Um token vencido jamais deve acompanhar a tentativa de novo login.
   expireSession();
+  const admit = beginSessionAttempt();
   const session = await jsonFetch<AuthSession & { ok: boolean }>('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
+  if (!admit()) throw staleSessionAttempt();
   persistSession(session);
   return session;
 }
