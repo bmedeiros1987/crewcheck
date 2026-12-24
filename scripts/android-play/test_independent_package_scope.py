@@ -22,7 +22,7 @@ application_id=re.search(r"applicationId\s+'([^']+)'",(REPO/'android-wrapper/wat
 assert application_id==WATCH
 workflow=(REPO/'.github/workflows/android.yml').read_text()
 commands=[shlex.split(line.strip()[5:]) for line in workflow.splitlines() if line.strip().startswith('run: python3 scripts/android-play/') and any(name in line for name in ('allocate_versions.py','publish.py'))]
-assert len(commands)==2 and all('--package' not in command for command in commands), 'Workflow package intent changed: review explicit scope before updating this guard test'
+assert len(commands)==2 and all(command[command.index('--package')+1:]==[WATCH] for command in commands), 'This workflow may only release the independent watch face'
 selected=allocator.select_live_package_policy(POLICY,WATCH)
 assert set(selected['artifacts'])=={'watchface'} and set(selected['knownMaxVersionCode'])=={WATCH}
 for package in (None,SHARED,'com.foreign.app'):
