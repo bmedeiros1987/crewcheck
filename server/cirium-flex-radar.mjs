@@ -54,6 +54,8 @@ export function normalizeCiriumFlexRow(row = {}, appendix = {}) {
     arrival: text(times.actualGateArrival?.dateLocal) || text(times.estimatedGateArrival?.dateLocal) || text(times.scheduledGateArrival?.dateLocal),
     aircraft: text(equipment.actualEquipmentIataCode) || text(equipment.scheduledEquipmentIataCode),
     registration: text(equipment.tailNumber), cancelled: row.status === 'C',
+    // Arrival-side resource of the same row; never fills the departure gate.
+    baggageBelt: text(resources.baggage),
   };
 }
 

@@ -53,6 +53,8 @@ export type RadarGateSnapshot = {
   terminal?: string;
   status?: string;
   registration?: string;
+  /** Arrival baggage belt reported by the same answering source; never a departure gate. */
+  baggageBelt?: string;
   operationalEvidence?: Partial<Record<'gate' | 'status' | 'registration', OperationalFieldEvidence>>;
   operationalConflicts?: Array<'gate' | 'status' | 'registration'>;
   departure?: string;
@@ -165,6 +167,13 @@ export type NextFlightGateInfo = {
   usesRadar: boolean;
   /** Fonte que informou um portão sem observação comprovada ('reported'). */
   reportedProvider: string;
+  /**
+   * Provider-reported facts of this exact occurrence, shown only as "a confirmar" while the
+   * response is fresh. Never confirmed, alerted, sent to the watch or used as boarding gate.
+   */
+  baggageBelt: string;
+  aircraftPosition: string;
+  sourceProvider: string;
   stale: boolean;
   radarRejected: '' | 'not-ok' | 'other-flight' | 'other-segment' | 'other-day' | 'unproven-day' | 'position';
   divergence: { manualGate: string; sourceGate: string; source: 'radar' | 'reported' | 'roster' } | null;
@@ -191,6 +200,12 @@ export function normalizeBoardingGate(value: unknown): { gate: string; remote: b
   if (POSITION_VALUES.test(raw)) return { gate: '', remote: false, position: true };
   if (raw.length > 12) return { gate: '', remote: false, position: false };
   return { gate: raw, remote: REMOTE_VALUES.test(raw), position: false };
+}
+
+/** Short provider label (belt, stand). Absence markers and oversized values become empty. */
+function cleanReportedFact(value: unknown): string {
+  const raw = upper(value);
+  return raw && !EMPTY_VALUES.test(raw) && !/CONFIRMAR|INFORMAD/.test(raw) && raw.length <= 16 ? raw : '';
 }
 
 function cleanTerminal(value: unknown): string {
@@ -607,6 +622,10 @@ export function resolveNextFlightGate(input: {
   };
   const radarGate = normalizeBoardingGate(fieldValue('gate'));
   if (radar && normalizeBoardingGate(radar.gate).position) radarRejected = 'position';
+  // Same exact-occurrence response and receipt window as a reported gate; no blending of sources.
+  const reportedFacts = radar && receivedFresh;
+  const baggageBelt = reportedFacts ? cleanReportedFact(radar?.baggageBelt) : '';
+  const aircraftPosition = reportedFacts && radarRejected === 'position' ? cleanReportedFact(radar?.gate) : '';
   // Reported: the exact occurrence answered with a gate but no field observation instant.
   // Shown as provider-reported for the receipt window; never confirmed, alerted or pulsed.
   const reportedGate = (() => {
@@ -692,6 +711,9 @@ export function resolveNextFlightGate(input: {
     automaticFieldValidUntilEpochMs,
     usesRadar: gateSource === 'radar',
     reportedProvider: gateSource === 'reported' || divergence?.source === 'reported' ? providerLabel(radar?.provider) : '',
+    baggageBelt,
+    aircraftPosition,
+    sourceProvider: baggageBelt || aircraftPosition ? providerLabel(radar?.provider) : '',
     stale,
     radarRejected,
     divergence,

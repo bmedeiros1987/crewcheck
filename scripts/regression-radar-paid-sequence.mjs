@@ -28,6 +28,10 @@ for (const bad of [{ ...identity, flight: 'LA3622X' }, { ...identity, departureD
 assert.equal(ciriumFlexStatusUrl(identity, { appId: 'x' }), null);
 const picked = selectCiriumFlexOccurrence(envelope([row()]), identity, at);
 assert.equal(picked.flight, flight); assert.equal(picked.gate, '12'); assert.equal(picked.terminal, '2'); assert.equal(picked.scheduledDepartureUtc, '2032-10-20T12:30:00.000Z');
+// Baggage belt is the same row's arrival resource; the arrival gate never becomes a belt or a gate.
+assert.equal(picked.baggageBelt, '');
+const belted = selectCiriumFlexOccurrence(envelope([row({ airportResources: { departureGate: '12', arrivalGate: '77', baggage: '5' } })]), identity, at);
+assert.equal(belted.baggageBelt, '5'); assert.equal(belted.gate, '12');
 for (const [label, app] of [['no appendix', undefined], ['no airlines', appendix({ airlines: [] })], ['no airports', appendix({ airports: [] })],
   ['contradictory airline', appendix({ airlines: [{ fs: 'JJ', iata: 'LA' }, { fs: 'JJ', iata: 'JJ' }] })],
   ['contradictory airport', appendix({ airports: [{ fs: 'GRU', iata: 'GRU' }, { fs: 'GRU', iata: 'CGH' }, { fs: 'SSA', iata: 'SSA' }] })],
