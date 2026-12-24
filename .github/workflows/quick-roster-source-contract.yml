@@ -17,6 +17,7 @@ on:
       - 'client/src/lib/databaseClient.ts'
       - 'scripts/regression-home-crossmonth-continuity.cjs'
       - 'client/src/lib/homeOperationalRoster.ts'
+      - 'client/src/lib/rosterImportOrder.ts'
       - 'scripts/regression-home-operational-authority*.mjs'
       - 'scripts/regression-home-owned-radar-browser.cjs'
       - 'scripts/lib/roster-format-controls.cjs'
