@@ -147,6 +147,6 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
     <footer>Horários publicados. Confira sempre a escala oficial.</footer>
   </section>
   {/* A Escala rápida não mostra portão; o próximo voo fica logo abaixo dela. */}
-  {conflictDates.some(date => date >= today) && <p className="cc-home-roster-unknown" role="status">Há datas com escalas diferentes. O próximo voo segue a escala ativa nessas datas.</p>}
+  {conflictDates.some(date => date >= today) && <p className="cc-home-roster-unknown" role="status">Há datas com escalas diferentes. Nelas vale a escala importada por último.</p>}
   <NextFlightGateCard events={operationalEvents}/></>;
 }

@@ -24,46 +24,29 @@ if (!database.includes(marker)) {
 // operational-continuity proof. The operational active roster remains sovereign for
 // current/next, compliance, finance, alarms, Radar and every other operational
 // consumer. This window only lets the Escala UI navigate adjacent saved competences.
-function rosterDisplayDateKey(value?: string | null): string | null {
-  const date = parseCrewRosterDate(value);
-  if (!date) return null;
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+type DisplayCompetence = { roster: CrewRoster; importedAt: number | null };
+
+// Active snapshots recovered from old device keys may carry an invented "now".
+function displayImportInstant(summary: SavedRosterSummary): number | null {
+  return summary.id.startsWith('local-active-') ? null : rosterImportInstant(summary.createdAt);
 }
 
-function nominalRosterDisplayDateKeys(roster: CrewRoster): Set<string> {
-  const monthPrefix = [Number(roster.year), String(Number(roster.month)).padStart(2, '0'), ''].join('-');
-  const keys = new Set<string>();
-  for (const day of roster.days || []) {
-    const key = rosterDisplayDateKey(day.date);
-    if (key?.startsWith(monthPrefix)) keys.add(key);
-  }
-  return keys;
-}
-
-function mergeRosterDisplayAdjacent(
+// The active roster carries no import date of its own, and an offline open may have
+// merged neighbouring days into it. Recover both facts from the saved publications.
+function primaryDisplayPublication(
   primary: CrewRoster,
-  adjacent: CrewRoster,
-  position: 'prepend' | 'append',
-  publishedDateKeys: Set<string>,
-): CrewRoster {
-  // The nominal publication owns the whole date. Retain this authority after
-  // each merge because the display accumulator keeps only the primary metadata.
-  const adjacentPublishedDates = nominalRosterDisplayDateKeys(adjacent);
-  const retainedPrimaryDays = primary.days.filter((day) => {
-    const key = rosterDisplayDateKey(day.date);
-    return !key || !adjacentPublishedDates.has(key);
-  });
-  const authoritativeAdjacentDays = adjacent.days.filter((day) => {
-    const key = rosterDisplayDateKey(day.date);
-    return !key || !publishedDateKeys.has(key);
-  });
-  const adjacentDays = dedupeAdjacentRosterDays(retainedPrimaryDays, authoritativeAdjacentDays);
-  for (const key of adjacentPublishedDates) publishedDateKeys.add(key);
-  const days = position === 'prepend'
-    ? [...adjacentDays, ...retainedPrimaryDays]
-    : [...retainedPrimaryDays, ...adjacentDays];
-  days.sort((a, b) => (parseCrewRosterDate(a.date)?.getTime() || 0) - (parseCrewRosterDate(b.date)?.getTime() || 0));
-  return { ...primary, days };
+  sameCrew: SavedRosterSummary[],
+  primaryOrdinal: number,
+  primaryCrew: string,
+): RosterPublication {
+  const instants = sameCrew
+    .filter((item) => rosterPeriodOrdinal(item) === primaryOrdinal)
+    .map(displayImportInstant)
+    .filter((instant): instant is number => instant !== null);
+  const stored = readLocalHistory().find((item) => crewIdentityToken(item.roster) === primaryCrew
+    && rosterPeriodOrdinal(item.roster) === primaryOrdinal
+    && rosterContainsPublication(primary, item.roster));
+  return { roster: primary, importedAt: instants.length ? Math.max(...instants) : null, stored: stored?.roster || null };
 }
 
 async function openDisplayCompetenceCandidate(
@@ -71,14 +54,14 @@ async function openDisplayCompetenceCandidate(
   preferred: SavedRosterSummary,
   targetOrdinal: number,
   primaryCrew: string,
-): Promise<CrewRoster | null> {
+): Promise<DisplayCompetence | null> {
   const preferredOpened = await openSavedRoster(preferred.id, preferred).catch(() => null);
   if (
     preferredOpened?.roster?.days?.length
     && crewIdentityToken(preferredOpened.roster) === primaryCrew
     && rosterPeriodOrdinal(preferredOpened.roster) === targetOrdinal
   ) {
-    return preferredOpened.roster;
+    return { roster: preferredOpened.roster, importedAt: displayImportInstant(preferred) };
   }
 
   // #663/#530: if the preferred remote detail is unavailable, retry ONLY the
@@ -92,7 +75,7 @@ async function openDisplayCompetenceCandidate(
   if (!localOpened?.roster?.days?.length) return null;
   if (crewIdentityToken(localOpened.roster) !== primaryCrew) return null;
   if (rosterPeriodOrdinal(localOpened.roster) !== targetOrdinal) return null;
-  return localOpened.roster;
+  return { roster: localOpened.roster, importedAt: displayImportInstant(localFallback) };
 }
 
 function newestDisplaySummaryByCompetence(
@@ -121,21 +104,29 @@ export async function openRosterDisplayWindow(primary: CrewRoster): Promise<Crew
   const summaries = await listSavedRosters(72).catch(() => getLocalRosterSummaries(72));
   const sameCrew = summaries.filter((item) => crewIdentityToken(item) === primaryCrew);
   const historical = newestDisplaySummaryByCompetence(sameCrew, primaryOrdinal);
-  const publishedDateKeys = nominalRosterDisplayDateKeys(primary);
-  let display = primary;
+  const publications: RosterPublication[] = [primaryDisplayPublication(primary, sameCrew, primaryOrdinal, primaryCrew)];
 
   for (const { summary, ordinal } of historical) {
     const competence = await openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew);
-    if (!competence?.days?.length) continue;
-    display = mergeRosterDisplayAdjacent(display, competence, ordinal < primaryOrdinal ? 'prepend' : 'append', publishedDateKeys);
+    if (!competence?.roster.days?.length) continue;
+    publications.push(competence);
   }
 
+  // Two rosters may publish the same date around a month change: the one imported
+  // last owns the whole date, for the calendar and for HOME's next flight alike.
+  const { days, undated } = resolveRosterDays(publications);
+  const looseDays = undated.reduce((kept, rows) => [...kept, ...dedupeAdjacentRosterDays(kept, rows)]);
+
   // Keep primary metadata/rawText authoritative. Only the historical day window is expanded.
-  return { ...primary, days: display.days };
+  return { ...primary, days: [...looseDays, ...days] };
 }
 
 `;
   database = database.replace(anchor, `${block}${anchor}`);
+
+  const importAnchor = "import { dedupeAdjacentRosterDays, isOperationalLegChainVerifiable } from './localRosterOverlap';";
+  if (!database.includes(importAnchor)) throw new Error(`[${marker}] import do guard #580 ausente`);
+  database = database.replace(importAnchor, `${importAnchor}\nimport { resolveRosterDays, rosterContainsPublication, rosterImportInstant, type RosterPublication } from './rosterImportOrder';`);
 
   const localSaveAnchor = '  const localSummary = persistRosterHistoryLocally(payload);';
   if (!database.includes(localSaveAnchor)) throw new Error(`[${marker}] persistência mensal preparada não localizada`);
@@ -151,9 +142,9 @@ for (const fragment of [
   'openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew)',
   'newestDisplaySummaryByCompetence(sameCrew, primaryOrdinal)',
   'rosterPeriodOrdinal(localOpened.roster) !== targetOrdinal',
-  'const publishedDateKeys = nominalRosterDisplayDateKeys(primary)',
-  'for (const key of adjacentPublishedDates) publishedDateKeys.add(key)',
-  'dedupeAdjacentRosterDays(retainedPrimaryDays, authoritativeAdjacentDays)',
+  'primaryDisplayPublication(primary, sameCrew, primaryOrdinal, primaryCrew)',
+  'const { days, undated } = resolveRosterDays(publications)',
+  "from './rosterImportOrder';",
   'const sameCrew = summaries.filter((item) => crewIdentityToken(item) === primaryCrew)',
   `window.dispatchEvent(new CustomEvent('${historyEvent}'))`,
 ]) {
