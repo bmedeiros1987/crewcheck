@@ -105,11 +105,22 @@ with tempfile.TemporaryDirectory() as temp:
   env={'GITHUB_REF':'refs/heads/main','GITHUB_EVENT_NAME':'workflow_dispatch'}
   for command in commands:
    script=REPO/command[1]
-   with patch.dict(os.environ,env),patch.object(sys,'argv',[str(script),*command[2:]]),patch('credential.load_service_account_secret',side_effect=AssertionError('credential reached')) as secret:
+   unscoped=command[2:command.index('--package')]
+   with patch.dict(os.environ,env),patch.object(sys,'argv',[str(script),*unscoped]),patch('credential.load_service_account_secret',side_effect=AssertionError('credential reached')) as secret:
     try:runpy.run_path(str(script),run_name='__main__')
     except AssertionError as error:assert 'Live shared-package writer disabled' in str(error)
-    else:raise AssertionError('Actual mixed workflow command opened Store scope')
+    else:raise AssertionError('Unscoped command opened Store scope')
     assert secret.call_count==0
+  # The checked-in commands stay inside the watch-face scope: allocation gets as far
+  # as the credential, publication refuses this archive (no verified bundle) before it.
+  for command in commands:
+   script=REPO/command[1];allocation=script.name=='allocate_versions.py'
+   with patch.dict(os.environ,env),patch.object(sys,'argv',[str(script),*command[2:]]),patch.dict(sys.modules,modules(None,None)),patch('credential.load_service_account_secret',side_effect=AssertionError('credential reached')) as secret:
+    try:runpy.run_path(str(script),run_name='__main__')
+    except AssertionError as error:assert (str(error)=='credential reached')==allocation
+    except FileNotFoundError:assert not allocation
+    else:raise AssertionError('Fictional workflow command completed')
+    assert secret.call_count==int(allocation)
   # Explicit selection must still refuse namespace-confused or tampered reports
   # before reading a credential. Keep the existing fake-client positive cases.
   original=json.loads((archive/'release-report.json').read_text());data=b'fictional WatchFace';(archive/'watchface.aab').write_bytes(data)
