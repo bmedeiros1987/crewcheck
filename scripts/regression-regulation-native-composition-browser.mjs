@@ -30,15 +30,15 @@ let browser;try{
   const composition=page.getByLabel('Composição da tripulação',{exact:true}),equipment=page.getByLabel('Equipamento da etapa 1',{exact:true}),restore=page.getByRole('button',{name:'Restaurar dados da escala'});
   await composition.evaluate(el=>{window.nativeChanges=0;el.addEventListener('change',()=>window.nativeChanges++);});
   for(const mode of ['pointer','keyboard']){
-   await restore.click();assert.equal(await composition.inputValue(),'simple');await page.evaluate(()=>window.nativeChanges=0);
+   await restore.click();assert.equal(await composition.inputValue(),'');await composition.selectOption('simple');await page.evaluate(()=>window.nativeChanges=0);
    if(mode==='pointer'){await composition.click();await page.keyboard.press('Enter');}
    else{await composition.focus();await page.keyboard.press('Space');await page.keyboard.press('Enter');}
    assert.equal(await composition.inputValue(),'simple');assert.equal(await page.evaluate(()=>window.nativeChanges),0,'same-value native selection must not synthesize a change event');
    await equipment.fill('B789');assert.equal(await composition.inputValue(),baseline?'':'simple',mode+' same-value user intent survives equipment inference');
   }
   await restore.click();await composition.focus();await page.keyboard.press('Tab');await equipment.fill('B789');assert.equal(await composition.inputValue(),'','focus/tab alone remains untouched');
-  await restore.click();await equipment.fill('B789');assert.equal(await composition.inputValue(),'','Restore clears intent');await equipment.fill('A320');assert.equal(await composition.inputValue(),'simple','untouched still infers NB');
+  await restore.click();await equipment.fill('B789');assert.equal(await composition.inputValue(),'','Restore clears intent');await equipment.fill('A320');assert.equal(await composition.inputValue(),'','NB never fills crew composition');
   assert.equal(external,0);assert.deepEqual(errors,[]);await context.close();
  }
- console.log((process.env.EXPECT_REGULATION_NATIVE_BASELINE==='1'?'CONFIRMED native same-value defect':'PASS native pointer/keyboard same-value intent, no synthetic change, untouched focus/tab, Restore/inference')+', 3 zones offline');
+ console.log((process.env.EXPECT_REGULATION_NATIVE_BASELINE==='1'?'CONFIRMED native same-value defect':'PASS native pointer/keyboard same-value intent, no synthetic change, untouched focus/tab, Restore/no inference')+', 3 zones offline');
 }finally{if(browser)await browser.close();server.close();fs.rmSync(dir,{recursive:true,force:true});}
