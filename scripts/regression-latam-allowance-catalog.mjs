@@ -5,7 +5,7 @@ try {
  const c=m.load('latamAllowanceCatalog');
  const rate=(role,category,date,slot='mainMeal')=>c.resolveLatamAllowanceReference({role,category,date,slot});
  for(const role of ['cabin','pilot']) {
-  for(const [date,state,value] of [['2025-11-30','inapplicable',null],['2025-12-01','calculable_minimum_reference',10943],['2025-12-31','calculable_minimum_reference',10943],['2026-01-01','resolved_enterprise_reference',10944],['2026-11-30','resolved_enterprise_reference',10944],['2026-12-01','unresolved_index',null],['2027-11-30','unresolved_index',null],['2027-12-01','expired',null]]) {
+  for(const [date,state,value] of [['2025-11-30','inapplicable',null],['2025-12-01','calculable_minimum_reference',10943],['2025-12-31','calculable_minimum_reference',10943],['2026-01-01','resolved_enterprise_reference',10944],['2026-11-30','resolved_enterprise_reference',10944],['2026-12-01','resolved_enterprise_reference',11479],['2027-11-30','resolved_enterprise_reference',11479],['2027-12-01','expired',null]]) {
    const r=rate(role,'domestic',date); assert.equal(r.state,state,date); assert.equal(r.amountMinor,value,date); assert.equal(r.exactCurrentRate,false);
   }
   for(const category of Object.keys(c.LATAM_PRINTED_ALLOWANCES)) {
@@ -22,6 +22,7 @@ try {
    }
   }
   for(const slot of ['breakfast','taxi'])assert.equal(rate(role,'domestic','2026-01-01',slot).amountMinor,2736);
+  assert.equal(rate(role,'domestic','2026-12-01').computedFloorMinor,11478);assert.equal(rate(role,'domestic','2026-12-01','breakfast').amountMinor,2870);assert.equal(rate(role,'domestic','2026-12-01','taxi').amountMinor,2736,'taxi has no indexation clause');
   assert.equal(rate(role,'domestic','2025-12-31','taxi').amountMinor,null);
   assert.equal(rate(role,'domestic','2026-01-01','taxi').publishedFloorMinor,null);
   assert.deepEqual(rate(role,'domestic','2026-01-01','taxi').sourceUrls,[]);

@@ -51,6 +51,8 @@ export function normalizeCiriumFlexRow(row = {}, appendix = {}) {
     status: typeof row.status === 'string' && Object.hasOwn(STATUS, row.status) ? STATUS[row.status] : '',
     gate: text(resources.departureGate), terminal: text(resources.departureTerminal),
     departure: text(times.actualGateDeparture?.dateLocal) || text(times.estimatedGateDeparture?.dateLocal) || text(times.scheduledGateDeparture?.dateLocal),
+    // The only field that proves an effective departure; `departure` may be a schedule.
+    actualDepartureUtc: utc(times.actualGateDeparture),
     arrival: text(times.actualGateArrival?.dateLocal) || text(times.estimatedGateArrival?.dateLocal) || text(times.scheduledGateArrival?.dateLocal),
     aircraft: text(equipment.actualEquipmentIataCode) || text(equipment.scheduledEquipmentIataCode),
     registration: text(equipment.tailNumber), cancelled: row.status === 'C',

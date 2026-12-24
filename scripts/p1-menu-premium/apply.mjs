@@ -47,7 +47,7 @@ const FALLBACK_GROUP = { title: 'Outros destinos', views: [] };
 const OVERRIDES = {
   cockpit: ['FlightDeck', 'Sequência operacional do dia', 'HomeIcon'],
   roster: ['Escala oficial', 'Todos os dias e programações', 'CalendarDays'],
-  compare: ['Planejado x atual', 'Mudanças da escala publicada', 'GitCompareArrows'],
+  compare: ['Publicada x executada', 'Mudanças da escala publicada', 'GitCompareArrows'],
 
   departure: ['Saída Inteligente', 'Quando sair, rota e trânsito', 'Navigation'],
   wakeup: ['Despertador', 'Alarmes e canais configurados', 'BellRing'],

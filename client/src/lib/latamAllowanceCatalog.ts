@@ -1,5 +1,7 @@
 /** Public ACT minima and separately authorized product references. No storage,
  * employment inference, payment confirmation, FX or entitlement calculation. */
+import { actIndexationAt, percentLabel } from './actIndexation';
+
 export type AllowanceRole = 'cabin' | 'pilot';
 export type AllowanceCurrency = 'BRL' | 'USD' | 'EUR' | 'GBP';
 export type AllowanceCategory = 'domestic' | 'north_america' | 'mexico' | 'south_america_caribbean' | 'argentina' | 'chile' | 'england' | 'europe' | 'africa' | 'other_international';
@@ -81,7 +83,21 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
   const secondYear = date >= '2026-12-01';
   const period = { from: secondYear ? '2026-12-01' : LATAM_ACT_FROM, through: secondYear ? LATAM_ACT_THROUGH : '2026-11-30' };
   if (category === 'domestic') {
-    if (secondYear) return { ...base, ...period, state: 'unresolved_index', reason: 'Reajuste nacional de dezembro/2026 ainda sem índice consolidado; a referência anterior não foi prorrogada.' };
+    const index = actIndexationAt(date.slice(0, 7))?.at(-1);
+    if (secondYear) {
+      if (!index) return { ...base, ...period, state: 'unresolved_index', reason: 'Reajuste nacional sem índice consolidado; a referência anterior não foi prorrogada.' };
+      // CCT 2.4.1: os valores vigentes em 30/11/2026 sobem pelo INPC integral.
+      const adjust = (minor: number) => allowanceRatioMinor(minor, 10000 + index.inpcBasisPoints, 10000);
+      const taxi = slot === 'taxi', floor = adjust(allowanceRatioMinor(10504, 755450, 725154));
+      return { ...base, ...period, state: 'resolved_enterprise_reference',
+        amountMinor: taxi ? 2736 : amountForSlot(adjust(10944)), computedFloorMinor: taxi ? null : amountForSlot(floor),
+        sourceKind: 'admin_enterprise_reference', version: 'tam-allowance-2026-12-inpc' + index.inpcBasisPoints + '-v1',
+        sourceUrls: taxi ? [] : [...base.sourceUrls, index.source],
+        reason: taxi
+          ? 'Táxi mantido no último valor informado; a CCT não prevê reajuste automático para ele. Pagamento não confirmado.'
+          : 'Valor vigente em novembro/2026 reajustado pelo INPC de ' + percentLabel(index.inpcBasisPoints) + ' (CCT 2.4.1). Pagamento não confirmado.',
+        calculableReference: true };
+    }
     const computed = slot === 'taxi' ? null : amountForSlot(allowanceRatioMinor(10504, 755450, 725154));
     if (date >= LATAM_ADMIN_FROM) return {
       ...base, state: 'resolved_enterprise_reference', amountMinor: slot === 'mainMeal' ? 10944 : 2736, computedFloorMinor: computed,
