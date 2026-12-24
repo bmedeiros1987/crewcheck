@@ -29,6 +29,7 @@ const { readPositioningSearch, departurePositioningPlan } = runtime;
 const positioningPlan = departurePositioningPlan(event, route);
 const positioningSearch = readPositioningSearch(event);
 const positioningRecord = event.confirmed ? { flightNumber: 'FIX101' } : null;
+const positioningDeparture = event.leave ? { clock: event.leave } : null;
 const estimate = { leaveLabel: '09:00' };
 const routeMismatch = false;
 const transitPresentation = ${expression(departureFunction, 'transitPresentation')};
@@ -59,6 +60,8 @@ try {
     }
     check(see({ ok:true, distanceMeters:12000 }).detail === '09:00', `${status}: near route no prior-day fallback`);
     check(see(far, false, { ...event, confirmed:true }).detail === 'FIX101', `${status}: confirmed flight wins`);
+    const flying = see(far, false, { ...event, confirmed:true, leave:'05:40' });
+    check(flying.detail === '05:40' && flying.card === '05:40', `${status}: a confirmed flight shows when to leave`);
     now = started + runtime.POSITIONING_ERROR_CACHE_MS + 1;
     check(runtime.readPositioningSearch(event) === null && see().positioningUnresolved, `${status}: expired cache returns unresolved`);
   }

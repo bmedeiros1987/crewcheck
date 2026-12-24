@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ts from 'typescript';
+const lib = { exports: {} };
+new Function('exports', ts.transpileModule(fs.readFileSync('client/src/lib/positioningDeparture.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(lib.exports);
+const { estimatedGroundMinutes, positioningLeave, homeDepartureSummary } = lib.exports;
+assert.equal(estimatedGroundMinutes(null), 45); assert.equal(estimatedGroundMinutes(0), 15); assert.equal(estimatedGroundMinutes(20), 60); assert.equal(estimatedGroundMinutes(900), 180);
+const leave = positioningLeave('2033-01-20T09:00:00Z', 20); // 06:00 BRT
+assert.equal(leave.clock, '04:00'); assert.equal(leave.travelMinutes, 60);
+assert.equal(positioningLeave('x', 20), null); assert.equal(positioningLeave(null, 20), null);
+const now = Date.parse('2033-01-19T15:00:00Z'), ground = { leaveAt: new Date('2033-01-20T12:00:00Z'), clock: '09:00', travelLabel: '35 min', live: false };
+const input = { now, presentationAt: Date.parse('2033-01-20T13:00:00Z'), airport: 'GRU', originKnown: true, distanceKm: 12, flightThresholdKm: 250, ground, flight: null };
+assert.deepEqual(homeDepartureSummary(input), { state: 'ready', clock: '09:00', day: 'Amanhã', detail: '35 min até GRU · estimado' });
+assert.equal(homeDepartureSummary({ ...input, ground: { ...ground, live: true } }).detail, '35 min até GRU');
+const far = { ...input, distanceKm: 870 };
+assert.equal(homeDepartureSummary(far).clock, '', 'off base without a flight never shows a road time');
+assert.match(homeDepartureSummary(far).detail, /Voo até GRU a confirmar/);
+assert.deepEqual(homeDepartureSummary({ ...far, flight: { label: 'QA101 · BSB → GRU · chegada 07:50', leave } }), { state: 'flight', clock: '04:00', day: 'Amanhã', detail: 'QA101 · BSB → GRU · chegada 07:50' });
+assert.equal(homeDepartureSummary({ ...input, originKnown: false }).clock, '', 'no location, no invented time');
+assert.equal(homeDepartureSummary({ ...input, now: input.presentationAt }), null);
+assert.equal(homeDepartureSummary({ ...input, now: now - 10 * 86_400_000 }), null);
+console.log('PASS home departure: road, off-base flight, unknown location and time window');

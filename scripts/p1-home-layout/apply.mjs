@@ -82,7 +82,7 @@ if (!source.includes('function PersonalizedCockpit(')) {
     },
   ];
 
-  return <HomeLayoutShell slots={slots} quickRoster={<HomeRosterPreview events={events} onNavigate={setView}/>} standardContent={canonicalContent} shortcuts={<HomeFavoriteShortcuts setView={setView} openMenu={openMenu}/>}/>;
+  return <HomeLayoutShell slots={slots} quickRoster={<HomeRosterPreview events={events} legalProfile={compliance?.legalProfile} onNavigate={setView}/>} standardContent={canonicalContent} shortcuts={<HomeFavoriteShortcuts setView={setView} openMenu={openMenu}/>}/>;
 }
 `;
   const wrapperAnchor = source.indexOf('\nfunction rosterCode', start);

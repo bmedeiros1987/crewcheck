@@ -28,9 +28,9 @@ export function repairHomeContinuity(source) {
   const wrappers = '<PersonalizedCockpit events={events}';
   if (source.split(wrappers).length !== 4) throw new Error('HOME authority: expected three layout branches');
   source = source.replaceAll(wrappers, wrappers + ' displayEvents={displayEvents} conflictDates={conflictDates}');
-  const preview = '<HomeRosterPreview events={events} onNavigate={setView}/>';
+  const preview = '<HomeRosterPreview events={events} legalProfile={compliance?.legalProfile} onNavigate={setView}/>';
   if (source.split(preview).length !== 2) throw new Error('HOME authority: preview consumer missing');
-  return source.replace(preview, '<HomeRosterPreview events={displayEvents} operationalEvents={events} conflictDates={conflictDates} onNavigate={setView}/>');
+  return source.replace(preview, '<HomeRosterPreview events={displayEvents} operationalEvents={events} conflictDates={conflictDates} legalProfile={compliance?.legalProfile} onNavigate={setView}/>');
 }
 
 function replaceOne(source, before, after) {
