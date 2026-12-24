@@ -1,10 +1,14 @@
+import { useEffect, useState } from 'react';
 import ReleaseNotesList from '../components/ReleaseNotesList';
 import { isAuthenticated } from '../lib/authClient';
 import { publicUpdates } from './publicUpdates';
 
 export default function PublicUpdatesPage({ technical = false }: { technical?: boolean }) {
+  // Session is read after mount: this public page is also rendered without a browser.
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(isAuthenticated()), []);
   return <main className="cc-public-updates" lang="pt-BR" data-i18n-skip="true">
-    {isAuthenticated() ? <a href="/app">← Voltar ao app</a> : <a href="/sobre">← Voltar para Sobre o CrewCheck</a>}
+    {signedIn ? <a href="/app">← Voltar ao app</a> : <a href="/sobre">← Voltar para Sobre o CrewCheck</a>}
     <h1>O que mudou</h1>
     <section aria-label="O que mudou"><ReleaseNotesList technical={technical} /></section>
     {publicUpdates.map((group) => <section key={group.category} aria-label={group.category}>
