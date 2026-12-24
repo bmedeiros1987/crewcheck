@@ -67,6 +67,7 @@ jobs:
           node scripts/regression-home-continuity-contract.mjs
           node scripts/regression-home-operational-authority.mjs
           node scripts/regression-home-departure.mjs
+          node scripts/regression-release-not-duration.mjs
           node scripts/regression-home-duty-summary.mjs
           node scripts/regression-duty-delay.mjs
       - run: SOURCE_VERSION=$(git rev-parse HEAD) npm run build
@@ -77,6 +78,7 @@ jobs:
           node scripts/regression-home-continuity-contract.mjs
           node scripts/regression-home-operational-authority.mjs
           node scripts/regression-home-departure.mjs
+          node scripts/regression-release-not-duration.mjs
           node scripts/regression-home-duty-summary.mjs
           node scripts/regression-duty-delay.mjs
           node scripts/regression-owned-radar-supervisor.cjs

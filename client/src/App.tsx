@@ -1,5 +1,5 @@
 import BackToTop from './components/BackToTop';
-import WhatsNewDialog from './components/WhatsNewDialog';
+import WhatsNewNotice from './components/WhatsNewNotice';
 import { useStartupCopy } from './components/startupCopy';
 import { StartupProgress, type StartupStage } from "./components/StartupProgress";
 import { useEffect, useState, type ReactNode } from "react";
@@ -265,6 +265,6 @@ export default function App() {
 
   return <ErrorBoundary>
     <Toaster richColors position={appMode ? "top-center" : "top-right"} />
-    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop /><WhatsNewDialog technical={clientAdmin} />
+    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop /><WhatsNewNotice />
   </ErrorBoundary>;
 }

@@ -8,7 +8,7 @@ on:
       - 'client/src/components/ReleaseNotesList.tsx'
       - 'client/src/components/whats-new-dialog.css'
       - 'client/src/pages/PublicUpdatesPage.tsx'
-      - 'scripts/regression-whats-new-dialog.mjs'
+      - 'scripts/regression-whats-new-notice.mjs'
       - '.github/workflows/whats-new-dialog.yml'
 permissions:
   contents: read
@@ -30,4 +30,4 @@ jobs:
           node "$RUNNER_TEMP/ui/node_modules/playwright/cli.js" install chromium
       - env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/package.json
-        run: node scripts/regression-whats-new-dialog.mjs
+        run: node scripts/regression-whats-new-notice.mjs

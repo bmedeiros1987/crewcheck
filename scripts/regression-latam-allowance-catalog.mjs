@@ -12,7 +12,8 @@ try {
    const printed=c.LATAM_PRINTED_ALLOWANCES[category];
    for(const date of ['2025-12-01','2026-11-30','2026-12-01','2027-11-30']) {
     const r=rate(role,category,date); assert.equal(r.publishedFloorMinor,printed.minor); assert.equal(r.currency,printed.currency); assert.ok(r.sourceUrls.every(url=>url.startsWith('https://')));
-    if(['mexico','england'].includes(category)){assert.equal(r.state,'unresolved_scope');assert.equal(r.amountMinor,null);assert.equal(r.calculableReference,false);}
+    if(['mexico','england'].includes(category)&&date>='2026-12-01'){assert.equal(r.state,'calculable_minimum_reference');assert.equal(r.amountMinor,printed.minor);assert.equal(r.sourceKind,'published_act_floor');}
+    else if(['mexico','england'].includes(category)){assert.equal(r.state,'unresolved_scope');assert.equal(r.amountMinor,null);assert.equal(r.calculableReference,false);}
     else if(category!=='domestic') {
      const increment=category==='north_america'?300:category==='europe'?200:0;
      assert.equal(r.amountMinor,printed.minor+increment*(date>='2026-12-01'?2:1)); assert.equal(r.state,'calculable_minimum_reference');

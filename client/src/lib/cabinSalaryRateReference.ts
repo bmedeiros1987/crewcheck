@@ -23,6 +23,20 @@ export function cabinSalaryRateReference(operationalMonth:string) {
   description:`Referência ACT derivada · produção ${operationalMonth} · mês tarifário ${cycle.rateMonth} · intervalo desta referência derivada: ${current.from} a ${current.to} · `+steps.map(step=>`reajuste ${percentLabel(salaryBasisPoints(step))} em ${step.from} (${step.salaryShare}% INPC ${percentLabel(step.inpcBasisPoints)})`).join(' · ')+' · sem arredondamento intermediário; conferir tabela corporativa'};
 }
 
+type PrintedRates={dayKm:number;nightKm:number;reserveHour:number;standbyHour:number};
+/** Pilotos: o valor impresso no ACT vale até a tarifa de novembro/2026; dali em diante, os
+ * reajustes de ACT_INDEXATION. Depois da vigência não há valor. Função indefinida não recebe índice. */
+export function pilotSalaryRates(operationalMonth:string,printed:PrintedRates,requiresManualFunction=false):{rates:PrintedRates;description:string} {
+ const unchanged={rates:printed,description:'referência ACT impressa; conferir competência'};
+ const cycle=actPayrollCompetences(operationalMonth,ACT_PAYROLL_CYCLE_SOURCE);
+ if(requiresManualFunction||!cycle||cycle.rateMonth<'2026-12')return unchanged;
+ const steps=actIndexationAt(cycle.rateMonth);
+ if(!steps)return {rates:{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN},description:'Tarifa sem índice para a competência; não calculável'};
+ const index=salaryIndexFraction(steps),indexed=(value:number)=>Number(BigInt(Math.round(value*1e6))*index.numerator)/Number(1000000n*index.denominator);
+ return {rates:{dayKm:indexed(printed.dayKm),nightKm:indexed(printed.nightKm),reserveHour:indexed(printed.reserveHour),standbyHour:indexed(printed.standbyHour)},
+  description:`Estimativa ACT · mês tarifário ${cycle.rateMonth} · `+steps.map(step=>`reajuste ${percentLabel(salaryBasisPoints(step))} em ${step.from}`).join(' · ')+'; conferir com a folha'};
+}
+
 /** Only qualifies the new presentation reason; it does not change tariff resolution. */
 export function cabinSalaryRatePendingScope(roster:CrewRoster):boolean {
  const legal=inferCrewRole(roster);

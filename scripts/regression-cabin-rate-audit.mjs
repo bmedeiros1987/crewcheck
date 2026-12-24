@@ -26,7 +26,7 @@ try{
  const source=fs.readFileSync('client/src/pages/Home.tsx','utf8'),ast=ts.createSourceFile('Home.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='loadActCompensationConfig');assert(fn);
  let overrides={},learned={};
- const scope=vm.createContext({cabinSalaryRateReference:reference,cabinSalaryRatePendingScope:m.load('cabinSalaryRateReference').cabinSalaryRatePendingScope,resolveActFinancialRules:()=>({profileLabel:'Comissário(a) - ACT 2025/2027',legalReference:'ACT3.2.7/3.2.8',salary:{dayKm:.057349,nightKm:.114698,reserveHour:48.75,standbyHour:16.25}}),rosterFinancialDate:r=>r.year+'-'+String(r.month).padStart(2,'0')+'-01',readOptionalNumberSetting:k=>overrides[k]??null,readNumberSetting:(k,d)=>d,confirmedRateValueAt:k=>learned[k]??null,readMonthlyFinancialSettings:()=>null,applyMonthlySalaryInputs:x=>x});
+ const scope=vm.createContext({cabinSalaryRateReference:reference,cabinSalaryRatePendingScope:m.load('cabinSalaryRateReference').cabinSalaryRatePendingScope,pilotSalaryRates:m.load('cabinSalaryRateReference').pilotSalaryRates,resolveActFinancialRules:()=>({profileLabel:'Comissário(a) - ACT 2025/2027',legalReference:'ACT3.2.7/3.2.8',salary:{dayKm:.057349,nightKm:.114698,reserveHour:48.75,standbyHour:16.25}}),rosterFinancialDate:r=>r.year+'-'+String(r.month).padStart(2,'0')+'-01',readOptionalNumberSetting:k=>overrides[k]??null,readNumberSetting:(k,d)=>d,confirmedRateValueAt:k=>learned[k]??null,readMonthlyFinancialSettings:()=>null,applyMonthlySalaryInputs:x=>x});
  vm.runInContext(ts.transpileModule(fn.getText(ast)+'\nglobalThis.load=loadActCompensationConfig',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,scope);
  const actual=scope.load({days:[],year:2026,month:10});assert.equal(actual.dayKmMetric,reference('2026-10').dayKm);assert.notEqual(actual.dayKmMetric,.057349,'counterproof: previous printed rate understated the derived reference');
  overrides={crewcheck_act_day_km_metric_brl:2};learned={'salary.nightKm':3};const personal=scope.load({days:[],year:2026,month:10});assert.equal(personal.dayKmMetric,2);assert.equal(personal.nightKmMetric,3,'reviewed rates are never indexed a second time');assert.equal(personal.reserveHourMetric,reference('2026-10').reserveHour);
@@ -61,5 +61,15 @@ try{
  const calc=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='calculateSalary');collect(calc);
  const selected=productionStatements.filter(s=>s.includes('dayKm === 0')||s.includes('nightKm === 0')||s.includes('timeKnown ? dayProduction + nightProduction'));assert.equal(selected.length,3);
  for(const [dayKm,nightKm,dayRateApplied,nightRateApplied,expected] of [[1000,0,1,NaN,1000],[0,1000,NaN,2,2000],[1000,1,1,NaN,NaN]]){const c=vm.createContext({dayKm,nightKm,dayRateApplied,nightRateApplied,timeKnown:true});vm.runInContext(selected.join('\n')+'\nglobalThis.result=production',c);assert(Object.is(c.result,expected));}
+ const pilotRates=m.load('cabinSalaryRateReference').pilotSalaryRates;
+ for(const [printed,expected] of [
+  [[0.140262,0.285240,119.22,39.74],['0.150196','0.305441','127.66','42.55']],[[0.211605,0.423250,179.86,59.95],['0.226591','0.453225','192.60','64.20']],
+  [[0.064521,0.129042,54.84,18.28],['0.069091','0.138181','58.72','19.57']],[[0.158704,0.317408,134.90,44.96],['0.169944','0.339887','144.45','48.14']]]){
+  const source={dayKm:printed[0],nightKm:printed[1],reserveHour:printed[2],standbyHour:printed[3]},values=r=>[r.rates.dayKm,r.rates.nightKm,r.rates.reserveHour,r.rates.standbyHour];
+  assert.deepEqual(values(pilotRates('2026-10',source)),printed,'earlier pilot months stay printed');
+  assert.deepEqual(values(pilotRates('2026-11',source)).map((v,k)=>v.toFixed(k<2?6:2)),expected);
+  assert.deepEqual(values(pilotRates('2026-11',source,true)),printed,'undefined function receives no index');
+  assert(values(pilotRates('2027-11',source)).every(Number.isNaN),'nothing is carried past the ACT');
+ }
  console.log('PASS independent ACT/IBGE integer counterproof + actual Home loader3TZ: 2.09% once for bounded M+1 default reference; personal/reviewed precedence, published December index, no carry-forward after the agreement, exact tariff precision; no writes.');
 }finally{m.cleanup();}

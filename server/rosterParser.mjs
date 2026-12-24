@@ -688,7 +688,13 @@ function inferAimsDebriefV3(tokens, lastLeg) {
  const destIdx = upper.findLastIndex ? upper.findLastIndex((token) => token === lastLeg.destination) : (() => { for (let i=upper.length-1;i>=0;i--) if (upper[i]===lastLeg.destination) return i; return -1; })();
  if (destIdx < 0) return null;
  const after = tokens.slice(destIdx + 1).filter(isTimeToken).map(normalizeTimeToken);
- if (after.length >= 2) return after[1];
+ // A duração da etapa também aparece como HH:MM depois da chegada; não é liberação.
+ const flown = (toMin(lastLeg.arrivalTime) - toMin(lastLeg.departureTime) + 1440) % 1440;
+ const release = after.slice(1).find((value) => {
+  const elapsed = (toMin(value) - toMin(lastLeg.arrivalTime) + 1440) % 1440;
+  return toMin(value) !== flown || elapsed === 30 || elapsed === 45;
+ });
+ if (release) return release;
  return after[0] || null;
 }
 

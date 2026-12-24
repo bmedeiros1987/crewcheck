@@ -113,7 +113,8 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
       sourceKind: 'computed_act_floor', version: 'tam-allowance-act-2025-12-v1', sourceUrls: [...base.sourceUrls, LATAM_ALLOWANCE_SOURCES.inpc],
       reason: 'Piso calculado: valor impresso × INPC novembro/2025 ÷ novembro/2024; arredondamento operacional ao centavo. Não confirma tarifa empresarial.', calculableReference: true };
   }
-  if (category === 'mexico' || category === 'england') return {
+  // A tabela do segundo ano mantém os dois valores impressos; no primeiro ano seguem só para consulta.
+  if ((category === 'mexico' || category === 'england') && !secondYear) return {
     ...base, ...period, state: 'unresolved_scope', sourceKind: 'published_act_floor', version: 'tam-allowance-act-printed-2025-v1',
     reason: category === 'mexico'
       ? 'México: interação entre a rubrica específica e o reajuste regional não esclarecida; piso impresso apenas para consulta.'
