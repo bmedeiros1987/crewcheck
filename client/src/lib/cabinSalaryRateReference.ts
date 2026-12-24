@@ -29,9 +29,9 @@ type PrintedRates={dayKm:number;nightKm:number;reserveHour:number;standbyHour:nu
 export function pilotSalaryRates(operationalMonth:string,printed:PrintedRates,requiresManualFunction=false):{rates:PrintedRates;description:string} {
  const unchanged={rates:printed,description:'referência ACT impressa; conferir competência'};
  const cycle=actPayrollCompetences(operationalMonth,ACT_PAYROLL_CYCLE_SOURCE);
- if(requiresManualFunction||!cycle||cycle.rateMonth<'2026-12')return unchanged;
- const steps=actIndexationAt(cycle.rateMonth);
- if(!steps)return {rates:{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN},description:'Tarifa sem índice para a competência; não calculável'};
+ if(requiresManualFunction||operationalMonth<'2026-11')return unchanged;
+ const steps=cycle?actIndexationAt(cycle.rateMonth):null;
+ if(!cycle||!steps)return {rates:{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN},description:'Tarifa sem índice para a competência; não calculável'};
  const index=salaryIndexFraction(steps),indexed=(value:number)=>Number(BigInt(Math.round(value*1e6))*index.numerator)/Number(1000000n*index.denominator);
  return {rates:{dayKm:indexed(printed.dayKm),nightKm:indexed(printed.nightKm),reserveHour:indexed(printed.reserveHour),standbyHour:indexed(printed.standbyHour)},
   description:`Estimativa ACT · mês tarifário ${cycle.rateMonth} · `+steps.map(step=>`reajuste ${percentLabel(salaryBasisPoints(step))} em ${step.from}`).join(' · ')+'; conferir com a folha'};

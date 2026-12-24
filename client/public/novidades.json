@@ -7,6 +7,7 @@
    "Início: apresentação em destaque, decolagem, pouso e limite da jornada logo na primeira tela.",
    "Saída Inteligente: \"Saia às…\" já no início. Fora de base, o horário considera o voo para assumir.",
    "Jornada: corrigida a hora de liberação, que podia mostrar a duração do último voo e deixar a margem negativa sem motivo.",
+   "Escala: na virada do mês, vale a escala importada por último, igual no início e no calendário.",
    "Novidades: o aviso agora é só um botão \"O que mudou\". Toque nele para ver todas as atualizações.",
    "Salário: mostra o total estimado já com o descanso remunerado (DSR), sem precisar preencher nada.",
    "Valores de dezembro: tarifas, pisos e diárias atualizados com o INPC de 4,89%.",
