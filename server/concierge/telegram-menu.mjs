@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
+import { replyToRestQuestion, restFaq } from './rest-questions.mjs';
 
 const pages = {
   home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh']],
   programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   transporte: [['🚗 Saída', 'saida'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
+  regulamentacao: [['📋 Revisar escala', 'conformidade'], ['💬 Dúvidas de repouso', 'rest_faq'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   more: [['🌤️ Meteorologia', 'weather'], ['🌿 Bem-estar', 'wellness'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
   weather: [['🌤️ METAR', 'metar'], ['🌤️ TAF', 'taf'], ['📻 ATIS', 'atis'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
   wellness: [['🏥 Hospitais', 'hospitais'], ['💊 Farmácias', 'farmacias'], ['🏋️ Academias', 'academias'], ['🗓️ Rotina', 'rotina'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
@@ -293,6 +294,10 @@ export function createTelegramMenu(deps, now = Date.now) {
         await navigation(profile, query, ticket, action === 'home' ? menuGreeting() : pageText[action] || 'Escolha uma opção:', action);
         return true;
       }
+      if (action === 'rest_faq') {
+        await navigation(profile, query, ticket, restFaq, 'regulamentacao');
+        return true;
+      }
       if (action === 'refresh') {
         // Reread only the existing conversation snapshot. This does not sync the
         // browser, import a roster or start a provider/reminder/financial job.
@@ -324,6 +329,15 @@ export function createTelegramMenu(deps, now = Date.now) {
   async function text(message = {}) {
     const chat = String(message.chat?.id || '');
     const factText = String(message.text || '').trim();
+    const restAnswer = replyToRestQuestion(factText);
+    if (restAnswer) {
+      const profile = await identity(message);
+      if (!profile) return true;
+      const retired = takeFlow(chat, flows.get(chat));
+      await clearPrompt(profile, retired);
+      if (await stillOwner(profile)) await send(chat, restAnswer, 'regulamentacao', profile);
+      return true;
+    }
     if (deps.facts && (/^\/conformidade(?:@\w+)?(?:\s|$)/i.test(factText)
       || (!factText.startsWith('/') && /\b(?:rbac|act|irregularidade|conformidade)\b|^revisar escala$/i.test(factText)))) {
       const profile = await identity(message);
