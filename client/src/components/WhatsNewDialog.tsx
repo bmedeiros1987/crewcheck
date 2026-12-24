@@ -31,9 +31,9 @@ export default function WhatsNewDialog({ technical = false }: { technical?: bool
   useEffect(() => { if (notes.length && !dialog.current?.open) { dialog.current?.showModal(); confirm.current?.focus(); } }, [notes]);
 
   if (!notes.length) return null;
-  return <dialog ref={dialog} className="cc-whats-new" aria-labelledby="cc-whats-new-title" lang="pt-BR" data-i18n-skip="true" onClose={() => { remember(); setNotes([]); }}>
+  return <dialog ref={dialog} className="cc-whats-new" aria-labelledby="cc-whats-new-title" lang="pt-BR" data-i18n-skip="true" onCancel={remember} onClose={() => { remember(); setNotes([]); }}>
     <h2 id="cc-whats-new-title">O que mudou no CrewCheck</h2>
     <div className="cc-whats-new-body" tabIndex={0} role="region" aria-label="Lista de novidades"><ReleaseNotesList notes={notes} technical={technical} /></div>
-    <div className="cc-whats-new-actions"><a href="/atualizacoes" onClick={remember}>Ver todas</a><button ref={confirm} type="button" onClick={() => dialog.current?.close()}>Entendi</button></div>
+    <div className="cc-whats-new-actions"><a href="/atualizacoes" onClick={remember}>Ver todas</a><button ref={confirm} type="button" onClick={() => { remember(); dialog.current?.close(); }}>Entendi</button></div>
   </dialog>;
 }
