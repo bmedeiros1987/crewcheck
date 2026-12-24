@@ -1,4 +1,5 @@
 import BackToTop from './components/BackToTop';
+import WhatsNewDialog from './components/WhatsNewDialog';
 import { useStartupCopy } from './components/startupCopy';
 import { StartupProgress, type StartupStage } from "./components/StartupProgress";
 import { useEffect, useState, type ReactNode } from "react";
@@ -150,12 +151,17 @@ function Protected({ children }: { children: ReactNode }) {
   return <TermsGate>{children}</TermsGate>;
 }
 
+function UpdatesPage() { return <PublicUpdatesPage technical={isStoredAdmin()} />; }
+
 function AdminOnly({ children }: { children: ReactNode }) {
+  return isStoredAdmin() ? <>{children}</> : <NotFound />;
+}
+
+function isStoredAdmin(): boolean {
   const user = getStoredUser();
   const role = String((user as any)?.role || window.localStorage.getItem('crewcheck_role') || '').toLowerCase();
   const email = String(user?.email || '').toLowerCase();
-  const admin = role.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(email);
-  return admin ? <>{children}</> : <NotFound />;
+  return role.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(email);
 }
 
 function CrewCheckGlobalBottomMenu() { return null; }
@@ -168,7 +174,7 @@ function Router() {
     <Route path="/share/:token">{(params) => <SharedRosterPage token={params.token} />}</Route>
     <Route path="/admin/partners">{() => <Protected><AdminOnly><AdminPartnerAccountsPage /></AdminOnly></Protected>}</Route>
     <Route path="/telegram">{() => <Protected><TelegramConnectPage /></Protected>}</Route>
-    <Route path="/atualizacoes" component={PublicUpdatesPage} />
+    <Route path="/atualizacoes" component={UpdatesPage} />
     <Route path="/sobre" component={AboutUsPage} />
     <Route path="/about" component={AboutUsPage} />
     <Route path="/status" component={SystemStatusPage} />
@@ -259,6 +265,6 @@ export default function App() {
 
   return <ErrorBoundary>
     <Toaster richColors position={appMode ? "top-center" : "top-right"} />
-    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop />
+    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop /><WhatsNewDialog technical={clientAdmin} />
   </ErrorBoundary>;
 }

@@ -1,10 +1,13 @@
+import ReleaseNotesList from '../components/ReleaseNotesList';
+import { releaseNotes } from '../lib/releaseNotes';
 import { publicUpdates } from './publicUpdates';
 
-export default function PublicUpdatesPage() {
+export default function PublicUpdatesPage({ technical = false }: { technical?: boolean }) {
   return <main className="cc-public-updates" lang="pt-BR" data-i18n-skip="true">
     <a href="/sobre">← Voltar para Sobre o CrewCheck</a>
     <h1>Atualizações do CrewCheck</h1>
     <p>Entregas e próximos passos para a rotina de quem voa. Datas serão informadas quando estiverem confirmadas.</p>
+    <section aria-label="O que mudou"><h2>O que mudou</h2><ReleaseNotesList notes={releaseNotes} technical={technical} /></section>
     {publicUpdates.map((group) => <section key={group.category} aria-label={group.category}>
       <h2>{group.category}</h2>
       {group.items.map((item) => <article key={item.title}><h3>{item.title}</h3><p>{item.summary}</p><details><summary>Ver detalhes</summary><p>{item.details}</p></details></article>)}

@@ -1,0 +1,33 @@
+name: Janela de novidades
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'client/src/lib/releaseNotes.ts'
+      - 'client/src/components/WhatsNewDialog.tsx'
+      - 'client/src/components/ReleaseNotesList.tsx'
+      - 'client/src/components/whats-new-dialog.css'
+      - 'client/src/pages/PublicUpdatesPage.tsx'
+      - 'scripts/regression-whats-new-dialog.mjs'
+      - '.github/workflows/whats-new-dialog.yml'
+permissions:
+  contents: read
+jobs:
+  dialog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/ui" --ignore-scripts --no-audit --no-fund playwright@1.55.0
+          node "$RUNNER_TEMP/ui/node_modules/playwright/cli.js" install chromium
+      - env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/ui/package.json
+        run: node scripts/regression-whats-new-dialog.mjs

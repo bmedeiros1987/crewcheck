@@ -1,0 +1,18 @@
+.cc-whats-new{box-sizing:border-box;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 48px);margin:auto;padding:20px;border:1px solid #9baec2;border-radius:18px;background:#fff;color:#172b42;font-family:Inter,system-ui,sans-serif;line-height:1.5;overflow-wrap:anywhere}
+.cc-whats-new[open]{display:flex;flex-direction:column}
+.cc-whats-new::backdrop{background:rgba(3,12,24,.6)}
+.cc-whats-new h2{margin:0 0 12px;font-size:1.35em}
+.cc-whats-new h3{margin:0;font-size:1.05em}
+.cc-whats-new-body{flex:1 1 auto;min-height:0;overflow:auto}
+.cc-whats-new .cc-release-note{margin-bottom:18px}
+.cc-whats-new .cc-release-note p{margin:2px 0 6px}
+.cc-whats-new .cc-release-note ul{margin:0;padding-left:20px;list-style:disc}
+.cc-whats-new .cc-release-note li{margin:6px 0}
+.cc-whats-new summary{min-height:44px;padding:10px 0;cursor:pointer;box-sizing:border-box}
+.cc-whats-new-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;padding-top:14px}
+.cc-whats-new-actions a,.cc-whats-new-actions button{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;padding:8px 18px;border:1px solid #145d87;border-radius:9px;font:inherit;text-decoration:none;cursor:pointer}
+.cc-whats-new-actions a{background:transparent;color:#145d87}
+.cc-whats-new-actions button{background:#145d87;color:#fff}
+.cc-whats-new :focus-visible{outline:3px solid #b45309;outline-offset:2px}
+html[data-crew-theme="dark"] .cc-whats-new{background:#0b1c31;color:#f8fbff;border-color:#52708e}
+html[data-crew-theme="dark"] .cc-whats-new-actions a{color:#67e8f9;border-color:#67e8f9}
