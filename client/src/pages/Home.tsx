@@ -1655,7 +1655,7 @@ function BottomNav({ view, setView, openMenu, alertCount = 0, alertSignature = '
   return <nav className="cz-bottom-nav" aria-label="Navegação principal">{items.map(([v, label, Icon]) => {
     const isMenu = v === 'settings';
     const active = view===v || (isMenu && ['settings','notifications','features','exports','calendar','database','routine','crew','radar','weather','perdiem','salary','reports','wakeup','hotels','presentation','map','mycar','gyms','iflight','updates','plans','community','regulation','bids','admin','maintenance'].includes(view));
-    return <button key={v} className={active ? 'active' : ''} onClick={() => { isMenu ? openMenu() : setView(v); }}><Icon size={23}/><span>{label}</span>{v==='alerts' && visibleAlertCount > 0 && <em aria-label={`${visibleAlertCount} alerta(s) novo(s)`}>{visibleAlertCount}</em>}</button>;
+    return <button key={v} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} onClick={() => { isMenu ? openMenu() : setView(v); }}><Icon size={23}/><span>{label}</span>{v==='alerts' && visibleAlertCount > 0 && <em aria-label={`${visibleAlertCount} alerta(s) novo(s)`}>{visibleAlertCount}</em>}</button>;
   })}</nav>;
 }
 function KpiCard({ icon: Icon, title, value, detail, tone = '' }: { icon: any; title: string; value: string; detail: string; tone?: string }) {
@@ -2456,11 +2456,10 @@ function timelineStateClass(event: ZeroLeg): string {
   if (start > now) return 'future';
   return 'past';
 }
-function homeAllowancePayment(roster: CrewRoster) {
-  if(!roster.days?.length)return null;
-  const snapshot=financeSnapshot(roster),month=String(roster.year)+'-'+String(roster.month).padStart(2,'0');
-  const evidence=aggregateAllowanceEvidence([snapshot]);
-  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,[month],new Date(),nominalFinancialDays([roster]),[roster]);
+function homeAllowancePayment(sources: readonly CrewRoster[], now: Date) {
+  const evidence = aggregateAllowanceEvidence(sources.map(roster => financeSnapshot(roster)));
+  const months = sources.map(roster => `${roster.year}-${String(roster.month).padStart(2,'0')}`);
+  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,months,now,nominalFinancialDays(sources),sources);
 }
 const FINANCIAL_CACHE_BUILD=import.meta.env.VITE_CREWCHECK_BUILD_COMMIT||'local';
 const financialCalculationCache=createFinancialCalculationCache();
@@ -3454,6 +3453,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const [snapshot, setState] = useState<RadarSnapshot | null>(() => readBrowserRadarSnapshot(event));
   const [loading, setLoading] = useState(false);
   const [displayTick, setDisplayTick] = useState(0);
+  const [gateInfoOpenFor, setGateInfoOpenFor] = useState<string | null>(null);
   const flight = safe(event.flightNumber, '');
   const airlineCode = event.airlineCode || normalizedAirlineCode(flight);
   const airlineName = airlineNameFor(airlineCode, event.airlineName);
@@ -3545,6 +3545,8 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const manualGate = gateInfo.gateSource === 'manual' && Boolean(gateInfo.gate);
   const reportedGate = gateInfo.gateSource === 'reported' ? gateInfo.gate : '';
   const displayGate = operationalGate || manualGate ? gateInfo.gate : '';
+  const visibleGate = displayGate || reportedGate;
+  const gateInfoOpen = gateInfoOpenFor === contextKey;
   const gateSourceLabel = operationalGate ? 'Fonte operacional' : manualGate ? 'Informado por você' : '';
   const gateTime = displayGate && gateInfo.updatedAtEpochMs > 0
     ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(gateInfo.updatedAtEpochMs).replace(':','h')
@@ -3553,6 +3555,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const rosterDay = rosterDate ? `${rosterDate.slice(8,10)}/${rosterDate.slice(5,7)}` : '';
   const latency = verified?.latencyMs ? `${verified.latencyMs} ms` : '—';
   const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
+    : reportedGate ? ''
     : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
   const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
     || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
@@ -3570,10 +3573,18 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         </dl>
         <div style={{border:'1px solid var(--crew-border)',borderRadius:16,padding:14,background:'var(--crew-card-soft)'}} aria-live="polite">
           <div style={{fontSize:12,fontWeight:700,textTransform:'uppercase'}}>Portão de embarque</div>
-          <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':'var(--crew-warn)'}}>{displayGate || 'Não confirmado'}</strong>
+          <div style={{display:'flex',alignItems:'center',gap:4}}>
+            <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':visibleGate?'inherit':'var(--crew-warn)'}}>{visibleGate || 'Não confirmado'}</strong>
+            {visibleGate && <button type="button" aria-label="Informações sobre o portão" aria-expanded={gateInfoOpen}
+              onClick={() => setGateInfoOpenFor(gateInfoOpen ? null : contextKey)}
+              style={{display:'inline-grid',placeItems:'center',minWidth:44,minHeight:44,padding:0,border:0,background:'transparent',color:'var(--crew-muted)',fontSize:'1.1rem',cursor:'pointer'}}><span aria-hidden="true">ⓘ</span></button>}
+          </div>
+          {visibleGate && gateInfoOpen && <p style={{marginBlock:'4px 8px'}}>
+            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}, sem confirmação operacional. ` : ''}
+            O portão pode mudar. Confira no painel do aeroporto.
+          </p>}
           {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
-            : <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
-          {reportedGate && <div style={{marginBlockStart:6}}>Portão informado: {reportedGate} · a confirmar{gateInfo.reportedProvider ? ` (${gateInfo.reportedProvider})` : ''}</div>}
+            : !reportedGate && <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
         </div>
         {Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência entre as informações. Os dados que você informou foram preservados.</p>}
       </article>
@@ -3583,7 +3594,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         <button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar Radar</button>
         <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
       </div>
-      <p role="status">{queryStatus}</p>
+      {queryStatus && <p role="status">{queryStatus}</p>}
       <details>
         <summary>Detalhes do voo e da consulta</summary>
         <p>{radarFlightDateLabel(event)}</p>
@@ -4022,7 +4033,7 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       currency: currency,
       // FX is projected separately from native entitlements using dated quotes.
       convertedBRL: currency === 'BRL' ? value : null,
-      source: source + (reference.occurrenceIso ? ` · ceia ocorrida em ${reference.occurrenceIso}; referência observada no demonstrativo para trecho de terça: ${reference.iso}; não é regra geral de data de apresentação` : '') + ' · relógio da escala BRT (UTC-03) · ' + rate.label + ' · ' + (classification !== geography ? classification.reason : selected.reference ? classification.reason : 'Categoria geográfica da ocorrência; sem declaração de aplicabilidade do ACT por esta classificação.') + ' · ' + selected.reason + ' · vigência consultada em ' + iso
+      source: source + (reference.occurrenceIso ? ` · janela prevista pela escala em ${reference.occurrenceIso} · data de referência da previsão em ${reference.iso} · padrão observado em demonstrativo para trecho de terça` : '') + ' · relógio da escala BRT (UTC-03) · ' + rate.label + ' · ' + (classification !== geography ? classification.reason : selected.reference ? classification.reason : 'Categoria geográfica da ocorrência; sem declaração de aplicabilidade do ACT por esta classificação.') + ' · ' + selected.reason + ' · vigência consultada em ' + iso
         + ' · versão ' + selected.version + (selected.reference?.sourceUrls.length ? ' · fontes: ' + selected.reference.sourceUrls.join(' ; ') : '')
         + (classification.rateKey==='domestic'&&(slot==='breakfast'?cfg.personalReferences?.breakfast:cfg.personalReferences?.mainMeal)?' · premissa pessoal recorrente para previsão; tarifa empresarial e pagamento não confirmados':''),
       airport: classification.airport,
@@ -4072,7 +4083,9 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       activityKind = 'training';
     }
 
-    const evidenceIssue = financialIntervalEvidenceIssue(dutyFlights);
+    // Calendar bounds keep a published stay visible, but cannot prove service
+    // or availability during a meal window outside the contractual base.
+    const evidenceIssue = financialIntervalEvidenceIssue(dutyFlights, { requireStayIntervalEvidence: activityKind === 'stay_external' });
     if (evidenceIssue || allowanceIntervalState(start, end) !== 'available') {
       const iso = rosterOperationalIso(eventStartDateTime(representative));
       unclassifiedItems.push({ iso, airport: String(representative.origin || ''), pendingKind:'source_coverage', reason: `Intervalo operacional incompleto: ${evidenceIssue || 'apresentação ou fim inválido'}. Relógio da escala BRT (UTC-03).` });

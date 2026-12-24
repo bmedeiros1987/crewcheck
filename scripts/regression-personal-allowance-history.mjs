@@ -101,7 +101,8 @@ try{
  const reactFixture={...React,useSyncExternalStore:(subscribe,snapshot,serverSnapshot)=>React.useSyncExternalStore(subscribe,snapshot,clientPrivacySnapshot?snapshot:serverSnapshot)};
  const shell={
   'lucide-react':new Proxy({},{get:()=>decoration}),
-  './useRosterLayout':{useRosterLayout:()=>({layout:'list',zoom:'month',choose(){},chooseZoom(){},message:''})},
+  '@/components/navigation/HeaderSymbols':{TodayCalendarIcon:decoration,BackSymbol:decoration},
+  './useRosterLayout':{useRosterLayout:()=>({layout:'list',zoom:'month',choose(){},chooseZoom(){},showOnce(){},message:''})},
   '@/lib/navigationContext':{peekPendingNavigationContext:()=>null,setPendingNavigationContext(){}},
   '@/lib/rosterFocus':{consumePendingRosterFocus:()=>null},
   '../alerts/AlertRosterNavigation':{AlertRosterNavigation:decoration},

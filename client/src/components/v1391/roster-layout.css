@@ -624,7 +624,7 @@ html:not([data-crew-theme="light"]) .cc-aims-change-badge {
 .cc-roster-premium-v1397 > .cc139-brand { float:left; width:44px; margin-right:10px !important; }
 .cc-roster-premium-v1397 > .cc139-brand > span { display:none; }
 .cc-roster-premium-v1397 > .cc139-brand > button { width:44px; height:44px; }
-.cc-roster-premium-v1397 > .cc139-head { width:auto; min-height:52px; margin-left:54px !important; padding-top:8px !important; }
+.cc-roster-premium-v1397 > .cc139-head { width:auto; min-height:52px; margin-left:4px !important; padding-top:8px !important; }
 .cc-roster-premium-v1397 .cc-roster-compact-picker { clear:both; }
 .cc-roster-premium-v1397 .cc-roster-period-v1399 { grid-template-columns:minmax(0,1fr) auto !important; }
 .cc-roster-premium-v1397 .cc-roster-period-v1399 label { display:flex !important; gap:6px !important; min-width:0; }

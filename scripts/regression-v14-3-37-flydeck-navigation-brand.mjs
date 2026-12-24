@@ -32,7 +32,7 @@ assert.ok(itemsStart >= 0 && itemsEnd > itemsStart, 'array de destinos inferiore
 const bottomItemsBlock = bottomBlock.slice(itemsStart, itemsEnd);
 const expectedBottom = [
   "['cockpit','FlightDeck',HomeIcon]",
-  "['roster','Escala',CalendarDays]",
+  "['roster','Escala',TodayCalendarIcon]",
   "['departure','Saída',Navigation]",
   "['alerts','Alertas',Bell]",
   "['settings','Menu',Menu]",

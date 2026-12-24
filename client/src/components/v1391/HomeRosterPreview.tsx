@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
+import { TodayCalendarIcon } from '@/components/navigation/HeaderSymbols';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
@@ -48,10 +49,14 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
     setPendingNavigationContext({ sourceView: 'home-roster', targetView: 'roster', programId: event.id, dateEpochMs: instant?.getTime(), returnView: 'cockpit', returnLabel: 'Voltar à Escala rápida', policy: 'once' });
     onNavigate('roster');
   }
+  function openToday() {
+    setPendingNavigationContext({ sourceView: 'home-today', targetView: 'roster', returnView: 'cockpit', policy: 'once' });
+    onNavigate('roster');
+  }
   function select(iso: string) { setSelected(iso); if (iso < start || iso > shiftDay(start, 6)) setStart(iso); }
 
   return <><section className="cc-home-roster" aria-label="Escala rápida">
-    <header><div><small>CONSULTA RÁPIDA</small><h2>Sua escala, dia a dia</h2></div><button type="button" onClick={() => onNavigate('roster')}>Escala completa <ChevronRight aria-hidden="true"/></button></header>
+    <header><h2>Sua escala</h2><button type="button" className="cc-home-roster-today" aria-label="Escala completa, abrir em hoje" title="Escala completa" onClick={openToday}><TodayCalendarIcon size={30}/></button></header>
     <div className="cc-home-roster-period"><button type="button" aria-label="Sete dias anteriores" onClick={() => setStart(shiftDay(start, -7))}><ChevronLeft/></button><strong>{dayLabel(start, { month: 'long', year: 'numeric' })}</strong><button type="button" aria-label="Próximos sete dias" onClick={() => setStart(shiftDay(start, 7))}><ChevronRight/></button><button type="button" onClick={() => { setStart(today); setSelected(today); }}>Hoje</button></div>
     <div className="cc-home-roster-days" aria-label="Escolher data">
       {Array.from({ length: 7 }, (_, index) => shiftDay(start, index)).map(iso => <button key={iso} type="button" aria-pressed={selected === iso} aria-label={dayLabel(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} onClick={() => select(iso)}><small>{dayLabel(iso, { weekday: 'short' })}</small><strong>{iso.slice(8)}</strong><span aria-hidden="true">{ordered.some(event => rosterDisplayIso(event) === iso) ? '•' : ' '}</span></button>)}
@@ -77,7 +82,7 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
       {!dayEvents.length && <div className="cc-home-roster-empty"><CalendarDays aria-hidden="true"/><p>{ordered.length ? 'Sem atividades informadas para esta data.' : 'Importe uma escala para consultar sua programação.'}</p>{nextDay ? <button type="button" onClick={() => select(nextDay)}>Próxima data com programação</button> : !ordered.length ? <button type="button" onClick={() => onNavigate('import')}>Importar escala</button> : null}</div>}
     </div>
     {unknown > 0 && <p className="cc-home-roster-unknown" role="status">{unknown} {unknown === 1 ? 'atividade com data não confirmada' : 'atividades com data não confirmada'}. Consulte a escala completa.</p>}
-    <footer>Horários publicados. Consulte sempre a escala e as comunicações oficiais da companhia.</footer>
+    <footer>Horários publicados. Confira sempre a escala oficial.</footer>
   </section>
   {/* A Escala rápida não mostra portão; o próximo voo fica logo abaixo dela. */}
   {conflictDates.some(date => date >= today) && <p className="cc-home-roster-unknown" role="status">Há datas com escalas diferentes. O próximo voo segue a escala ativa nessas datas.</p>}
