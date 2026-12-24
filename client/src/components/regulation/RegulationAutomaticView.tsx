@@ -48,6 +48,9 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
  if(!current)return <section className="cc-regulation-scenario"><h1>Regulamentação</h1><p>Sessão alterada. Reabra a programação para carregar os dados atuais.</p></section>;
  const composition=!form.composition?'composição não comprovada':form.composition==='augmented'?'composta':form.composition==='relief'?'revezamento':assessment.evidence.composition==='NB_scenario_default'?'simples (padrão NB)':'simples (hipótese)';
  const displayedMargin=assessment.marginMinutes===null?null:Math.floor(assessment.marginMinutes);
+ // Sem composição escolhida por você, o limite vale como estimativa.
+ const crewProvisional=!(draft.key===signature&&draft.compositionEdited);
+ const limitMinutes=assessment.reference?.maxDutyMinutes||0,limitLabel=`${Math.floor(limitMinutes/60)} h${limitMinutes%60?` ${limitMinutes%60} min`:''}`;
  const clockSource=form.offset==='-03:00'?'BRT (convenção de publicação)':'UTC'+form.offset+' (informado)';
  const plannedSource=form.plannedEnd!==context.form.plannedEnd?'encerramento editado':context.plannedEndSource==='published_release'?'liberação publicada':'chegada programada + pós-voo do cenário';
  return <section className="cc-regulation-scenario cc-reg-automatic" aria-label="Regulamentação automática condicional">
@@ -62,7 +65,8 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
    <div className="cc-reg-chips" aria-label="Hipóteses do cenário"><span title="Equipamentos reconhecidos somente nesta jornada">{assessment.aircraft.group==='NB'?'NB':assessment.aircraft.group==='WB'?'WB':assessment.aircraft.group==='mixed'?'Misto':'Equipamento ?'}</span><span title={composition}>{form.composition==='augmented'?'Composta':form.composition==='relief'?'Revezamento':form.composition==='simple'?'Simples*':'Composição ?'}</span><span title={clockSource}>{form.offset==='-03:00'?'BRT*':'UTC'+form.offset}</span><span title="Aclimatado é padrão ajustável do cenário, sem confirmação operacional">{form.acclimatization==='acclimatized'?'Aclimatado*':'Aclimatação ?'}</span></div>
    <small className="cc-reg-hypothesis"><Info size={14} aria-hidden="true"/> * Hipóteses ajustáveis</small>
    {assessment.projectedDutyEnd&&<div className="cc-reg-forecast"><span><PlaneLanding size={16} aria-hidden="true"/> Encerramento previsto</span><b>{localClock(assessment.projectedDutyEnd,form.offset)}</b><small>{useOperational?`${operationalRead.kind==='actual'?'Real':'Estimado'} · ${operationalRead.provider} · obs. ${localClock(operationalRead.observedAt,form.offset)}`:'Escala + atraso manual'}</small></div>}
-   {assessment.marginMinutes!==null&&<p className="cc-reg-margin"><span>Margem*</span> <b>{displayedMargin!==null&&displayedMargin>=0?'+':''}{displayedMargin} min</b></p>}
+   {displayedMargin!==null&&<p className="cc-reg-margin" data-over={displayedMargin<0||undefined}><span>{displayedMargin<0?'Além do limite':'Folga até o limite'}</span> <b>{displayedMargin>=0?'+':''}{displayedMargin} min</b>{crewProvisional&&<em>Provisório</em>}</p>}
+   {assessment.reference&&assessment.normalDutyEnd&&<small className="cc-reg-basis">Limite de {limitLabel} · apresentação {assessment.reference.startTime} · {assessment.reference.sectors} {assessment.reference.sectors===1?'etapa':'etapas'}{crewProvisional?' · tripulação simples a confirmar':''}</small>}
    {(assessment.missing.length>0||!assessment.normalDutyEnd)&&<p role="status">{assessment.missing[0]||assessment.conditions[0]||'Dados do cenário a completar'}.</p>}
    {form.workTypes.includes('PS')&&<p role="status">PS conta nas etapas desta comparação; suas horas não são voo operado. Operador e regime não comprovados.</p>}
    {!assessment.engineStopLimit&&assessment.normalDutyEnd&&<p role="status">Corte depende de pós-voo, tarefas e última etapa operada conhecidos.</p>}

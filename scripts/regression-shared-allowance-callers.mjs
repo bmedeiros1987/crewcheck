@@ -34,7 +34,7 @@ try{
   result=run('2026-01-05');assert.equal(result.rows[0].value,109.44);assert.match(result.rows[0].rateVersion,new RegExp(':'+role+'$'));assert.equal(result.monthly,109.44);assert.equal(result.rows[0].rateSource,'admin_enterprise_reference');
   result=run('2026-01-05','GRU','04:10','12:00');assert.equal(result.rows.find(r=>r.label==='Café').value,27.36);assert.equal(result.rows.find(r=>r.label==='Táxi').value,27.36);assert.match(result.rows.find(r=>r.label==='Táxi').source,/não consta.*ACT/);
   const december=run('2025-12-31');assert.equal(december.rows.length,0);assert.equal(december.referenceRows[0].value,109.43);assert.equal(december.monthly,null);assert.equal(december.nativeSummary.complete,false);
-  const future=run('2026-12-01');assert.equal(future.rows.length,0);assert.equal(future.referenceRows.length,0);assert.equal(future.monthly,null);assert.match(future.unclassifiedItems[0].reason,/índice consolidado/);
+  const future=run('2026-12-01');assert.equal(future.rows.length,1);assert.equal(future.rows[0].value,114.79);assert.equal(future.monthly,114.79);
   const expired=run('2027-12-01');assert.equal(expired.rows.length,0);assert.equal(expired.monthly,null);
   const jan=run('2026-01-05','JFK'),dec=run('2026-12-05','JFK');assert.equal(jan.referenceRows[0].value,28.7);assert.equal(dec.referenceRows[0].value,31.7);assert.equal(jan.rows.length,0);assert.equal(jan.monthly,null);assert.equal(jan.nativeSummary.complete,false);
   assert.equal(run('2026-01-05','CDG').referenceRows[0].value,25);assert.equal(run('2026-12-05','CDG').referenceRows[0].value,27);

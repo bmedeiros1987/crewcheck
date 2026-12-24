@@ -2,22 +2,25 @@ import {inferCrewRole,resolveCrewFunction} from './actRules';
 import type {CrewRoster} from './pdfParser';
 import {actPayrollCompetences,ACT_PAYROLL_CYCLE_SOURCE} from './financialPayrollPeriods';
 import {FINANCIAL_SOURCES} from './financialReferenceCatalog';
+import {actIndexationAt,percentLabel,salaryBasisPoints,salaryIndexFraction} from './actIndexation';
 
-/** ACT3.2.7/3.2.8 explicitly label these printed amounts as Nov2025.
- * Apply50% of the independently published INPC4.18% once, to defaults only.
+/** ACT3.2.7/3.2.8 explicitly label these printed amounts as Nov2025. The
+ * yearly adjustments come from ACT_INDEXATION and apply to defaults only.
  * Preserve exact decimal multiplication until monetary display/aggregation;
  * company-specific tariff rounding and remunerable KM still need evidence.
  */
 export function cabinSalaryRateReference(operationalMonth:string) {
  const cycle=actPayrollCompetences(operationalMonth,ACT_PAYROLL_CYCLE_SOURCE);
- if(!cycle||cycle.rateMonth<'2025-12'||cycle.rateMonth>'2026-11')return null;
- const indexed=(units:number,scale:number)=>Number(BigInt(units)*10209n)/(scale*10000);
- return {version:'cabin-variable:nov2025:inpc418-half:v1',rateMonth:cycle.rateMonth,
+ const steps=cycle?actIndexationAt(cycle.rateMonth):null;
+ if(!cycle||!steps)return null;
+ const current=steps[steps.length-1],index=salaryIndexFraction(steps);
+ const indexed=(units:number,scale:number)=>Number(BigInt(units)*index.numerator)/Number(BigInt(scale)*index.denominator);
+ return {version:'cabin-variable:nov2025:'+steps.map(step=>`inpc${step.inpcBasisPoints}x${step.salaryShare}`).join(':')+':v2',rateMonth:cycle.rateMonth,
   dayKm:indexed(57349,1000000),nightKm:indexed(114698,1000000),
   reserveHour:indexed(4875,100),standbyHour:indexed(1625,100),excessHour:indexed(4875,100),
-  referenceEffectiveFrom:'2025-12-01',referenceEffectiveTo:'2026-11-30',
-  adjustmentBasisPoints:209,sources:[FINANCIAL_SOURCES.cabin,FINANCIAL_SOURCES.inpc],
-  description:`Referência ACT derivada · produção ${operationalMonth} · mês tarifário ${cycle.rateMonth} · intervalo desta referência derivada: 2025-12 a 2026-11 · reajuste2,09% (50% INPC4,18%) · sem arredondamento intermediário; conferir tabela corporativa`};
+  referenceEffectiveFrom:current.from+'-01',referenceEffectiveTo:current.to+'-30',
+  adjustmentBasisPoints:salaryBasisPoints(current),sources:[FINANCIAL_SOURCES.cabin,...steps.map(step=>step.source)],
+  description:`Referência ACT derivada · produção ${operationalMonth} · mês tarifário ${cycle.rateMonth} · intervalo desta referência derivada: ${current.from} a ${current.to} · `+steps.map(step=>`reajuste ${percentLabel(salaryBasisPoints(step))} em ${step.from} (${step.salaryShare}% INPC ${percentLabel(step.inpcBasisPoints)})`).join(' · ')+' · sem arredondamento intermediário; conferir tabela corporativa'};
 }
 
 /** Only qualifies the new presentation reason; it does not change tariff resolution. */

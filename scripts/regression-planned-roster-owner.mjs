@@ -3,7 +3,7 @@ import { loadClientModules } from './lib/ts-module-harness.mjs';
 
 const originals = { localStorage: globalThis.localStorage, window: globalThis.window };
 const values = new Map();
-globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) };
+globalThis.localStorage = { get length() { return values.size; }, key: index => [...values.keys()][index] ?? null, getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key) };
 globalThis.window = new EventTarget();
 const modules = loadClientModules({ files: ['client/src/lib/plannedRosterStore.ts'], prefix: 'synthetic-planned-owner-' });
 try {
@@ -46,6 +46,19 @@ try {
   assert.equal(store.clearOwnedPlannedRoster(), true); assert.equal(store.loadOwnedPlannedRoster(), null);
   assert.equal(localStorage.getItem(store.plannedRosterKey('SYN-B')), rawB, 'clear removes only current owner');
   assert.ok(localStorage.getItem('crewcheck_planned_roster_snapshot_v1'), 'legacy ignored without deleting user data');
+  // Publicada por mês: trocar de mês não perde a anterior, e cada conta só vê as suas.
+  const january = { ...roster, year: 2033, month: 1, days: [{ ...roster.days[0], date: '10/01/2033' }] };
+  assert.equal(store.activatePublishedRoster(roster), null, 'cleared month has no published roster');
+  assert.ok(store.saveOwnedPlannedRoster(roster, 'OCTOBER PUBLISHED')); assert.ok(store.saveOwnedPlannedRoster(january, 'JANUARY PUBLISHED'));
+  assert.equal(store.loadOwnedPlannedRoster().source, 'JANUARY PUBLISHED');
+  assert.equal(store.activatePublishedRoster({ year: 2032, month: 10 }).source, 'OCTOBER PUBLISHED');
+  assert.equal(store.loadOwnedPlannedRoster().source, 'OCTOBER PUBLISHED');
+  assert.equal(store.activatePublishedRoster(january, 'stale session'), null);
+  session('SYN-B', 'another-token'); assert.equal(store.activatePublishedRoster(january), null, 'other account cannot activate it');
+  session('SYN-A', 'new-synthetic-A-token');
+  for (let month = 2; month <= 8; month++) assert.ok(store.saveOwnedPlannedRoster({ ...roster, year: 2033, month }, 'M' + month));
+  assert.equal([...values.keys()].filter(key => key.startsWith(store.plannedRosterKey('SYN-A') + ':')).length, 6, 'bounded history');
+  assert.equal(store.activatePublishedRoster({ year: 2033, month: 3 }).source, 'M3'); assert.equal(store.activatePublishedRoster(january), null);
   console.log('PASS planned reference owner/session/visitor/expiry/forged metadata/period/fingerprint isolation, stale handlers, own-only clear and legacy ignored; synthetic accounts only');
 } finally {
   modules.cleanup();

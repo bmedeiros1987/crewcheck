@@ -56,6 +56,9 @@ on:
       - 'scripts/regression-financial-history-loading-ui.cjs'
       - 'scripts/regression-financial-persisted-comparison.mjs'
       - 'scripts/regression-cabin-rate-audit.mjs'
+      - 'scripts/regression-salary-quick-estimate.mjs'
+      - 'client/src/lib/salaryQuickEstimate.ts'
+      - 'client/src/lib/actIndexation.ts'
       - 'scripts/regression-salary-tariff-pending-browser.mjs'
       - 'scripts/regression-financial-known-values*'
       - 'scripts/regression-payroll-net-session-browser.mjs'
@@ -137,6 +140,7 @@ jobs:
           node scripts/regression-owner-per-diem-review.mjs
           node scripts/regression-owner-per-diem-caller.mjs
           node scripts/regression-cabin-rate-audit.mjs
+          node scripts/regression-salary-quick-estimate.mjs
           node scripts/regression-financial-persisted-comparison.mjs
       # Keep the runner's signed Ubuntu HTTPS fallbacks; avoid degraded Azure APT.
       - name: Prefer Ubuntu archive for browser system dependencies

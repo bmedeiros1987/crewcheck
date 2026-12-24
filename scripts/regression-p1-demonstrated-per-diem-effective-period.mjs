@@ -137,12 +137,12 @@ try {
   const history=journal.planFinancialActChange(empty,0,{from:'2025-12-01',through:'2027-11-30',active:true,employer:'TAM_LINHAS_AEREAS_SA',role:'cabin',coverage:'clause_1_2_included'});assert(history);
   const scope={state:'ready',ownerId:empty.ownerId,raw:JSON.stringify(history),history,session:null,isCurrent:()=>true};
   const at=date=>context.perDiemConfig({},date,scope);
-  const before=at('2025-12-31'),jan=at('2026-01-01'),nextIndex=at('2026-12-01');
+  const before=at('2025-12-31'),jan=at('2026-01-01'),nextIndex=at('2026-12-01'),expired=at('2027-12-01');
   check('Home usa resolvedor date-aware em vez de constante global',
     before.resolveSlot('domestic','mainMeal').kind==='reference'&&before.resolveSlot('domestic','mainMeal').value===109.43
-    &&jan.rates.domestic.mainMeal===109.44&&Number.isNaN(nextIndex.rates.domestic.mainMeal));
+    &&jan.rates.domestic.mainMeal===109.44&&nextIndex.rates.domestic.mainMeal===114.79&&Number.isNaN(expired.rates.domestic.mainMeal));
   check('café nacional vem da resolução efetiva',
-    jan.domesticBreakfast===27.36&&jan.resolveSlot('domestic','breakfast').value===27.36&&Number.isNaN(nextIndex.domesticBreakfast));
+    jan.domesticBreakfast===27.36&&jan.resolveSlot('domestic','breakfast').value===27.36&&nextIndex.domesticBreakfast===28.7&&Number.isNaN(expired.domesticBreakfast));
   const unconfirmed=context.perDiemConfig({},'2026-01-01',{...scope,history:empty});
   check('Home não aplica piso atemporal sem abrangência declarada',Number.isNaN(unconfirmed.rates.domestic.mainMeal)&&Number.isNaN(unconfirmed.domesticBreakfast));
 } finally {

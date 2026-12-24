@@ -319,7 +319,7 @@ function singleChange(event: ComparableRosterEvent, kind: 'added' | 'removed'): 
     kind,
     categories: [isAdded ? 'addition' : 'removal'],
     title: eventTitle(event),
-    descriptions: [isAdded ? 'Não constava na escala planejada.' : 'Não aparece na escala atual importada.'],
+    descriptions: [isAdded ? 'Não constava na escala publicada.' : 'Não aparece na escala executada.'],
     planned: isAdded ? null : event,
     current: isAdded ? event : null,
     affectsPay: event.kind === 'flight' || !event.isRest || (event.isRest && kind === 'removed'),

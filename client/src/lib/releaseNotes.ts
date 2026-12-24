@@ -5,6 +5,23 @@ export type ReleaseNote = { id: string; date: string; title: string; items: stri
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    id: '2026-12-25-financeiro', date: '25/12/2026', title: 'Salário e 13º calculados sozinhos',
+    items: [
+      'Salário: mostra o total estimado já com o descanso remunerado (DSR), sem precisar preencher nada.',
+      'Valores de dezembro: tarifas, pisos e diárias atualizados com o INPC de 4,89%.',
+      '13º: aparece pronto, com as duas parcelas. Mude só o salário ou os meses, se precisar.',
+      'Jornada: o limite mostra como foi calculado e a etiqueta "Provisório" enquanto a tripulação não for confirmada.',
+      'Escala: a primeira importada do mês é a publicada. As seguintes são a executada.',
+      'Importação: nova animação de voo no lugar do avião girando.',
+    ],
+    technical: [
+      'client/src/lib/actIndexation.ts concentra os reajustes: um novo INPC é uma linha e corrige KM, reserva, sobreaviso, pisos e diária nacional.',
+      'INPC de 12 meses até nov/2026: 4,89% (IBGE, tabela 1736), aplicado integralmente conforme CCT 2.2.2, 2.3, 2.4.1, 3.2.7 e 3.2.8.',
+      'A estimativa (DSR 8/22 ou 9/21, piso como salário-base quando não informado, INSS/IRRF de 2026) fica separada da composição conferida por holerite.',
+      'A publicada passa a ser guardada por mês (até 6 meses por conta neste aparelho).',
+    ],
+  },
+  {
     id: '2026-12-24-simbolos', date: '24/12/2026', title: 'Telas mais limpas e com símbolos',
     items: [
       'Início: o calendário com o dia de hoje abre a escala direto em hoje.',
