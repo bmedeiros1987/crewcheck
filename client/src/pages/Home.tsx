@@ -40,6 +40,8 @@ import { FreeDayPostponementAlerts } from '@/components/FreeDayPostponementAlert
 import { RosterImportScene } from '@/components/roster/RosterImportScene';
 import { activatePublishedRoster, beginOwnedPlannedImport, loadOwnedPlannedRoster, saveOwnedPlannedRoster, clearOwnedPlannedRoster, isCurrentPlannedRoster, type OwnedPlannedRoster } from '@/lib/plannedRosterStore';
 import { payableReserveHours } from '@/lib/financialReserveCredits';
+import { premiumKmFraction } from '@/lib/salaryKmClock';
+import { airportDistancePoint } from '@/lib/airportDistancePoints';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
 import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
@@ -4041,7 +4043,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     source: act.profileLabel + ' · ' + act.legalReference
       + (hasOverride ? ' · calibração manual da conta' : '') + (hasLearned ? ' · demonstrativo revisado da conta' : '')
       + (cabin?' · '+(variableReference?.description||'Reajuste/tarifa da competência sem evidência; não calculável'):' · '+pilotReference.description)
-      + ' · estimativa atual usa janela operacional 22:00–05:00; enquadramento remuneratório corporativo pendente. Grupos de tarifa base/majorada não equivalem a KM diurno/noturno físico',
+      + ' · tarifa majorada das 18:00 às 05:59 e em domingos e feriados, dividida por minuto dentro do trecho, como no demonstrativo mensal da empresa; distância geográfica estimada',
     requiresManualFunction: act.requiresManualFunction,
   },`${roster.year}-${String(roster.month).padStart(2,'0')}`,readMonthlyFinancialSettings(`${roster.year}-${String(roster.month).padStart(2,'0')}`));
 }
@@ -4066,8 +4068,8 @@ function userIsFirstCcm(event: ZeroLeg, roster: CrewRoster): boolean {
   return tokens.some((token) => first.includes(token));
 }
 function flightDistanceKmFromEvent(event: ZeroLeg): number {
-  const from = airportPoint(event.origin);
-  const to = airportPoint(event.destination);
+  const from = airportPoint(event.origin) || airportDistancePoint(event.origin);
+  const to = airportPoint(event.destination) || airportDistancePoint(event.destination);
   if (!from || !to) return 0;
   return Math.round(routeDistanceKm(from, to));
 }
@@ -4438,6 +4440,10 @@ function financialFlightRule(event: ZeroLeg): { extra: boolean; reason: string }
 function isSundayOrConfiguredHoliday(event: ZeroLeg): boolean | null {
   const iso = rosterInstantIso(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
   if (!iso) return null;
+  return isSpecialSalaryDate(iso);
+}
+
+function isSpecialSalaryDate(iso: string): boolean {
   const configured = storage.get('crewcheck_local_holiday_dates', '').split(',').map(value => value.trim()).filter(Boolean);
   return classifyBrazilCalendarDate(iso, configured).special;
 }
@@ -4454,12 +4460,12 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
     const km = event.origin && event.destination && event.origin !== event.destination ? flightDistanceKmFromEvent(event) : 0;
     const block = Math.max(0, durationHours(event));
     const nightHours = event.salaryClockKnown === false ? NaN : nightHoursInsideWindow(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
-    const nightFraction = block > 0 ? Math.min(1, nightHours / block) : 0;
     const payRule = financialFlightRule(event);
     const holiday = isSundayOrConfiguredHoliday(event);
-    const timeKnown = event.salaryClockKnown !== false && Number.isFinite(nightHours) && holiday !== null;
-    const premiumAllKm = payRule.extra || holiday === true;
-    const nightKm = premiumAllKm ? km : Math.min(km, Math.max(0, Math.round(km * nightFraction)));
+    // The tariff changes inside the leg, at 06:00, 18:00 and midnight.
+    const premium = premiumKmFraction(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone, iso => isSpecialSalaryDate(iso));
+    const timeKnown = event.salaryClockKnown !== false && Number.isFinite(nightHours) && holiday !== null && premium !== null;
+    const nightKm = payRule.extra ? km : Math.min(km, Math.max(0, Math.round(km * (premium ?? 0))));
     const dayKm = Math.max(0, km - nightKm);
     const dayRateApplied = payRule.extra ? cfg.nightKmMetric : cfg.dayKmMetric;
     const nightRateApplied = cfg.nightKmMetric;

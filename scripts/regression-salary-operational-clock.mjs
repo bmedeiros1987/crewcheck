@@ -10,13 +10,13 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
 
-const modules=loadClientModules({files:['client/src/lib/brazilNationalHolidays.ts','client/src/lib/salaryActivityEvidence.ts','client/src/lib/aimsParser.ts','client/src/lib/canonicalRoster.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialIntervalEvidence.ts','client/src/lib/compensationPolicy.ts','client/src/lib/financialJourneyGrouping.ts','client/src/lib/financialForecastPeriods.ts','client/src/lib/financialAmounts.ts'],prefix:'independent-extra-financial-'});
+const modules=loadClientModules({files:['client/src/lib/brazilNationalHolidays.ts','client/src/lib/salaryKmClock.ts','client/src/lib/salaryActivityEvidence.ts','client/src/lib/aimsParser.ts','client/src/lib/canonicalRoster.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialIntervalEvidence.ts','client/src/lib/compensationPolicy.ts','client/src/lib/financialJourneyGrouping.ts','client/src/lib/financialForecastPeriods.ts','client/src/lib/financialAmounts.ts'],prefix:'independent-extra-financial-'});
 try {
  const parser=modules.load('aimsParser'),canonical=modules.load('canonicalRoster');
- const names=['buildLegs','projectedFlightQuality','dedupeProjectedLegs','eventStartDateTime','eventEndDateTime','isOperationalEvent','flightWorkType','financialEventCode','financialFlightRule','durationHours','nightHoursInsideWindow','isSundayOrConfiguredHoliday','calculateSalary','calculatePerDiem','moneyBRL','rosterFinancialDate'];
+ const names=['buildLegs','projectedFlightQuality','dedupeProjectedLegs','eventStartDateTime','eventEndDateTime','isOperationalEvent','flightWorkType','financialEventCode','financialFlightRule','durationHours','nightHoursInsideWindow','isSundayOrConfiguredHoliday','isSpecialSalaryDate','calculateSalary','calculatePerDiem','moneyBRL','rosterFinancialDate'];
  const home=ts.createSourceFile('Home.tsx',fs.readFileSync('client/src/pages/Home.tsx','utf8'),99,true,4);
  const functions=home.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text));assert.equal(functions.length,names.length);
- const context=vm.createContext({...dependencies,...modules.load('salaryActivityEvidence'),console,Date,Intl,...modules.load('brazilNationalHolidays'),...canonical,...modules.load('rosterDisplayDate'),...modules.load('financialIntervalEvidence'),...modules.load('compensationPolicy'),...modules.load('financialJourneyGrouping'),...modules.load('financialForecastPeriods'),...modules.load('financialAmounts'),
+ const context=vm.createContext({...dependencies,...modules.load('salaryActivityEvidence'),console,Date,Intl,...modules.load('brazilNationalHolidays'),...modules.load('salaryKmClock'),...canonical,...modules.load('rosterDisplayDate'),...modules.load('financialIntervalEvidence'),...modules.load('compensationPolicy'),...modules.load('financialJourneyGrouping'),...modules.load('financialForecastPeriods'),...modules.load('financialAmounts'),
    storage:{get:(_k,f)=>f},pad2:n=>String(n).padStart(2,'0'),safe:(v,f='—')=>String(v??'').trim()||f,city:v=>v,normalizedAirlineCode:()=> 'LA',airlineNameFor:()=> 'SYNTHETIC',addMinutesToTime:()=>'',applyPresentationManagement:x=>x,
    dateChip:d=>d.toISOString().slice(0,10),moneyCurrency:(v,c)=>`${c} ${v}`,
    loadActCompensationConfig:()=>({basePay:1000,fixedAdditions:0,dayKmMetric:1,nightKmMetric:2,chiefPerSector:0,instructorPerSector:0,reserveHourMetric:1,standbyHourMetric:1,inssDeduction:0,irrfDeduction:0,otherDeductions:0,fgtsRate:0,configured:true,source:'SYNTHETIC NOT A TARIFF'}),
@@ -28,15 +28,18 @@ try {
 
  // Compatibility characterization: metadata never changes existing numeric buckets.
  // These synthetic expectations describe the current estimate, not a certified
- // corporate KM/night policy. DFS/extra must not apply a second premium.
+ // corporate KM/night policy; the split follows the company's monthly statement. DFS/extra must not apply a second premium.
  const originalDistance=context.flightDistanceKmFromEvent;
  context.flightDistanceKmFromEvent=event=>event.origin==='ZZZ'?0:1000;
  for(const timezone of ['UTC','America/Sao_Paulo','Asia/Tokyo']) {
    process.env.TZ=timezone;
    for(const [name,day,start,end,workType,origin,expectedDay,expectedPremium,expectedProduction] of [
-     ['evening','2032-02-02','18:00','20:00','OP','BSB',1000,0,1000],
-     ['morning','2032-02-02','05:00','06:00','OP','BSB',1000,0,1000],
-     ['mixed','2032-02-02','21:30','22:30','OP','BSB',500,500,1500],
+     ['afternoon','2032-02-02','16:00','18:00','OP','BSB',1000,0,1000],
+     ['evening','2032-02-02','18:00','20:00','OP','BSB',0,1000,2000],
+     ['before-dawn','2032-02-02','05:00','06:00','OP','BSB',0,1000,2000],
+     ['morning','2032-02-02','06:00','07:00','OP','BSB',1000,0,1000],
+     ['mixed','2032-02-02','17:30','18:30','OP','BSB',500,500,1500],
+     ['mixed-morning','2032-02-02','05:45','06:45','OP','BSB',750,250,1250],
      ['night','2032-02-02','22:00','23:00','OP','BSB',0,1000,2000],
      ['sunday-day','2032-02-01','12:00','13:00','OP','BSB',0,1000,2000],
      ['sunday-night','2032-02-01','22:00','23:00','OP','BSB',0,1000,2000],

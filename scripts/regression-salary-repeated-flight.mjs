@@ -14,13 +14,13 @@ const modules = new Set([
   'authClient', 'brazilNationalHolidays', 'canonicalRoster', 'cabinSalaryRateReference', 'financialJourneyGrouping',
   'financialMonthlySettings', 'financialReserveCredits', 'financialRules', 'financialSettingStore',
   'financialStatementLearning', 'monthlySalaryInputs', 'notificationPreferences', 'rosterComparison',
-  'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer',
+  'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer', 'salaryKmClock', 'airportDistancePoints',
 ]);
 const names = new Set([
   'AIRPORT_MAP_POINTS', 'storage', 'pad2', 'safe', 'dateChip', 'airportPoint', 'routeDistanceKm',
   'flightDistanceKmFromEvent', 'buildLegs', 'dedupeProjectedLegs', 'projectedFlightQuality',
   'eventStartDateTime', 'eventEndDateTime', 'durationHours', 'isOperationalEvent', 'flightWorkType',
-  'financialFlightRule', 'financialEventCode', 'nightHoursInsideWindow', 'isSundayOrConfiguredHoliday',
+  'financialFlightRule', 'financialEventCode', 'nightHoursInsideWindow', 'isSundayOrConfiguredHoliday','isSpecialSalaryDate',
   'normalizeCrewNameForFinance', 'currentUserNameTokens', 'firstCrewListed', 'userIsFirstCcm',
   'readNumberSetting', 'readOptionalNumberSetting', 'rosterFinancialDate', 'loadActCompensationConfig',
   'calculateSalary',

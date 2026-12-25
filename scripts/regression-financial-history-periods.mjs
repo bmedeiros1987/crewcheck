@@ -11,7 +11,7 @@ const dependencies=createRequire(import.meta.url)(depFile);
 import { execFileSync } from 'node:child_process';
 import ts from 'typescript';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
-const modules=loadClientModules({files:['client/src/lib/salaryActivityEvidence.ts','client/src/lib/financialHistoryPeriods.ts','client/src/lib/financialForecastPeriods.ts','client/src/lib/rosterReferencePeriod.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialJourneyGrouping.ts','client/src/lib/financialReserveCredits.ts'],prefix:'synthetic-history-'});
+const modules=loadClientModules({files:['client/src/lib/salaryActivityEvidence.ts','client/src/lib/financialHistoryPeriods.ts','client/src/lib/financialForecastPeriods.ts','client/src/lib/rosterReferencePeriod.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialJourneyGrouping.ts','client/src/lib/financialReserveCredits.ts','client/src/lib/salaryKmClock.ts'],prefix:'synthetic-history-'});
 try {
   const history=modules.load('financialHistoryPeriods'),periods=modules.load('financialForecastPeriods'),scope=modules.load('rosterReferencePeriod');
   const {financialRange,financialWeeks,financialMonths,financialRowsInRange,latestFinancialPeriods}=history;
@@ -31,7 +31,7 @@ try {
   const functions=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text));
   const cfg={configured:true,baseConfigured:true,basePay:900,fixedAdditions:0,dayKmMetric:1,nightKmMetric:2,chiefPerSector:0,instructorPerSector:0,reserveHourMetric:10,standbyHourMetric:5,inssDeduction:0,irrfDeduction:0,otherDeductions:0,fgtsRate:0,source:'SYNTHETIC — not a real tariff'};
   const context=vm.createContext({...dependencies,readOptionalNumberSetting:()=>null,...modules.load('salaryActivityEvidence'),...history,...periods,...scope,...modules.load('rosterDisplayDate'),...modules.load('financialJourneyGrouping'),...(fs.existsSync('client/src/lib/financialReserveCredits.ts')?modules.load('financialReserveCredits'):{}),loadActCompensationConfig:()=>cfg,storage:{get:()=> '0'},dedupeProjectedLegs:events=>events,
-    flightDistanceKmFromEvent:()=>100,durationHours:()=>2,financialFlightRule:()=>({extra:false,reason:'synthetic'}),isSundayOrConfiguredHoliday:()=>false,userIsFirstCcm:()=>false,flightWorkType:()=> 'OP',safe:(value,fallback)=>value||fallback,dateChip:date=>date.toISOString().slice(0,10),isOperationalEvent:()=>true,financialEventCode:event=>event.kind==='reserve'?'ASB':'CRM',
+    flightDistanceKmFromEvent:()=>100,durationHours:()=>2,financialFlightRule:()=>({extra:false,reason:'synthetic'}),isSundayOrConfiguredHoliday:()=>false,isSpecialSalaryDate:()=>false,...modules.load('salaryKmClock'),userIsFirstCcm:()=>false,flightWorkType:()=> 'OP',safe:(value,fallback)=>value||fallback,dateChip:date=>date.toISOString().slice(0,10),isOperationalEvent:()=>true,financialEventCode:event=>event.kind==='reserve'?'ASB':'CRM',
     eventStartDateTime:event=>new Date(event.iso+(event.kind==='reserve'?'T07:00:00':'T11:00:00')),eventEndDateTime:event=>new Date(event.iso+(event.kind==='reserve'?'T09:00:00':'T13:00:00'))});
   vm.runInContext(ts.transpileModule(functions.map(n=>n.getText(ast)).join('\n')+'\nglobalThis.subject={calculateSalary'+(functions.some(n=>n.name.text==='scopedFinancialForecast')?',scopedFinancialForecast':'')+'};',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  installAllowanceDependencies(context);
