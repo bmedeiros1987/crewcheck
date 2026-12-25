@@ -5,7 +5,7 @@ process.once('exit',()=>modules.cleanup());
  * invented account manual amounts; these are never ACT/default applicability. */
 export function installAllowanceDependencies(context,{manual={},stubConfig=false}={}) {
  Object.assign(context,modules.load('financialActApplicability'),modules.load('sharedAllowanceResolution'));
- context.isEstimatedAllowanceRow=modules.load('latamAllowanceCatalog').isEstimatedAllowanceRow;
+ context.allowanceRowMark=modules.load('latamAllowanceCatalog').allowanceRowMark;
  context.FinancialActApplicability??=()=>null;
  context.AllowanceMinimumReference??=()=>null;
  if(Object.keys(manual).length){

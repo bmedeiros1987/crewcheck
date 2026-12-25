@@ -70,7 +70,10 @@ try{
   [[0.140262,0.285240,119.22,39.74],['0.150196','0.305441','127.66','42.55']],[[0.211605,0.423250,179.86,59.95],['0.226591','0.453225','192.60','64.20']],
   [[0.064521,0.129042,54.84,18.28],['0.069091','0.138181','58.72','19.57']],[[0.158704,0.317408,134.90,44.96],['0.169944','0.339887','144.45','48.14']]]){
   const source={dayKm:printed[0],nightKm:printed[1],reserveHour:printed[2],standbyHour:printed[3]},values=r=>[r.rates.dayKm,r.rates.nightKm,r.rates.reserveHour,r.rates.standbyHour];
-  assert.deepEqual(values(pilotRates('2026-10',source)),printed,'earlier pilot months stay printed');
+  // ACT dos pilotos 3.2.7/3.2.8: 50% do INPC de 4,18% desde 01/12/2025.
+  for(const month of ['2025-12','2026-10']){const first=pilotRates(month,source);values(first).forEach((v,k)=>assert(Math.abs(v-printed[k]*1.0209)<1e-9,month+' has the 2.09% step only'));assert.equal(first.estimated,false);}
+  assert.equal(pilotRates('2026-11',source).estimated,true);
+  assert.deepEqual(values(pilotRates('2025-11',source)),printed,'cycles before the ACT stay printed');
   assert.deepEqual(values(pilotRates('2026-11',source)).map((v,k)=>v.toFixed(k<2?6:2)),expected);
   assert.deepEqual(values(pilotRates('2026-11',source,true)),printed,'undefined function receives no index');
   assert(values(pilotRates('2027-11',source)).every(Number.isNaN),'nothing is carried past the ACT');

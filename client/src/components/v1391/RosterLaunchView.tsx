@@ -1,4 +1,4 @@
-import { isEstimatedAllowanceRow } from '@/lib/latamAllowanceCatalog';
+import { allowanceRowMark } from '@/lib/latamAllowanceCatalog';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
 import { filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
 import { carePresentationForScheduleActivity } from '@/lib/scheduleActivityClassification';
@@ -77,6 +77,7 @@ type RosterEvent = {
 type ProgramMode = RosterMode;
 
 type PerDiemItem = {
+  rateVersion?: string;
   partial?: boolean;
   eventId?: string;
   iso: string;
@@ -475,7 +476,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 {(eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
                   {eventPerDiems.length > 0 && <div className="cc-roster-meals-v1397">
                     <small><WalletCards/> Diárias desta programação</small>
-                    <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}{isEstimatedAllowanceRow(row) ? ' · estimativa' : ''}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
+                    <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}{allowanceRowMark(row) && ' · ' + allowanceRowMark(row)}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
                   </div>}
                   {earning && <div className="cc-roster-km-gain-v1397">
                     <small><Route/> Ganho por KM</small>
