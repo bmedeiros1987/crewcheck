@@ -1,5 +1,21 @@
 [
  {
+  "id": "2026-12-25-rodape-rapido",
+  "date": "25/12/2026",
+  "title": "Rodapé mais rápido e igual em todas as telas",
+  "items": [
+   "Rodapé: o botão acende na hora, a Escala abre bem mais rápido e a barra não muda mais de tamanho.",
+   "Atalhos do Início: sem repetir a tela em que você já está.",
+   "Regulamentação: apresentação, previsão e corte dos motores mais corretos.",
+   "Salário: o histórico acompanha as mudanças do mês."
+  ],
+  "technical": [
+   "Troca Início → Escala, mês cheio simulado e processador 4x mais lento: de 7,7 s para 1,7 s.",
+   "Reaproveita a lógica de #1416 e a parte segura de #1369; inclui #1380.",
+   "Android: testes do relógio usam o espelho do Google, porque o Maven Central limitava o GitHub."
+  ]
+ },
+ {
   "id": "2026-12-25-escala-aims",
   "date": "25/12/2026",
   "title": "Escala AIMS mais fácil de ler",

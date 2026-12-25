@@ -105,9 +105,17 @@ html body .cz-app[data-version]:is([data-view="departure"],[data-view="roster"],
 html:has(.cz-app:is([data-view="departure"],[data-view="roster"],[data-view="presentation"])) {
   scroll-padding-bottom:calc(var(--cc-operational-nav-clearance,100px) + 24px);
 }
-body:has(.cz-app:is([data-view="departure"],[data-view="roster"],[data-view="presentation"])) .cz-bottom-nav {
-  height:auto!important; min-height:var(--cc-canonical-nav-height,80px)!important; padding-bottom:max(8px,env(safe-area-inset-bottom))!important;
-}
 @media(max-width:600px) {
   html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397 > span:first-child {grid-column:1 / -1!important}
+}
+
+/* A month holds thousands of elements. Days outside the screen are laid out only
+   when they come near it; they stay in the page for search, focus and readers.
+   Only with scroll anchoring: without it, estimated heights would make the page jump. */
+@media screen {
+  @supports (overflow-anchor:auto) {
+    .cc-roster-days-v1397 > .cc-roster-day-v1397 {
+      content-visibility:auto; contain-intrinsic-size:auto 1200px;
+    }
+  }
 }

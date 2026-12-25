@@ -43,7 +43,10 @@ if(!source.includes("from '@/lib/menuUsagePreference'")) {
  replace('<h3>Favoritos</h3>', '<h3>Fixados e mais usados</h3>');
  replace("aria-label={'Remover ' + label + ' dos favoritos'} aria-pressed={true}", "aria-label={menuFavorites.includes(v) ? 'Remover ' + label + ' dos favoritos' : 'Fixar ' + label + ' nos favoritos'} aria-pressed={menuFavorites.includes(v)}");
  replace('catalogGroups.length === 0 && (menuQuery', 'catalogGroups.length === 0 && nestedResults.length === 0 && (menuQuery');
- replace('const favorites = readMenuFavorites(window.localStorage, accountId, allowed.map(([id]) => id));', 'const favorites = suggestedMenuShortcuts(window.localStorage, accountId, allowed.map(([id]) => id));');
+ replace('const favorites = readMenuFavorites(window.localStorage, accountId, allowed.map(([id]) => id));', `const allowedIds = allowed.map(([id]) => String(id)), suggested = suggestedMenuShortcuts(window.localStorage, accountId, allowedIds);
+    // Home never links to itself; the freed place goes to the next most used screen.
+    const favorites = suggestedMenuShortcuts(window.localStorage, accountId, allowedIds.filter(id => id !== 'cockpit'));
+    if (suggested.includes('cockpit') && favorites.length < suggested.length) favorites.push(...['regulation','concierge','weather','salary','perdiem'].filter(id => !favorites.includes(id)).slice(0, 1));`);
  // Home request opens the existing editor inside Menu, no parallel preference storage.
  replace("    const open = () => setDrawer(true);", "    const open = (event?: Event) => { setDrawer(true); if ((event as CustomEvent)?.detail?.personalize) requestAnimationFrame(() => { const editor=document.getElementById('cc-menu-personalization') as HTMLDetailsElement | null; if(editor){ editor.open=true; editor.scrollIntoView({block:'start'}); editor.querySelector<HTMLElement>('summary')?.focus(); } }); };");
  // Explicit nested destinations are presentation anchors around existing controls.

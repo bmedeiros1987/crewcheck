@@ -139,9 +139,14 @@ function monthLabel(value: string) {
   return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(year, month - 1, 1));
 }
 
+const longDate = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long' });
+const shortMonth = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, month: 'short' });
+const longWeekday = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long' });
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
 function formatDate(date: Date | null) {
   if (!date || !Number.isFinite(date.getTime())) return 'Data não confirmada';
-  return new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long' }).format(date);
+  return longDate.format(date);
 }
 
 function duration(event: RosterEvent) {
@@ -172,7 +177,7 @@ function salaryRowsTotal(rows: readonly FlightEarningItem[]): number | null {
 
 function money(value: number | null) {
   if (value === null || !Number.isFinite(value)) return 'Não calculável';
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
+  return brl.format(value);
 }
 
 function currencyMoney(value: number, currency = 'BRL') {
@@ -410,8 +415,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         const groupKm = groupEarnings.reduce((sum, row) => sum + Number(row.km || 0), 0);
         return <section className="cc-roster-day-v1397" key={`${group.iso}:${groupIndex}`} data-roster-iso={group.iso}>
           <header className="cc-roster-day-header-v1397">
-            <time dateTime={group.iso}><b>{group.iso.slice(8).padStart(2, '0')}</b><span>{new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, month: 'short' }).format(group.date!)}</span></time>
-            <div><small>{new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long' }).format(group.date!)}</small><h2>{group.events.length} {group.events.length === 1 ? 'programação' : 'programações'}</h2></div>
+            <time dateTime={group.iso}><b>{group.iso.slice(8).padStart(2, '0')}</b><span>{shortMonth.format(group.date!)}</span></time>
+            <div><small>{longWeekday.format(group.date!)}</small><h2>{group.events.length} {group.events.length === 1 ? 'programação' : 'programações'}</h2></div>
 
           </header>
 

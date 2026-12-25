@@ -11,3 +11,4 @@
 .cc-reg-margin[data-over] b{color:#c2410c}
 :is(.dark,[data-theme=dark]) .cc-reg-margin[data-over] b{color:#fdba74}
 .cc-reg-basis{display:block;margin:.15rem 0 .5rem}
+.cc-regulation-scenario .cc-reg-deadlines strong.cc-reg-status{font-size:clamp(15px,4vw,20px);line-height:1.35;font-weight:700}
