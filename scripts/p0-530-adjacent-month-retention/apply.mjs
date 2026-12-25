@@ -126,7 +126,7 @@ export async function openRosterDisplayWindow(primary: CrewRoster): Promise<Crew
 
   const importAnchor = "import { dedupeAdjacentRosterDays, isOperationalLegChainVerifiable } from './localRosterOverlap';";
   if (!database.includes(importAnchor)) throw new Error(`[${marker}] import do guard #580 ausente`);
-  database = database.replace(importAnchor, `${importAnchor}\nimport { resolveRosterDays, rosterContainsPublication, rosterImportInstant, type RosterPublication } from './rosterImportOrder';`);
+  database = database.replace(importAnchor, `${importAnchor}\nimport { resolveRosterDays, type RosterPublication } from './rosterImportOrder';`);
 
   const localSaveAnchor = '  const localSummary = persistRosterHistoryLocally(payload);';
   if (!database.includes(localSaveAnchor)) throw new Error(`[${marker}] persistência mensal preparada não localizada`);
