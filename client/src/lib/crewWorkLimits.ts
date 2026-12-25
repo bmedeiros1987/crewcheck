@@ -8,6 +8,12 @@ const BRT = 3 * 60 * MINUTE;
 type Interval = { start: number; end: number };
 export type WorkPeriod = { startDate: string; endDate: string; minutes: number };
 
+/** Whole minutes, so parts always add up and one minute above a limit is visible: 44h, 44h01. */
+export function hoursAndMinutes(minutes: number): string {
+  const whole = Math.round(minutes);
+  return `${Math.floor(whole / 60)}h${whole % 60 ? pad(whole % 60) : ''}`;
+}
+
 const pad = (value: number) => String(value).padStart(2, '0');
 const civilMidnight = (year: number, month: number, day: number) => Date.UTC(year, month - 1, day) + BRT;
 function civilDate(instant: number): string {

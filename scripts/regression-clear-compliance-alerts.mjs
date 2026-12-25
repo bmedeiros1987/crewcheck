@@ -31,7 +31,7 @@ assert.equal(by(analyze(fourElevens), 'WEEKLY_WORK_LIMIT').length, 0, '44:00 is 
 const weekly = by(analyze({ ...fourElevens, 5: duty(5, '08:00', '19:01') }), 'WEEKLY_WORK_LIMIT');
 assert.equal(weekly.length, 1, '44:01 is above the limit');
 assert.match(weekly[0].explain.rule, /cláusula 3\.3\.9/);
-assert.match(weekly[0].explain.fact, /44,0 h de trabalho; o limite é 44 h/);
+assert.match(weekly[0].explain.fact, /44h01 de trabalho; o limite é 44 h/);
 assert.equal(weekly[0].severity, 'warning', 'the ACT compensates or pays the excess');
 
 // Two separate heavy weeks: one alert, both periods named.

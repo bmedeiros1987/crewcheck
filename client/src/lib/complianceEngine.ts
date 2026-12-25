@@ -2,7 +2,7 @@ import { nightSequenceEvidence, workedCivilNightEvidence, type AlertDateEvidence
 import { publishedNightJourneySequence } from './publishedNightJourneys';
 import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
 import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
-import { monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
+import { hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
 import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type LegalProfileSummary } from './actRules';
@@ -1772,7 +1772,6 @@ function flightHoursByRosterMonth(days: RosterDay[]): Array<{ key: string; fligh
 }
 
 
-const singleDecimal = (minutes: number) => (Math.floor(minutes / 6) / 10).toFixed(1).replace('.', ',');
 
 /** Jornada semanal, jornada mensal e monofolga: só o que a escala publicada comprova vira alerta. */
 function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sortedDays: RosterDay[], actRules: ReturnType<typeof getActRulesForProfile>): void {
@@ -1787,13 +1786,13 @@ function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sorte
     pushAlert(alerts, {
       severity: 'warning', code: 'WEEKLY_WORK_LIMIT', confidence: 'alta', classification: 'atencao',
       title: `Trabalho acima de ${workHours.weekHours} horas em 7 dias`,
-      description: weeks.map(week => `${week.startDate} a ${week.endDate}: ${singleDecimal(week.minutes)} h`).join('; ') + `. Limite: ${workHours.weekHours} h por semana.`,
+      description: weeks.map(week => `${week.startDate} a ${week.endDate}: ${hoursAndMinutes(week.minutes)}`).join('; ') + `. Limite: ${workHours.weekHours} h por semana.`,
       details: `Pela ACT, a hora acima do limite semanal é compensada ou paga. ${composition}`,
       legalReference: workHours.legalReference,
       explain: {
         headline: `Mais de ${workHours.weekHours} horas de trabalho em 7 dias`,
-        fact: `${weeks.length > 1 ? 'Na semana mais carregada, ' : ''}${singleDecimal(worst.minutes)} h de trabalho; o limite é ${workHours.weekHours} h. O excedente deve ser compensado ou pago.`,
-        programming: weeks.map(week => `De ${week.startDate.slice(0, 5)} a ${week.endDate.slice(0, 5)} (${singleDecimal(week.minutes)} h)`).join('; '),
+        fact: `${weeks.length > 1 ? 'Na semana mais carregada, ' : ''}${hoursAndMinutes(worst.minutes)} de trabalho; o limite é ${workHours.weekHours} h. O excedente deve ser compensado ou pago.`,
+        programming: weeks.map(week => `De ${week.startDate.slice(0, 5)} a ${week.endDate.slice(0, 5)} (${hoursAndMinutes(week.minutes)})`).join('; '),
         rule: workHours.legalReference,
       },
     });
@@ -1803,7 +1802,7 @@ function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sorte
   if (monthMinutes > workHours.monthHours * 60) pushAlert(alerts, {
     severity: 'error', code: 'MONTHLY_WORK_LIMIT', confidence: 'alta', classification: 'confirmada',
     title: `Trabalho acima de ${workHours.monthHours} horas no mês`,
-    description: `${singleDecimal(monthMinutes)} h de trabalho no mês; o limite é ${workHours.monthHours} h.`,
+    description: `${hoursAndMinutes(monthMinutes)} de trabalho no mês; o limite é ${workHours.monthHours} h.`,
     details: composition,
     legalReference: workHours.monthLegalReference,
   });
