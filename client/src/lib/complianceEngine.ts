@@ -1,6 +1,7 @@
 import { nightSequenceEvidence, workedCivilNightEvidence, type AlertDateEvidence } from './nightAlertEvidence';
 import { publishedNightJourneySequence } from './publishedNightJourneys';
 import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
+import { buildComplianceChecks, type ComplianceCheck } from './complianceChecks';
 import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
 import { minimumRestMinutes } from '../../../shared/minimumRest.mjs';
 import { hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
@@ -153,6 +154,8 @@ export interface ComplianceResult {
   summary: string;
   loadAnalysis: LoadAnalysis;
   legalProfile: LegalProfileSummary;
+  /** Uma linha por regra conferida, inclusive as regulares. Só informa: não gera alerta nem aviso. */
+  checks?: ComplianceCheck[];
 }
 
 /** Contagem de madrugadas para o painel de Alertas, com os mesmos critérios do motor. */
@@ -2408,6 +2411,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     });
   }
 
+  const foundAlerts = auditAlertConfidence(alerts, sortedDays);
   alerts = sanitizeComplianceAlertsForProduction(auditAlertConfidence(alerts, sortedDays));
 
   if (roleOriginPending) pushAlert(alerts, { severity: 'warning', title: 'Reimportação necessária para horas de voo operado', description: FLIGHT_ROLE_PENDING_MESSAGE, legalReference: 'Origem do PDF importado', classification: 'dados_insuficientes', actionable: false, code: 'FLIGHT_ROLE_ORIGIN_PENDING' });
@@ -2477,6 +2481,19 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     standbyCount: metrics.totalStandby, standbyLimit: limits.maxStandbyMonth,
   });
 
+  const activeMonthDays = sortedDays.filter(day => day.date.endsWith(`/${String(roster.month).padStart(2, '0')}/${roster.year}`));
+  const availabilityCoverage = (days: RosterDay[]) => ({ total: days.length, unproven: days.filter(day => !hasPublishedClocks(day)).length });
+  const checks = buildComplianceChecks({
+    alerts, found: foundAlerts, rules: actRules, nights: nightMonitor, work: provenWork(nightEvidenceEvents),
+    year: Number(roster.year), month: Number(roster.month),
+    metrics: { ...metrics, maxFlightHoursRolling28Days: rollingRolePending ? null : metrics.maxFlightHoursRolling28Days,
+      maxFlightHoursRolling365Days: annualRolePending ? null : metrics.maxFlightHoursRolling365Days,
+      flightHoursRolling365Complete: !annualRolePending && metrics.flightHoursRolling365Complete },
+    publishedDays: new Set(activeMonthDays.map(day => day.date)).size,
+    flightDuties: activeMonthDays.filter(day => day.type === 'VOO').length,
+    standbys: availabilityCoverage(sortedDays.filter(isStandby)), reserves: availabilityCoverage(sortedDays.filter(isReserve)),
+  });
+
   const loadAnalysis = analyzeDayLoads(roster);
   const errorCount = alerts.filter(alert => alert.severity === 'error').length;
   const warningCount = alerts.filter(alert => alert.severity === 'warning' && alert.actionable !== false).length;
@@ -2512,6 +2529,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     summary,
     loadAnalysis,
     legalProfile,
+    checks,
   };
 }
 
