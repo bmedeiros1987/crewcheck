@@ -2,6 +2,7 @@ import {resolveOwnedGatePublication} from './radar-publication-authority.mjs';
 import { PLATFORM_PLAN_IDS as PLAN_IDS, readPlatformEntitlement } from './platform-entitlement.mjs';
 import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-webhook-inbox.mjs';
 import { checkAsaas } from './asaas-check.mjs';
+import { requestPeerConnection } from './peer-connection.mjs';
 import {createFinancialFxHandler,FINANCIAL_FX_PATH} from './financial-fx.mjs';
 import {createFinancialLedgerHandler, FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
 import {financialLedgerErasureStatements} from './financial-ledger-erasure.mjs';
@@ -2083,6 +2084,7 @@ async function handleConnections(req, res) {
   const context = await requireMain(req, res, body);
   if (!context) return;
   if (!await requirePremium(context, res, 'Comparação de escala')) return;
+  let message;
   if (req.method === 'POST') {
     const targetEmail = safeEmail(body.email || body.publicId);
     const targetId = normalizeText(body.publicId, 20).toUpperCase();
@@ -2090,12 +2092,7 @@ async function handleConnections(req, res) {
       ? await context.db.query('SELECT email,display_name,public_id FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [targetEmail])
       : await context.db.query('SELECT email,display_name,public_id FROM crewcheck_platform_profiles WHERE public_id=$1 LIMIT 1', [targetId]);
     if (!target.rows[0] || target.rows[0].email === context.identity.email) return sendJson(res, 404, { ok: false, message: 'ID CrewCheck não localizado.' });
-    await context.db.query(
-      `INSERT INTO crewcheck_platform_connections(id,requester_email,target_email,status,permissions)
-       VALUES($1,$2,$3,'pending',$4)
-       ON DUPLICATE KEY UPDATE status='pending',permissions=VALUES(permissions),updated_at=NOW()`,
-      [crypto.randomUUID(), context.identity.email, target.rows[0].email, JSON.stringify({ compareRoster: true, chat: Boolean(body.chat !== false) })],
-    );
+    message = (await requestPeerConnection(context.db, context.identity.email, target.rows[0].email, { compareRoster: true, chat: Boolean(body.chat !== false) })).message;
   }
   if (req.method === 'PATCH') {
     const id = normalizeText(body.id, 80);
@@ -2103,7 +2100,7 @@ async function handleConnections(req, res) {
     await context.db.query('UPDATE crewcheck_platform_connections SET status=$3,updated_at=NOW() WHERE id=$1 AND target_email=$2', [id, context.identity.email, status]);
   }
   const result = await context.db.query(`SELECT c.*,pr.display_name requester_name,pr.public_id requester_id,pt.display_name target_name,pt.public_id target_id FROM crewcheck_platform_connections c JOIN crewcheck_platform_profiles pr ON pr.email=c.requester_email JOIN crewcheck_platform_profiles pt ON pt.email=c.target_email WHERE c.requester_email=$1 OR c.target_email=$1 ORDER BY c.updated_at DESC`, [context.identity.email]);
-  return sendJson(res, 200, { ok: true, connections: result.rows.map((row) => ({ id: row.id, direction: row.requester_email === context.identity.email ? 'outgoing' : 'incoming', status: row.status, person: row.requester_email === context.identity.email ? { displayName: row.target_name, publicId: row.target_id } : { displayName: row.requester_name, publicId: row.requester_id }, permissions: row.permissions })) });
+  return sendJson(res, 200, { ok: true, ...(message ? { message } : {}), connections: result.rows.map((row) => ({ id: row.id, direction: row.requester_email === context.identity.email ? 'outgoing' : 'incoming', status: row.status, person: row.requester_email === context.identity.email ? { displayName: row.target_name, publicId: row.target_id } : { displayName: row.requester_name, publicId: row.requester_id }, permissions: row.permissions })) });
 }
 async function handleCompare(req, res, url) {
   const context = await requireMain(req, res);

@@ -1,5 +1,19 @@
 [
  {
+  "id": "2026-12-25-tempo-convites",
+  "date": "25/12/2026",
+  "title": "Alertas de tempo na hora certa",
+  "items": [
+   "Alerta de tempo só perto do voo: 3 h antes da saída e 2 h antes do pouso.",
+   "O mesmo boletim não gera aviso repetido.",
+   "Convite repetido a um colega não desfaz mais a conexão já aceita."
+  ],
+  "technical": [
+   "Reúne #1031 e a parte essencial de #893.",
+   "Sem consultas pagas novas e sem canal novo."
+  ]
+ },
+ {
   "id": "2026-12-25-concierge-avisos",
   "date": "25/12/2026",
   "title": "Concierge e avisos mais confiáveis",

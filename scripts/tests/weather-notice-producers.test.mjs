@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { formatWeatherNoticeDetails } from '../../shared/weatherNoticeDetails.mjs';
+import { evaluateWeatherObservation, weatherFlightWindow } from '../../server/weather/critical-observation.mjs';
 
 // Real Home producer functions and real Pulse/session/review modules. Only I/O,
 // React effect scheduling, preference lookup and sound are synthetic boundaries.
@@ -16,8 +17,8 @@ function fn(name) {
 }
 const compile = source => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
 const NOW = Date.parse('2026-10-22T10:10:00Z');
-const event = { id: 'synthetic-flight', kind: 'flight', flightNumber: 'TEST1', origin: 'GRU', destination: 'GRU', canonical: { startDateTime: '2026-10-22T12:00:00Z', journeyId: 'synthetic-journey' } };
-const station = { icao: 'SBGR', metar: 'METAR SBGR 221000Z 02015G30KT 9000 -RA BKN042', taf: 'TAF SBGR 220900Z 2212/2312 9999', monitoring: { severity: 2, hazards: [] }, observedAt: { metar: '2026-10-22T10:00:00Z' } };
+const event = { id: 'synthetic-flight', kind: 'flight', flightNumber: 'TEST1', origin: 'GRU', destination: 'GRU', canonical: { kind: 'flight', leg: { departureTime: '08:00', arrivalTime: '09:00' }, startDateTime: '2026-10-22T11:00:00Z', endDateTime: '2026-10-22T12:00:00Z', journeyId: 'synthetic-journey' } };
+const station = { icao: 'SBGR', metar: 'METAR SBGR 221000Z 02015G30KT 9000 -RA BKN042', taf: 'TAF SBGR 220900Z 2212/2312 9999', monitoring: { severity: 2, hazards: [] }, observedAt: { metar: '2026-10-22T10:00:00Z' }, provider: { metar: 'redemet' }, official: { metar: true }, available: { metar: true } };
 const storage = () => { const data = new Map(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key) }; };
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function harness({ native = false, permission = 'granted', device = true, pulse = true, weather = true, hidden = true, formatter = formatWeatherNoticeDetails } = {}) {
@@ -65,12 +66,12 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
     navigator: { geolocation: { getCurrentPosition() {} } },
     airportIcao: airport => airport === 'GRU' ? 'SBGR' : 'SBFL',
     weatherLooksWorse: () => true, // Existing classifier is not part of this copy change.
-    formatWeatherNoticeDetails: formatter,
+    formatWeatherNoticeDetails: formatter, evaluateWeatherObservation, weatherFlightWindow,
     alertDigest: review.alertDigest,
     publishCrewCheckNotice: message => { publications.push(message); return runtime.publishCrewCheckNotice(message); },
     fetch: async (url, options) => { fetches.push({ url, options }); assert.match(url, /^\/api\/aviation-weather\?/); if (response) return response; return { json: async () => payload }; },
   });
-  vm.runInContext(compile([fn('notifyCrewCheck'), fn('useWeatherLandingMonitor'), fn('useOperationalWeatherPulse')].join('\n')), context);
+  vm.runInContext(compile([fn('notifyCrewCheck'), fn('weatherEventWindow'), fn('useWeatherLandingMonitor'), fn('useOperationalWeatherPulse')].join('\n')), context);
   return { context, runtime, review, sent, publications, localStorage, fetches, window,
     setPayload: value => { payload = value; }, setResponse: value => { response = value; },
     start: () => context.useOperationalWeatherPulse(event), landing: () => context.useWeatherLandingMonitor(event),
@@ -91,7 +92,7 @@ for (const native of [false, true]) test(`real Home -> Pulse + fake ${native ? '
 });
 test('raw landing producer uses observed facts without guessing a full date and preserves identity/action', () => {
   const h = harness();
-  h.localStorage.setItem('crewcheck_latest_weather_report_GRU', station.metar);
+  h.localStorage.setItem('crewcheck_latest_weather_report_GRU', JSON.stringify({ ok: true, official: true, provider: 'redemet', station: 'SBGR', raw: station.metar, observedAt: station.observedAt.metar }));
   h.localStorage.setItem(`crewcheck_weather_signature_GRU_${event.id}`, 'previous-synthetic-signature');
   h.landing();
   assert.equal(h.publications.length, 1); assert.match(h.sent[0].body, /rajadas 30 kt.*METAR dia 22 10:00 UTC$/);
@@ -104,7 +105,7 @@ test('raw landing producer uses observed facts without guessing a full date and 
 });
 test('display-only changes preserve the exact pre-patch review identity and prior dismissal', async () => {
   const h = harness({ formatter: () => 'Different display language, same evidence' });
-  const signature = [2, station.metar, station.taf, ''].join('|');
+  const signature = [2, station.metar, ''].join('|');
   const key = `weather:${event.id}:GRU:${signature}`;
   const identity = { occurrence: h.review.alertDigest(['notice', key]), version: h.review.alertDigest([key, 'TEST1 · METAR/TAF com critério operacional relevante.']) };
   assert.equal(h.review.saveAlertReview({ ...identity, state: 'dismissed', title: 'old copy' }, h.review.alertAccount()), true);
@@ -114,13 +115,12 @@ test('display-only changes preserve the exact pre-patch review identity and prio
   assert.equal(h.sent.length, 0); assert.equal(h.runtime.currentCrewCheckPulseState().message, null);
   h.cleanup();
 });
-test('same raw METAR with metadata-only changes does not publish; TAF-only signature policy is untouched', async () => {
+test('same raw METAR with metadata-only changes does not publish; a TAF-only change stays silent', async () => {
   const h = harness(); h.start(); await flush();
   h.setPayload({ stations: { GRU: { ...station, source: { metar: 'Changed metadata' }, observedAt: { metar: '2026-10-22T10:01:00Z' } } } });
   await h.tick(); assert.equal(h.publications.length, 1);
   h.setPayload({ stations: { GRU: { ...station, taf: station.taf + ' TEMPO TSRA' } } });
-  await h.tick(); assert.equal(h.publications.length, 2, 'known main signature issue remains owned by #1031');
-  assert.equal(h.publications[1].detail, h.publications[0].detail);
+  await h.tick(); assert.equal(h.publications.length, 1, 'a forecast-only change must not repeat the observed notice');
   assert.equal(h.sent.length, 1, 'existing system-notification cooldown remains unchanged');
   h.cleanup();
 });

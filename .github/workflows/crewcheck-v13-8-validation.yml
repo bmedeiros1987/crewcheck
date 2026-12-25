@@ -326,6 +326,8 @@ jobs:
         run: node scripts/regression-salary-repeated-flight.mjs
       - name: Validate national holidays in salary and calendar
         run: node scripts/regression-national-holidays.mjs
+      - name: Validate repeated colleague invitations
+        run: node scripts/regression-peer-connection.mjs
       - name: Validate SOS after source preparation
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Smoke configured Render build and start without credentials or egress
