@@ -313,6 +313,15 @@ try {
       check(JSON.stringify(roleOrder.slice(-3)) === JSON.stringify(['Configurações','Manual CrewCheck','Suporte']), label(role + ' retains trailing help/settings'));
       policyResults.push({case:device.name,role,order:roleOrder});
     }
+    // Losing the admin role frees the slots its hidden favorites held; switching never rewrites them.
+    const favoritesKey = 'crewcheck:menu-favorites:v' + fs.readFileSync('client/src/lib/menuPreference.ts', 'utf8').match(/MENU_FAVORITES_VERSION = (\d+)/)[1] + ':former-admin';
+    const saved = JSON.stringify(['admin','updates','maintenance','roster','radar']);
+    await page.evaluate(([key, value]) => { localStorage.setItem(key, value); window.__role = 'member'; window.__setAccount('former-admin'); }, [favoritesKey, saved]);
+    await page.waitForFunction(() => document.querySelector('main').dataset.account === 'former-admin');
+    check(await page.evaluate(key => localStorage.getItem(key), favoritesKey) === saved, label('losing the admin role must not rewrite favorites'));
+    await page.click('.cc-menu-edit-favorites');
+    for (const id of ['departure','hotels','settings']) await page.locator(`[data-menu-favorite-id="${id}"]`).first().click();
+    check(await page.evaluate(key => localStorage.getItem(key), favoritesKey) === JSON.stringify(['roster','radar','departure','hotels','settings']), label('hidden admin favorites must not hold any of the five slots'));
     // signed out: no private favorites
     await page.evaluate(() => window.__setAccount(null));
     await page.waitForFunction(() => !document.querySelector('.cc-menu-favorites'));

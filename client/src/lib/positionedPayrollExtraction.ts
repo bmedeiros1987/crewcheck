@@ -27,7 +27,9 @@ function informationalMetadataValid(caption:string,raw:string){
  return true; // actual financial fields are validated by their typed readers below
 }
 type Cell=PayrollGeometryRow['cells'][number];
-const headingPhrases=['TIPO DE PAGAMENTO','SALARIO BASE','DATA DO DEPOSITO','DATA DE ADMISSAO','CONTA CORRENTE','CARGA HRS MES','DEP SF','DEP IR'];
+const headingPhrases=['TIPO DE PAGAMENTO','SALARIO BASE','DATA DO DEPOSITO','DATA DE ADMISSAO','CONTA CORRENTE','CARGA HRS MES','DEP SF','DEP IR','UNIDADE ORGANIZACIONAL'];
+// The employer row is printed with either label; the organizational unit may be blank.
+const companySchemas=[['EMPRESA','CNPJ','CARGO'],['EMPRESA','CNPJ','UNIDADE ORGANIZACIONAL']];
 // Coalesce only a known heading phrase on the same measured baseline. Never
 // treat its individual words as independent column boundaries.
 function headingCellsFor(row:PayrollGeometryRow):Cell[]{
@@ -81,15 +83,16 @@ export function extractPositionedPayroll(pages:readonly PayrollPage[]):PrivatePa
    if(/^BASE(?:S)? DE CALCULOS?\b|^PARCELAS NAO DESCONTADAS\b/.test(text)){footer=true;bounds=null;}
    if(footer){recognized=true;const labels=row.cells.map(c=>header(c.text));if(columns.every(name=>labels.includes(name))||labels.includes('COMPETENCIA')||labels.includes('LIQUIDO'))fail(ref('layout'),'Novo cabeçalho financeiro após rodapé; conteúdo não descartado como completo.');continue;}
    const headingCells=headingCellsFor(row);
-   if(!tableSeen&&!bounds&&['EMPRESA','CNPJ','CARGO'].every(label=>headingCells.some(h=>h.text===label))){
-    recognized=true;const valuesRow=rows[i+1],schema=['EMPRESA','CNPJ','CARGO'];
+   const schema=companySchemas.find(labels=>labels.every(label=>headingCells.some(h=>h.text===label)));
+   if(!tableSeen&&!bounds&&schema){
+    recognized=true;const valuesRow=rows[i+1];
     const frame=headingCells.length===3&&headingCells.every((h,j)=>h.text===schema[j]&&h.width!==null&&Number.isFinite(h.width)&&h.width>=0&&(j===0||h.x>=headingCells[j-1].x+headingCells[j-1].width!));
     const company=frame&&valuesRow?group(valuesRow,headingCells.map(h=>h.x)):null;
     const unexpected=/R\$|\d+[.,]\d+|\b(?:PROVENTOS?|DESCONTOS?|INSS|IRRF|TOTAIS|SALARIO|LIQUIDO)\b/;
     // A corporate identifier is metadata only when the exact three-column
     // heading binds the next physical row. This does not validate legal identity
     // or authorize ignoring any other preamble/page/financial content.
-    if(!company?.valid||!company.values.every(Boolean)||!/^\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}$/.test(company.values[1])||[company.values[0],company.values[2]].some(value=>unexpected.test(norm(value)))){
+    if(!company?.valid||!company.values.every((value,j)=>value||j===2&&schema[j]==='UNIDADE ORGANIZACIONAL')||!/^\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}$/.test(company.values[1])||[company.values[0],company.values[2]].some(value=>unexpected.test(norm(value)))){
      fail(valuesRow?source(valuesRow,'companyMetadata'):ref('companyMetadata'),'Cabeçalho empresarial sem vínculo geométrico completo ou com conteúdo financeiro inesperado; revisão obrigatória.');
     }
     if(valuesRow)i++;continue;

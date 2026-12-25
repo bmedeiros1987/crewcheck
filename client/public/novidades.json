@@ -1,5 +1,20 @@
 [
  {
+  "id": "2026-12-25-holerite-diarias",
+  "date": "25/12/2026",
+  "title": "Holerite e diárias lidos direto do PDF",
+  "items": [
+   "O holerite mensal da LATAM agora é lido por completo.",
+   "O demonstrativo de diárias também, com cada refeição no seu dia.",
+   "Se algum valor não fechar, o app pede sua conferência."
+  ],
+  "technical": [
+   "Cabeçalho Empresa/CNPJ/Unidade Organizacional aceito; antes só Cargo.",
+   "Diárias: tabela DATA VOO … TOTAL DIA, com total do dia conferido.",
+   "Férias, 13º e PPR ainda pedem revisão separada."
+  ]
+ },
+ {
   "id": "2026-12-25-total-do-dia",
   "date": "25/12/2026",
   "title": "Escala sem valores repetidos",
