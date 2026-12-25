@@ -47,4 +47,9 @@ assert.match(footerLine, /shortCrewCheckCommit\(crewCheckBuildIdentity\.commit\)
 // directly into the JSX text (as opposed to inside the dynamic expression above).
 assert.doesNotMatch(footerLine, /CREWCHECK V\d+\.\d+\.\d+ /, 'rodapé não pode voltar a conter uma versão semver hardcoded (regressão do bug original)');
 
+// CC-R060: Assinaturas and Compartilhar escala kept saying "CrewCheck 13.8".
+const platformHead = fs.readFileSync(new URL('../client/src/components/platform/PlatformCenter.tsx', import.meta.url), 'utf8');
+assert.match(platformHead, /window\.__CREWCHECK_BUILD__\?\.version/, 'o cabeçalho de Assinaturas deve exibir a versão em execução');
+assert.doesNotMatch(platformHead, /CrewCheck \d+\.\d+/, 'o cabeçalho de Assinaturas não pode voltar a conter uma versão fixa');
+
 console.log('[p0-build-identity] OK — versão/commit/build timestamp do frontend e do backend são dinâmicos, reaproveitando /api/health existente; rodapé de auth não fica mais hardcoded.');
