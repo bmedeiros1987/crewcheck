@@ -2834,7 +2834,21 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
       && !before.salary.config.requiresManualFunction && !after.salary.config.requiresManualFunction
       && Number.isFinite(beforeVariable) && Number.isFinite(afterVariable)
       && [...(before.salary.rows || []), ...(after.salary.rows || [])].every(row => row.timeKnown === true && row.distanceKnown === true && Number.isFinite(row.total));
+    // Name what is missing in each roster; the amount itself stays withheld.
+    const pendingFor = (name: string, salary: typeof before.salary) => {
+      const rows = salary.rows || [];
+      const missing = [
+        ...(!salary.configured || salary.config.requiresManualFunction ? ['função ou tarifa'] : []),
+        ...(rows.some(row => row.timeKnown !== true) ? ['horário de voo'] : []),
+        ...(rows.some(row => row.distanceKnown !== true) ? ['distância de trecho'] : []),
+        ...(!salary.dsr.inventoryComplete ? ['dias ou atividades do mês'] : []),
+      ];
+      return missing.length ? [`${name}: ${missing.join(', ')}`] : [];
+    };
+    const salaryPending = salaryReady ? [] : [...pendingFor('Publicada', before.salary), ...pendingFor('Executada', after.salary)];
+    if (!salaryReady && !salaryPending.length) salaryPending.push('valores das parcelas');
     return {
+      salaryPending,
       variableDelta: salaryReady ? afterVariable - beforeVariable : null,
       plannedVariable: salaryReady ? beforeVariable : null,
       currentVariable: salaryReady ? afterVariable : null,
@@ -2911,7 +2925,7 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
       </section>}
       <section className="cz-finance-table cz-compare-financial">
         <h2>Possível impacto financeiro</h2>
-        <div className="cz-finance-row"><span>Parcela variável</span><strong>Diferença prevista</strong><small>KM diurno/noturno, reserva, sobreaviso e adicionais com as regras atuais</small><b>{financial?.salaryReady ? moneyBRL(financial.variableDelta) : 'Não calculável · dados pendentes'}</b></div>
+        <div className="cz-finance-row"><span>Parcela variável</span><strong>Diferença prevista</strong><small data-comparison-pending={financial?.salaryPending.length || undefined}>{financial?.salaryPending.length ? 'Falta conferir · ' + financial.salaryPending.join(' · ') : 'KM diurno/noturno, reserva, sobreaviso e adicionais com as regras atuais'}</small><b>{financial?.salaryReady ? moneyBRL(financial.variableDelta) : 'Não calculável'}</b></div>
         <div className="cz-finance-row"><span>Garantia da publicada</span><strong>{!financial?.salaryReady ? 'Comparação financeira pendente' : financial.plannedGuaranteeReview ? 'Revisão necessária' : 'Sem redução detectada'}</strong><small>Quando a perda decorrer de motivo alheio ao tripulante e não houver programação equivalente, conferir o piso variável da escala inicialmente publicada</small><b>{financial?.plannedGuaranteeReview ? moneyBRL(financial.plannedVariable) : '—'}</b></div>
         <div className="cz-finance-row"><span>Diárias</span><strong>Diferença por moeda</strong><small>Sem somar moedas diferentes e sem presumir câmbio</small><b>{perDiemDeltaText}</b></div>
         <div className="cz-finance-row"><span>Início da folga</span><strong>{freeDayDelay.toFixed(2).replace('.', ',')} h de postergação</strong><small>{exceptionalNeed ? 'Exceção operacional comprovada: limite de 12 h' : 'Regra geral do ACT: acima de 4 h'} · uma indenização por sequência agrupada</small><b>{moneyBRL(freeDayIndemnity)}</b></div>
