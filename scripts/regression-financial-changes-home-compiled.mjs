@@ -39,8 +39,8 @@ try{
    assert.equal(await page.getByRole('region',{name:'Início de folga',exact:true}).count(),1,'actual roster link reaches Home changesDetails');
   }
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'compare'})));
-  await page.getByRole('heading',{name:'Planejado x atual',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Marcar atual como planejada',exact:true}).count(),1,'published versus actual workflow remains available');
+  await page.getByRole('heading',{name:'Publicada x executada',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Marcar atual como publicada',exact:true}).count(),1,'published versus actual workflow remains available');
   await open('perdiem');
   const newRequests=requests.slice(baselineRequests);assert.equal(newRequests.filter(r=>/send|dispatch|telegram|notification.*test|free.day/i.test(r.path)&&r.method!=='GET').length,0,'navigation must not request delivery');
   await page.getByRole('region',{name:'Início de folga',exact:true}).getByRole('button',{name:'Selecionar',exact:true}).click();

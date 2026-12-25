@@ -13,6 +13,18 @@ export type RosterPresentationEvent = Omit<ScheduleActivityLike, 'day' | 'canoni
   day?: PresentationDay | null; leg?: Record<string, any>; canonical?: Omit<NonNullable<ScheduleActivityLike['canonical']>, 'publishedDay'> & Record<string, any> & { date?: string; publishedDay?: PresentationDay | null; startDateTime?: string; endDateTime?: string };
 };
 export const rosterModes: readonly RosterMode[] = ['operating', 'extra', 'stay', 'rest', 'journey-rest', 'reserve', 'standby', 'training', 'duty'];
+/** What each published clock bounds, per activity. "Início/Fim" alone says nothing. */
+export const rosterClockLabels: Record<RosterMode, readonly [string, string]> = {
+  operating: ['Decolagem', 'Pouso previsto'],
+  extra: ['Decolagem', 'Pouso previsto'],
+  stay: ['Início do pernoite', 'Fim do pernoite'],
+  rest: ['Início da folga', 'Fim da folga'],
+  'journey-rest': ['Início do descanso', 'Fim do descanso'],
+  reserve: ['Início da reserva', 'Fim da reserva'],
+  standby: ['Início do sobreaviso', 'Fim do sobreaviso'],
+  training: ['Início do treinamento', 'Fim do treinamento'],
+  duty: ['Início da atividade', 'Fim da atividade'],
+};
 export const rosterModeMeta: Record<RosterMode, { label: string; shortLabel: string }> = {
   operating: { label: 'Voo tripulando', shortLabel: 'Tripulando' },
   extra: { label: 'Voo de deslocamento ou extra', shortLabel: 'Extra' },

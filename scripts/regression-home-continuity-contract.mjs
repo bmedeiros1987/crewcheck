@@ -11,7 +11,7 @@ function Cockpit({ events, compliance }: { events: ZeroLeg[]; compliance: unknow
  return <PersonalizedCockpit events={events}/>;
 }
 function PersonalizedCockpit({ events, compliance }: { events: ZeroLeg[]; compliance: unknown }) {
- return <HomeRosterPreview events={events} onNavigate={setView}/>;
+ return <HomeRosterPreview events={events} legalProfile={compliance?.legalProfile} onNavigate={setView}/>;
 }
 <Cockpit events={events} compliance={reviewableCompliance(compliance, bundle.roster)}/>`;
 const fixed = repairHomeContinuity(old);

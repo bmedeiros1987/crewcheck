@@ -38,6 +38,25 @@ try {
       check(`${marker || 'OP'} canonical arrival remains 16 August`, event?.endDateTime === '2026-08-16T22:00:00.000Z');
     }
   }
+  // A short connection is not proof of a new civil day: an intermediate
+  // estimated debrief must not outrank the actual arrival and airport match.
+  // The last flight is stitched from the neighboring visual column.
+  const columns = [
+    '14Aug Fri DO',
+    '15Aug Sat (...) BSB 00:05 00:35 LA 9101 18:10 18:55 BSB CNF 20:05 (320) LA 9102 20:22 CNF SSA 22:05 (320) LA 9103 23:15 SSA (...)',
+    '16Aug Sun (...) REC 00:28 (320) 00:58 LA 9104 14:10 14:45 REC BSB 17:10 (320) 17:40',
+    '17Aug Mon DO',
+  ];
+  const visualRows = columns.flatMap((text, col) => text.split(' ').map((str, row) => ({
+    page: 1, key: row, text: str, items: [{ str, x: 100 + col * 100, y: 800 - row * 15, page: 1 }],
+  })));
+  const stitched = a.parseAimsRoster(header + columns.join('\n'), visualRows);
+  const flights = buildCanonicalRosterEvents(stitched).filter(e => /^LA910[1-4]$/.test(e.flightNumber || ''));
+  check('AIMS short connection: one occurrence of each flight', flights.map(e => e.flightNumber).join(',') === 'LA9101,LA9102,LA9103,LA9104', JSON.stringify(flights.map(e => [e.flightNumber,e.date])));
+  check('AIMS short connection: following departure remains on first civil day', flights[1]?.startDateTime === '2026-08-15T23:22:00.000Z');
+  check('AIMS short connection: stitched flight arrives next day without extra copy', flights[2]?.startDateTime === '2026-08-16T02:15:00.000Z' && flights[2]?.endDateTime === '2026-08-16T03:28:00.000Z');
+  check('AIMS short connection: next duty retains own date', flights[3]?.date === '16/08/2026');
+  check('AIMS short connection: first APZ and all legs stay in one duty', stitched.days.some(d => d.date === '15/08/2026' && d.dutyReport === '18:10' && d.legs.map(l => l.flightNumber).join(',') === 'LA9101,LA9102,LA9103'));
   for (const [name, read] of reads) {
     const day = read('LA 8020 23:30 00:15 BEL GRU 03:00 (320)').find(d => d.legs.some(l => l.flightNumber === 'LA8020'));
     check(`${name}: explicit report across midnight remains published`, day?.dutyReport === '23:30' && day?.dutyReportSource === 'published' && day?.legs[0].presentationTime === '23:30');

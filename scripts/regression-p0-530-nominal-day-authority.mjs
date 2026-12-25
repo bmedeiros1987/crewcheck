@@ -102,11 +102,22 @@ try {
 
   const database = await import(`${pathToFileURL(path.join(outDir, 'database-client.mjs')).href}?v=${Date.now()}`);
   const compliance = { score: 100, alerts: [] };
+  // Each save happens one minute after the previous one, so import order is unambiguous.
+  const NativeDate = Date;
+  let clock = NativeDate.parse('2026-08-01T12:00:00Z');
+  globalThis.Date = class extends NativeDate {
+    constructor(...args) { super(...(args.length ? args : [clock])); }
+    static now() { return clock; }
+  };
+  const save = async (roster, sourceFileName) => {
+    clock += 60_000;
+    await database.saveRosterAnalysis({ roster, compliance, gym: [], sourceFileName });
+  };
   const august = augustPublication();
   const september = septemberPublication();
 
-  await database.saveRosterAnalysis({ roster: august, compliance, gym: [], sourceFileName: 'august.pdf' });
-  await database.saveRosterAnalysis({ roster: september, compliance, gym: [], sourceFileName: 'september.pdf' });
+  await save(august, 'august.pdf');
+  await save(september, 'september.pdf');
 
   const windowRoster = await database.openRosterDisplayWindow(september);
   const septemberFirst = (windowRoster.days || []).filter((day) => dateKey(day.date) === '2026-09-01');
@@ -114,12 +125,12 @@ try {
   assert.equal(
     septemberFirst.length,
     1,
-    'nominal September publication must own the entire 01/09 civil day; stale August carry-out must not survive as a second row',
+    'September, imported last, must own the entire 01/09 civil day; stale August carry-out must not survive as a second row',
   );
   assert.deepEqual(
     (septemberFirst[0]?.legs || []).map((item) => item.flightNumber),
     ['LA2001', 'LA2002', 'LA2003'],
-    'nominal publication must replace the whole boundary day, not append stale carry-over legs by per-leg dedupe',
+    'the last import must replace the whole boundary day, not append stale carry-over legs by per-leg dedupe',
   );
 
   const october = {
@@ -143,22 +154,23 @@ try {
     ],
   };
   for (const roster of [october, november, december]) {
-    await database.saveRosterAnalysis({ roster, compliance, gym: [], sourceFileName: `fixture-${roster.month}.pdf` });
+    await save(roster, `fixture-${roster.month}.pdf`);
   }
 
   for (const primary of [october, november, december]) {
     const original = structuredClone(primary);
     const display = await database.openRosterDisplayWindow(primary);
-    assert.deepEqual(codesOn(display, '2026-11-30'), ['VC'], `Novembro nominal vence sobreaviso de Dezembro, com mês de referência ${primary.month}`);
-    assert.deepEqual(codesOn(display, '2026-12-01'), ['VC'], 'Dezembro nominal substitui a linha de borda de Novembro');
-    assert.deepEqual(codesOn(display, '2026-11-28'), ['HSBE'], 'sobreaviso nominal legítimo permanece visível mesmo sem relógios');
-    assert.deepEqual(codesOn(display, '2026-11-29'), ['HSBE'], 'registro de borda permanece se o mês nominal não tiver linha para a data');
+    assert.deepEqual(codesOn(display, '2026-11-30'), ['HSBE'], `Dezembro, importado por último, vence Novembro em 30/11, com mês de referência ${primary.month}`);
+    assert.deepEqual(codesOn(display, '2026-12-01'), ['VC'], 'Dezembro, importado por último, substitui a linha de borda de Novembro');
+    assert.deepEqual(codesOn(display, '2026-11-28'), ['HSBE'], 'sobreaviso legítimo permanece visível mesmo sem relógios');
+    assert.deepEqual(codesOn(display, '2026-11-29'), ['HSBE'], 'registro de borda permanece se nenhuma outra escala publicar a data');
+    assert.deepEqual(display.days.map((day) => dateKey(day.date)), display.days.map((day) => dateKey(day.date)).sort(), 'dias em ordem civil');
     assert.equal(display.month, original.month);
     assert.equal(display.rawText, original.rawText);
     assert.deepEqual(primary, original, 'mesclar para visualização não pode editar a publicação original');
   }
 
-  console.log('[P0-530] PASS — nominal competence is sovereign for each civil day across the active and historical publications.');
+  console.log('[P0-530] PASS — the last imported publication owns each whole civil day across the active and historical publications.');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }

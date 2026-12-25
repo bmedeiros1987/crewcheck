@@ -409,7 +409,7 @@ test('inline symbol labels retain ordered actions, layout and existing app desti
     home: ['programacao', 'hoteis', 'transporte', 'financeiro', 'diarias', 'regulamentacao', 'more', 'emergencia', 'refresh'],
     programacao: ['hoje', 'amanha', 'proximo', 'escala', 'radar', 'portao', 'home', 'home'],
     transporte: ['saida', 'home', 'home'],
-    regulamentacao: ['conformidade', 'home', 'home'],
+    regulamentacao: ['conformidade', 'rest_faq', 'home', 'home'],
     more: ['weather', 'wellness', 'home', 'home'],
     weather: ['metar', 'taf', 'atis', 'more', 'home'],
     wellness: ['hospitais', 'farmacias', 'academias', 'rotina', 'more', 'home'],

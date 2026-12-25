@@ -530,6 +530,23 @@ function inferCanonicalRosterPeriod(roster: CrewRoster, days: RosterDay[], fallb
   return inferRosterPeriodFromDays(days, fallbackMonth, fallbackYear);
 }
 
+/** Alguns PDFs trazem a duração da etapa ao lado da chegada. Quando a "liberação" é exatamente essa
+ *  duração e não cabe como pós-voo, ela não é um horário: vale chegada + 30 min, marcada como estimativa. Corrige também escalas já salvas. */
+export function repairDurationAsRelease(day: RosterDay): RosterDay {
+  const last = day.legs?.at(-1);
+  const arrival = normalizeTime(last?.arrivalTime), departure = normalizeTime(last?.departureTime), release = normalizeTime(day.dutyDebrief);
+  if (!arrival || !departure || !release) return day;
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+  const forward = (from: string, to: string) => (minutes(to) - minutes(from) + 1440) % 1440;
+  const afterArrival = forward(arrival, release);
+  // Até 90 min depois da chegada a liberação é plausível: a igualdade com a duração é coincidência e o horário publicado vale.
+  if (forward(departure, arrival) !== minutes(release) || (afterArrival >= 15 && afterArrival <= 90)) return day;
+  const end = (minutes(arrival) + 30) % 1440;
+  const dutyDebrief = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+  const report = normalizeTime(day.dutyReport);
+  return { ...day, dutyDebrief, dutyDebriefSource: 'estimated', dutyHours: report ? Math.round(forward(report, dutyDebrief) / 60 * 100) / 100 : day.dutyHours };
+}
+
 export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
   const byActivity = new Map<string, RosterDay>();
   const defaultMonth = roster.month || new Date().getMonth() + 1;
@@ -543,8 +560,9 @@ export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
       dutyReportSource: (sourceDay as any).dutyReportSource, dutyDebriefSource: (sourceDay as any).dutyDebriefSource,
       legs: (sourceDay.legs || []).map(leg => ({ departureTime: leg.departureTime, arrivalTime: leg.arrivalTime, presentationTime: leg.presentationTime })),
     };
-    const day = cloneDay({ ...sourceDay, publishedClockEvidence, date, dayNumber: parsed.day, month: parsed.month, year: parsed.year } as RosterDay);
+    let day = cloneDay({ ...sourceDay, publishedClockEvidence, date, dayNumber: parsed.day, month: parsed.month, year: parsed.year } as RosterDay);
     day.legs = selectPhysicalLegSequence(sortLegs(day.legs || [], day.dutyReport));
+    day = repairDurationAsRelease(day);
 
     const activityKey = day.legs?.length
       ? `${date}|VOO|${day.dutyReport || ''}|${day.legs[0]?.flightNumber || day.pairingCode || ''}`

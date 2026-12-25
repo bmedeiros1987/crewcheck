@@ -28,9 +28,9 @@ export function repairHomeContinuity(source) {
   const wrappers = '<PersonalizedCockpit events={events}';
   if (source.split(wrappers).length !== 4) throw new Error('HOME authority: expected three layout branches');
   source = source.replaceAll(wrappers, wrappers + ' displayEvents={displayEvents} conflictDates={conflictDates}');
-  const preview = '<HomeRosterPreview events={events} onNavigate={setView}/>';
+  const preview = '<HomeRosterPreview events={events} legalProfile={compliance?.legalProfile} onNavigate={setView}/>';
   if (source.split(preview).length !== 2) throw new Error('HOME authority: preview consumer missing');
-  return source.replace(preview, '<HomeRosterPreview events={displayEvents} operationalEvents={events} conflictDates={conflictDates} onNavigate={setView}/>');
+  return source.replace(preview, '<HomeRosterPreview events={displayEvents} operationalEvents={events} conflictDates={conflictDates} legalProfile={compliance?.legalProfile} onNavigate={setView}/>');
 }
 
 function replaceOne(source, before, after) {
@@ -64,7 +64,7 @@ export function repairHistoryReadSession(source) {
     ['export async function openRosterDisplayWindow(primary: CrewRoster): Promise<CrewRoster> {', 'export async function openRosterDisplayWindow(primary: CrewRoster): Promise<CrewRoster> {\n  const session = captureAuthSession();'],
     ['const summaries = await listSavedRosters(72).catch(() => getLocalRosterSummaries(72));', 'const summaries = await listSavedRosters(72, true).catch(() => session.isCurrent() ? getLocalRosterSummaries(72) : []);\n  if (!session.isCurrent()) return primary;'],
     ['const competence = await openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew);', 'if (!session.isCurrent()) return primary;\n    const competence = await openDisplayCompetenceCandidate(primary, summary, ordinal, primaryCrew, session.isCurrent);\n    if (!session.isCurrent()) return primary;'],
-    ['  primaryCrew: string,\n): Promise<CrewRoster | null> {', '  primaryCrew: string,\n  isCurrent: () => boolean,\n): Promise<CrewRoster | null> {'],
+    ['  primaryCrew: string,\n): Promise<DisplayCompetence | null> {', '  primaryCrew: string,\n  isCurrent: () => boolean,\n): Promise<DisplayCompetence | null> {'],
     ['  const preferredOpened = await openSavedRoster(preferred.id, preferred).catch(() => null);', '  const preferredOpened = await openSavedRoster(preferred.id, preferred).catch(() => null);\n  if (!isCurrent()) return null;'],
     ['  if (!localFallback) return null;', '  if (!isCurrent() || !localFallback) return null;'],
     ['  const localOpened = await openSavedRoster(localFallback.id, localFallback).catch(() => null);', '  const localOpened = await openSavedRoster(localFallback.id, localFallback).catch(() => null);\n  if (!isCurrent()) return null;'],

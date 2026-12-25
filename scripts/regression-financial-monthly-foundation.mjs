@@ -24,7 +24,8 @@ try{
  for(const [role,values] of Object.entries(expected))for(const [index,stage] of ['probation','regular'].entries()){
   const ref=catalog.salaryFloorReference({company:'TAM',role,stage,month:'2026-10'});assert.equal(ref.amountMinor,values[index]);assert.equal(ref.includesCO,true);assert.equal(ref.individualSalaryGuaranteed,false);assert.equal(ref.requiresConfirmation,true);assert.equal(ref.adjustmentBasisPoints,209);assert(ref.sources.every(url=>url.startsWith('https://')));
  }
- for(const month of ['2025-11','2026-12','2027-01','2026-00'])assert.equal(catalog.salaryFloorReference({company:'TAM',role:'cabin',stage:'regular',month}),null);
+ for(const month of ['2026-12','2027-01','2027-11']){const next=catalog.salaryFloorReference({company:'TAM',role:'cabin',stage:'regular',month});assert.equal(next.amountMinor,322709);assert.equal(next.adjustmentBasisPoints,489);}
+ for(const month of ['2025-11','2027-12','2026-00'])assert.equal(catalog.salaryFloorReference({company:'TAM',role:'cabin',stage:'regular',month}),null);
  assert.equal(catalog.salaryFloorReference({company:'OTHER',role:'cabin',stage:'regular',month:'2026-10'}),null);
  const ref=catalog.salaryFloorReference({company:'TAM',role:'cabin',stage:'regular',month:'2026-10'}),context={ownerId:'synthetic-A',month:'2026-10',reference:ref};
  assert.equal(catalog.resolveSalaryReference(context).amountMinor,null,'a derived floor never auto-fills an individual salary');

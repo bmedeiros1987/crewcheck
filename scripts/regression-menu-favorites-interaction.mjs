@@ -145,7 +145,7 @@ try {
     const readableFavorites = async () => {
       // Exercise shipped semantic CSS through the actual 5S row wrapper and chips.
       const semantic = await page.locator('.cc-menu-destination, .cc-menu-favorite-chip').evaluateAll(els => {
-        const expected = { 'FlightDeck': '--cz-pink', 'Escala oficial': '--event-flight', 'Meteorologia': '--event-flight', 'Planejado x atual': '--event-reserve', 'Saída Inteligente': '--event-conforme', 'Despertador': '--event-layover', 'Emergência': '--event-alert', 'Configurações': '--cz-purple' };
+        const expected = { 'FlightDeck': '--cz-pink', 'Escala oficial': '--event-flight', 'Meteorologia': '--event-flight', 'Publicada x executada': '--event-reserve', 'Saída Inteligente': '--event-conforme', 'Despertador': '--event-layover', 'Emergência': '--event-alert', 'Configurações': '--cz-purple' };
         return els.map(e => {
           const icon = e.querySelector('svg'), style = getComputedStyle(icon);
           const probe = document.createElement('i'); probe.style.color = `var(${expected[e.dataset.menuLabel] || '--cc-atlas-tone'})`; e.append(probe);

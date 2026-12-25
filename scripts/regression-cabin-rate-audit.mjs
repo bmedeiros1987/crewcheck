@@ -16,19 +16,23 @@ try{
   const first=reference('2025-12'),prior=reference('2026-09');
   assert.equal(first.rateMonth,'2026-01');assert.equal(prior.rateMonth,'2026-10');
   for(const key of ['dayKm','nightKm','reserveHour','standbyHour','excessHour'])assert.equal(first[key],result[key],'same bounded reference, no future index: '+key);
-  assert.equal(reference('2026-12'),null,'unknown future reference stays unknown');
   assert.equal(result.dayKm,585475941/1e10);assert.equal(result.nightKm,1170951882/1e10);
   assert.equal(result.reserveHour,49768875/1e6);assert.equal(result.standbyHour,16589625/1e6);
-  assert.equal(reference('2026-11'),null,'December2026 index is not extrapolated');assert.equal(reference('2032-05'),null);assert.equal(reference('invalid'),null);
+  // Contraprova independente: valor impresso x 1,0209 (50% de 4,18%) x 1,0489 (INPC integral, IBGE nov/2026).
+  for(const month of ['2026-11','2026-12','2027-10']){const next=reference(month);if(month==='2027-10'){assert.equal(next,null,'after the agreement ends nothing is carried forward');continue;}
+   assert.equal(next.dayKm,6141057145149/1e14);assert.equal(next.nightKm,12282114290298/1e14);assert.equal(next.reserveHour,522025729875/1e10);assert.equal(next.standbyHour,174008576625/1e10);assert.equal(next.adjustmentBasisPoints,489);assert.equal(next.referenceEffectiveFrom,'2026-12-01');assert.match(next.description,/4,89% em 2026-12 \(100% INPC 4,89%\)/);}
+  assert.equal(reference('2027-09').rateMonth,'2027-10');assert.equal(reference('2032-05'),null);assert.equal(reference('invalid'),null);
  }
  const source=fs.readFileSync('client/src/pages/Home.tsx','utf8'),ast=ts.createSourceFile('Home.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='loadActCompensationConfig');assert(fn);
  let overrides={},learned={};
- const scope=vm.createContext({cabinSalaryRateReference:reference,cabinSalaryRatePendingScope:m.load('cabinSalaryRateReference').cabinSalaryRatePendingScope,resolveActFinancialRules:()=>({profileLabel:'Comissário(a) - ACT 2025/2027',legalReference:'ACT3.2.7/3.2.8',salary:{dayKm:.057349,nightKm:.114698,reserveHour:48.75,standbyHour:16.25}}),rosterFinancialDate:r=>r.year+'-'+String(r.month).padStart(2,'0')+'-01',readOptionalNumberSetting:k=>overrides[k]??null,readNumberSetting:(k,d)=>d,confirmedRateValueAt:k=>learned[k]??null,readMonthlyFinancialSettings:()=>null,applyMonthlySalaryInputs:x=>x});
+ const scope=vm.createContext({cabinSalaryRateReference:reference,cabinSalaryRatePendingScope:m.load('cabinSalaryRateReference').cabinSalaryRatePendingScope,pilotSalaryRates:m.load('cabinSalaryRateReference').pilotSalaryRates,resolveActFinancialRules:()=>({profileLabel:'Comissário(a) - ACT 2025/2027',legalReference:'ACT3.2.7/3.2.8',salary:{dayKm:.057349,nightKm:.114698,reserveHour:48.75,standbyHour:16.25}}),rosterFinancialDate:r=>r.year+'-'+String(r.month).padStart(2,'0')+'-01',readOptionalNumberSetting:k=>overrides[k]??null,readNumberSetting:(k,d)=>d,confirmedRateValueAt:k=>learned[k]??null,readMonthlyFinancialSettings:()=>null,applyMonthlySalaryInputs:x=>x});
  vm.runInContext(ts.transpileModule(fn.getText(ast)+'\nglobalThis.load=loadActCompensationConfig',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,scope);
  const actual=scope.load({days:[],year:2026,month:10});assert.equal(actual.dayKmMetric,reference('2026-10').dayKm);assert.notEqual(actual.dayKmMetric,.057349,'counterproof: previous printed rate understated the derived reference');
  overrides={crewcheck_act_day_km_metric_brl:2};learned={'salary.nightKm':3};const personal=scope.load({days:[],year:2026,month:10});assert.equal(personal.dayKmMetric,2);assert.equal(personal.nightKmMetric,3,'reviewed rates are never indexed a second time');assert.equal(personal.reserveHourMetric,reference('2026-10').reserveHour);
- overrides={};learned={};const pending=scope.load({days:[],year:2026,month:11,rank:'CC'});assert(Number.isNaN(pending.dayKmMetric));
+ overrides={};learned={};const december=scope.load({days:[],year:2026,month:11,rank:'CC'});assert.equal(december.dayKmMetric,reference('2026-11').dayKm);assert.equal(december.pendingTariff,undefined,'published INPC resolves December');
+ // O aviso de tarifa pendente continua valendo quando faltar um índice.
+ const published=scope.cabinSalaryRateReference;scope.cabinSalaryRateReference=()=>null;const pending=scope.load({days:[],year:2026,month:11,rank:'CC'});assert(Number.isNaN(pending.dayKmMetric));
  assert(pending.pendingTariff,'loader must expose the specific missing tariff reference');assert.deepEqual(JSON.parse(JSON.stringify(pending.pendingTariff)),{productionMonth:'2026-11',rateMonth:'2026-12',reason:'awaiting_december_2026_inpc'});
  assert.equal(actual.pendingTariff,undefined,'known reference has no pending index');
  overrides={crewcheck_act_day_km_metric_brl:2,crewcheck_act_night_km_metric_brl:3};assert.equal(scope.load({days:[],year:2026,month:11,rank:'CC'}).pendingTariff,undefined,'complete reviewed/manual rates keep precedence');
@@ -51,10 +55,21 @@ try{
 
  for(const tz of ['UTC','America/Sao_Paulo','Pacific/Auckland']){process.env.TZ=tz;assert.equal(scope.load({days:[],year:2026,month:11,rank:'CC'}).pendingTariff.rateMonth,'2026-12');}
 
+ scope.cabinSalaryRateReference=published;
  const productionStatements=[];
  function collect(n){if(ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>['dayProduction','nightProduction','production'].includes(d.name.getText(ast))))productionStatements.push(n.getText(ast));ts.forEachChild(n,collect);}
  const calc=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='calculateSalary');collect(calc);
  const selected=productionStatements.filter(s=>s.includes('dayKm === 0')||s.includes('nightKm === 0')||s.includes('timeKnown ? dayProduction + nightProduction'));assert.equal(selected.length,3);
  for(const [dayKm,nightKm,dayRateApplied,nightRateApplied,expected] of [[1000,0,1,NaN,1000],[0,1000,NaN,2,2000],[1000,1,1,NaN,NaN]]){const c=vm.createContext({dayKm,nightKm,dayRateApplied,nightRateApplied,timeKnown:true});vm.runInContext(selected.join('\n')+'\nglobalThis.result=production',c);assert(Object.is(c.result,expected));}
- console.log('PASS independent ACT/IBGE integer counterproof + actual Home loader3TZ: 2.09% once for bounded M+1 default reference; personal/reviewed precedence, unknown future index, exact tariff precision; no writes.');
+ const pilotRates=m.load('cabinSalaryRateReference').pilotSalaryRates;
+ for(const [printed,expected] of [
+  [[0.140262,0.285240,119.22,39.74],['0.150196','0.305441','127.66','42.55']],[[0.211605,0.423250,179.86,59.95],['0.226591','0.453225','192.60','64.20']],
+  [[0.064521,0.129042,54.84,18.28],['0.069091','0.138181','58.72','19.57']],[[0.158704,0.317408,134.90,44.96],['0.169944','0.339887','144.45','48.14']]]){
+  const source={dayKm:printed[0],nightKm:printed[1],reserveHour:printed[2],standbyHour:printed[3]},values=r=>[r.rates.dayKm,r.rates.nightKm,r.rates.reserveHour,r.rates.standbyHour];
+  assert.deepEqual(values(pilotRates('2026-10',source)),printed,'earlier pilot months stay printed');
+  assert.deepEqual(values(pilotRates('2026-11',source)).map((v,k)=>v.toFixed(k<2?6:2)),expected);
+  assert.deepEqual(values(pilotRates('2026-11',source,true)),printed,'undefined function receives no index');
+  assert(values(pilotRates('2027-11',source)).every(Number.isNaN),'nothing is carried past the ACT');
+ }
+ console.log('PASS independent ACT/IBGE integer counterproof + actual Home loader3TZ: 2.09% once for bounded M+1 default reference; personal/reviewed precedence, published December index, no carry-forward after the agreement, exact tariff precision; no writes.');
 }finally{m.cleanup();}

@@ -36,7 +36,7 @@ function copyPreference(value: HomeLayoutPreference): HomeLayoutPreference {
   return { ...value, order: [...value.order], visible: [...value.visible] };
 }
 
-export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster, editorOnly = false }: { slots: HomeLayoutSlot[]; standardContent?: ReactNode; shortcuts?: ReactNode; quickRoster?: ReactNode; editorOnly?: boolean }) {
+export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster, departure, editorOnly = false }: { departure?: ReactNode; slots: HomeLayoutSlot[]; standardContent?: ReactNode; shortcuts?: ReactNode; quickRoster?: ReactNode; editorOnly?: boolean }) {
   const accountId = (() => { try { return getStoredUser()?.id || null; } catch { return null; } })();
   const [saved, setSaved] = useState(() => readHomeLayout(window.localStorage, accountId));
   const [draft, setDraft] = useState(() => copyPreference(saved));
@@ -161,6 +161,7 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
 
     <p className="cc-home-layout-status" role="status" aria-live="polite">{status}</p>
     <div className="cc-home-layout-content">
+      {departure}
       {(preference.mode === 'personalized' || preference.mode === 'shortcuts') && shortcuts}
       {preference.mode === 'shortcuts' ? <>{['summary', 'limits'].map(id => <div key={id} data-home-slot={id}>{slotById.get(id as HomeSlotId)?.content}</div>)}</>
         : (preference.mode === 'roster' || preference.mode === 'roster-mixed') && quickRoster
