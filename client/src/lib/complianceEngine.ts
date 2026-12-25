@@ -4,7 +4,8 @@ import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
 import { buildComplianceChecks, type ComplianceCheck } from './complianceChecks';
 import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
 import { minimumRestMinutes } from '../../../shared/minimumRest.mjs';
-import { hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
+import { civilClock, civilDate, hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
+import { reviewDayOffStarts, type DayOffStartReview } from './dayOffStart';
 import { buildNightMonitor, type NightMonitor } from './nightMonitor';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
@@ -1887,6 +1888,24 @@ function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sorte
   });
 }
 
+/** Folga que começa antes do fim da jornada ou do repouso, pelos horários impressos na mesma escala. */
+function addDayOffStartAlerts(alerts: ComplianceAlert[], review: DayOffStartReview, legalReference: string): void {
+  for (const { date, start, last, standby, restMinutes, insideMinutes, earlyMinutes } of review.early) {
+    const restEnd = last.end + restMinutes * 60_000, when = (instant: number) => `${civilDate(instant).slice(0, 5)} às ${civilClock(instant)}`;
+    const fact = insideMinutes
+      ? `A folga começa em ${when(start)}, mas ${standby ? 'o sobreaviso' : 'a jornada'} vai até ${when(last.end)}: ${hoursAndMinutes(insideMinutes)} dentro da folga.`
+      : `A folga começa em ${when(start)}, ${hoursAndMinutes(earlyMinutes)} antes do fim do repouso de ${hoursAndMinutes(restMinutes)}, em ${when(restEnd)}.`;
+    const title = insideMinutes ? `${standby ? 'Sobreaviso' : 'Jornada'} termina dentro da folga` : 'Folga começa antes do fim do repouso';
+    pushAlert(alerts, {
+      severity: 'warning', code: 'DAY_OFF_START', confidence: 'alta', classification: 'atencao',
+      title, description: fact, date,
+      details: 'Pela ACT, a folga começa sempre depois do repouso. O início pode ser adiado em até 4 horas; acima disso, a ACT prevê indenização, com exceções.',
+      legalReference,
+      explain: { headline: title, fact, programming: `${last.label ? `${last.label}, até ` : 'Jornada até '}${when(last.end)}`, rule: legalReference },
+    });
+  }
+}
+
 export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {
   let alerts: ComplianceAlert[] = [];
   const legalProfile = getLegalProfile(roster, roleSelection);
@@ -2357,6 +2376,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   }
 
   addWorkLimitAlerts(alerts, roster, sortedDays, actRules);
+  const dayOffStarts = reviewDayOffStarts(sortedDays, provenWork(buildCanonicalRosterEvents(roster)), Number(roster.year), Number(roster.month));
+  addDayOffStartAlerts(alerts, dayOffStarts, actRules.dayOffStart.legalReference);
 
   if (metrics.totalStandby > limits.maxStandbyMonth) {
     pushAlert(alerts, {
@@ -2487,7 +2508,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       flightHoursRolling365Complete: !annualRolePending && metrics.flightHoursRolling365Complete },
     publishedDays: new Set(activeMonthDays.map(day => day.date)).size,
     flightDuties: activeMonthDays.filter(day => day.type === 'VOO').length,
-    standbys: availabilityCoverage(sortedDays.filter(isStandby)), reserves: availabilityCoverage(sortedDays.filter(isReserve)),
+    standbys: availabilityCoverage(sortedDays.filter(isStandby)), reserves: availabilityCoverage(sortedDays.filter(isReserve)), dayOffStarts,
   });
 
   const loadAnalysis = analyzeDayLoads(roster);
