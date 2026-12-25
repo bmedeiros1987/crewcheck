@@ -47,7 +47,7 @@ import { airportDistancePoint } from '@/lib/airportDistancePoints';
 import { actBasePay, actSalaryRole } from '@/lib/personalFixedPay';
 import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, chiefKeyMonth, chiefLegKey, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, resolveChiefLeg, type ChiefChoices } from '@/lib/chiefGratification';
 import { AbsenceImpact, type AbsenceEstimate } from '@/components/finance/AbsenceImpact';
-import { rosterWithExecutedDays } from '@/lib/absenceImpact';
+import { isAbsenceDay, rosterWithExecutedDays } from '@/lib/absenceImpact';
 import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
@@ -1367,6 +1367,7 @@ function eventEndDateTime(event: ZeroLeg): Date {
 function isOperationalEvent(event: ZeroLeg) {
   if (event.placeholder) return false;
   if (event.canonical && !isOperationalCanonicalEvent(event.canonical)) return false;
+  if (event.kind !== 'flight' && isAbsenceDay(event.day)) return false;
   const code = `${event.flightNumber} ${(event.day as any)?.type || ''} ${(event.day as any)?.pairingCode || ''}`.toUpperCase();
   if (/(^|\s)(DO|DOF|DOP|OFF|FOLGA|FÉRIAS|FERIAS|EAD)(\s|$)/.test(code)) return false;
   if (code.includes('SOBREAVISO') && !/(VOO|RESERVA|ACION|CHAMAD|LA\d+)/.test(code)) return false;

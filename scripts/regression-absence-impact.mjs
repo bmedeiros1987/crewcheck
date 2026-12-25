@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {loadClientModules} from './lib/ts-module-harness.mjs';
 // Invented rosters: which published work an absence took away, and nothing else.
 const modules=loadClientModules({files:['client/src/lib/absenceImpact.ts','client/src/lib/rosterComparison.ts'],prefix:'absence-impact-'});
-const {absenceBlocks,rosterWithExecutedDays,parseAbsenceReasons:parse,withAbsenceReason:answer}=modules.load('absenceImpact');
+const {absenceBlocks,rosterWithExecutedDays,parseAbsenceReasons:parse,withAbsenceReason:answer,isAbsenceDay}=modules.load('absenceImpact');
 const leg=(flightNumber,origin,destination)=>({flightNumber,origin,destination,departureTime:'08:00',arrivalTime:'09:45',workType:'OP'});
 const day=(d,over={})=>({date:String(d).padStart(2,'0')+'/02/2032',type:'DO',pairingCode:'DO',dutyReport:null,dutyDebrief:null,legs:[],rawText:'',base:'BSB',...over});
 const flight=(d,...legs)=>day(d,{type:'VOO',pairingCode:'SYN',dutyReport:'07:00',dutyDebrief:'10:15',legs});
@@ -26,5 +26,7 @@ const retimed=flight(1,{...A,departureTime:'10:00',arrivalTime:'11:45'});
 assert.deepEqual(view([retimed,flight(2,B),flight(3,A),...rest]),[],'a flight only retimed was not lost');
 const mixed=rosterWithExecutedDays(planned,roster([code(1,'DM'),flight(2,A),flight(3,A),...rest]),['2032-02-01']);
 assert.equal(mixed.days.length,6,'the absence day is no work, not a duty without hours');assert.equal(mixed.days[0].legs[0].flightNumber,'LA9002','the other days stay as published');
+for(const value of ['DM','NS','NSJ','SICK'])assert.equal(isAbsenceDay(code(1,value)),true,value);
+for(const other of [day(1),flight(1,A),day(1,{type:'ASB',pairingCode:'ASB',rawText:'ASB NS'}),day(1,{type:'HSB',pairingCode:'HSB'}),null])assert.equal(isAbsenceDay(other),false);
 modules.cleanup();
 console.log('PASS absence impact: code and following empty days, user answer wins, retimed or missing days are not losses');

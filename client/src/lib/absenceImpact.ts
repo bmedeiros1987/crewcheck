@@ -27,13 +27,16 @@ export function withAbsenceReason(raw: string, dates: readonly string[], reason:
   return JSON.stringify({ ...parseAbsenceReasons(raw), ...Object.fromEntries(dates.map(iso => [iso, reason])) });
 }
 
-/** A code beside flights may belong to something else, so free text counts only on a day with no flight. */
+/** A code beside other work may belong to something else, so free text counts only on a day the parser left without a code. */
 function rosterReason(day: RosterDay): AbsenceReason | null {
-  const hasLegs = Array.isArray(day.legs) && day.legs.length > 0;
-  const codes = [clean(day.pairingCode).split('/')[0], clean(day.type), ...(hasLegs ? [] : [clean(day.rawText).match(RAW_CODE)?.[1] || ''])];
+  const hasLegs = Array.isArray(day.legs) && day.legs.length > 0, pairing = clean(day.pairingCode).split('/')[0], type = clean(day.type);
+  const coded = /[A-Z]/.test(pairing) || (type !== '' && type !== 'OTHER');
+  const codes = [pairing, type, ...(hasLegs || coded ? [] : [clean(day.rawText).match(RAW_CODE)?.[1] || ''])];
   for (const code of codes) for (const [pattern, reason] of CODES) if (pattern.test(code)) return reason;
   return null;
 }
+/** A medical or missed day is neither work nor an allowance, even though the roster brings it without hours. */
+export const isAbsenceDay = (day: RosterDay | null | undefined): boolean => Boolean(day && !day.legs?.length && rosterReason(day));
 const isoOf = (day: RosterDay, roster: CrewRoster) => comparableRosterEvents({ ...roster, days: [day] })[0]?.date || '';
 const isWork = (event: ComparableRosterEvent) => event.kind === 'flight' || (!event.isRest && (WORK.test(event.dayType) || Boolean(event.departure)));
 const sameWork = (a: ComparableRosterEvent, b: ComparableRosterEvent) => a.date === b.date && a.kind === b.kind && a.flightNumber === b.flightNumber && a.origin === b.origin && a.destination === b.destination && a.workType === b.workType;
@@ -71,5 +74,5 @@ export function absenceBlocks(planned: CrewRoster, executed: CrewRoster, raw = '
  * An absence day has no hours by nature, so it is left out instead of read as a duty with missing hours. */
 export function rosterWithExecutedDays(planned: CrewRoster, executed: CrewRoster, dates: readonly string[]): CrewRoster {
   const affected = new Set(dates);
-  return { ...planned, days: [...planned.days.filter(day => !affected.has(isoOf(day, planned))), ...executed.days.filter(day => affected.has(isoOf(day, executed)) && (day.legs?.length || !rosterReason(day)))].sort((a, b) => isoOf(a, planned).localeCompare(isoOf(b, planned))) };
+  return { ...planned, days: [...planned.days.filter(day => !affected.has(isoOf(day, planned))), ...executed.days.filter(day => affected.has(isoOf(day, executed)) && !isAbsenceDay(day))].sort((a, b) => isoOf(a, planned).localeCompare(isoOf(b, planned))) };
 }
