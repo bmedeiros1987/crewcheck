@@ -9,7 +9,7 @@ type SalaryLine=PaymentLine & {amountMinor:number|null};
 type SalaryProjection=Omit<ReturnType<typeof consumeSalaryDsr>,'inventoryComplete'> & {inventoryComplete:boolean};
 export type PayrollSalary = {
   dsr?:SalaryProjection;
-  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean};
+  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean;baseFromAct?:boolean};
   production:number; reserve:number; standby:number; chief:number; instructorPay:number;
   rows:Array<{iso:string;flight:string;route:string;total:number;timeKnown:boolean;distanceKnown:boolean;source:string;chiefEligible?:boolean;chiefKey?:string;chiefMarkable?:boolean}>;
   reserveAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};standbyAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};
@@ -18,7 +18,9 @@ export type PayrollSnapshot = {month:string;salary:PayrollSalary;publishedDays:s
 const inventoryPending='Falta confirmar todas as rubricas do salário bruto. Os valores disponíveis são parciais.';
 /** Consume the SAME canonical composition; a day list or a scalar total cannot
  * certify category completeness. No producer is manufactured by this adapter. */
-const baseMissing='Informe o valor do seu holerite. O piso do ACT não é o seu salário.';
+const baseMissing='Informe o valor do seu holerite.';
+// From December 2026 the ACT amount carries the INPC estimate, not LATAM's payroll.
+const actBaseNote=(month:string)=>`Valor da ACT para a sua função, com compensação orgânica.${month>='2026-12'?' Reajuste de dezembro estimado.':''} Se estiver nos primeiros 90 dias ou receber outro valor, informe o seu.`;
 const additionsMissing='Informe se você recebe algum valor fixo além do salário-base.';
 const chiefNeedsBase='Falta o salário-base';
 const monthName=(month:string)=>month.slice(5)+'/'+month.slice(0,4);
@@ -28,7 +30,7 @@ const count=(total:number,one:string,many:string)=>total+' '+(total===1?one:many
  * the roster, evidence missing in it, or an answer only the user can give. */
 function lineStatus(s:PayrollSalary,key:string,month:string,known:boolean,missingDays:number):Pick<PaymentLine,'pendingReason'|'valueLabel'|'action'>{
  const absent=missingDays?` ${missingDays===1?'Falta':'Faltam'} ${count(missingDays,'dia','dias')} da escala.`:'',name=monthName(month);
- if(key==='base')return {pendingReason:known?undefined:baseMissing,...(!s.config.baseLabel&&{action:{kind:'base'}})};
+ if(key==='base')return {pendingReason:!known?baseMissing:s.config.baseFromAct?actBaseNote(month):undefined,...(!s.config.baseLabel&&{action:{kind:'base',suggested:known&&s.config.baseFromAct===true}})};
  if(key==='fixedAdditions')return {pendingReason:known?undefined:additionsMissing,action:{kind:'additions'}};
  if(s.config.requiresManualFunction)return {pendingReason:'Falta a sua função para escolher as tarifas.',valueLabel:'Não calculado'};
  if(key==='production'){
@@ -132,8 +134,9 @@ function fixedLines(month:string,pay:PersonalFixedPay|null|undefined,defaultLabe
   const amountMinor=known&&value!==undefined&&Number.isSafeInteger(Math.round(value*100))?Math.round(value*100):null;
   return {iso:month,label,currency:'BRL',value:known?value!:null,amountMinor,pendingReason:known?undefined:missing,action,source:pay?.source||'Valor ainda não informado nesta conta.'};
  };
- return [line(pay?.baseLabel||defaultLabel,pay?.baseConfigured===true,pay?.basePay,baseMissing,pay?.baseLabel?undefined:{kind:'base'}),
-  line('Adicionais fixos informados',pay?.fixedAdditionsConfigured===true,pay?.fixedAdditions,additionsMissing,{kind:'additions'})];
+ const base=line(pay?.baseLabel||defaultLabel,pay?.baseConfigured===true,pay?.basePay,baseMissing,pay?.baseLabel?undefined:{kind:'base',suggested:pay?.baseFromAct===true});
+ if(pay?.baseFromAct&&base.value!==null)Object.assign(base,{partial:true,pendingReason:actBaseNote(month)});
+ return [base,line('Adicionais fixos informados',pay?.fixedAdditionsConfigured===true,pay?.fixedAdditions,additionsMissing,{kind:'additions'})];
 }
 /** `personalFixed` is the account's own fixed pay for a month with no roster yet. */
 export function composePayrollPayment(cycle:Cycle,snapshots:PayrollSnapshot[],personalFixed?:PersonalFixedPay|null):PayrollCandidate {

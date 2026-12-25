@@ -27,7 +27,13 @@ assert.deepEqual({...parse(choose('{"a":false,"z":true}',['a','b'],true))},{a:tr
 modules.cleanup();
 // The salary the user types is read as money or refused, never guessed.
 const {outputFiles}=await build({entryPoints:['client/src/lib/personalFixedPay.ts'],bundle:true,write:false,format:'esm',platform:'node'});
-const {parseReais}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
+const {parseReais,actSalaryRole:role,actBasePay:actBase}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
 for(const [text,value] of [['3.500,50',3500.5],['3500,5',3500.5],['3500.50',3500.5],['R$ 3.500',3500],['0',0]])assert.equal(parseReais(text),value,text);
 for(const text of ['','abc','-1','1,2,3','3,500.50','1e5','99999999'])assert.equal(parseReais(text),null,text);
+// ACT 2.3.2 by function: printed amount, then 2.09% and, from December 2026, 4.89%.
+const roster={airline:'LA',rank:'CC'};
+assert.equal(role(roster),'cabin');assert.equal(role(roster,'Comandante Embraer'),'captain');assert.equal(role(roster,'Copiloto'),'copilot');
+for(const args of [[{...roster,airline:'QA'}],[{airline:'LA'}],[{...roster,rank:'?'}],[roster,'Piloto(a) - função pendente']])assert.equal(role(...args),null);
+assert.equal(actBase('cabin','2026-11'),3076.64);assert.equal(actBase('cabin','2027-01'),3227.09);assert.equal(actBase('copilot','2026-11'),9732.85);assert.equal(actBase('captain','2026-11'),16727.07);
+for(const args of [[null,'2026-12'],['cabin','2025-11'],['cabin','2027-12']])assert.equal(actBase(...args),null);
 console.log('PASS chief gratification estimate: one share per duty, KM only as chief, reversible per leg, unknown base stays unknown');

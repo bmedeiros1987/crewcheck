@@ -15,6 +15,7 @@ const modules = new Set([
   'financialMonthlySettings', 'financialReserveCredits', 'financialRules', 'financialSettingStore',
   'financialStatementLearning', 'monthlySalaryInputs', 'notificationPreferences', 'rosterComparison',
   'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer', 'salaryKmClock', 'airportDistancePoints', 'chiefGratification',
+  'personalFixedPay',
 ]);
 const names = new Set([
   'AIRPORT_MAP_POINTS', 'storage', 'pad2', 'safe', 'dateChip', 'airportPoint', 'routeDistanceKm',
@@ -209,7 +210,14 @@ const chiefRoster = {...repeatedRoute, days:[
   {...baseDay, type:'CANCEL', date:'22/01/2026', dutyReport:'07:00', dutyDebrief:'09:30', legs:[leg('QA1003','POA','GRU','08:00','09:00')]},
 ]};
 const estimate = () => { const result = calculateSalary(buildLegs(chiefRoster), chiefRoster); return {result, marks:Array.from(result.rows, row => row.chiefEligible)}; };
+// One ACT salary per function (3.013,65 x 1,0209): the chief needs only the mark.
+settings.crewcheck_act_chief_months = '["2026-01"]';
+const actPay = over => { const roster = {...chiefRoster, airline:'LA', ...over}; const {config, chief} = calculateSalary(buildLegs(roster), roster); return {base: config.baseConfigured ? config.basePay : null, act: config.baseFromAct, chief}; };
+assert.equal(actPay().base, 3076.64); assert.equal(actPay().act, true); assert.ok(actPay().chief > 3076.64 * .4 / 30);
+for (const over of [{airline:'QA'}, {airline:undefined}, {rank:undefined}, {rank:'QA?'}]) assert.equal(actPay(over).base, null, 'unknown company or function presumes nothing');
 settings.crewcheck_salary_base_brl = '3000';
+assert.equal(actPay().base, 3000); assert.equal(actPay().act, false, 'the typed amount wins');
+delete settings.crewcheck_act_chief_months;
 const plain = estimate();
 assert.deepEqual(plain.marks, [false,false,false,false], 'no profile, nothing is marked');
 settings.crewcheck_act_chief_profile = '1';
