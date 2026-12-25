@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import {loadClientModules} from './lib/ts-module-harness.mjs';
-const m=loadClientModules({files:['client/src/lib/financialPayrollPeriods.ts','client/src/lib/financialReferenceCatalog.ts','client/src/lib/cabinSalaryRateReference.ts','client/src/lib/financialRules.ts'],prefix:'synthetic-cabin-rate-audit-'});
+const m=loadClientModules({files:['client/src/lib/financialPayrollPeriods.ts','client/src/lib/financialReferenceCatalog.ts','client/src/lib/cabinSalaryRateReference.ts','client/src/lib/financialRules.ts','client/src/lib/chiefGratification.ts'],prefix:'synthetic-cabin-rate-audit-'});
 try{
  const {cabinSalaryRateReference:reference}=m.load('cabinSalaryRateReference');
  for(const tz of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
@@ -26,7 +26,7 @@ try{
  const source=fs.readFileSync('client/src/pages/Home.tsx','utf8'),ast=ts.createSourceFile('Home.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='loadActCompensationConfig');assert(fn);
  let overrides={},learned={};
- const scope=vm.createContext({cabinSalaryRateReference:reference,cabinSalaryRatePendingScope:m.load('cabinSalaryRateReference').cabinSalaryRatePendingScope,pilotSalaryRates:m.load('cabinSalaryRateReference').pilotSalaryRates,resolveActFinancialRules:()=>({profileLabel:'Comissário(a) - ACT 2025/2027',legalReference:'ACT3.2.7/3.2.8',salary:{dayKm:.057349,nightKm:.114698,reserveHour:48.75,standbyHour:16.25}}),rosterFinancialDate:r=>r.year+'-'+String(r.month).padStart(2,'0')+'-01',readOptionalNumberSetting:k=>overrides[k]??null,readNumberSetting:(k,d)=>d,confirmedRateValueAt:k=>learned[k]??null,readMonthlyFinancialSettings:()=>null,applyMonthlySalaryInputs:x=>x});
+ const scope=vm.createContext({storage:{get:(_key,fallback)=>fallback},...m.load('chiefGratification'),cabinSalaryRateReference:reference,cabinSalaryRatePendingScope:m.load('cabinSalaryRateReference').cabinSalaryRatePendingScope,pilotSalaryRates:m.load('cabinSalaryRateReference').pilotSalaryRates,resolveActFinancialRules:()=>({profileLabel:'Comissário(a) - ACT 2025/2027',legalReference:'ACT3.2.7/3.2.8',salary:{dayKm:.057349,nightKm:.114698,reserveHour:48.75,standbyHour:16.25}}),rosterFinancialDate:r=>r.year+'-'+String(r.month).padStart(2,'0')+'-01',readOptionalNumberSetting:k=>overrides[k]??null,readNumberSetting:(k,d)=>d,confirmedRateValueAt:k=>learned[k]??null,readMonthlyFinancialSettings:()=>null,applyMonthlySalaryInputs:x=>x});
  vm.runInContext(ts.transpileModule(fn.getText(ast)+'\nglobalThis.load=loadActCompensationConfig',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,scope);
  const actual=scope.load({days:[],year:2026,month:10});assert.equal(actual.dayKmMetric,reference('2026-10').dayKm);assert.notEqual(actual.dayKmMetric,.057349,'counterproof: previous printed rate understated the derived reference');
  overrides={crewcheck_act_day_km_metric_brl:2};learned={'salary.nightKm':3};const personal=scope.load({days:[],year:2026,month:10});assert.equal(personal.dayKmMetric,2);assert.equal(personal.nightKmMetric,3,'reviewed rates are never indexed a second time');assert.equal(personal.reserveHourMetric,reference('2026-10').reserveHour);

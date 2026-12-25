@@ -4,7 +4,7 @@
  *  Ao publicar, acrescente a entrega no início do JSON e repita o id aqui. */
 export type ReleaseNote = { id: string; date: string; title: string; items: string[]; technical: string[] };
 
-export const LATEST_RELEASE_NOTE_ID = '2026-12-25-km-noturno';
+export const LATEST_RELEASE_NOTE_ID = '2026-12-25-chefe';
 export const RELEASE_NOTES_SEEN_KEY = 'crewcheck:release-notes:seen:v1';
 
 export async function loadReleaseNotes(): Promise<ReleaseNote[]> {

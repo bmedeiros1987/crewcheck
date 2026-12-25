@@ -14,7 +14,7 @@ const modules = new Set([
   'authClient', 'brazilNationalHolidays', 'canonicalRoster', 'cabinSalaryRateReference', 'financialJourneyGrouping',
   'financialMonthlySettings', 'financialReserveCredits', 'financialRules', 'financialSettingStore',
   'financialStatementLearning', 'monthlySalaryInputs', 'notificationPreferences', 'rosterComparison',
-  'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer', 'salaryKmClock', 'airportDistancePoints',
+  'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer', 'salaryKmClock', 'airportDistancePoints', 'chiefGratification',
 ]);
 const names = new Set([
   'AIRPORT_MAP_POINTS', 'storage', 'pad2', 'safe', 'dateChip', 'airportPoint', 'routeDistanceKm',
