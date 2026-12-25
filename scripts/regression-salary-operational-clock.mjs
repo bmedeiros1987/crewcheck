@@ -133,6 +133,7 @@ try {
    assert.equal(mixedSalary.rows.length,2);assert.equal(mixedSalary.rows.filter(row=>Number.isFinite(row.total))[0].total,100);assert.ok(Number.isNaN(mixedSalary.gross));
    const launch=ts.createSourceFile('RosterLaunchView.tsx',fs.readFileSync('client/src/components/v1391/RosterLaunchView.tsx','utf8'),99,true,4);
    const launchFunctions=launch.statements.filter(node=>ts.isFunctionDeclaration(node)&&['salaryRowsTotal','money'].includes(node.name?.text));assert.equal(launchFunctions.length,2);
+   const launchCurrency=launch.statements.find(node=>ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>d.name.getText(launch)==='brl'));assert.ok(launchCurrency);
    const launchStatements=[],launchExpressions=[];
    function findLaunch(node){
      if(ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>['production','groupProduction'].includes(d.name.getText(launch))))launchStatements.push(node.getText(launch));
@@ -140,7 +141,7 @@ try {
      ts.forEachChild(node,findLaunch);
    }findLaunch(launch);assert.equal(launchStatements.length,2);assert.equal(launchExpressions.length,3);
    const evaluateLaunch=rows=>{const c=vm.createContext({selectedSalaryRows:rows,groupEarnings:rows,financeAvailable:true,scopedFinance:{salary:{configured:true}}});
-     vm.runInContext(ts.transpileModule(launchFunctions.map(n=>n.getText(launch)).join('\n')+'\n'+launchStatements.join('\n')+'\nglobalThis.values=['+launchExpressions.join(',')+'];globalThis.total=production;globalThis.dayTotal=groupProduction;',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);return c;};
+     vm.runInContext(ts.transpileModule(launchCurrency.getText(launch)+'\n'+launchFunctions.map(n=>n.getText(launch)).join('\n')+'\n'+launchStatements.join('\n')+'\nglobalThis.values=['+launchExpressions.join(',')+'];globalThis.total=production;globalThis.dayTotal=groupProduction;',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);return c;};
    const partial=evaluateLaunch(mixedSalary.rows);assert.equal(partial.total,null);assert.equal(partial.dayTotal,null);assert.deepEqual(Array.from(partial.values),['Não calculável','Não calculável','Não calculável']);
    const complete=evaluateLaunch(mixedSalary.rows.filter(r=>r.timeKnown));assert.equal(complete.total,100);assert.equal(complete.dayTotal,100);
    const compare=home.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='CompareRosterView'),compareStatements=[],compareExpressions=[];

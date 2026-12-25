@@ -97,7 +97,7 @@ assert.equal((first.match(/data-header-navigation=/g) || []).length, 1);
 assert.equal((first.match(/data-crewcheck-menu-trigger=/g) || []).length, 1);
 assert(first.includes('data-header-navigation={back ? "back" : "menu"}'));
 assert(first.includes('data-crewcheck-menu-trigger={isMenu ? "true" : undefined}'));
-assert(first.includes('isMenu ? openMenu() : setView(v)'));
+assert.match(first, /isMenu \? openMenu\(\) : (?:setView|select)\(v\)/);
 assert(first.includes("history.state?.ccEnteredFromConcierge) history.back()"));
 assert(firstCss.endsWith(files.get('client/src/components/pulse/integrated-header.css')));
 run();

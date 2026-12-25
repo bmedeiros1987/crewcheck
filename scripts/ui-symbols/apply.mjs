@@ -18,7 +18,7 @@ if (!source.includes('BackSymbol')) {
   // The footer always opens the full roster; the calendar on Home opens today.
   // Light the tapped tab before the next screen renders, however heavy it is.
   replaceOnce("  const visibleAlertCount = alertCount;\n  const items: Array<[ZeroView, string, any]> = [", `  const visibleAlertCount = alertCount;
-  const [pressed, setPressed] = useState<ZeroView | null>(null), latest = useRef<ZeroView | null>(null);
+  const [pressed, setPressed] = useState<ZeroView | null>(null), [latest] = useState<{ current: ZeroView | null }>({ current: null });
   const select = (next: ZeroView) => {
     latest.current = next;
     if (next === view) { setPressed(null); setView(next); return; }
@@ -28,7 +28,7 @@ if (!source.includes('BackSymbol')) {
   const items: Array<[ZeroView, string, any]> = [`, 'footer immediate selection');
   replaceOnce("const active = view === v || (isMenu && menuViews.includes(view));",
     "const shown = pressed ?? view, active = shown === v || (isMenu && menuViews.includes(shown));", 'footer active state');
-  replaceOnce("onClick={() => { isMenu ? openMenu() : setView(v); }}", "onClick={() => { if (isMenu) openMenu(); else select(v); }}", 'footer selection');
+  replaceOnce("onClick={() => { isMenu ? openMenu() : setView(v); }}", "onClick={() => { isMenu ? openMenu() : select(v); }}", 'footer selection');
   replaceOnce("<BottomNav view={view} setView={setView} ",
     "<BottomNav view={view} setView={(next) => { if (next === 'roster') requestFullRoster(); setView(next); }} ", 'footer action');
   source = "import { BackSymbol, TodayCalendarIcon, requestFullRoster, type BackDestination } from '@/components/navigation/HeaderSymbols';\n" + source;
