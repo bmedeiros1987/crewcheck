@@ -33,6 +33,9 @@ on:
       - 'client/src/lib/financialPdfText.ts'
       - 'scripts/regression-private-payroll-*.mjs'
       - 'client/src/lib/aimsParser.ts'
+      - 'client/src/lib/freeDayStartEvidence.ts'
+      - 'client/src/lib/rosterPresentation.ts'
+      - 'scripts/regression-rest-published-times.mjs'
       - 'scripts/v14374/apply.mjs'
       - 'scripts/regression-aims-duty-source-browser.mjs'
       - 'scripts/regression-aims-activity-financial-chain.mjs'
@@ -309,6 +312,7 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-free-day-physical.mjs
+          node scripts/regression-rest-published-times.mjs
           node scripts/regression-free-day-sources-browser.mjs
           node scripts/regression-free-day-source-queue-browser.mjs
           node scripts/regression-free-day-personal-consent-browser.mjs

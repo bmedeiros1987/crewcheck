@@ -1,6 +1,6 @@
 import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
 import { aimsSourceDateIso, aimsFlightSourceIdentity, newAimsFlightSourceCoverage, finalizeAimsFlightSourceCoverage, mergeAimsFlightSourceCoverage, type AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
-import { capturePublishedFreeDayStart, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { capturePublishedFreeDayStart, capturePublishedRestWindow, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
 /**
  * Parser for "Escala de Tripulante Convertida para padrão AIMS" PDF format.
  * This format has a column-per-day layout extracted as sequential text blocks.
@@ -168,7 +168,7 @@ function parseAimsHumanBlock(tokens: string[], context: { date: string; dayOfWee
   if (restIndex >= 0) {
     const code = upper[restIndex];
     const type = code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO';
-    return [makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(tokens.slice(restIndex), context.date) }, context.rawBlock)];
+    return [makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(tokens.slice(restIndex), context.date), publishedRestWindow: capturePublishedRestWindow(tokens.slice(restIndex)) }, context.rawBlock)];
   }
 
   return [makeAimsHumanRosterDay(context, { type: 'OTHER', pairingCode: '', dutyReport: null, dutyDebrief: null, legs: [], dutyHours: null, flyingHours: null, isNextDay: false, hotel: null }, context.rawBlock)];
@@ -480,6 +480,7 @@ function makeAimsHumanRosterDay(context: { date: string; dayOfWeek: string; date
     base: context.base,
     rawText,
     ...(parsed.freeDayStartEvidence ? { freeDayStartEvidence: parsed.freeDayStartEvidence } : {}),
+    ...(parsed.publishedRestWindow ? { publishedRestWindow: parsed.publishedRestWindow } : {}),
   };
 }
 
@@ -883,8 +884,14 @@ export function parseAimsRoster(fullText: string, visualRows?: AimsVisualRow[]):
 // Enrich rest provenance without changing the selected canonical parser days.
 // An exact date/code candidate is required; conflicting published tokens stay pending.
 function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (CrewRoster | null)[]): CrewRoster {
-  return { ...roster, days: roster.days.map(day => {
-    if (day.legs.length || !isAimsRestCode(day.pairingCode || day.type)) return day;
+  return { ...roster, days: roster.days.map(sourceDay => {
+    if (sourceDay.legs.length || !isAimsRestCode(sourceDay.pairingCode || sourceDay.type)) return sourceDay;
+    const windows = candidates.flatMap(candidate => candidate?.days || [])
+      .filter(item => item.date === sourceDay.date && (item.pairingCode || item.type) === (sourceDay.pairingCode || sourceDay.type))
+      .flatMap(item => item.publishedRestWindow || capturePublishedRestWindow(String(item.rawText || '').trim().split(/\s+/)) || []);
+    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start && item.end === windows[0].end);
+    const { publishedRestWindow: _unverified, ...withoutWindow } = sourceDay;
+    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: windows[0] } : withoutWindow;
     const matching = candidates.flatMap(candidate => candidate?.days || []).filter(item => item.date === day.date
       && (item.pairingCode || item.type) === (day.pairingCode || day.type));
     const evidence = matching.map(item => item.freeDayStartEvidence
@@ -1464,7 +1471,7 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
     if (isAimsRestCode(token)) {
       const code = token;
       const type = code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO';
-      output.push(makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(source.slice(i, findAimsVisualActivityBlockEnd(source, i)), context.date) }, code));
+      output.push(makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(source.slice(i, findAimsVisualActivityBlockEnd(source, i)), context.date), publishedRestWindow: capturePublishedRestWindow(source.slice(i, findAimsVisualActivityBlockEnd(source, i))) }, code));
       i += 1;
       consumedEnd = i;
       continue;
@@ -2295,6 +2302,7 @@ function parseAimsRosterLegacy(fullText: string): CrewRoster {
 
 interface ParsedDay {
   freeDayStartEvidence?: RosterDay['freeDayStartEvidence'];
+  publishedRestWindow?: RosterDay['publishedRestWindow'];
   type: RosterDay['type'];
   pairingCode: string;
   dutyReport: string | null;
