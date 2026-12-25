@@ -99,7 +99,7 @@ test('o estado salvo não contém escala nem credencial', () => {
 test('Home preparado: compara antes de confirmar e só registra depois de gravar', { skip: !readFileSync('client/src/pages/Home.tsx', 'utf8').includes('iflightConnection') && 'rode scripts/v139/apply.mjs antes' }, () => {
   const home = readFileSync('client/src/pages/Home.tsx', 'utf8');
   const body = home.slice(home.lastIndexOf('async function handleFile(inputEvent'), home.indexOf('async function copyCurrentSummarySilently'));
-  const order = ['takeIFlightRun()', 'reviewIFlightRoster(', "iflightReview === 'unchanged'", 'confirmRosterImport(', 'saveRoster(', 'setBundle(', 'recordIFlightRoster('];
+  const order = ['takeIFlightRun()', 'reviewIFlightRoster(', "iflightOutcome === 'unchanged'", 'confirmRosterImport(', 'saveRoster(', 'setBundle(', 'recordIFlightRoster('];
   let at = -1;
   for (const step of order) { const next = body.indexOf(step, at + 1); assert.ok(next > at, `fora de ordem: ${step}`); at = next; }
   assert.match(home, /const confirmed = await requestCrewCheckImportConfirmation\(decision\)/, 'ativar continua sendo decisão do usuário');

@@ -25,11 +25,11 @@ ${source.slice(end)}`;
   replace('      const decision = await confirmRosterImport(roster, file.name);\n      let auditImport = false;',
     `      const iflightIssuedAt = await iflightReportIssuedAt(file);
       if (!canCommit() || !plannedImport.canCommit()) return;
-      const iflightReview = iflightRun && !auditMode ? reviewIFlightRoster(roster, bundle.roster, iflightIssuedAt) : null;
-      if (iflightReview === 'crew-mismatch') { toast.error('Este PDF é de outro tripulante. Sua escala foi mantida.'); return; }
-      if (iflightReview === 'clock-shift') { toast.error('Os horários deste PDF estão em outro fuso. Gere o relatório em hora local (LT). Sua escala foi mantida.'); return; }
-      if (iflightReview === 'older') { toast.error('Este PDF é mais antigo que a última atualização do iFlight. Sua escala foi mantida.'); return; }
-      if (iflightReview === 'unchanged') {
+      const iflightOutcome = iflightRun && !auditMode ? reviewIFlightRoster(roster, bundle.roster, iflightIssuedAt) : null;
+      if (iflightOutcome === 'crew-mismatch') { toast.error('Este PDF é de outro tripulante. Sua escala foi mantida.'); return; }
+      if (iflightOutcome === 'clock-shift') { toast.error('Os horários deste PDF estão em outro fuso. Gere o relatório em hora local (LT). Sua escala foi mantida.'); return; }
+      if (iflightOutcome === 'older') { toast.error('Este PDF é mais antigo que a última atualização do iFlight. Sua escala foi mantida.'); return; }
+      if (iflightOutcome === 'unchanged') {
         if (importOwner && importOwner === publicationOwner()) recordIFlightRoster(String(importOwner).trim().toLowerCase(), roster, iflightIssuedAt);
         toast.success('iFlight conferido. Nenhuma mudança na sua escala.');
         return;
