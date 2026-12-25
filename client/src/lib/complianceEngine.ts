@@ -64,6 +64,8 @@ export interface Metrics {
   /** Observed operated hours only; missing365-day coverage is not compliance. */
   maxFlightHoursRolling365Days?: number | null;
   flightHoursRolling365Complete?: boolean;
+  /** Dias com registro na janela de 365 dias que termina no último dia publicado. */
+  flightHoursRolling365CoveredDays?: number;
   totalDutyHours: number | null;
   maxDutyHoursMonth: number;
   totalDaysOff: number;
@@ -1772,6 +1774,11 @@ function flightHoursByRosterMonth(days: RosterDay[]): Array<{ key: string; fligh
 }
 
 
+/** Limite diário para tripulação simples, o mesmo do alerta de jornada. Outra composição tem outro limite. */
+export function simpleCrewDutyLimit(startTime: string, sectors: number): { hours: number; legalReference: string } | null {
+  const limit = getRbac117B1SimpleDutyLimit(startTime, Math.max(1, sectors));
+  return limit ? { hours: limit.maxDutyHours, legalReference: limit.legalReference } : null;
+}
 
 /** Jornada semanal, jornada mensal e monofolga: só o que a escala publicada comprova vira alerta. */
 function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sortedDays: RosterDay[], actRules: ReturnType<typeof getActRulesForProfile>): void {
@@ -2169,6 +2176,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   );
   metrics.maxFlightHoursRolling365Days = annualAssessment.maxHours;
   metrics.flightHoursRolling365Complete = annualAssessment.complete;
+  metrics.flightHoursRolling365CoveredDays = annualAssessment.coveredDays;
   // No annual limit/profile changes or annual compliance claim: this is an
   // observed counter with explicit coverage, using the same operated inputs.
 

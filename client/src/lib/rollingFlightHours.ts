@@ -118,8 +118,8 @@ function assessFlightHoursRollingWindow(
   month: number,
   year: number,
   windowDays: number,
-): { maxHours: number; complete: boolean; missingDates: string[] } {
-  if (!competenceKey(month, year)) return { maxHours: 0, complete: false, missingDates: [] };
+): { maxHours: number; complete: boolean; missingDates: string[]; coveredDays: number } {
+  if (!competenceKey(month, year)) return { maxHours: 0, complete: false, missingDates: [], coveredDays: 0 };
   const start = Date.UTC(year, month - 1, 1);
   const end = Date.UTC(year, month, 1);
   const firstRequired = start - (windowDays - 1) * DAY_MS;
@@ -149,7 +149,9 @@ function assessFlightHoursRollingWindow(
     sum -= byDay.get(epoch - windowDays * DAY_MS) || 0;
     if (epoch >= start) best = Math.max(best, sum);
   }
-  return { maxHours: round1(best), complete, missingDates };
+  // Published days inside the window that ends on the last published day.
+  const coveredDays = [...byDay.keys()].filter(epoch => epoch <= last && last - epoch < windowDays * DAY_MS).length;
+  return { maxHours: round1(best), complete, missingDates, coveredDays };
 }
 
 export function assessFlightHoursRolling28Days(observations: FlightHoursObservation[], month: number, year: number) {
