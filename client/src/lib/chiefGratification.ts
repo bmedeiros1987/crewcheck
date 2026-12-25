@@ -10,7 +10,9 @@ export const CHIEF_LEGS_SETTING = 'crewcheck_act_chief_legs';
 /** Months (YYYY-MM) in which the user says they work as cabin chief. Never inferred, and no month answers
  * for another. The earlier all-months switch (crewcheck_act_chief_profile) is not read. */
 export const CHIEF_MONTHS_SETTING = 'crewcheck_act_chief_months';
-const BASE_SHARE = 0.4, KM_SHARE = 0.1, MONTH_DAYS = 30, MAX_CHOICES = 1500;
+/** Legs in which the user gave instruction. Only what was marked counts. */
+export const INSTRUCTION_LEGS_SETTING = 'crewcheck_act_instruction_legs';
+const BASE_SHARE = 0.4, INSTRUCTION_SHARE = 0.2, KM_SHARE = 0.1, MONTH_DAYS = 30, MAX_CHOICES = 1500;
 
 export type ChiefChoices = Readonly<Record<string, boolean>>;
 export const chiefLegKey = (leg: { iso: string; flight: string; route: string }) => [leg.iso, leg.flight, leg.route.replace(/\s+/g, '')].join('|');
@@ -56,5 +58,20 @@ export function estimateChiefGratification(legs: ReadonlyArray<{ duty: string; c
     const dutyShare = duties.has(leg.duty) ? 0 : monthlyBase / MONTH_DAYS * BASE_SHARE;
     duties.add(leg.duty);
     return dutyShare + (Number.isFinite(leg.production) && leg.production > 0 ? leg.production * KM_SHARE : 0);
+  });
+}
+
+/**
+ * Estimate of the instruction gratification: 20% of the base salary for one day
+ * of a 30-day month, once per duty in which a leg was marked. The rate matches
+ * the payslip item; that each occurrence is one duty is still to be confirmed.
+ */
+export function estimateInstruction(legs: ReadonlyArray<{ duty: string; marked: boolean }>, monthlyBase: number | null): number[] | null {
+  if (monthlyBase === null || !Number.isFinite(monthlyBase) || monthlyBase <= 0) return null;
+  const duties = new Set<string>();
+  return legs.map(leg => {
+    if (!leg.marked || duties.has(leg.duty)) return 0;
+    duties.add(leg.duty);
+    return monthlyBase / MONTH_DAYS * INSTRUCTION_SHARE;
   });
 }

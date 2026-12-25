@@ -199,10 +199,23 @@ html body #root .cz-app[data-version] .cc-payment-overview[data-financial-screen
 /* Salary rows and their optional source disclosure share one reading column. */
 html body #root .cz-app[data-version] .cc-salary-history [data-salary-items] {display:block!important}
 .cc-per-diem-items .cc-chief-toggle {display:inline-flex;align-items:center;gap:6px;min-height:44px;margin:4px 0 0;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
-.cc-per-diem-items strong>.cc-chief-toggle {display:flex;width:max-content}
 .cc-chief-toggle[aria-pressed="true"] {border-color:currentColor;background:color-mix(in srgb,currentColor 12%,transparent);font-weight:700}
 .cc-chief-toggle[aria-pressed="true"] svg {fill:currentColor}
 .cc-chief-bar {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+.cc-flight-roles table {width:100%;max-width:560px;margin:0 0 16px;border-collapse:collapse;font-size:14px}
+.cc-flight-roles thead th {padding:4px 0;font-size:12px;font-weight:600;vertical-align:bottom}
+.cc-flight-roles tbody tr {border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.cc-flight-roles th[scope="row"],.cc-flight-roles thead th:first-child {text-align:left;font-weight:500}
+.cc-flight-roles tbody th {padding:0;white-space:nowrap}
+.cc-flight-roles th small {margin-right:6px;font-variant-numeric:tabular-nums}
+.cc-flight-roles td,.cc-flight-roles thead th:not(:first-child) {width:84px;text-align:center}
+html body #root .cz-app[data-version] .cc-flight-roles thead svg {display:block!important;margin:0 auto 2px!important}
+.cc-flight-roles label {display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:48px;cursor:pointer}
+.cc-flight-roles thead label {display:block}
+html body #root .cz-app[data-version] .cc-flight-roles input[type="checkbox"] {width:22px!important;height:22px!important;min-height:0!important;margin:0!important;accent-color:#0b6fb8;cursor:pointer}
+html body #root .cz-app[data-version] .cc-flight-roles thead input[type="checkbox"] {display:block!important;margin:8px auto 0!important}
+.cc-flight-roles tfoot td {width:auto;padding:12px 0 0;border-top:1px solid color-mix(in srgb,currentColor 28%,transparent);text-align:left}
+.cc-flight-roles tfoot p {margin:0 0 4px;font-weight:700}
 
 /* An answer only the crew member can give, asked on the line that needs it. */
 .cc-payroll-line-action {margin:0 0 14px;font-size:13px;line-height:1.5}

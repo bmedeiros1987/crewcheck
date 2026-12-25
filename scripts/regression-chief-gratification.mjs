@@ -3,7 +3,7 @@ import {build} from 'esbuild';
 import {loadClientModules} from './lib/ts-module-harness.mjs';
 // Invented base and legs: 40% of the base per duty (month of 30) + 10% of the KM pay flown as chief.
 const modules=loadClientModules({files:['client/src/lib/chiefGratification.ts'],prefix:'chief-gratification-'});
-const {estimateChiefGratification:estimate,parseChiefChoices:parse,withChiefChoice:choose,chiefLegKey,chiefKeyMonth,parseChiefMonths:months,withChiefMonth:month,resolveChiefLeg}=modules.load('chiefGratification');
+const {estimateChiefGratification:estimate,parseChiefChoices:parse,withChiefChoice:choose,chiefLegKey,chiefKeyMonth,parseChiefMonths:months,withChiefMonth:month,resolveChiefLeg,estimateInstruction:teach}=modules.load('chiefGratification');
 const leg=(duty,chief,production)=>({duty,chief,production}),near=(a,b)=>assert.ok(a.length===b.length&&a.every((v,i)=>Math.abs(v-b[i])<1e-9),JSON.stringify(a));
 near(estimate([leg('a',true,100),leg('a',true,50),leg('b',true,200)],3000),[50,5,60]);
 near(estimate([leg('a',false,100),leg('a',true,50),leg('b',false,200)],3000),[0,45,0]);
@@ -24,6 +24,11 @@ let chosen=month('','2032-02',true);assert.deepEqual([...months(chosen)],['2032-
 assert.deepEqual([...months(month(chosen,'2032-02',false))],['2032-01'],'turning one month off keeps the others');
 for(const bad of ['','1','{}','[','null','[1,"2032-13","2032-2"]'])assert.deepEqual([...months(bad)],[]);
 assert.deepEqual({...parse(choose('{"a":false,"z":true}',['a','b'],true))},{a:true,b:true,z:true},'mark all answers only for the given flights');
+// Instruction (invented base): 20% of one day of a 30-day month, once per duty, only on marked legs.
+const taught=(duty,marked)=>({duty,marked});
+near(teach([taught('a',true),taught('a',true),taught('b',false),taught('c',true)],3000),[20,0,0,20]);
+near(teach([taught('a',false),taught('a',true)],3000),[0,20]);
+for(const base of [null,0,-1,NaN])assert.equal(teach([taught('a',true)],base),null,'unknown base stays unknown');
 modules.cleanup();
 // The salary the user types is read as money or refused, never guessed.
 const {outputFiles}=await build({entryPoints:['client/src/lib/personalFixedPay.ts'],bundle:true,write:false,format:'esm',platform:'node'});

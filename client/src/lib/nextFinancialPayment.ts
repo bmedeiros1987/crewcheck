@@ -6,7 +6,7 @@ import { AIMS_REDACTED_REST_ONLY, hasPublishedAimsRestCoverage } from './aimsFli
 import {spBankDay} from '../../../shared/spBankCalendar2026.mjs';
 
 /** Something only the crew member can answer, offered on its own line. */
-export type PaymentLineAction = {kind:'base'|'additions'} | {kind:'chief';month:string;markable:boolean;askBase?:boolean};
+export type PaymentLineAction = {kind:'base'|'additions'} | {kind:'chief';month:string;markable:boolean;askBase?:boolean} | {kind:'instruction';askBase?:boolean};
 export type PaymentLine = { iso: string; label: string; currency: string; value: number | null; source: string; partial?:boolean;pendingReason?:string;valueLabel?:string;action?:PaymentLineAction;expectedPaymentDate?:string;expectedPaymentTimezone?:string };
 export type NextPayment = {
   kind: 'allowance' | 'payroll'; range: FinancialRange | null; timing: string;

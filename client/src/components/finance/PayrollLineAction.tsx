@@ -35,11 +35,12 @@ function ChiefMonth({month,markable,openFlights}:{month:string;markable:boolean;
 }
 
 /** A known amount is editable here only when it was typed by the user. */
-export const canChangeAnswer=(action:PaymentLineAction)=>action.kind==='chief'||readFinancialSetting(FIELDS[action.kind].key)!=='';
+export const canChangeAnswer=(action:PaymentLineAction)=>action.kind==='chief'||action.kind==='instruction'||readFinancialSetting(FIELDS[action.kind].key)!=='';
 
 /** What only the crew member can answer, asked on the line that needs it. */
 export default function PayrollLineAction({action,known,hidden,openFlights}:{action:PaymentLineAction;known:boolean;hidden:boolean;openFlights:()=>void}){
  const amount=(kind:keyof typeof FIELDS)=>hidden?<p className="cc-payroll-line-action">Mostre os valores para informar este campo.</p>:<AmountForm kind={kind}/>;
  if(action.kind==='chief')return <><ChiefMonth month={action.month} markable={action.markable} openFlights={openFlights}/>{action.askBase&&amount('base')}</>;
+ if(action.kind==='instruction')return <><div className="cc-payroll-line-action cc-chief-bar"><button type="button" className="cc-chief-toggle" onClick={openFlights}>Marcar voos</button></div>{action.askBase&&amount('base')}</>;
  return known&&!canChangeAnswer(action)?null:amount(action.kind);
 }
