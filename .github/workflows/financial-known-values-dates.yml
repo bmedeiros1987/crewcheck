@@ -59,6 +59,8 @@ on:
       - 'scripts/regression-salary-quick-estimate.mjs'
       - 'client/src/lib/salaryQuickEstimate.ts'
       - 'client/src/lib/actIndexation.ts'
+      - 'client/src/lib/personalFixedPay.ts'
+      - 'scripts/regression-chief-forecast-browser.cjs'
       - 'scripts/regression-salary-tariff-pending-browser.mjs'
       - 'scripts/regression-financial-known-values*'
       - 'scripts/regression-payroll-net-session-browser.mjs'
@@ -167,6 +169,7 @@ jobs:
           node scripts/regression-taxi-pending-row-browser.mjs
           node scripts/regression-roster-daily-allowance-browser.mjs
           node scripts/regression-salary-tariff-pending-browser.mjs
+          node scripts/regression-chief-forecast-browser.cjs
           node scripts/regression-allowance-closed-duty-browser.cjs
           TZ=UTC node scripts/regression-finance-actionable-browser.mjs
           TZ=America/Sao_Paulo node scripts/regression-finance-actionable-browser.mjs
@@ -197,4 +200,5 @@ jobs:
             artifacts/thirteenth-summary/
             artifacts/forecast-guided/
             artifacts/SYNTHETIC-salary-tariff-pending/
+            artifacts/chief-forecast/
           if-no-files-found: ignore

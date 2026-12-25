@@ -5,7 +5,9 @@ import type { CrewRoster } from './pdfParser';
 import { AIMS_REDACTED_REST_ONLY, hasPublishedAimsRestCoverage } from './aimsFlightSourceCoverage';
 import {spBankDay} from '../../../shared/spBankCalendar2026.mjs';
 
-export type PaymentLine = { iso: string; label: string; currency: string; value: number | null; source: string; partial?:boolean;pendingReason?:string;expectedPaymentDate?:string;expectedPaymentTimezone?:string };
+/** Something only the crew member can answer, offered on its own line. */
+export type PaymentLineAction = {kind:'base'|'additions'} | {kind:'chief';month:string;markable:boolean;askBase?:boolean};
+export type PaymentLine = { iso: string; label: string; currency: string; value: number | null; source: string; partial?:boolean;pendingReason?:string;valueLabel?:string;action?:PaymentLineAction;expectedPaymentDate?:string;expectedPaymentTimezone?:string };
 export type NextPayment = {
   kind: 'allowance' | 'payroll'; range: FinancialRange | null; timing: string;
   currencyTiming?: Record<string,string>; expectedPaymentDates?:Record<string,string>; upcomingLines?:PaymentLine[]; source: string; lines: PaymentLine[]; totals: Record<string, number> | null;

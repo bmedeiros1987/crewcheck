@@ -203,3 +203,13 @@ html body #root .cz-app[data-version] .cc-salary-history [data-salary-items] {di
 .cc-chief-toggle[aria-pressed="true"] {border-color:currentColor;background:color-mix(in srgb,currentColor 12%,transparent);font-weight:700}
 .cc-chief-toggle[aria-pressed="true"] svg {fill:currentColor}
 .cc-chief-bar {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+
+/* An answer only the crew member can give, asked on the line that needs it. */
+.cc-payroll-line-action {margin:0 0 14px;font-size:13px;line-height:1.5}
+.cc-payroll-line-action label {display:block;margin-bottom:6px;font-weight:600}
+html body #root .cz-app[data-version] form.cc-payroll-line-action>div {display:flex!important;gap:8px!important;max-width:360px!important}
+html body #root .cz-app[data-version] form.cc-payroll-line-action input {flex:1 1 0!important;width:auto!important;min-width:0!important;min-height:48px!important;margin:0!important;box-sizing:border-box!important;padding:0 12px!important;border:1px solid var(--cc-review-border,#cad9e5)!important;border-radius:12px!important;font-size:16px!important}
+html body #root .cz-app[data-version] form.cc-payroll-line-action button {flex:0 0 auto!important;width:auto!important;min-height:48px!important;margin:0!important;padding:0 20px!important;border-radius:12px!important;cursor:pointer}
+.cc-payroll-line-action small {display:block;margin-top:6px;font-size:12px}
+.cc-payroll-line-action .cc-chief-toggle {padding:0 14px;border-width:1px;border-style:solid;display:inline-flex;align-items:center;gap:6px;border-color:color-mix(in srgb,currentColor 28%,transparent);border-radius:999px;font-weight:400}
+.cc-payroll-line-action .cc-chief-toggle[aria-pressed="true"] {border-color:currentColor;font-weight:700}
