@@ -25,5 +25,20 @@ for(const width of [320,390])for(const theme of ['light','dark'])for(const scale
  await picker.evaluate(e=>{e.style.setProperty('max-width','60px','important');e.style.setProperty('width','60px','important');});assert.equal(valid(await measure(picker)),false,'width counterproof');await picker.evaluate(e=>{e.style.removeProperty('max-width');e.style.removeProperty('width');e.style.setProperty('height','10px','important');e.style.setProperty('min-height','0','important');e.style.setProperty('max-height','10px','important');});assert.equal(valid(await measure(picker)),false,'height counterproof');
  await context.close();
 }
+// More than one published year: month and year are chosen separately, and a gap never opens an empty month.
+for(const width of [320,390])for(const theme of ['light','dark'])for(const scale of [1,2]){
+ const context=await browser.newContext({viewport:{width,height:640},serviceWorkers:'block',locale:'pt-BR'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+ await context.addInitScript(({theme,scale})=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'synthetic-months'}));localStorage.setItem('crewcheck_auth_token','synthetic-only');const apply=()=>{if(!document.documentElement)return false;document.documentElement.dataset.crewTheme=theme;document.documentElement.dataset.crewcheckTheme=theme;document.documentElement.dataset.crewTextSize=String(scale*100);document.documentElement.style.setProperty('--cc-text-scale',String(scale));return true;};if(!apply())new MutationObserver((_,o)=>{if(apply())o.disconnect();}).observe(document,{childList:true});},{theme,scale});
+ const page=await context.newPage();await page.goto(origin);
+ await page.evaluate(()=>{window.__setEvents(['2034-11','2034-12','2035-01','2035-03','2035-12'].map(month=>{const date=month+'-15',day={date,type:'CRM',pairingCode:'CRM',dutyReport:'08:00',dutyDebrief:'10:00',dutyReportSource:'published',dutyDebriefSource:'published'};return {id:'month-'+date,kind:'duty',origin:'BSB',date:new Date(date+'T15:00:00Z'),day,canonical:{id:'month-'+date,date,kind:'duty',publishedDay:day,startDateTime:date+'T11:00:00Z',endDateTime:date+'T13:00:00Z'}};}));window.__setSurface('roster');});
+ const pickers=page.locator('.cc-roster-period-v1399 select'),month=pickers.nth(0),year=page.getByRole('combobox',{name:'Ano',exact:true});await year.waitFor();
+ assert.equal(await pickers.count(),2);assert.deepEqual(await year.locator('option').allTextContents(),['2034','2035']);
+ await year.selectOption('2034');await month.selectOption('2034-11');assert.deepEqual(await month.locator('option').allTextContents(),['novembro','dezembro'],'months of the chosen year only');
+ await year.selectOption('2035');await page.locator('[data-roster-iso="2035-12-15"]').waitFor();assert.equal(await month.inputValue(),'2035-12','closest published month, never an empty one');
+ await year.selectOption('2034');await page.locator('[data-roster-iso="2034-12-15"]').waitFor();assert.equal(await month.inputValue(),'2034-12','same month when it is published');
+ for(const picker of [month,year]){const m=await measure(picker);assert.ok(valid(m),JSON.stringify({width,theme,scale,m}));}
+ await page.locator('.cc-roster-period-v1399').screenshot({path:path.join(out,`month-year-${width}-${theme}-${scale}.png`)});
+ await context.close();
+}
 assert.equal(results.length,96);fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({engine:browser.version(),font:process.env.ROSTER_FALLBACK_FONT||'system fallback; not Inter acceptance',results},null,2));console.log('PASS 96 actual month selections:12 months x320/390 xlight/dark x100/200; full names, geometry, keyboard, immutable source and clipped width/height counterproofs');
 }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}
