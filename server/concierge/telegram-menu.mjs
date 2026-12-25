@@ -220,6 +220,9 @@ export function formatTelegramStatus(data) {
 // All state is bounded, ephemeral and transport-scoped. Restart invalidates old
 // buttons. Callback payloads contain no account, roster or airport identifiers.
 export function createTelegramMenu(deps, now = Date.now) {
+  const pilotActions = new Set(['status', 'status_refresh', 'reset']);
+  const pilot = profile => Boolean(profile && deps.pilot?.(profile) === true);
+  const unavailablePilot = 'Opção ainda em teste. Abra /ajuda para ver os comandos disponíveis.';
   const tickets = new Map();
   const flows = new Map();
   const migrated = new Map();
@@ -255,6 +258,7 @@ export function createTelegramMenu(deps, now = Date.now) {
       // Owner-guarded output below still fails closed.
     }
     if (expectedFactsOwner && owner(profile) !== expectedFactsOwner) return null;
+    if (navigationContext?.pilot && !pilot(profile)) return null;
     if (promptContext && !currentPrompt(String(chatId), promptContext)) return null;
     if (!profile) {
       if (!navigation) return extra;
@@ -276,9 +280,14 @@ export function createTelegramMenu(deps, now = Date.now) {
     }
     if (expectedFactsOwner) {
       const confirmed = await identity({ chat: { id: chatId, type: 'private' }, from: { id: chatId } });
-      if (owner(confirmed) !== expectedFactsOwner) return null;
+      if (owner(confirmed) !== expectedFactsOwner || (navigationContext?.pilot && !pilot(confirmed))) return null;
     }
     if (!navigation) return extra;
+    if (!pilot(profile)) extra = { ...extra, reply_markup: { ...extra.reply_markup,
+      inline_keyboard: extra.reply_markup.inline_keyboard
+        .map(row => row.filter(button => !pilotActions.has(button.callback_data?.split(':').at(-1)) || !button.callback_data?.startsWith('cc_nav:')))
+        .filter(row => row.length),
+    } };
     if (promptContext && !currentPrompt(chat, promptContext)) return null;
     prune(tickets);
     const token = randomBytes(12).toString('hex');
@@ -300,9 +309,9 @@ export function createTelegramMenu(deps, now = Date.now) {
     await deps.send(chat, text, { ...(profile ? { [navigationGuard]: { owner: owner(profile) } } : {}), reply_markup: menuTemplate(page) });
   }
   const messageId = value => Number.isSafeInteger(value) && value > 0 ? value : null;
-  async function stillOwner(profile) {
+  async function stillOwner(profile, requirePilot = false) {
     const current = await identity({ chat: { id: profile.chatId, type: 'private' }, from: { id: profile.chatId } });
-    return current && owner(current) === owner(profile);
+    return current && owner(current) === owner(profile) && (!requirePilot || pilot(current));
   }
   async function clearMessage(profile, id) {
     if (!deps.clear || !messageId(id) || !await stillOwner(profile)) return;
@@ -349,12 +358,12 @@ export function createTelegramMenu(deps, now = Date.now) {
       if (await stillOwner(profile)) await send(chat, 'Não consegui abrir a pergunta agora. Escolha a consulta novamente.');
     }
   }
-  async function navigation(profile, query, ticket, text, page) {
-    const context = { owner: owner(profile), text, messageId: null, token: null };
+  async function navigation(profile, query, ticket, text, page, requirePilot = false) {
+    const context = { owner: owner(profile), text, messageId: null, token: null, pilot: requirePilot };
     const extra = { [navigationGuard]: context, reply_markup: menuTemplate(page) };
     const previous = ticket.navigation;
     if (deps.edit && messageId(query.message?.message_id) && previous?.messageId === messageId(query.message?.message_id)
-      && previous?.text === query.message?.text && await stillOwner(profile)) {
+      && previous?.text === query.message?.text && await stillOwner(profile, requirePilot)) {
       const decorated = await markup(profile.chatId, extra);
       if (!decorated) return;
       let result;
@@ -365,20 +374,21 @@ export function createTelegramMenu(deps, now = Date.now) {
       tickets.delete(context.token);
     }
     await clearMessage(profile, query.message?.message_id);
-    if (!await stillOwner(profile)) return;
+    if (!await stillOwner(profile, requirePilot)) return;
     const result = await deps.send(profile.chatId, text, extra);
     context.messageId = result?.ok === true ? messageId(result.data?.result?.message_id) : null;
     if (!context.messageId) tickets.delete(context.token);
   }
   async function statusText(profile) {
+    if (!pilot(profile)) return null;
     const snapshot = await deps.snapshot(profile);
-    if (!await stillOwner(profile)) return null;
+    if (!await stillOwner(profile, true)) return null;
     return formatTelegramStatus(deps.status?.(profile, snapshot, new Date(now())));
   }
   async function openStatus(profile) {
     const text = await statusText(profile);
     if (!text) return;
-    const context = { owner: owner(profile), text, messageId: null, token: null };
+    const context = { owner: owner(profile), text, messageId: null, token: null, pilot: true };
     const delivered = await deps.send(profile.chatId, text, { [navigationGuard]: context, reply_markup: menuTemplate('status') });
     if (delivered?.ok === true) context.messageId = messageId(delivered.data?.result?.message_id);
     if (!context.messageId) tickets.delete(context.token);
@@ -432,11 +442,15 @@ export function createTelegramMenu(deps, now = Date.now) {
     // owner of this private chat: recover it when the action is a read-only
     // navigation or query, so old menus keep working. Cancel, emergency, fact
     // pagination and guided questions stay bound to their original ticket.
+    if (pilotActions.has(action) && !pilot(profile)) {
+      await deps.answer(query.id, unavailablePilot);
+      return true;
+    }
     const ticket = tickets.get(token) || (version === 'v1' && /^[0-9a-f]{24}$/.test(token || '') && recoverable(action)
       ? { at: now(), chat: String(profile.chatId), owner: owner(profile), actions: new Set([action]),
         factRevision: null, factPage: 0, navigation: null, prompt: null, recovered: true } : null);
     if (version !== 'v1' || !ticket || ticket.chat !== String(profile.chatId) || ticket.owner !== owner(profile) || !ticket.actions.has(action)) {
-      await deps.answer(query.id, 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.');
+      await deps.answer(query.id, pilot(profile) ? 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.' : 'Este menu expirou. Abra /ajuda para continuar.');
       return true;
     }
     // A recovered old button never interrupts a pending guided question; only
@@ -466,7 +480,7 @@ export function createTelegramMenu(deps, now = Date.now) {
       await clearPrompt(profile, retired);
       if (!await stillOwner(profile)) return true;
       if (action === 'reset') {
-        await navigation(profile, query, ticket, `Consulta reiniciada.\n\n${menuGreeting()}`, 'home');
+        await navigation(profile, query, ticket, `Consulta reiniciada.\n\n${menuGreeting()}`, 'home', true);
         return true;
       }
       if (ticket.prompt) {
@@ -475,7 +489,7 @@ export function createTelegramMenu(deps, now = Date.now) {
       }
       if (action === 'status' || action === 'status_refresh') {
         const panel = await statusText(profile);
-        if (panel) await navigation(profile, query, ticket, panel, 'status');
+        if (panel) await navigation(profile, query, ticket, panel, 'status', true);
         return true;
       }
       if (pages[action]) {
@@ -517,18 +531,21 @@ export function createTelegramMenu(deps, now = Date.now) {
   async function text(message = {}) {
     const chat = String(message.chat?.id || '');
     const factText = String(message.text || '').trim();
-    if (/^(?:\/reiniciar(?:@\w+)?|reiniciar)$/i.test(factText)) {
+    if (/^(?:\/(?:status|reiniciar)(?:@\w+)?|status|reiniciar)$/i.test(factText)) {
       const profile = await identity(message);
       if (!profile) return false;
+      if (!pilot(profile)) {
+        if (await stillOwner(profile)) await send(profile.chatId, unavailablePilot, 'home', profile);
+        return true;
+      }
       await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
-      if (await stillOwner(profile)) await send(profile.chatId, 'Consulta reiniciada.\n\n' + menuGreeting(), 'home', profile);
-      return true;
-    }
-    if (/^(?:\/status(?:@\w+)?|status)$/i.test(factText)) {
-      const profile = await identity(message);
-      if (!profile) return false;
-      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
-      await openStatus(profile);
+      if (/reiniciar/i.test(factText.split('@')[0])) {
+        if (await stillOwner(profile, true)) await deps.send(profile.chatId, 'Consulta reiniciada.\n\n' + menuGreeting(), {
+          [navigationGuard]: { owner: owner(profile), pilot: true }, reply_markup: menuTemplate(),
+        });
+      } else {
+        await openStatus(profile);
+      }
       return true;
     }
     const restAnswer = replyToRestQuestion(factText);

@@ -14,6 +14,7 @@ const sent = [], calls = [], answers = [], voices = [], emergencies = [];
 let menu;
 let outgoingId = 100;
 const deps = {
+  pilot: () => true,
   profile: async message => { profileReads++; return { channel: 'telegram', chatType: message.chat.type, chatId: String(message.chat.id), linked, email: account, accessKeyHash: 'synthetic-binding' }; },
   snapshot: async profile => ({ owner: profile.email, roster: { days: [] } }),
   reply: async (command, profile, snapshot) => { assert.equal(snapshot.owner, profile.email); calls.push({ command, owner: profile.email }); return 'Resposta sintética'; },
