@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import http from 'node:http';import {createRequire} from 'node:module';import {buildRosterLegendFixture} from './lib/roster-legend-fixture.mjs';
+// Days outside the viewport are drawn when scrolled near, on the next frame.
+const drawn=async(page,locator)=>{await locator.scrollIntoViewIfNeeded();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
 const {captureRosterGeometry}=createRequire(import.meta.url)('./lib/roster-geometry-diagnostics.cjs');
 async function verifyClockLabels(page,{width,theme,scale,out,browser}) {
  await page.evaluate(()=>{
@@ -27,8 +29,8 @@ async function verifyClockLabels(page,{width,theme,scale,out,browser}) {
   return {text:e.textContent,font:parseFloat(s.fontSize),whiteSpace:s.whiteSpace,width:r.width,height:r.height,rects:[...range.getClientRects()].map(x=>({left:x.left-r.left,right:x.right-r.left,top:x.top-r.top,bottom:x.bottom-r.top})),insideCell:r.left>=cell.left&&r.right<=cell.right+1&&r.bottom<=cell.bottom+1,valueBelow:value.top>=r.bottom-.5,client:e.clientHeight,scroll:e.scrollHeight};
  }));
  const texts=labels.map(x=>x.text);for(const expected of ['Apresentação','Decolagem · dia seguinte','Pouso previsto · dia seguinte','Decolagem · 2 de novembro de 2032','Pouso previsto · 2 de novembro de 2032','Início da reserva','Fim da reserva · dia seguinte','Detalhes da etapa'])assert.ok(texts.includes(expected),JSON.stringify({missing:expected,texts}));
- assert.equal(await page.locator('[data-roster-event-id="clock-unknown"] .cc-roster-flight-grid-v1397 b').first().innerText(),'—','unknown clock remains unknown');
- assert.match(await page.locator('[data-roster-event-id="clock-conflict"]').innerText(),/Virada de dia indicada; datas a confirmar/,'conflicting source boundary remains explicit, never invented');
+ await drawn(page,page.locator('[data-roster-event-id="clock-unknown"]').first());assert.equal(await page.locator('[data-roster-event-id="clock-unknown"] .cc-roster-flight-grid-v1397 b').first().innerText(),'—','unknown clock remains unknown');
+ await drawn(page,page.locator('[data-roster-event-id="clock-conflict"]').first());assert.match(await page.locator('[data-roster-event-id="clock-conflict"]').innerText(),/Virada de dia indicada; datas a confirmar/,'conflicting source boundary remains explicit, never invented');
  const valid=x=>x.font>=(scale===1?10:28)&&x.insideCell&&x.valueBelow&&x.scroll<=x.client+1&&x.rects.every(r=>r.left>=-1&&r.right<=x.width+1&&r.top>=-1&&r.bottom<=x.height+1);
  await night.scrollIntoViewIfNeeded();await night.screenshot({path:path.join(out,`${width}-${theme}-${scale}-overnight.png`)});
  const selector='[data-roster-event-id="clock-night"] .cc-roster-flight-grid-v1397 small';
@@ -59,11 +61,12 @@ async function verifyCivilRestDays(page,openOptions,choice){
   for(const [id,offset] of [['civil-dr',-1],['civil-off',0],['civil-vacation',1]]){
    const row=page.locator('.cc-roster-days-v1397 [data-roster-event-id="'+id+'"]');await row.waitFor();assert.equal(await row.count(),1);
    assert.equal(await row.evaluate((e,offset)=>{const d=new Date(window.__today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+offset);return e.closest('[data-roster-iso]')?.getAttribute('data-roster-iso')===d.toISOString().slice(0,10);},offset),true,'civil date determines placement without a synthetic instant');
+   await drawn(page,row);
    assert.match(await row.innerText(),/Data publicada; ordem no dia não confirmada/);
   }
-  assert.match(await page.locator('[data-roster-event-id="civil-vacation"] h3').innerText(),/Férias/);
-  assert.equal(await page.locator('[data-roster-event-id="civil-dr"] .cc-roster-flight-grid-v1397 b').first().innerText(),'—');
-  assert.equal(await page.locator('[data-roster-event-id="civil-off"] .cc-roster-flight-grid-v1397 b').first().innerText(),'19:45');
+  await drawn(page,page.locator('[data-roster-event-id="civil-vacation"]').first());assert.match(await page.locator('[data-roster-event-id="civil-vacation"] h3').innerText(),/Férias/);
+  await drawn(page,page.locator('[data-roster-event-id="civil-dr"]').first());assert.equal(await page.locator('[data-roster-event-id="civil-dr"] .cc-roster-flight-grid-v1397 b').first().innerText(),'—');
+  await drawn(page,page.locator('[data-roster-event-id="civil-off"]').first());assert.equal(await page.locator('[data-roster-event-id="civil-off"] .cc-roster-flight-grid-v1397 b').first().innerText(),'19:45');
   const pending=page.locator('section[aria-label="Programações sem instante confirmado"]');assert.equal(await pending.count(),1);assert.match(await pending.innerText(),/CRM/);assert.equal(await pending.locator('[data-roster-event-id^="civil-"]').filter({hasText:'Férias'}).count(),0);
   const dates=await page.locator('.cc-roster-days-v1397 > [data-roster-iso]').evaluateAll(es=>es.map(e=>e.dataset.rosterIso));assert.deepEqual(dates,[...dates].sort());
  }

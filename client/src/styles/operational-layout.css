@@ -110,9 +110,12 @@ html:has(.cz-app:is([data-view="departure"],[data-view="roster"],[data-view="pre
 }
 
 /* A month holds thousands of elements. Days outside the screen are laid out only
-   when they come near it; they stay in the page for search, focus and readers. */
+   when they come near it; they stay in the page for search, focus and readers.
+   Only with scroll anchoring: without it, estimated heights would make the page jump. */
 @media screen {
-  .cc-roster-days-v1397 > .cc-roster-day-v1397 {
-    content-visibility:auto; contain-intrinsic-size:auto 1200px;
+  @supports (overflow-anchor:auto) {
+    .cc-roster-days-v1397 > .cc-roster-day-v1397 {
+      content-visibility:auto; contain-intrinsic-size:auto 1200px;
+    }
   }
 }
