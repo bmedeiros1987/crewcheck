@@ -79,7 +79,7 @@ html body .cz-app[data-version] .cz-departure .cc-departure-mode-grid > button {
 html body .cz-app[data-version] .cz-departure :is(button,a,input,select):focus-visible {
   outline:3px solid #16bcd0!important; outline-offset:3px!important;
 }
-/* The published APZ label gets a full row when three readable columns do not fit. */
+/* The published APZ label gets a full row when three readable columns do not fit; two clocks share the row. */
 html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397 {
   grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))!important; gap:8px!important;
 }
@@ -106,7 +106,7 @@ html:has(.cz-app:is([data-view="departure"],[data-view="roster"],[data-view="pre
   scroll-padding-bottom:calc(var(--cc-operational-nav-clearance,100px) + 24px);
 }
 @media(max-width:600px) {
-  html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397 > span:first-child {grid-column:1 / -1!important}
+  html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397:has(> span:nth-child(3):not(.wide)) > span:first-child {grid-column:1 / -1!important}
 }
 
 /* A month holds thousands of elements. Days outside the screen are laid out only

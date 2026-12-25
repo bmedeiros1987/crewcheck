@@ -1,5 +1,19 @@
 [
  {
+  "id": "2026-12-25-total-do-dia",
+  "date": "25/12/2026",
+  "title": "Escala sem valores repetidos",
+  "items": [
+   "Total do dia separado do quadro e mais fácil de ler.",
+   "O total só aparece quando soma mais de um valor.",
+   "Início e fim do descanso lado a lado."
+  ],
+  "technical": [
+   "Valores e cálculos não mudaram.",
+   "O build tenta de novo quando o servidor do modelo de leitura de imagens falha."
+  ]
+ },
+ {
   "id": "2026-12-25-mapa-do-mes",
   "date": "25/12/2026",
   "title": "Mapa do mês mais claro",
