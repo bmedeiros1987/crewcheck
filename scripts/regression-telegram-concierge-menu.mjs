@@ -145,10 +145,16 @@ async function askRadar() {
   await menu.callback(query(dataFor(root, '📅 Programação')));
   await menu.callback(query(dataFor(sent.at(-1), '📡 Radar')));
 }
-for (const priority of ['🚨 Emergência', 'SOS', 'Ajuda', '↩️ Voltar', '🏠 Início', '⚙️ Configurações', '/emergencia', '/hoje']) {
+for (const priority of ['🚨 Emergência', 'SOS', 'Ajuda', '↩️ Voltar', '⚙️ Configurações', '/emergencia', '/hoje']) {
   await askRadar();
   assert.equal(await menu.text(message(priority)), false, `${priority} reaches its existing handler`);
   assert.equal(await menu.text(message('LA1234')), false, `${priority} clears the pending question`);
+}
+for (const command of ['/menu','🏠 Início']) {
+  await askRadar();
+  assert.equal(await menu.text(message(command)), true, `${command} opens the private status menu`);
+  assert.match(sent.at(-1).text,/CrewCierge · Status/);
+  assert.equal(await menu.text(message('LA1234')), false, 'the previous question is retired');
 }
 await askRadar();
 assert.equal(await menu.interrupt(message('🚨 Emergência')), true, 'webhook early auxiliary route releases the same owner flow');
