@@ -38,7 +38,7 @@ const relevant = [
   'scripts/ci/capture-composition-evidence.mjs', 'scripts/regression-staged-concierge-triggers.mjs',
   'client/src/lib/canonicalRoster.ts', 'client/src/lib/rosterContinuity.ts', 'client/src/pages/Home.tsx',
   'client/index.html', 'shared/notificationChannelPreferences.mjs', 'config/synthetic.json', 'database/schema.sql',
-  'package.json', 'package-lock.json', '.env.example', 'tsconfig.json', 'tsconfig.node.json', 'vite.config.ts',
+  'package.json', 'package-lock.json', 'vendor/plist-buffer/index.cjs', '.env.example', 'tsconfig.json', 'tsconfig.node.json', 'vite.config.ts',
   '.github/workflows/concierge-journey-programs.yml',
 ];
 for (const event of ['pull_request', 'push']) {

@@ -26,7 +26,8 @@ function artifactEvidence(root = process.cwd()) {
   const captureHarnessSha256 = crypto.createHash('sha256').update(fs.readFileSync(captureHarness)).digest('hex');
   const harnessRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: path.dirname(captureHarness), encoding: 'utf8' }).trim();
   const captureHarnessCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: harnessRoot, encoding: 'utf8' }).trim();
-  const committedHarness = execFileSync('git', ['show', `${captureHarnessCommit}:${path.relative(harnessRoot, captureHarness)}`], { cwd: harnessRoot });
+  const harnessGitPath = path.relative(harnessRoot, captureHarness).split(path.sep).join('/');
+  const committedHarness = execFileSync('git', ['show', `${captureHarnessCommit}:${harnessGitPath}`], { cwd: harnessRoot });
   const captureHarnessMatchesCommit = crypto.createHash('sha256').update(committedHarness).digest('hex') === captureHarnessSha256;
   assert(captureHarnessMatchesCommit, 'Capture harness must match its committed bytes');
   const preparedSources = Object.fromEntries([

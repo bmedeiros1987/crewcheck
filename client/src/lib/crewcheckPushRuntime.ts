@@ -1,8 +1,9 @@
-import { authFetch, getStoredUser, getToken } from './authClient';
+import { authFetch, captureAuthSession, getStoredUser, getToken } from './authClient';
 import { activateCrewCheckPush, revokeCrewCheckPush, invalidateCrewCheckPushActivation, crewCheckPushOperationGeneration, type PushDependencies, type PushBinding } from './crewcheckPushActivation';
 const path='/api/platform/notifications/crewcheck-installation';
+const installationStorageKey='crewcheck:notification-installation:v1';
 async function withSubscriptionLock<T>(run:()=>Promise<T>):Promise<T>{if(!navigator.locks?.request)throw Error('Este navegador não confirmou proteção entre abas.');return navigator.locks.request('crewcheck:push-subscription:v1',run);}
-function installationId(){const key='crewcheck:notification-installation:v1';let value=localStorage.getItem(key);if(!value){value=crypto.randomUUID();localStorage.setItem(key,value);}return value;}
+function installationId(){let value=localStorage.getItem(installationStorageKey);if(!value){value=crypto.randomUUID();localStorage.setItem(installationStorageKey,value);}return value;}
 function owner(){return getToken()?getStoredUser()?.id||null:null;}
 async function worker(registration:ServiceWorkerRegistration,action:string,fields:Record<string,unknown>={}){return new Promise<any>((resolve,reject)=>{const channel=new MessageChannel(),timer=setTimeout(()=>reject(Error('Aparelho não confirmou o vínculo.')),5000);channel.port1.onmessage=event=>{clearTimeout(timer);resolve(event.data);};registration.active?.postMessage({crewcheckPush:true,action,...fields},[channel.port2]);});}
 type GateBinding={ownerId:string;installationId:string;consentRevision:number;topicRevision:number;authorityEpoch:string;active:true};
@@ -56,7 +57,21 @@ export async function activateCrewCheckPushDevice(state:{enabled:boolean;revisio
  return activateCrewCheckPush({...ready,permission:async()=>permission},state.publicKey,true);
 }
 export async function cancelCrewCheckPushDevice(){if(!navigator.locks?.request)return{status:'local_cancellation_unconfirmed',serverRevocationConfirmed:false};return revokeCrewCheckPush(await dependencies(false,0,false,true));}
-export async function reconcileCrewCheckPushDevice(){if(navigator.onLine===false||!owner()||!('serviceWorker'in navigator))return;const currentOwner=owner(),registration=await navigator.serviceWorker.ready,result=await worker(registration,'reports');const reports=(result.reports||[]).filter((v:any)=>v.envelope?.ownerId===currentOwner&&v.envelope?.installationId===installationId());if(!reports.length)return;await authFetch(path,{method:'POST',body:JSON.stringify({action:'receipts',installationId:installationId(),reports:reports.map((v:any)=>({envelope:v.envelope,status:v.status}))})});if(owner()===currentOwner)await worker(registration,'acknowledge',{keys:reports.map((v:any)=>v.key)});}
+export async function reconcileCrewCheckPushDevice(){
+ if(navigator.onLine===false||!owner()||!('serviceWorker'in navigator))return;
+ const session=captureAuthSession(),currentOwner=owner(),id=installationId();
+ const current=()=>session.isCurrent()&&owner()===currentOwner&&localStorage.getItem(installationStorageKey)===id;
+ const registration=await navigator.serviceWorker.ready;if(!current())return;
+ const result=await worker(registration,'reports');if(!current())return;
+ const reports=(result.reports||[]).filter((v:any)=>v.envelope?.ownerId===currentOwner&&v.envelope?.installationId===id);
+ if(!reports.length)return;
+ await authFetch(path,{method:'POST',body:JSON.stringify({action:'receipts',installationId:id,reports:reports.map((v:any)=>({envelope:v.envelope,status:v.status}))})});
+ // A renewed token or A→B→A is a new session even when the final owner matches.
+ // Keep unacknowledged reports for a later reconciliation under that session.
+ // A versioned action is intentional: an older worker must retain the reports
+ // rather than interpret this as its unsafe key-only acknowledgement.
+ if(current())await worker(registration,'acknowledge-reports',{reports:reports.map((v:any)=>({key:v.key,envelope:v.envelope,status:v.status}))});
+}
 // Foreground authenticated reconciliation only. Never request permission, subscribe,
 // auto-enroll a revoked account or pretend the worker can renew without a session.
 export async function reconcileCrewCheckPushSubscription(){

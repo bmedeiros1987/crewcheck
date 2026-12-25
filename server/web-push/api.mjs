@@ -1,4 +1,4 @@
-import {CREWCHECK_GATE_HOST_ENABLED,changeGateConsent,readGateBinding,GateConsentConflictError} from './gateHost.mjs';
+import {CREWCHECK_GATE_HOST_ENABLED,changeGateConsent,readGateBinding,readGateNoticeTarget,GateConsentConflictError} from './gateHost.mjs';
 import { requireExistingIdentity, readBody, sendJson, parseJsonColumn } from '../v139/common.mjs';
 import { mutateInstallation, revokeAccountInstallations, installationBindingKey } from './installationRegistry.mjs';
 import { reconcilePushReceipts } from './outbox.mjs';
@@ -27,6 +27,14 @@ export async function handleCrewCheckPush(req,res,url,{identify=requireExistingI
  }
  if(req.method!=='POST'){sendJson(res,405,{ok:false,message:'Método não permitido.'});return true;}
  const body=await read(req,20000);if(!validId(body?.installationId)){sendJson(res,400,{ok:false,message:'Aparelho não identificado.'});return true;}
+ if(body.action==='gate-target'){
+  if(gateHostEnabled()!==true){sendJson(res,503,{ok:false,code:'GATE_HOST_DISABLED'});return true;}
+  let target=null;
+  try { target=await readGateNoticeTarget(identity.db,identity,body,{enabled:true,clock}); }
+  catch { sendJson(res,503,{ok:false,code:'GATE_TARGET_UNAVAILABLE'});return true; }
+  if(!target){sendJson(res,404,{ok:false,code:'GATE_TARGET_UNAVAILABLE'});return true;}
+  sendJson(res,200,{ok:true,target});return true;
+ }
  if(body.action==='gate-consent'){
   if(gateHostEnabled()!==true){sendJson(res,503,{ok:false,code:'GATE_HOST_DISABLED'});return true;}
   let result;

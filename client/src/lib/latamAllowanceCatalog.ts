@@ -1,5 +1,7 @@
 /** Public ACT minima and separately authorized product references. No storage,
  * employment inference, payment confirmation, FX or entitlement calculation. */
+import { actIndexationAt, percentLabel } from './actIndexation';
+
 export type AllowanceRole = 'cabin' | 'pilot';
 export type AllowanceCurrency = 'BRL' | 'USD' | 'EUR' | 'GBP';
 export type AllowanceCategory = 'domestic' | 'north_america' | 'mexico' | 'south_america_caribbean' | 'argentina' | 'chile' | 'england' | 'europe' | 'africa' | 'other_international';
@@ -61,6 +63,16 @@ export interface LatamAllowanceReference {
   exactCurrentRate: false;
   rounding: 'half_up_cent_calculation_assumption';
 }
+const ESTIMATED_DOMESTIC_VERSION = 'tam-allowance-2026-12-inpc';
+/** Main meal seen in LATAM's statement credited on 2026-12-23; breakfast was not on it. */
+const OBSERVED_MAIN_MEAL = Object.freeze({ minor: 11479, version: 'tam-allowance-2026-12-observed-v1' });
+/** Taxi has no indexation clause and is independent from breakfast, even when both had the same value. */
+const LAST_KNOWN_TAXI = Object.freeze({ minor: 2736, unconfirmedVersion: 'tam-allowance-taxi-2026-12-last-known-v1' });
+/** What is still unconfirmed in a default December/2026 value; empty when nothing is. */
+export function allowanceRowMark(row: { rateVersion?: string }): '' | 'estimativa' | 'reajuste não confirmado' {
+  if (row.rateVersion?.startsWith(ESTIMATED_DOMESTIC_VERSION)) return 'estimativa';
+  return row.rateVersion?.startsWith(LAST_KNOWN_TAXI.unconfirmedVersion) ? 'reajuste não confirmado' : '';
+}
 export function resolveLatamAllowanceReference(input: { role: unknown; category: unknown; date: unknown; slot: unknown }): LatamAllowanceReference {
   const role = input.role === 'cabin' || input.role === 'pilot' ? input.role : null;
   const category = typeof input.category === 'string' && Object.prototype.hasOwnProperty.call(LATAM_PRINTED_ALLOWANCES, input.category) ? input.category as AllowanceCategory : null;
@@ -81,10 +93,25 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
   const secondYear = date >= '2026-12-01';
   const period = { from: secondYear ? '2026-12-01' : LATAM_ACT_FROM, through: secondYear ? LATAM_ACT_THROUGH : '2026-11-30' };
   if (category === 'domestic') {
-    if (secondYear) return { ...base, ...period, state: 'unresolved_index', reason: 'Reajuste nacional de dezembro/2026 ainda sem índice consolidado; a referência anterior não foi prorrogada.' };
+    const index = actIndexationAt(date.slice(0, 7))?.at(-1);
+    if (secondYear) {
+      if (!index) return { ...base, ...period, state: 'unresolved_index', reason: 'Reajuste nacional sem índice consolidado; a referência anterior não foi prorrogada.' };
+      // CCT 2.4.1: os valores vigentes em 30/11/2026 sobem pelo INPC integral.
+      const adjust = (minor: number) => allowanceRatioMinor(minor, 10000 + index.inpcBasisPoints, 10000);
+      const taxi = slot === 'taxi', observed = slot === 'mainMeal' && adjust(10944) === OBSERVED_MAIN_MEAL.minor, floor = adjust(allowanceRatioMinor(10504, 755450, 725154));
+      return { ...base, ...period, state: 'resolved_enterprise_reference',
+        amountMinor: taxi ? LAST_KNOWN_TAXI.minor : amountForSlot(adjust(10944)), computedFloorMinor: taxi ? null : amountForSlot(floor),
+        sourceKind: 'admin_enterprise_reference', version: taxi ? LAST_KNOWN_TAXI.unconfirmedVersion : observed ? OBSERVED_MAIN_MEAL.version : ESTIMATED_DOMESTIC_VERSION + index.inpcBasisPoints + '-v1',
+        sourceUrls: taxi ? [] : [...base.sourceUrls, index.source],
+        reason: taxi
+          ? 'Táxi mantido no último valor conhecido; reajuste não confirmado, pois a CCT não prevê índice para ele. Pagamento não confirmado.'
+          : observed ? 'Valor por refeição principal conforme demonstrativo da LATAM creditado em 23/12/2026: novembro/2026 reajustado pelo INPC de ' + percentLabel(index.inpcBasisPoints) + ' (CCT 2.4.1). O pagamento desta diária não está confirmado.'
+          : 'Estimativa: 25% da refeição principal; valor vigente em novembro/2026 reajustado pelo INPC de ' + percentLabel(index.inpcBasisPoints) + ' (CCT 2.4.1). Pagamento não confirmado.',
+        calculableReference: true };
+    }
     const computed = slot === 'taxi' ? null : amountForSlot(allowanceRatioMinor(10504, 755450, 725154));
     if (date >= LATAM_ADMIN_FROM) return {
-      ...base, state: 'resolved_enterprise_reference', amountMinor: slot === 'mainMeal' ? 10944 : 2736, computedFloorMinor: computed,
+      ...base, state: 'resolved_enterprise_reference', amountMinor: slot === 'taxi' ? LAST_KNOWN_TAXI.minor : slot === 'mainMeal' ? 10944 : 2736, computedFloorMinor: computed,
       sourceKind: 'admin_enterprise_reference', version: 'tam-allowance-admin-2026-01-v1', from: LATAM_ADMIN_FROM, through: LATAM_ADMIN_REVIEW_THROUGH,
       sourceUrls: slot === 'taxi' ? [] : [...base.sourceUrls, LATAM_ALLOWANCE_SOURCES.inpc],
       reason: slot === 'taxi'
@@ -97,7 +124,8 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
       sourceKind: 'computed_act_floor', version: 'tam-allowance-act-2025-12-v1', sourceUrls: [...base.sourceUrls, LATAM_ALLOWANCE_SOURCES.inpc],
       reason: 'Piso calculado: valor impresso × INPC novembro/2025 ÷ novembro/2024; arredondamento operacional ao centavo. Não confirma tarifa empresarial.', calculableReference: true };
   }
-  if (category === 'mexico' || category === 'england') return {
+  // A tabela do segundo ano mantém os dois valores impressos; no primeiro ano seguem só para consulta.
+  if ((category === 'mexico' || category === 'england') && !secondYear) return {
     ...base, ...period, state: 'unresolved_scope', sourceKind: 'published_act_floor', version: 'tam-allowance-act-printed-2025-v1',
     reason: category === 'mexico'
       ? 'México: interação entre a rubrica específica e o reajuste regional não esclarecida; piso impresso apenas para consulta.'

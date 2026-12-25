@@ -91,7 +91,7 @@ try {
   const september = roster(9, 'SEPTEMBER ORIGINAL');
 
   // Boundary reproducer: June carries a stale July 1 copy while the exact July
-  // competence has the corrected report time. The nominal competence must win.
+  // competence, imported later, has the corrected report time and must win.
   june.days.push(boundaryFlight('09:00'));
   july.days.push(boundaryFlight('09:30'));
 
@@ -104,7 +104,7 @@ try {
   assert.deepEqual(monthsOf(initialWindow), ['2026-06', '2026-07', '2026-08', '2026-09'], 'junho-setembro devem coexistir na Escala antes da reimportação');
   const julyBoundary = (initialWindow.days || []).filter((day) => String(day.date) === '2026-07-01');
   assert.equal(julyBoundary.length, 1, 'a data limítrofe deve vir de uma única competência nominal');
-  assert.equal(julyBoundary[0]?.dutyReport, '09:30', 'a publicação nominal de Julho deve vencer o carry-over obsoleto de Junho');
+  assert.equal(julyBoundary[0]?.dutyReport, '09:30', 'Julho, importado depois, deve vencer o carry-over obsoleto de Junho');
 
   // Reproducer real informado em 13/09/2026: reimportar Setembro não pode fazer Junho
   // desaparecer do seletor. A nova publicação deve substituir apenas Setembro.
@@ -121,16 +121,16 @@ try {
   assert.equal((afterReimport.days || []).filter((day) => String(day.pairingCode) === 'HIST-06').length, 1, 'Junho deve permanecer navegável após reimportar Setembro');
   const julyBoundaryAfterReimport = (afterReimport.days || []).filter((day) => String(day.date) === '2026-07-01');
   assert.equal(julyBoundaryAfterReimport.length, 1, 'reimportar Setembro não pode reintroduzir carry-over obsoleto na fronteira Junho/Julho');
-  assert.equal(julyBoundaryAfterReimport[0]?.dutyReport, '09:30', 'Julho nominal deve continuar soberano na fronteira após reimportação');
+  assert.equal(julyBoundaryAfterReimport[0]?.dutyReport, '09:30', 'reimportar Setembro não muda a disputa entre Junho e Julho');
 
   const source = fs.readFileSync('client/src/lib/databaseClient.ts', 'utf8');
   assert.match(source, /P0_530_ADJACENT_MONTH_DISPLAY_WINDOW/);
   assert.match(source, /function newestDisplaySummaryByCompetence\(/);
-  assert.match(source, /function displayDaysBeforeNominalMerge\(/);
-  assert.match(source, /const retainedPrimaryDays = displayDaysBeforeNominalMerge\(primary, adjacent\);/);
+  assert.match(source, /const publications: RosterPublication\[\] = \[primaryDisplayPublication\(primary, sameCrew, primaryOrdinal, primaryCrew\)\];/);
+  assert.match(source, /const \{ days, undated \} = resolveRosterDays\(publications\);/);
   assert.match(source, /const historical = newestDisplaySummaryByCompetence\(sameCrew, primaryOrdinal\);/);
 
-  console.log('[p1-530-full-history] PASS — histórico completo retido e competência nominal soberana nas datas de fronteira.');
+  console.log('[p1-530-full-history] PASS — histórico completo retido; a última importação vale nas datas de fronteira.');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }

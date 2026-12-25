@@ -72,8 +72,8 @@ export function ManualGateEditor({ event }: { event: NextFlightLike }) {
   }
 
   return <section className="cz-toolbox cc-manual-gate" aria-labelledby={`${gateId}-title`}>
-    <h2 id={`${gateId}-title`}><DoorOpen aria-hidden="true"/> Informações operacionais manuais</h2>
-    <p>Vale só para {info.flight} em {info.operationalDate.split('-').reverse().join('/')} ({info.origin} → {info.destination}). Não substitui a fonte: divergências continuam visíveis.</p>
+    <h2 id={`${gateId}-title`}><DoorOpen aria-hidden="true"/> Informar dados do voo</h2>
+    <p>Seus dados, só para {info.flight} em {info.operationalDate.split('-').reverse().join('/')} ({info.origin} → {info.destination}). Não substituem a fonte.</p>
     {manual?.gate && <p className="cc-manual-gate-current">{info.manualGateUnlinked ? 'Informação manual anterior sem vínculo com esta partida. Confirme e salve novamente:' : gateSourceLabel({ ...info, gateSource: 'manual' })} <b>{manual.gate}</b>{manual.terminal ? ` · Terminal ${manual.terminal}` : ''}</p>}
     {info.manualBoardingType && <p>Tipo de embarque: <b>{boardingTypeLabel(info.boardingType)}</b> · informado por {info.manualBoardingType.author} em {new Date(info.manualBoardingType.setAtEpochMs).toLocaleString('pt-BR')}.</p>}
     <ManualGateReview event={event} info={info}/>
@@ -84,7 +84,7 @@ export function ManualGateEditor({ event }: { event: NextFlightLike }) {
       <select id={boardingTypeId} value={boardingType} onChange={e=>setDraft({...values,boardingType:e.target.value as BoardingType})} aria-describedby={`${boardingTypeId}-help`}>
         <option value="unknown">Não confirmado</option><option value="remote">Remota</option><option value="finger">Finger</option>
       </select>
-      <p id={`${boardingTypeId}-help`}>Informação manual só para este portão e voo, neste dispositivo. Não é confirmação da fonte. Ao mudar o portão, confirme o tipo novamente.</p>
+      <p id={`${boardingTypeId}-help`}>Não é confirmação da fonte. Se o portão mudar, confirme o tipo de novo.</p>
       <label htmlFor={terminalId}>Terminal (opcional)</label>
       <input id={terminalId} value={terminal} maxLength={6} autoCapitalize="characters" autoComplete="off" placeholder="Ex.: 2" onChange={(e) => update('terminal',e.target.value)}/>
       <div className="cz-tool-actions">

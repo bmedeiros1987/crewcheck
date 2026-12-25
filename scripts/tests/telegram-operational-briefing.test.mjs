@@ -46,12 +46,19 @@ function fixture() {
  claim(){const job=jobs.find(j=>j.status==='pending');assert.ok(job);job.status='processing';job.locked_at='synthetic-lease';return {id:job.id,job_key:job.job_key};},
  async dispatch(selected, deliver=async job=>{sent.push(copy(job));return {ok:true};}){return dispatchClaimedJob(db,selected,{deliver,findLink:()=>{throw Error('Generic dispatch must not run');},operationalBriefingEnabled:true,clock:()=>clock});}};
 }
-test('all no-argument runtime paths are OFF before DB/auth/body/transport',async()=>{
+test('switched OFF, every runtime path stops before DB/auth/body/transport',async()=>{
+ const off={enabled:false};
  const db=new Proxy({},{get(){throw Error('OFF accessed DB');}});
- assert.equal((await runTelegramBriefingCycle(db)).status,'disabled');
- assert.equal((await changeTelegramBriefingConsent(db,null,null)).status,'disabled');
- let reply;await handleTelegramBriefingConsent({method:'POST'},{},{pathname:'/api/notifications/operational-briefing'},{identify:()=>{throw Error('OFF auth');},read:()=>{throw Error('OFF body');},reply:(_r,_s,b)=>{reply=b;}});
+ assert.equal((await runTelegramBriefingCycle(db,off)).status,'disabled');
+ assert.equal((await changeTelegramBriefingConsent(db,null,null,off)).status,'disabled');
+ let reply;await handleTelegramBriefingConsent({method:'POST'},{},{pathname:'/api/notifications/operational-briefing'},{...off,identify:()=>{throw Error('OFF auth');},read:()=>{throw Error('OFF body');},reply:(_r,_s,b)=>{reply=b;}});
  assert.equal(reply.code,'BRIEFING_DISABLED');
+});
+test('switched ON by default, nobody is enrolled or messaged without their own opt-in',async()=>{
+ const f=fixture();
+ assert.deepEqual(await runTelegramBriefingCycle(f.db,{clock:()=>f.clock}),{status:'observed',planned:0,blocked:0});
+ assert.equal(f.jobs.length,0);assert.equal(f.sent.length,0);assert.equal(f.records.size,2,'only the synthetic Telegram link exists');
+ await assert.rejects(changeTelegramBriefingConsent(f.db,f.identity,{enabled:true,confirmed:false,expectedRevision:0,preferences:{timing:'default',timeZone:'America/Sao_Paulo'}},{clock:()=>f.clock}));
 });
 test('actual canonical source -> consent -> existing queue -> actual dispatcher -> fake Telegram, without app',async()=>{
  const f=fixture();await f.grant();assert.equal((await f.plan()).planned,1);

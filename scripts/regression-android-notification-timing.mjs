@@ -11,7 +11,9 @@ try {
   const source = 'android-wrapper/app/src/main/java/com/crewcheck/app/NotificationTiming.java';
   const receiver = fs.readFileSync('android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckNotificationReceiver.java', 'utf8');
   const activity = fs.readFileSync('android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java', 'utf8');
-  assert.match(receiver, /NotificationTiming\.shouldAttempt\(intent\.getLongExtra\("scheduledAt", 0L\), System\.currentTimeMillis\(\), true\)/);
+  assert.match(receiver, /NotificationTiming\.shouldRemind\(intent\.getLongExtra\("scheduledAt", 0L\), System\.currentTimeMillis\(\)\)/);
+  assert.match(receiver, /NotificationTiming\.late\(scheduledAt/);
+  assert.match(activity, /ACTION_REQUEST_SCHEDULE_EXACT_ALARM/);
   assert.match(activity, /alarm\.setAndAllowWhileIdle\(android\.app\.AlarmManager\.RTC_WAKEUP, when, pendingIntent\)/);
   const harness = path.join(temp, 'TimingAudit.java');
   fs.writeFileSync(harness, `import com.crewcheck.app.NotificationTiming;
@@ -36,7 +38,11 @@ public class TimingAudit {
     check(at, at + 120000, false, false);
     check(0, at, true, false);
     check(-1, at, true, false);
-    System.out.println("PASS actual Java NotificationTiming: " + cases + " fixed-clock cases; 120000ms inclusive, 120001ms/10min/1h discarded; no OS alarm or send");
+    long[] reminded = {0, 1, 120001, 600000, 3600000}, refused = {-1, 3600001};
+    for (long delay : reminded) { if (!NotificationTiming.shouldRemind(at, at + delay)) throw new AssertionError("dropped at " + delay); cases++; }
+    for (long delay : refused) { if (NotificationTiming.shouldRemind(at, at + delay)) throw new AssertionError("shown at " + delay); cases++; }
+    if (NotificationTiming.shouldRemind(0, at) || NotificationTiming.late(at, at + 120000) || !NotificationTiming.late(at, at + 120001)) throw new AssertionError("boundary");
+    System.out.println("PASS actual Java NotificationTiming: " + cases + " fixed-clock cases; alarm clock limit 2min; reminders up to 1h, labelled late past 2min; no OS alarm or send");
   }
 }`);
   const run = args => {

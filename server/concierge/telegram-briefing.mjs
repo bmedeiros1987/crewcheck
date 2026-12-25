@@ -3,8 +3,9 @@ import { requireExistingIdentity, readBody, sendJson, parseJsonColumn } from '..
 import { readOperationalBriefingPreview } from './operational-briefing-source.mjs';
 import { briefingPresentation, briefingTriggerAt } from './briefing-preferences.mjs';
 
-// Code gate only: no environment setting enables enrollment, planning or sending.
-export const TELEGRAM_OPERATIONAL_BRIEFING_ENABLED = false;
+// Enabled by the owner on 2026-12-25. Nobody is enrolled automatically: each person opts in, in
+// Menu → Concierge Telegram, and Telegram has no per-message cost. Set false to stop every send.
+export const TELEGRAM_OPERATIONAL_BRIEFING_ENABLED = true;
 export const BRIEFING_JOB_PREFIX = 'operational-briefing:';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const emailKey = value => typeof value === 'string' ? value.trim().toLowerCase() : '';

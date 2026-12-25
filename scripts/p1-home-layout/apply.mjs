@@ -82,7 +82,7 @@ if (!source.includes('function PersonalizedCockpit(')) {
     },
   ];
 
-  return <HomeLayoutShell slots={slots} quickRoster={<HomeRosterPreview events={events} onNavigate={setView}/>} standardContent={canonicalContent} shortcuts={<HomeFavoriteShortcuts setView={setView} openMenu={openMenu}/>}/>;
+  return <HomeLayoutShell slots={slots} quickRoster={<HomeRosterPreview events={events} legalProfile={compliance?.legalProfile} onNavigate={setView}/>} standardContent={canonicalContent} shortcuts={<HomeFavoriteShortcuts setView={setView} openMenu={openMenu}/>}/>;
 }
 `;
   const wrapperAnchor = source.indexOf('\nfunction rosterCode', start);
@@ -103,7 +103,7 @@ if (!source.includes('function HomeFavoriteShortcuts(')) {
     const allowed = catalog.filter(([id]) => isAdmin() || !['updates','maintenance','admin'].includes(id));
     const favorites = readMenuFavorites(window.localStorage, accountId, allowed.map(([id]) => id));
     const shortcuts = favorites.map(id => allowed.find(([viewId]) => viewId === id)).filter((item): item is [ZeroView, string, any] => Boolean(item));
-    return <section className="cc-home-shortcuts" aria-label="Seus atalhos"><header><div><small>SEUS FAVORITOS</small><h2>Atalhos do dia</h2></div><button type="button" onClick={openMenu}>Editar no menu</button></header><div>{shortcuts.map(([id,label,Icon]) => <button key={id} type="button" onClick={() => setView(id)}><Icon aria-hidden="true"/><span>{label}</span></button>)}</div>{!shortcuts.length && <p>Escolha seus favoritos no menu para começar.</p>}</section>;
+    return <section className="cc-home-shortcuts" aria-label="Seus atalhos"><header><h2>Atalhos</h2><button type="button" className="cc-home-shortcuts-edit" aria-label="Editar atalhos no menu" title="Editar atalhos" onClick={openMenu}><Settings aria-hidden="true"/></button></header><div>{shortcuts.map(([id,label,Icon]) => <button key={id} type="button" onClick={() => setView(id)}><Icon aria-hidden="true"/><span>{label}</span></button>)}</div>{!shortcuts.length && <p>Escolha seus favoritos no menu para começar.</p>}</section>;
   }
 `;
   const shortcutAnchor = source.indexOf('\nfunction rosterCode');

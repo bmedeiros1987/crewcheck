@@ -8,7 +8,7 @@
     "prepare:v139": "node scripts/v139/apply.mjs",
     "dev": "node scripts/v139/apply.mjs && node scripts/stay-screenshot-assets.mjs && vite --host 0.0.0.0",
     "build": "node scripts/v139/apply.mjs && node scripts/p1-concierge-journey/compile.mjs && node scripts/stay-screenshot-assets.mjs && vite build",
-    "preview": "vite preview --host 0.0.0.0 --port ${PORT:-4173}",
+    "preview": "vite preview --host 0.0.0.0",
     "check": "node scripts/v139/apply.mjs && tsc --noEmit",
     "start": "node scripts/v139/apply.mjs && node scripts/p1-concierge-journey/compile.mjs && node --import ./server/telegram-fast-ack.mjs server.mjs",
     "serve": "node scripts/v139/apply.mjs && node scripts/p1-concierge-journey/compile.mjs && node --import ./server/telegram-fast-ack.mjs server.mjs",
@@ -134,7 +134,7 @@
     "jspdf-autotable": "^5.0.7",
     "jszip": "^3.10.1",
     "lucide-react": "^0.453.0",
-    "mysql2": "^3.23.1",
+    "mysql2": "^3.25.0",
     "pdf-parse": "^1.1.1",
     "pdfjs-dist": "6.2.108",
     "qrcode": "^1.5.4",
@@ -143,7 +143,7 @@
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.3.1",
     "tailwindcss": "^4.1.14",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "web-push": "3.6.7",
     "wouter": "^3.3.5",
     "tesseract.js": "7.0.0",
@@ -156,11 +156,19 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "18.2.79",
     "@types/react-dom": "18.2.25",
+    "plist": "file:vendor/plist-buffer",
     "typescript": "5.6.3"
   },
   "overrides": {
     "browserslist": "4.28.7",
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.0",
+    "glob": {
+      "minimatch": "11.0.10"
+    },
+    "@capacitor/cli": {
+      "tar": "8.0.2"
+    },
+    "plist": "$plist"
   },
   "engines": {
     "node": ">=22.13.0"

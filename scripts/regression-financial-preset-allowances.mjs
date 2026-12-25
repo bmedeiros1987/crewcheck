@@ -17,7 +17,7 @@ try{
  assert.equal(resolve({archiveIssue:'SYNTHETIC unreadable archive'}).kind,'pending');
  const manual=resolve({owned:{value:0,source:'manual',description:'SYNTHETIC explicit zero',version:'SYN-zero'}});assert.equal(manual.value,0);assert.equal(manual.source,'manual');
  const foreign=resolve({category:'argentina'});assert.equal(foreign.kind,'reference');assert.equal(foreign.value,22.05,'foreign floor remains reference only, not a paid international rate');
- assert.equal(resolve({date:'2026-12-04'}).kind,'pending','future index not invented');
+ assert.equal(resolve({date:'2026-12-04'}).value,114.79,'published INPC adjusts December');assert.equal(resolve({date:'2027-12-04'}).kind,'pending','after the agreement nothing is invented');
  const captured=j.readFinancialActApplicability();data.set(j.financialActStorageKey('SYN-A'),'corrupt');assert.equal(r.resolveSharedAllowanceSlot({...args,context:captured}).kind,'pending','captured default cannot ignore same-owner corrupt bytes');assert.equal(resolve().actCause,'act_invalid');
  const declaration={schema:1,ownerId:'SYN-A',revision:1,events:[{revision:1,from:'2026-11-01',through:'2026-11-30',active:false,confirmed:true,source:'owner_financial_confirmation'}]};data.set(j.financialActStorageKey('SYN-A'),JSON.stringify(declaration));assert.equal(resolve().actCause,'act_revoked');
  data.delete(j.financialActStorageKey('SYN-A'));window.dispatchEvent(new Event('crewcheck:auth-will-change'));data.set('crewcheck_auth_user',JSON.stringify({id:'SYN-B',role:'user'}));data.set('crewcheck_auth_token','SYN-B');window.dispatchEvent(new Event('crewcheck:auth-changed'));assert.equal(r.resolveSharedAllowanceSlot({...args,context:captured}).kind,'pending');

@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {loadClientModules} from './lib/ts-module-harness.mjs';
+// Invented base and legs: 40% of the base per duty (month of 30) + 10% of the KM pay flown as chief.
+const modules=loadClientModules({files:['client/src/lib/chiefGratification.ts'],prefix:'chief-gratification-'});
+const {estimateChiefGratification:estimate,parseChiefChoices:parse,withChiefChoice:choose,chiefLegKey,chiefKeyMonth,parseChiefMonths:months,withChiefMonth:month,resolveChiefLeg}=modules.load('chiefGratification');
+const leg=(duty,chief,production)=>({duty,chief,production}),near=(a,b)=>assert.ok(a.length===b.length&&a.every((v,i)=>Math.abs(v-b[i])<1e-9),JSON.stringify(a));
+near(estimate([leg('a',true,100),leg('a',true,50),leg('b',true,200)],3000),[50,5,60]);
+near(estimate([leg('a',false,100),leg('a',true,50),leg('b',false,200)],3000),[0,45,0]);
+near(estimate([leg('a',true,NaN),leg('a',true,50)],3000),[40,5]);
+near(estimate([leg('a',false,100)],3000),[0]);
+for(const base of [null,0,-1,NaN])assert.equal(estimate([leg('a',true,100)],base),null,'no base salary, no invented amount');
+const key=chiefLegKey({iso:'2032-02-03',flight:'LA9001',route:'BSB \u2192 GRU'});
+let raw=choose('',key,true);assert.deepEqual({...parse(raw)},{[key]:true});raw=choose(raw,key,false);assert.deepEqual({...parse(raw)},{[key]:false},'unmarking is remembered over the automatic answer');
+for(const bad of ['','0','[]','{','null','{"a":"yes"}'])assert.deepEqual({...parse(bad)},{});
+for(let i=0;i<1502;i++)raw=choose(raw,'2033-'+String(i).padStart(5,'0'),true);assert.equal(Object.keys(parse(raw)).length,1500);assert.equal(parse(raw)[key],undefined,'the oldest answers leave first');
+// Chief profile: pre-marks regular flights only, and an explicit answer always wins.
+const resolve=(choice,profile,markable,listedFirst=false)=>resolveChiefLeg({choice,profile,markable,listedFirst});
+assert.equal(resolve(undefined,true,true),true);assert.equal(resolve(undefined,true,false),false,'extra or cancelled is never pre-marked');assert.equal(resolve(undefined,false,true),false,'the profile is never inferred');
+assert.equal(resolve(false,true,true),false,'an exception survives the profile');assert.equal(resolve(true,false,true),true,'turning the profile off keeps the marked flights');assert.equal(resolve(undefined,false,true,true),true);
+// The profile is said month by month; damaged or unknown values mean no month.
+assert.equal(chiefKeyMonth(key),'2032-02');
+let chosen=month('','2032-02',true);assert.deepEqual([...months(chosen)],['2032-02']);chosen=month(month(chosen,'2032-01',true),'2032-01',true);assert.deepEqual([...months(chosen)],['2032-01','2032-02']);
+assert.deepEqual([...months(month(chosen,'2032-02',false))],['2032-01'],'turning one month off keeps the others');
+for(const bad of ['','1','{}','[','null','[1,"2032-13","2032-2"]'])assert.deepEqual([...months(bad)],[]);
+assert.deepEqual({...parse(choose('{"a":false,"z":true}',['a','b'],true))},{a:true,b:true,z:true},'mark all answers only for the given flights');
+modules.cleanup();
+console.log('PASS chief gratification estimate: one share per duty, KM only as chief, reversible per leg, unknown base stays unknown');

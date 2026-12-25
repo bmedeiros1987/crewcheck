@@ -1,7 +1,7 @@
 import {NotificationHelp} from './NotificationHelp';
 import { useEffect, useState } from 'react';
 
-type Status = { notifications?: boolean; notificationAppEnabled?: boolean; notificationChannelEnabled?: boolean | null };
+type Status = { notifications?: boolean; notificationAppEnabled?: boolean; notificationChannelEnabled?: boolean | null; exactAlarms?: boolean };
 
 export function readStatus(): { native: boolean; status: Status } {
   const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
@@ -32,6 +32,7 @@ export function DeviceNotificationReadiness() {
     : native && status.notificationAppEnabled === false ? 'App bloqueado no Android.'
     : native && status.notificationChannelEnabled === false ? 'Canal Alertas CrewCheck bloqueado.'
     : native && (status.notificationAppEnabled !== true || status.notificationChannelEnabled !== true) ? 'Permissão concedida · canal não verificado.'
+    : native && status.exactAlarms === false ? 'Avisos podem atrasar até uma hora ou mais. Falta permitir alarmes na hora certa.'
     : 'Permissão disponível.';
   async function request() {
     if (requesting) return;
@@ -46,6 +47,7 @@ export function DeviceNotificationReadiness() {
     <h3>Permissão do aparelho</h3>
     <p role="status">{message}</p>{native && (status.notifications === false || status.notificationAppEnabled === false || status.notificationChannelEnabled === false) && <p className="cc-notification-guidance">Configurações do Android → CrewCheck → Notificações.</p>}
     {status.notifications === false && <button type="button" disabled={requesting} onClick={() => { request().catch(() => undefined); }}>{requesting ? 'Consultando…' : 'Autorizar notificações'}</button>}
+    {native && status.notifications === true && status.exactAlarms === false && <button type="button" onClick={() => { (window.CrewCheckNative || window.AndroidCrewCheckNative)?.requestExactAlarms?.(); }}>Permitir avisos na hora certa</button>}
     <NotificationHelp label="Permissão e outros aparelhos"><p>O relógio tem seu próprio canal e permissão. Confira “Notificações” no CrewWatch. Esta consulta não envia avisos nem altera preferências de outros aparelhos. Permissão disponível não comprova envio ou recebimento.</p></NotificationHelp>
   </div>;
 }

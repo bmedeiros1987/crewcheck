@@ -20,6 +20,7 @@
 !scripts
 !server
 !shared
+!vendor
 # The canonical preparation also patches the Android wrapper sources and checks required docs.
 !android-wrapper
 !docs

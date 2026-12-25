@@ -1,4 +1,5 @@
 import './regression-dependency-minimatch-security.mjs';
+import './regression-dependency-plist-buffer.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';

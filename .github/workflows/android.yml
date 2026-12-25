@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_internal_drafts:
-        description: 'Release verified bundles to internal testing (main only; never production)'
+        description: 'Release the verified watch face to internal testing (main only; never production)'
         type: boolean
         default: false
 
@@ -37,11 +37,46 @@ permissions:
   actions: read
 
 concurrency:
-  group: crewcheck-play-release
+  # A pull request never publishes; sharing main's queue cancelled its pending run.
+  group: ${{ github.event_name == 'pull_request' && format('crewcheck-android-pr-{0}', github.event.number) || 'crewcheck-play-release' }}
   cancel-in-progress: false
 
 jobs:
+  watchface-format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      definitions: ${{ steps.validate.outputs.definitions }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.13.0'
+      - name: Check out Google's pinned Watch Face Format schema
+        uses: actions/checkout@v6
+        with:
+          repository: google/watchface
+          ref: 84fdc8821294f17ce099db54ec2f202c5783b4c1
+          path: wff-spec
+          sparse-checkout: third_party/wff/specification/documents
+          persist-credentials: false
+      - name: Install the XSD 1.1 validator
+        run: python3 -m pip install 'xmlschema==4.1.0' 'elementpath==5.1.4'
+      - name: Validate the original Watch Face Format definitions
+        run: python3 scripts/android-play/validate_watchface.py --schema-root wff-spec/third_party/wff/specification/documents
+      - name: Prepare canonical sources
+        run: node scripts/v139/apply.mjs
+      - name: Validate and fingerprint the prepared Watch Face Format definitions
+        id: validate
+        run: |
+          definitions=$(python3 scripts/android-play/validate_watchface.py --schema-root wff-spec/third_party/wff/specification/documents)
+          echo "definitions=$definitions" >> "$GITHUB_OUTPUT"
+          node scripts/regression-watchface-premium-layout.mjs
+
   build:
+    needs: watchface-format
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -64,6 +99,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.13'
+      # Robolectric downloads its Android runtime outside Gradle's cache; one
+      # failed download used to fail every watch test and block publishing.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android-wrapper/wear/build.gradle') }}
       - run: npm ci
       - name: Install Play API client for version allocation
         if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_internal_drafts
@@ -72,7 +113,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_internal_drafts
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: python3 scripts/android-play/allocate_versions.py
+        run: python3 scripts/android-play/allocate_versions.py --package com.crewcheck.watch.app
       - name: Prepare canonical sources and final store policy
         run: node scripts/v139/apply.mjs
       - name: Test negative publication gates
@@ -123,6 +164,10 @@ jobs:
         run: curl --fail --location --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
       - name: Verify actual bundle manifests, signing and destinations
         run: python3 scripts/android-play/validate.py --bundletool "$RUNNER_TEMP/bundletool.jar" --output "$RUNNER_TEMP/play-bundles"
+      - name: Match packaged Watch Face Format definitions to the validated XML
+        env:
+          VALIDATED_WATCHFACE_DEFINITIONS: ${{ needs.watchface-format.outputs.definitions }}
+        run: python3 scripts/android-play/validate_watchface.py --bundle "$RUNNER_TEMP"/play-bundles/CrewCheck-watchface-*.aab
       - name: Upload mobile AAB
         uses: actions/upload-artifact@v4
         with:
@@ -173,4 +218,4 @@ jobs:
           path: verified-bundles
       - run: python3 -m pip install 'google-auth==2.40.3' 'requests==2.32.4'
       - name: Check live version codes and release to internal testing only
-        run: python3 scripts/android-play/publish.py verified-bundles
+        run: python3 scripts/android-play/publish.py verified-bundles --package com.crewcheck.watch.app

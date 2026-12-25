@@ -93,6 +93,7 @@ export function detectFinancialStatement(text: string): StatementKind | null {
   const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
   if (normalized.includes('DEMONSTRATIVO DE DIARIAS')) return 'per_diem';
   if (normalized.includes('DEMONSTRATIVO DE PAGAMENTO') && normalized.includes('RUBRICA')) return 'payroll';
+  if (normalized.includes('DEMONSTRATIVO DE FERIAS') && normalized.includes('RUBRICAS')) return 'payroll';
   return null;
 }
 

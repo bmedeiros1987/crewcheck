@@ -10,9 +10,10 @@ import './payment-preview.css';
 import './financial-summary-clarity.css';
 import { useFinancialScreen } from './FinancialScreen';
 
-export default function NextPaymentCard({ payment, requestRange, sourceRange, extraDetails, salaryDisplay }: { payment:NextPayment; requestRange:(range:FinancialRange)=>void;sourceRange?:FinancialRange; extraDetails?:ReactNode;salaryDisplay?:{title?:string;control:ReactNode;amount:ReactNode;caption:string} }) {
+export default function NextPaymentCard({ payment, statementPayment, requestRange, sourceRange, extraDetails, salaryDisplay }: { payment:NextPayment;statementPayment?:NextPayment; requestRange:(range:FinancialRange)=>void;sourceRange?:FinancialRange; extraDetails?:ReactNode;salaryDisplay?:{title?:string;control:ReactNode;amount:ReactNode;caption:string} }) {
   const privacy=useFinancialPrivacy(), root=useRef<HTMLDivElement>(null);
   const {screen,navigate,back,controls,history,range,changesDetails}=useFinancialScreen();
+  const statementForecast=payment.kind==='payroll'?payment:statementPayment?.kind==='allowance'&&range?.valid&&statementPayment.range?.valid&&statementPayment.range.start===range.start&&statementPayment.range.end===range.end?statementPayment:null;
   const overviewCaption=payment.kind==='payroll'?(payment.estimationBasis==='operational_month'&&payment.range?`Salário · ${payment.range.start.slice(0,7).split('-').reverse().join('/')} · bruto estimado`:payment.caption.replace(', antes dos descontos','').replace(' · antes dos descontos','')):'Diárias';
   const lines=[...payment.lines].sort((a,b)=>a.iso.localeCompare(b.iso));
   const currencies=[...new Set(lines.map(line=>line.currency))];
@@ -29,12 +30,12 @@ export default function NextPaymentCard({ payment, requestRange, sourceRange, ex
     if(!focus.hasAttribute('tabindex'))focus.setAttribute('tabindex','-1');
     target.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});focus.focus({preventScroll:true});
   }
-  return <div ref={root} className="cc-payment-overview" data-financial-screen={screen} data-financial-item-count={payment.lines.length}>
+  return <div ref={root} className="cc-payment-overview" data-financial-screen={screen} data-financial-item-count={(screen==='statement'?statementForecast:payment)?.lines.length??0}>
     {screen!=='overview'&&<header className="cc-financial-screen-head"><button type="button" onClick={()=>back?back():navigate('overview')}>← Voltar</button><h2 tabIndex={-1} data-financial-screen-heading>{screen==='statement'?'Extrato':screen==='charts'?'Gráficos':screen==='changes'?'Alterações':'Detalhes do pagamento'}</h2></header>}
     {screen==='statement'&&<section className="cc-statement-summary" aria-label="Previsão da escala">
       <header><h3>Previsto</h3><FinancialPrivacyToggle iconOnly/></header>
-      {payment.kind==='payroll'&&salaryDisplay?salaryDisplay.amount:<ForecastCurrencyCarousel payment={payment}/>}
-      <small>Estimativa · recebimento não confirmado</small>
+      {payment.kind==='payroll'&&salaryDisplay?salaryDisplay.amount:statementForecast?<ForecastCurrencyCarousel payment={statementForecast}/>:<p role="status">Previsão do período indisponível.</p>}
+      <small>{payment.kind==='allowance'?'Período selecionado':'Estimativa'} · recebimento não confirmado</small>
     </section>}
     {screen!=='changes'&&payment.kind==='payroll'&&salaryDisplay?.control}
     {(screen==='statement'||screen==='charts'||screen==='changes')&&controls}
@@ -52,7 +53,7 @@ export default function NextPaymentCard({ payment, requestRange, sourceRange, ex
     </section>
     {screen!=='overview'&&<section className="cc-payment-pending" aria-label="Conferir previsão" tabIndex={-1}>
       <h3>{payment.issues.length?'Falta confirmar':'A conferir no demonstrativo'}</h3>
-      {payment.issues.length?<><p>{payment.issues[0]}</p>{payment.issues.length>1&&<details><summary>Mais {payment.issues.length-1} pendência(s)</summary><ul>{payment.issues.slice(1).map(issue=><li key={issue}>{issue}</li>)}</ul></details>}</>:<p>Data e recebimento ainda não confirmados.</p>}
+      {payment.issues.length?<><p>{payment.issues[0]}</p>{payment.issues.length>1&&<details><summary>Mais {payment.issues.length-1} pendência(s)</summary><ul>{payment.issues.slice(1).map(issue=><li key={issue}>{issue}</li>)}</ul></details>}</>:!payment.noEligibleAllowance&&<p>Data e recebimento ainda não confirmados.</p>}
       <div className="cc-financial-actions">{payment.issues.some(issue=>/escala|programação/.test(issue))&&<button onClick={()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'import'}))}>Importar escala <ChevronRight size={16} aria-hidden="true"/></button>}
       <button aria-label="Demonstrativos" onClick={()=>open(payment.kind==='allowance'?'.cc-financial-reconciliation':'.cc-salary-reference')}><FileText size={16} aria-hidden="true"/> Conferir demonstrativo <ChevronRight size={16} aria-hidden="true"/></button></div>
     </section>}
@@ -67,7 +68,7 @@ export default function NextPaymentCard({ payment, requestRange, sourceRange, ex
     </nav>
     {screen==='payment'&&<section className="cc-next-payment-lines" aria-label="Composição do pagamento">
       <header><h3>{payment.estimationBasis==='operational_month'?'Composição estimada da competência':'Extrato previsto do próximo ciclo'}</h3><span>{lines.length} itens · recebimento não confirmado</span></header>
-      {lines.map((line,index)=><details className="cc-bank-transaction" data-money-direction={privacy.hidden||line.value===null?undefined:line.value<0?'outflow':'income'} data-financial-transaction-date={line.iso} key={`${line.iso}:${line.label}:${index}`}><summary><span><strong>{line.label}</strong><small>{dateLabel(line.iso)} · competência/origem</small>{line.value!==null&&Number.isFinite(line.value)&&line.partial&&<small>Subtotal parcial conhecido</small>}{line.pendingReason&&(line.value===null||line.partial)&&<small>{line.pendingReason}</small>}{payment.kind==='allowance'&&<small>{line.currency==='BRL'?(payment.expectedPaymentDates?.BRL?`Pagamento previsto: ${dateLabel(payment.expectedPaymentDates.BRL)}`:'Pagamento BRL: calendário/ciclo a conferir'):line.expectedPaymentDate?`Pagamento previsto no dia do voo: ${dateLabel(line.expectedPaymentDate)}`:'Pagamento no dia do voo vinculado; vínculo/data não comprovados neste item.'}</small>}</span><b>{line.value===null||!Number.isFinite(line.value)?'Não informado':signed(line.value,line.currency)}</b></summary><p>{privacy.text(line.source)}</p></details>)}
+      {lines.map((line,index)=><details className="cc-bank-transaction" data-money-direction={privacy.hidden||line.value===null?undefined:line.value<0?'outflow':'income'} data-financial-transaction-date={line.iso} key={`${line.iso}:${line.label}:${index}`}><summary><span><strong>{line.label}</strong><small>{dateLabel(line.iso)} · {payment.kind==='allowance'?'referência da previsão':'competência/origem'}</small>{line.value!==null&&Number.isFinite(line.value)&&line.partial&&<small>Subtotal parcial conhecido</small>}{line.pendingReason&&(line.value===null||line.partial)&&<small>{line.pendingReason}</small>}{payment.kind==='allowance'&&<small>{line.currency==='BRL'?(payment.expectedPaymentDates?.BRL?`Pagamento previsto: ${dateLabel(payment.expectedPaymentDates.BRL)}`:'Pagamento BRL: calendário/ciclo a conferir'):line.expectedPaymentDate?`Pagamento previsto no dia do voo: ${dateLabel(line.expectedPaymentDate)}`:'Pagamento no dia do voo vinculado; vínculo/data não comprovados neste item.'}</small>}</span><b>{line.value===null||!Number.isFinite(line.value)?'Não informado':signed(line.value,line.currency)}</b></summary><p>{privacy.text(line.source)}</p></details>)}
       {!lines.length&&<p>Sem lançamentos disponíveis. Nenhum valor foi presumido.</p>}
     </section>}
     {screen==='charts'&&<section className="cc-bank-details" aria-label="Detalhes em gráficos">

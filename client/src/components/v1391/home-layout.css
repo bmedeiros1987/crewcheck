@@ -11,3 +11,14 @@ html[data-crew-theme="light"] .cz-app .cc-home-shortcuts{background:#fff}html[da
 .cc-home-layout-heading>div{flex:1 1 10rem;min-width:0;overflow-wrap:anywhere}
 .cc-home-layout-heading>button{flex:0 1 auto;max-width:100%;justify-content:center;white-space:normal}
 .cc-home-layout-heading>button>svg{flex-shrink:0}
+
+/* Icon-only trigger; its name stays available to assistive technology. */
+.cc-home-layout-heading>button.cc-home-personalize{flex:0 0 48px;width:48px;min-height:48px;padding:0}
+/* Save and cancel side by side; restoring the default is a separate, last step. */
+html body .cc-home-layout-editor>footer.cc-home-editor-actions{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+html body .cc-home-layout-editor>footer.cc-home-editor-actions>button{display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;width:100%!important;min-height:48px;padding:8px 6px;font-weight:700}
+html body .cc-home-layout-editor>footer.cc-home-editor-actions>button svg{width:18px;height:18px;flex-shrink:0}
+html body .cc-home-layout-editor>footer.cc-home-editor-actions>button.restore{grid-column:1/-1}
+html body #root .cc-home-layout-editor>footer.cc-home-editor-actions>button.primary{background:linear-gradient(135deg,#7c3aed,#2563eb)!important;color:#fff!important}
+html body #root .cc-home-layout-editor>footer.cc-home-editor-actions>button.primary svg{color:#fff!important}
+.cz-app .cc-home-shortcuts button.cc-home-shortcuts-edit{display:grid;place-items:center;width:48px;min-height:48px;padding:0}

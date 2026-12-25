@@ -15,6 +15,7 @@ import {
   isConciergeContextFreshV14341 as isConciergeContextFreshV14338,
 } from '../server/v14341/concierge-semantic.mjs';
 import { stayMenuReply } from '../server/concierge/stay-menu.mjs';
+import { replyToRestQuestion } from '../server/concierge/rest-questions.mjs';
 import * as radarEvidence from '../shared/radar-field-evidence.mjs';
 import { ciriumRadarInjectionEnabled } from '../server/cirium-radar-injection.mjs';
 import { ciriumFlexRadarOptions } from '../server/radar-paid-sources.mjs';
@@ -86,6 +87,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
   const partner = { id: 'synthetic', name: 'Synthetic gym', city: 'Guarulhos', state: 'SP', minimumPlan: 'basic', activities: ['Pilates'], openingHours: [], sourceUrl: 'https://example.invalid/synthetic' };
   let appResponse;
   const context = vm.createContext({
+    replyToRestQuestion,
     restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly,
     ...radarEvidence,
     crewcheckMenu: createTelegramMenu({}),

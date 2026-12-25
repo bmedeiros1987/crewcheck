@@ -1,0 +1,89 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Archive, Download, Trash2, Upload } from 'lucide-react';
+import { requestBlobDownload } from '@/lib/blobDownload';
+import { parsePDF, type RosterDay } from '@/lib/pdfParser';
+import { archiveRosterFiles, deleteArchivedRoster, listArchivedRosters, readArchivedPdf, type ArchivedRoster, type ArchiveReport } from '@/lib/rosterArchive';
+import './roster-archive-panel.css';
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+function periodLabel(item: ArchivedRoster): string {
+  if (!item.year || !item.month) return 'Período não identificado';
+  const label = new Date(item.year, item.month - 1, 1, 12).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+function reportLabel(report: ArchiveReport): string {
+  return [
+    plural(report.added, 'escala arquivada', 'escalas arquivadas'),
+    report.duplicates ? plural(report.duplicates, 'já estava no arquivo', 'já estavam no arquivo') : '',
+    report.unread ? plural(report.unread, 'guardada sem leitura', 'guardadas sem leitura') : '',
+  ].filter(Boolean).join(' · ');
+}
+function dayLabel(day: RosterDay): string {
+  const legs = (day.legs || []).map((leg) => `${leg.flightNumber} ${leg.origin}–${leg.destination} ${leg.departureTime}–${leg.arrivalTime}`);
+  return legs.length ? legs.join(' · ') : [day.pairingCode || day.type, day.dutyReport && day.dutyDebrief ? `${day.dutyReport}–${day.dutyDebrief}` : ''].filter(Boolean).join(' ');
+}
+
+/** History only: nothing here opens, activates, syncs or announces a roster. */
+export function RosterArchivePanel() {
+  const [items, setItems] = useState<ArchivedRoster[]>([]);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [report, setReport] = useState<ArchiveReport | null>(null);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const reading = useRef(0);
+
+  const reload = useCallback(async () => {
+    const ticket = ++reading.current;
+    try {
+      const next = await listArchivedRosters();
+      if (ticket === reading.current) setItems(next);
+    } catch (reason) {
+      if (ticket !== reading.current) return;
+      setItems([]);
+      if ((reason as { code?: string })?.code !== 'STALE_SESSION') setError(reason instanceof Error ? reason.message : 'Não consegui ler o arquivo.');
+    }
+  }, []);
+  useEffect(() => {
+    const restart = () => { setItems([]); setReport(null); setError(''); void reload(); };
+    void reload();
+    window.addEventListener('crewcheck:auth-changed', restart);
+    return () => { reading.current += 1; window.removeEventListener('crewcheck:auth-changed', restart); };
+  }, [reload]);
+
+  async function run(action: () => Promise<void>) {
+    setError('');
+    try { await action(); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não consegui concluir.'); }
+  }
+  const add = (files: File[]) => run(async () => {
+    setReport(null);
+    setProgress('Lendo arquivos…');
+    try { setReport(await archiveRosterFiles(files, parsePDF, (done, total) => setProgress(`Arquivando ${Math.min(done + 1, total)} de ${total}…`))); }
+    finally { setProgress(null); await reload(); }
+  });
+  const download = (item: ArchivedRoster) => run(async () => { requestBlobDownload(await readArchivedPdf(item.sha256), item.fileName); });
+  const remove = (item: ArchivedRoster) => run(async () => {
+    if (!window.confirm(`Remover "${item.fileName}" do arquivo deste dispositivo?`)) return;
+    await deleteArchivedRoster(item.sha256);
+    await reload();
+  });
+
+  return <section className="cc-roster-archive" aria-labelledby="cc-roster-archive-title">
+    <header><Archive aria-hidden="true"/><div><h2 id="cc-roster-archive-title">Escalas antigas</h2><p>Só para consulta. Não muda a escala ativa, o calendário, o Telegram nem os avisos. Fica salvo somente neste dispositivo, na sua conta.</p></div></header>
+    <input ref={input} hidden multiple type="file" accept=".pdf,.zip,application/pdf,application/zip" onChange={(event) => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void add(files); }}/>
+    <button type="button" className="primary" disabled={progress !== null} onClick={() => input.current?.click()}><Upload aria-hidden="true"/> {progress || 'Adicionar PDFs ou ZIP'}</button>
+    <div role="status">
+      {report && <p>{reportLabel(report)}</p>}
+      {report?.rejected.map((entry, index) => <p key={index}>{entry.fileName}: {entry.reason}</p>)}
+      {error && <p>{error}</p>}
+    </div>
+    {items.length > 0 && <ul>{items.map((item) => <li key={item.sha256}>
+      <details>
+        <summary><strong>{periodLabel(item)}</strong><small>{item.fileName}</small></summary>
+        {item.roster ? <ol>{item.roster.days.map((day, index) => <li key={index}><b>{day.date}</b> <span>{dayLabel(day)}</span></li>)}</ol>
+          : <p>Não consegui ler este PDF. O original está guardado.</p>}
+        <div><button type="button" onClick={() => void download(item)}><Download aria-hidden="true"/> Baixar PDF</button><button type="button" disabled={progress !== null} onClick={() => void remove(item)}><Trash2 aria-hidden="true"/> Remover</button></div>
+      </details>
+    </li>)}</ul>}
+  </section>;
+}

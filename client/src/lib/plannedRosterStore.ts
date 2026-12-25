@@ -14,6 +14,28 @@ export type OwnedPlannedRoster = {
 
 export const plannedRosterKey = (owner: string) => 'crewcheck_planned_roster_snapshot_v2:' + encodeURIComponent(owner);
 
+// Uma publicada por mês. A chave acima aponta para a do mês em comparação.
+const KEPT_MONTHS = 6;
+const monthlyPrefix = (owner: string) => plannedRosterKey(owner) + ':';
+const monthlyKey = (owner: string, period: { year: number; month: number }) => monthlyPrefix(owner) + period.year + '-' + String(period.month).padStart(2, '0');
+function readSnapshot(key: string): OwnedPlannedRoster | null {
+  try {
+    const item: unknown = JSON.parse(localStorage.getItem(key) || 'null');
+    return isCurrentPlannedRoster(item) ? item : null;
+  } catch { return null; }
+}
+function keepMonthly(snapshot: OwnedPlannedRoster) {
+  try {
+    localStorage.setItem(monthlyKey(snapshot.owner, snapshot.period), JSON.stringify(snapshot));
+    const prefix = monthlyPrefix(snapshot.owner), keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys.sort().slice(0, -KEPT_MONTHS)) localStorage.removeItem(key);
+  } catch { /* Sem espaço: a comparação do mês atual continua na chave principal. */ }
+}
+
 export function isCurrentPlannedRoster(value: unknown): value is OwnedPlannedRoster {
   try {
   const owner = financialRateOwner();
@@ -47,13 +69,33 @@ export function saveOwnedPlannedRoster(roster: CrewRoster, source: string, expec
     if (!owner || !expectedSession || expectedSession !== financialRateSession()) return null;
     const snapshot: OwnedPlannedRoster = {
       version: 2, owner, period: { year: roster.year, month: roster.month },
-      roster: JSON.parse(JSON.stringify(roster)), source: source || 'Escala planejada',
+      roster: JSON.parse(JSON.stringify(roster)), source: source || 'Escala publicada',
       capturedAt: new Date().toISOString(), fingerprint: rosterFingerprint(roster),
     };
     if (!isCurrentPlannedRoster(snapshot) || expectedSession !== financialRateSession()) return null;
+    const previous = readSnapshot(plannedRosterKey(owner));
+    if (previous && (previous.period.year !== roster.year || previous.period.month !== roster.month)
+      && !readSnapshot(monthlyKey(owner, previous.period))) keepMonthly(previous);
     localStorage.setItem(plannedRosterKey(owner), JSON.stringify(snapshot));
+    keepMonthly(snapshot);
     window.dispatchEvent(new CustomEvent('crewcheck:planned-roster-updated'));
     return snapshot;
+  } catch { return null; }
+}
+
+/** Publicada já guardada para o mês da escala informada; passa a ser a referência da comparação. */
+export function activatePublishedRoster(period: { year: number; month: number }, expectedSession = financialRateSession()): OwnedPlannedRoster | null {
+  try {
+    const owner = financialRateOwner();
+    if (!owner || !expectedSession || expectedSession !== financialRateSession()) return null;
+    const active = readSnapshot(plannedRosterKey(owner));
+    if (active?.period.year === period.year && active.period.month === period.month) return active;
+    const stored = readSnapshot(monthlyKey(owner, period));
+    if (!stored || stored.period.year !== period.year || stored.period.month !== period.month) return null;
+    if (active) keepMonthly(active);
+    localStorage.setItem(plannedRosterKey(owner), JSON.stringify(stored));
+    window.dispatchEvent(new CustomEvent('crewcheck:planned-roster-updated'));
+    return stored;
   } catch { return null; }
 }
 
@@ -61,6 +103,8 @@ export function clearOwnedPlannedRoster(expectedSession = financialRateSession()
   try {
     const owner = financialRateOwner();
     if (!owner || !expectedSession || expectedSession !== financialRateSession()) return false;
+    const active = readSnapshot(plannedRosterKey(owner));
+    if (active) localStorage.removeItem(monthlyKey(owner, active.period));
     localStorage.removeItem(plannedRosterKey(owner));
     window.dispatchEvent(new CustomEvent('crewcheck:planned-roster-updated'));
     return true;

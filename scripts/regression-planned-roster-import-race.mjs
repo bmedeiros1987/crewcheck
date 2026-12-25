@@ -46,5 +46,12 @@ try{
  scope.confirmRosterImport=()=>({ok:true,hasFuture:true});values.clear();writes=[];session('SYN-A');
  const first=start(),firstResolve=parseResolve;const second=start(),secondResolve=parseResolve;secondResolve({roster:incoming,source:'local'});await second;
  assert.ok(writes.includes('roster'),'latest import commits');const afterSecond=[...writes];firstResolve({roster:{...incoming,rawText:'SYNTHETIC OLDER IMPORT'},source:'local'});await first;assert.deepEqual(writes,afterSecond,'older concurrent import cannot write');assert.equal(store.loadOwnedPlannedRoster().source,'SYNTHETIC PRIVATE A');
+ // Primeira importação do mês = publicada; a seguinte é a executada e não troca a publicada.
+ values.clear();session('SYN-A');const now=auth.financialRateSession(),november={...roster,month:11,days:[{...roster.days[0],date:'10/11/2032'}]};
+ writes=[];const firstRun=start();parseResolve({roster:november,source:'local'});await firstRun;assert.ok(writes.includes('roster'));
+ assert.equal(store.loadOwnedPlannedRoster().source,'SYNTHETIC.pdf');assert.equal(store.loadOwnedPlannedRoster().period.month,11);const published=store.loadOwnedPlannedRoster().fingerprint;
+ const executed=start();parseResolve({roster:{...november,days:[{...november.days[0],dutyReport:'06:10'}]},source:'local'});await executed;assert.equal(store.loadOwnedPlannedRoster().fingerprint,published,'executed roster never replaces the published one');
+ // Sincronizar outro mês da conta não o declara como publicado.
+ assert.equal(scope.subject.preservePlannedRosterBeforeImport(captured,{...roster,month:12},now).period.month,11);
  console.log('PASS actual Home/store import races: missing/stale expected session, parsing account/logout/token/roundtrip, confirmation when async, concurrent import; no cross-account private reference or stale notifications');
 }finally{modules.cleanup();}
