@@ -125,8 +125,10 @@ assert.match(life, /Ver app na Play Store/);
 assert.match(life, /migrateLifeCompanionToPlay/);
 assert.match(life, /openLifeCompanionStore/);
 assert.match(life, /data-life-native-hold/);
-assert.match(life, /Sincronização automática indisponível nesta versão/);
-assert.match(life, /Resumos automáticos aguardam confirmação segura da conta/);
+assert.match(life, /Health Connect e Apple Health ainda não sincronizam nesta versão/);
+// Device summaries reach only the account that claimed this device.
+assert.match(life, /if \(!consent\.active \|\| link !== 'this'\)/);
+assert.match(life, /só para a conta que você escolher/);
 assert.doesNotMatch(life, /Lê automaticamente passos, sono/);
 assert.match(life, /energyScore/);
 assert.match(life, /companionSummary\.automatic/);

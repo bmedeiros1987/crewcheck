@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'client/src/lib/lifeAccountStorage.ts'
+      - 'client/src/lib/lifeCompanionLink.ts'
       - 'client/src/lib/lifeConcierge.ts'
       - 'client/src/lib/lifePlaces.ts'
       - 'client/src/components/life/**'
@@ -16,6 +17,7 @@ on:
       - 'scripts/regression-life-account-storage.cjs'
       - 'scripts/regression-life-account-boundary.cjs'
       - 'scripts/regression-life-async-owner.cjs'
+      - 'scripts/regression-life-companion-link.cjs'
       - 'scripts/ci/prefer-ubuntu-archive.py'
       - 'scripts/ci/test-prefer-ubuntu-archive.py'
       - 'scripts/ci/test-browser-mirror-coverage.py'
@@ -53,3 +55,4 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/life-browser" --ignore-scripts --no-audit --no-fund playwright@1.55.0
           node "$RUNNER_TEMP/life-browser/node_modules/playwright/cli.js" install --with-deps chromium
           MENU_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/life-browser/package.json" node scripts/regression-life-account-boundary.cjs
+          MENU_PLAYWRIGHT_PACKAGE="$RUNNER_TEMP/life-browser/package.json" node scripts/regression-life-companion-link.cjs
