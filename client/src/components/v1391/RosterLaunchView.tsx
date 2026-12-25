@@ -141,6 +141,12 @@ function monthLabel(value: string) {
   return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(year, month - 1, 1));
 }
 
+/** Same month in another year or, where the roster has a gap, the closest published one. */
+export function monthInYear(months: readonly string[], current: string, year: string): string {
+  const distance = (month: string) => Math.abs(Number(month.slice(5)) - Number(current.slice(5)));
+  return months.filter((month) => month.startsWith(`${year}-`)).reduce((best, month) => !best || distance(month) < distance(best) ? month : best, '') || current;
+}
+
 const longDate = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long' });
 const shortMonth = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, month: 'short' });
 const longWeekday = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long' });
@@ -213,6 +219,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const months = useMemo(() => Array.from(new Set(allOrdered.map(monthOf).filter(Boolean))).sort(), [allOrdered]);
   const currentMonth = isoFromDate(new Date()).slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(() => months.includes(currentMonth) ? currentMonth : months[0] || currentMonth);
+  const years = Array.from(new Set(months.map((month) => month.slice(0, 4))));
+  const selectedYear = selectedMonth.slice(0, 4);
   const [selectedDay, setSelectedDay] = useState('');
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const [focusedEventId,setFocusedEventId] = useState<string>();
@@ -362,7 +370,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
 
     <section className="cc-roster-period-v1399" aria-label="Período da escala">
 
-      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, ' $1')}</option>)}</select></label>
+      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
+      {years.length > 1 && <label><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
       <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
       <p className="cc-roster-period-count" role="status">{periodEvents.length} {periodEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
