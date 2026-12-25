@@ -1,3 +1,4 @@
+import { isEstimatedAllowanceRow } from '@/lib/latamAllowanceCatalog';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
 import { filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
 import { carePresentationForScheduleActivity } from '@/lib/scheduleActivityClassification';
@@ -114,7 +115,7 @@ type RosterFinance = {
     kmTotal?: number;
     production?: number;
     configured?: boolean;
-    config?: { pendingTariff?: { productionMonth: string; rateMonth: string; reason: string } };
+    config?: { tariffEstimate?: { km: boolean }; pendingTariff?: { productionMonth: string; rateMonth: string; reason: string } };
   };
 };
 
@@ -474,12 +475,13 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 {(eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
                   {eventPerDiems.length > 0 && <div className="cc-roster-meals-v1397">
                     <small><WalletCards/> Diárias desta programação</small>
-                    <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
+                    <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}{isEstimatedAllowanceRow(row) ? ' · estimativa' : ''}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
                   </div>}
                   {earning && <div className="cc-roster-km-gain-v1397">
                     <small><Route/> Ganho por KM</small>
                     <strong>{awaitingDecemberTariff ? 'Tarifa de dezembro/2026 pendente' : scopedFinance?.salary?.configured ? money(salaryRowsTotal([earning])) : 'Tarifa pendente'}</strong>
                     {awaitingDecemberTariff ? <p>Produção novembro/2026 · mês tarifário dezembro/2026. Aguardando INPC completo · ACT 3.2.8.{(!earning.timeKnown || !earning.distanceKnown) && ' Horários ou distância também pendentes.'}</p> : salaryRowsTotal([earning]) === null ? <p>Horários, distância ou parcelas pendentes; valor não calculável.</p> : <p>{earning.km} km · {earning.dayKm} diurnos × {money(earning.dayRateApplied)}/km · {earning.nightKm} noturnos × {money(earning.nightRateApplied)}/km</p>}
+                    {scopedFinance?.salary?.configured && scopedFinance.salary.config?.tariffEstimate?.km && salaryRowsTotal([earning]) !== null && <p data-tariff-estimate>Tarifa estimada pelo INPC de dezembro/2026. Confira com a folha.</p>}
                     {earning.payRule && <em>{earning.payRule}</em>}
                   </div>}
                 </section>}

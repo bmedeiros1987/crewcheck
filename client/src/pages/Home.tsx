@@ -154,7 +154,7 @@ import FinancialActApplicability, { AllowanceMinimumReference } from '@/componen
 import { readFinancialActApplicability, type FinancialActSnapshot } from '@/lib/financialActApplicability';
 import { financialPresetScope } from '@/lib/payrollProjectionPeriods';
 import { latamSupperReference, resolveLatamCabinAllowanceJourney, resolveAllowanceOccurrenceGeography, resolveSharedAllowanceSlot, summarizeMinimumAllowanceRows, type FinancialActPendingCause, type OwnedAllowanceValue } from '@/lib/sharedAllowanceResolution';
-import type { AllowanceSlot } from '@/lib/latamAllowanceCatalog';
+import { isEstimatedAllowanceRow, type AllowanceSlot } from '@/lib/latamAllowanceCatalog';
 import FinancialStatementReconciliation from '@/components/finance/FinancialStatementReconciliation';
 import CanonicalForecastCapture from '@/components/finance/CanonicalForecastCapture';
 import { financialRowsInRange, financialWeeks, financialRange, financialDayCoverage, allowanceSourceRange, nominalFinancialDays, type FinancialRange } from '@/lib/financialHistoryPeriods';
@@ -3888,6 +3888,8 @@ type ActCompensationConfig = {
   source: string;
   requiresManualFunction: boolean;
   pendingTariff?: { productionMonth: string; rateMonth: string; reason: 'awaiting_december_2026_inpc' };
+  /** Default rates still in use that are estimates; reviewed and manual rates never are. */
+  tariffEstimate?: { km: boolean };
 };
 type FlightEarningRow = {
   iso: string;
@@ -3988,6 +3990,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const variableReference=cabin?cabinSalaryRateReference(`${roster.year}-${String(roster.month).padStart(2,'0')}`):null;
   const pilotReference=pilotSalaryRates(`${roster.year}-${String(roster.month).padStart(2,'0')}`,act.salary,act.requiresManualFunction);
   const defaultRates=cabin?(variableReference||{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN}):pilotReference.rates;
+  const estimatedDefaults=cabin?Boolean(variableReference?.estimated):pilotReference.estimated;
   const legacyMetric = readOptionalNumberSetting('crewcheck_act_km_metric_brl');
   const dayOverride = readOptionalNumberSetting('crewcheck_act_day_km_metric_brl');
   const nightOverride = readOptionalNumberSetting('crewcheck_act_night_km_metric_brl');
@@ -3998,6 +4001,8 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const learnedReserve = confirmedRateValueAt('salary.reserveHour', effectiveDate);
   const learnedStandby = confirmedRateValueAt('salary.standbyHour', effectiveDate);
   const learnedBase = confirmedRateValueAt('salary.base', effectiveDate);
+  const kmEstimate = (dayOverride ?? legacyMetric ?? learnedDay) === null || (nightOverride ?? learnedNight) === null;
+  const hourEstimate = (reserveOverride ?? learnedReserve) === null || (standbyOverride ?? learnedStandby) === null;
   const dayKmMetric = dayOverride ?? legacyMetric ?? learnedDay ?? defaultRates.dayKm;
   const nightKmMetric = nightOverride ?? learnedNight ?? defaultRates.nightKm;
   const reserveHourMetric = reserveOverride ?? learnedReserve ?? defaultRates.reserveHour;
@@ -4018,6 +4023,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   return applyMonthlySalaryInputs({
     // This reason is specific to the documented December/2026 adjustment;
     // it neither supplies a tariff nor extends the previous reference window.
+    ...(estimatedDefaults && (kmEstimate || hourEstimate) ? { tariffEstimate: { km: kmEstimate } } : {}),
     pendingTariff: cabin && !act.requiresManualFunction && roster.year === 2026 && roster.month === 11 && cabinSalaryRatePendingScope(roster)
       && (!Number.isFinite(dayKmMetric) || !Number.isFinite(nightKmMetric))
       ? {productionMonth:'2026-11',rateMonth:'2026-12',reason:'awaiting_december_2026_inpc' as const} : undefined,
@@ -4628,6 +4634,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
       {!controls && <p className="cc-per-diem-competence">Competência: {competence}</p>}
       {rangeLabel && !controls && <p>{rangeLabel}</p>}
       <p>Estimativa por moeda · sem confirmação de pagamento.</p>
+      {forecast.monthlyRows.some(isEstimatedAllowanceRow) && <p data-tariff-estimate>Diária nacional estimada pelo INPC de dezembro/2026. Confira com o demonstrativo da LATAM.</p>}
     </section>
     </FinancialScreen>
     <FinancialActApplicability pending={forecast.monthlyUnclassifiedItems.filter(item => item.actCause && item.iso)} preset={forecast.monthlyRows.some(item=>item.rateSource?.startsWith('system_default:'))}/>
@@ -4675,7 +4682,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
       {forecast.monthlyRows.length ? [...forecast.monthlyRows].sort((a,b)=>a.iso.localeCompare(b.iso)).map((row, index) =>
         <div className="cz-finance-row" data-financial-iso={row.iso} data-financial-currency={row.currency} key={row.iso + '-' + row.label + '-' + index}>
           <span>{row.date}</span>
-          <strong>{row.label} · {row.airport}</strong>
+          <strong>{row.label} · {row.airport}{isEstimatedAllowanceRow(row) ? ' · estimativa' : ''}</strong>
           <b><MoneyText value={moneyCurrency(row.value, row.currency)}/></b>
           <details className="cc-per-diem-source"><summary>Origem e regra{row.convertedBRL === null ? ' · cotação pendente' : ''}</summary><small>{privacy.text(row.source)}</small>{row.currency!=='BRL'&&row.convertedBRL!==null&&<small>Estimativa em reais: {moneyBRL(row.convertedBRL)}</small>}{row.fxReferences?.map((quote,index)=><small key={index}>{quote.source} · referência {quote.asOf}{quote.retrievedAt?` · consulta ${quote.retrievedAt}`:''}</small>)}</details>
         </div>
@@ -4790,7 +4797,7 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
       const rowAvailable = (row: FlightEarningRow) => row.distanceKnown && row.timeKnown && Number.isFinite(row.total) && selected.some(item=>item.snapshot.salary.rows.includes(row) && item.snapshot.salary.configured && !item.snapshot.salary.config.requiresManualFunction);
       const payrollSnapshots=snapshots.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary:item.snapshot.salary,publishedDays:item.roster.days.map(day=>day.date),aircraft:item.roster.days.flatMap(day=>(day.legs||[]).map(leg=>leg.aircraftType)),presetScope:financialPresetScope(item.roster,readFinancialActApplicability())}));
       return <><Brand back/><section className="cc-per-diem-content cc-salary-history" aria-label="Previsão salarial">
-        <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact"><h1>Salário</h1><p>Estimativa do próximo ciclo</p></section></FinancialScreen>
+        <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact"><h1>Salário</h1><p>Estimativa do próximo ciclo</p>{selected.some(item=>item.snapshot.salary.config.tariffEstimate)&&<p data-tariff-estimate>Tarifas estimadas pelo INPC de dezembro/2026. Confira com a folha da LATAM.</p>}</section></FinancialScreen>
         <PayrollPaymentCard basis={basis} chooseBasis={chooseBasis} availableMonths={availableMonths} selectReferenceMonth={selectReferenceMonth} snapshots={payrollSnapshots} requestRange={requestRange} extraDetails={<><SalaryBreakdownChart gross={gross} deductions={deductionScopeReady?selected.reduce((sum,item)=>sum+item.snapshot.salary.inss+item.snapshot.salary.irrf+item.snapshot.salary.otherDeductions,0):null} net={completeNetScope?selected.reduce((sum,item)=>sum+item.snapshot.salary.net,0):null} period={`${range.start} a ${range.end}`} entries={deductionScopeReady?selected.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,inss:item.snapshot.salary.inss,irrf:item.snapshot.salary.irrf,otherDeductions:item.snapshot.salary.otherDeductions})):[]}/>{graph}</>}/>
         <FinancialScreen names={['overview','payment']}><VacationForecast/></FinancialScreen>
         <FinancialScreen names={['overview','payment']}><ThirteenthForecast snapshots={payrollSnapshots}/></FinancialScreen>

@@ -31,6 +31,10 @@ try{
  const actual=scope.load({days:[],year:2026,month:10});assert.equal(actual.dayKmMetric,reference('2026-10').dayKm);assert.notEqual(actual.dayKmMetric,.057349,'counterproof: previous printed rate understated the derived reference');
  overrides={crewcheck_act_day_km_metric_brl:2};learned={'salary.nightKm':3};const personal=scope.load({days:[],year:2026,month:10});assert.equal(personal.dayKmMetric,2);assert.equal(personal.nightKmMetric,3,'reviewed rates are never indexed a second time');assert.equal(personal.reserveHourMetric,reference('2026-10').reserveHour);
  overrides={};learned={};const december=scope.load({days:[],year:2026,month:11,rank:'CC'});assert.equal(december.dayKmMetric,reference('2026-11').dayKm);assert.equal(december.pendingTariff,undefined,'published INPC resolves December');
+ // Marca de estimativa: só nas tarifas padrão de dezembro, nunca nas conferidas ou manuais.
+ assert.equal(december.tariffEstimate?.km,true);assert.equal(actual.tariffEstimate,undefined,'November rate is not an estimate');
+ overrides={crewcheck_act_day_km_metric_brl:2};learned={'salary.nightKm':3};assert.equal(scope.load({days:[],year:2026,month:11,rank:'CC'}).tariffEstimate?.km,false,'only the hourly rates are still estimated');
+ overrides={...overrides,crewcheck_act_reserve_hour_brl:50,crewcheck_act_standby_hour_brl:17};assert.equal(scope.load({days:[],year:2026,month:11,rank:'CC'}).tariffEstimate,undefined,'reviewed rates are never marked');overrides={};learned={};
  // O aviso de tarifa pendente continua valendo quando faltar um índice.
  const published=scope.cabinSalaryRateReference;scope.cabinSalaryRateReference=()=>null;const pending=scope.load({days:[],year:2026,month:11,rank:'CC'});assert(Number.isNaN(pending.dayKmMetric));
  assert(pending.pendingTariff,'loader must expose the specific missing tariff reference');assert.deepEqual(JSON.parse(JSON.stringify(pending.pendingTariff)),{productionMonth:'2026-11',rateMonth:'2026-12',reason:'awaiting_december_2026_inpc'});

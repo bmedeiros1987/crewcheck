@@ -16,6 +16,8 @@ export function cabinSalaryRateReference(operationalMonth:string) {
  const current=steps[steps.length-1],index=salaryIndexFraction(steps);
  const indexed=(units:number,scale:number)=>Number(BigInt(units)*index.numerator)/Number(BigInt(scale)*index.denominator);
  return {version:'cabin-variable:nov2025:'+steps.map(step=>`inpc${step.inpcBasisPoints}x${step.salaryShare}`).join(':')+':v2',rateMonth:cycle.rateMonth,
+  /** Second ACT year: indexed by us, not yet checked against LATAM's own table. */
+  estimated:cycle.rateMonth>='2026-12',
   dayKm:indexed(57349,1000000),nightKm:indexed(114698,1000000),
   reserveHour:indexed(4875,100),standbyHour:indexed(1625,100),excessHour:indexed(4875,100),
   referenceEffectiveFrom:current.from+'-01',referenceEffectiveTo:current.to+'-30',
@@ -26,14 +28,14 @@ export function cabinSalaryRateReference(operationalMonth:string) {
 type PrintedRates={dayKm:number;nightKm:number;reserveHour:number;standbyHour:number};
 /** Pilotos: o valor impresso no ACT vale até a tarifa de novembro/2026; dali em diante, os
  * reajustes de ACT_INDEXATION. Depois da vigência não há valor. Função indefinida não recebe índice. */
-export function pilotSalaryRates(operationalMonth:string,printed:PrintedRates,requiresManualFunction=false):{rates:PrintedRates;description:string} {
- const unchanged={rates:printed,description:'referência ACT impressa; conferir competência'};
+export function pilotSalaryRates(operationalMonth:string,printed:PrintedRates,requiresManualFunction=false):{rates:PrintedRates;description:string;estimated:boolean} {
+ const unchanged={estimated:false,rates:printed,description:'referência ACT impressa; conferir competência'};
  const cycle=actPayrollCompetences(operationalMonth,ACT_PAYROLL_CYCLE_SOURCE);
  if(requiresManualFunction||operationalMonth<'2026-11')return unchanged;
  const steps=cycle?actIndexationAt(cycle.rateMonth):null;
- if(!cycle||!steps)return {rates:{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN},description:'Tarifa sem índice para a competência; não calculável'};
+ if(!cycle||!steps)return {estimated:false,rates:{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN},description:'Tarifa sem índice para a competência; não calculável'};
  const index=salaryIndexFraction(steps),indexed=(value:number)=>Number(BigInt(Math.round(value*1e6))*index.numerator)/Number(1000000n*index.denominator);
- return {rates:{dayKm:indexed(printed.dayKm),nightKm:indexed(printed.nightKm),reserveHour:indexed(printed.reserveHour),standbyHour:indexed(printed.standbyHour)},
+ return {estimated:true,rates:{dayKm:indexed(printed.dayKm),nightKm:indexed(printed.nightKm),reserveHour:indexed(printed.reserveHour),standbyHour:indexed(printed.standbyHour)},
   description:`Estimativa ACT · mês tarifário ${cycle.rateMonth} · `+steps.map(step=>`reajuste ${percentLabel(salaryBasisPoints(step))} em ${step.from}`).join(' · ')+'; conferir com a folha'};
 }
 

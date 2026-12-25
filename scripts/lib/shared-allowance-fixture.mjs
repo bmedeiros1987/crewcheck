@@ -1,10 +1,11 @@
 import {loadClientModules} from './ts-module-harness.mjs';
-const modules=loadClientModules({files:['client/src/lib/financialActApplicability.ts','client/src/lib/sharedAllowanceResolution.ts']});
+const modules=loadClientModules({files:['client/src/lib/financialActApplicability.ts','client/src/lib/sharedAllowanceResolution.ts','client/src/lib/latamAllowanceCatalog.ts']});
 process.once('exit',()=>modules.cleanup());
 /** Real production policy dependencies. Geometry-only tests explicitly opt into
  * invented account manual amounts; these are never ACT/default applicability. */
 export function installAllowanceDependencies(context,{manual={},stubConfig=false}={}) {
  Object.assign(context,modules.load('financialActApplicability'),modules.load('sharedAllowanceResolution'));
+ context.isEstimatedAllowanceRow=modules.load('latamAllowanceCatalog').isEstimatedAllowanceRow;
  context.FinancialActApplicability??=()=>null;
  context.AllowanceMinimumReference??=()=>null;
  if(Object.keys(manual).length){

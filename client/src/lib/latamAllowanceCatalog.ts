@@ -63,6 +63,11 @@ export interface LatamAllowanceReference {
   exactCurrentRate: false;
   rounding: 'half_up_cent_calculation_assumption';
 }
+const ESTIMATED_DOMESTIC_VERSION = 'tam-allowance-2026-12-inpc';
+/** Domestic meals indexed by us from December/2026. Taxi shares the version but is not indexed. */
+export function isEstimatedAllowanceRow(row: { label: string; rateVersion?: string }): boolean {
+  return row.label !== 'Táxi' && Boolean(row.rateVersion?.startsWith(ESTIMATED_DOMESTIC_VERSION));
+}
 export function resolveLatamAllowanceReference(input: { role: unknown; category: unknown; date: unknown; slot: unknown }): LatamAllowanceReference {
   const role = input.role === 'cabin' || input.role === 'pilot' ? input.role : null;
   const category = typeof input.category === 'string' && Object.prototype.hasOwnProperty.call(LATAM_PRINTED_ALLOWANCES, input.category) ? input.category as AllowanceCategory : null;
@@ -91,11 +96,11 @@ export function resolveLatamAllowanceReference(input: { role: unknown; category:
       const taxi = slot === 'taxi', floor = adjust(allowanceRatioMinor(10504, 755450, 725154));
       return { ...base, ...period, state: 'resolved_enterprise_reference',
         amountMinor: taxi ? 2736 : amountForSlot(adjust(10944)), computedFloorMinor: taxi ? null : amountForSlot(floor),
-        sourceKind: 'admin_enterprise_reference', version: 'tam-allowance-2026-12-inpc' + index.inpcBasisPoints + '-v1',
+        sourceKind: 'admin_enterprise_reference', version: ESTIMATED_DOMESTIC_VERSION + index.inpcBasisPoints + '-v1',
         sourceUrls: taxi ? [] : [...base.sourceUrls, index.source],
         reason: taxi
           ? 'Táxi mantido no último valor informado; a CCT não prevê reajuste automático para ele. Pagamento não confirmado.'
-          : 'Valor vigente em novembro/2026 reajustado pelo INPC de ' + percentLabel(index.inpcBasisPoints) + ' (CCT 2.4.1). Pagamento não confirmado.',
+          : 'Estimativa: valor vigente em novembro/2026 reajustado pelo INPC de ' + percentLabel(index.inpcBasisPoints) + ' (CCT 2.4.1). Pagamento não confirmado.',
         calculableReference: true };
     }
     const computed = slot === 'taxi' ? null : amountForSlot(allowanceRatioMinor(10504, 755450, 725154));
