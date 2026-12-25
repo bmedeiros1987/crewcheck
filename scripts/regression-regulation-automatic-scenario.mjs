@@ -25,6 +25,17 @@ try{
   const intl=context({...day,legs:[{...leg,destination:'EZE'}]});assert.equal(intl.form.operation,'international');assert.equal(intl.form.postFlight,'45');assert.equal(m.regulationAutomaticAssessment(intl,{...intl.form,postFlight:'30'}).engineStopLimit,null);
   const noArrival=context({...day,legs:[{...leg,arrivalTime:''}]});assert.ok(m.regulationAutomaticAssessment(noArrival,noArrival.form).normalDutyEnd,'missing arrival does not erase independent normal reference');
   const noApz=context({...day,dutyReport:null,dutyReportSource:'absent',legs:[{...leg,presentationTime:undefined}]});assert.equal(noApz.form.presentation,'');assert.equal(m.regulationAutomaticAssessment(noApz,noApz.form).normalDutyEnd,null);
+  assert.equal(m.regulationAutomaticAssessment(noApz,noApz.form).projectedDutyEnd,'2026-10-21T17:30:00.000Z','missing report does not erase the published end');
+  for(const workType of ['OP','PS']){
+   const placeholder={...leg,workType,presentationTime:leg.departureTime};
+   const copied=context({...day,dutyReport:leg.departureTime,dutyReportSource:'unknown',legs:[placeholder]});
+   assert.equal(copied.form.presentation,'','departure copied into the leg is not a published report');
+   assert.equal(m.regulationAutomaticAssessment(copied,copied.form).normalDutyEnd,null);
+   assert.equal(context({...day,legs:[placeholder]}).form.presentation,'2026-10-21T06:00','a distinct published day report survives the placeholder');
+   assert.equal(m.regulationAutomaticAssessment(copied,copied.form).lastPositioning,workType==='PS');
+  }
+  const derived=context({...day,dutyDebrief:null,dutyDebriefSource:'absent'}),utc=m.regulationAutomaticAssessment(derived,{...derived.form,offset:'+00:00'});
+  assert.equal(utc.projectedDutyEnd,'2026-10-21T09:30:00.000Z','estimated end follows the scenario offset, like the presentation');
   for(const workType of ['PS','']){const other=context({...day,legs:[{...leg,workType}]});assert.equal(other.form.composition,'','PS/unknown aircraft must not default an operating crew composition');assert.equal(m.regulationAutomaticAssessment(other,other.form).normalDutyEnd,null,'unproved PS/OP rule never becomes daily limit');}
   const ps=context({...day,legs:[{...leg,workType:'PS'}]});
   const psExplicit=m.regulationAutomaticAssessment(ps,{...ps.form,composition:'simple'});

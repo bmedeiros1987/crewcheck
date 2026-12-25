@@ -27,6 +27,24 @@ try{
  const afterWrite=createFinancialCalculationCache(),oldOwner=ctx.owner;ctx={...ctx,signature:'write-race'};
  assert.throws(()=>afterWrite.read(current,calculate,{...store,setItem(k,v){store.setItem(k,v);ctx={...ctx,owner:'different-after-write'};}}),/CONTEXT_CHANGED/);ctx={...ctx,owner:oldOwner};
  const tooLarge={...store,length:1,key:()=> 'crewcheck_financial_calculation_cache_v1:other',getItem:()=> 'x'.repeat(510000)};ctx={...ctx,signature:'budget'};assert.equal(createFinancialCalculationCache().read(current,calculate,tooLarge).state,'not_saved','cache budget never displaces other application data');
+ // CC-R065: a full month (23 duty days x 3 legs, each row carrying its flight and roster day) did not
+ // fit in the entry limit, so every opening recalculated it. It must be saved and restored exactly.
+ const leg=(d,l)=>({id:`2032-02-${d}-${l}`,flightNumber:'LA'+(3000+d*4+l),origin:['BSB','GRU','REC'][l],destination:['GRU','REC','BSB'][l],departureTime:'07:0'+l,arrivalTime:'08:5'+l,date:`${String(d).padStart(2,'0')}/02/2032`,aircraft:'320',isExtra:false,distanceKm:852.5+d,note:undefined,hotel:null});
+ const fullMonth=()=>({salary:{rows:Array.from({length:69},(_,i)=>{const d=1+Math.floor(i/3),flight=leg(d,i%3);return {...flight,label:'Produção '+flight.flightNumber,amount:i?i*1.37:NaN,event:{...flight,raw:flight},day:{date:flight.date,legs:[0,1,2].map(l=>leg(d,l))}};})},empty:{},list:[],text:'0',zero:0,no:false});
+ const monthData=new Map(),monthStore={get length(){return monthData.size;},key:i=>[...monthData.keys()][i],getItem:k=>monthData.get(k)??null,setItem:(k,v)=>monthData.set(k,v),removeItem:k=>monthData.delete(k)};
+ const monthCtx={...ctx,signature:'full-month'};let monthRuns=0;const month=()=>{monthRuns++;return fullMonth();};
+ assert(JSON.stringify(fullMonth()).length>90000,'fixture is as large as a real full month');
+ assert.equal(createFinancialCalculationCache().read(()=>monthCtx,month,monthStore).state,'calculated','a full month is saved');
+ const monthAgain=createFinancialCalculationCache().read(()=>monthCtx,month,monthStore);
+ assert.equal(monthAgain.state,'saved','a full month is reused after reopening');assert.equal(monthRuns,1);assert.deepEqual(monthAgain.value,fullMonth());
+ // A saved entry with a broken reference and a valid checksum is recalculated, never half restored.
+ const [monthSlot]=monthData.keys(),monthEntry=JSON.parse(monthData.get(monthSlot));
+ for(const damage of [v=>{v.texts.pop();},v=>{v.shapes=[];},v=>{v.root={o:[99]};},v=>{v.root=[1,2];}]){const entry=structuredClone(monthEntry);damage(entry.value);entry.checksum=digest(JSON.stringify(entry.value));monthData.set(monthSlot,JSON.stringify(entry));assert.equal(createFinancialCalculationCache().read(()=>monthCtx,month,monthStore).state,'calculated','damaged entry');}
+ // A full budget first frees this owner's entries from an earlier build, and nothing else.
+ const prefix='crewcheck_financial_calculation_cache_v1:',old=JSON.stringify({version:'earlier-build',value:'x'.repeat(240000)}),live=JSON.stringify({version:monthCtx.version,value:'x'});
+ monthData.clear();for(const [k,v] of [[prefix+encodeURIComponent(monthCtx.owner)+':2031-12:forecast',old],[prefix+encodeURIComponent(monthCtx.owner)+':2032-01:forecast',live],[prefix+'synthetic-other:2031-12:forecast',old],['unrelated-key','keep']])monthData.set(k,v);
+ assert.equal(createFinancialCalculationCache().read(()=>monthCtx,month,monthStore).state,'calculated');
+ assert.deepEqual([...monthData.keys()].filter(k=>k!==monthSlot),[prefix+encodeURIComponent(monthCtx.owner)+':2032-01:forecast',prefix+'synthetic-other:2031-12:forecast','unrelated-key']);
  const sessionCache=createFinancialCalculationCache();sessionCache.read(current,calculate,store);ctx={...ctx,session:'new-login'};assert.notEqual(sessionCache.read(current,calculate,store).state,'memory','session change drops memory');
  const invalid=createFinancialCalculationCache();assert.equal(invalid.read(current,calculate,store,()=>false).state,'calculated','invalid persisted result shape is not used');
  assert.equal(signature({b:1,a:2}),signature({a:2,b:1}));assert.notEqual(signature({a:NaN}),signature({a:null}));assert.notEqual(signature({a:0}),signature({a:NaN}));
@@ -41,8 +59,8 @@ try{
   const user=()=>JSON.parse(items.get('crewcheck_auth_user')||'null');
   const switchAccount=()=>{generation++;items.set('crewcheck_auth_user',JSON.stringify({id:'synthetic-b'}));items.set('crewcheck_auth_token','token-b');};
   const captureAuthSession=()=>{const g=generation,owner=user()?.id,token=items.get('crewcheck_auth_token');return{token,isCurrent:()=>g===generation&&owner===user()?.id&&token===items.get('crewcheck_auth_token')};};
-  const alerts=[],window={localStorage:storage,confirm:()=>{confirmations++;if(scenario==='switch-before-request'||scenario==='switch-during-confirm'&&confirmations===2)switchAccount();return scenario!=='cancel';},prompt:()=> 'EXCLUIR',location:{href:''},open:()=>{throw Error('not authorized');}};
-  const c=vm.createContext({window,getStoredUser:user,captureAuthSession,alert:x=>{alerts.push(x);if(scenario==='switch-during-alert')switchAccount();},eraseFinancialCalculationCache,fetch:async(url,options)=>{
+  const archivesErased=[],alerts=[],window={localStorage:storage,confirm:()=>{confirmations++;if(scenario==='switch-before-request'||scenario==='switch-during-confirm'&&confirmations===2)switchAccount();return scenario!=='cancel';},prompt:()=> 'EXCLUIR',location:{href:''},open:()=>{throw Error('not authorized');}};
+  const c=vm.createContext({window,getStoredUser:user,captureAuthSession,alert:x=>{alerts.push(x);if(scenario==='switch-during-alert')switchAccount();},eraseFinancialCalculationCache,eraseRosterArchive:async owner=>{archivesErased.push(owner);return true;},fetch:async(url,options)=>{
    requests++;assert.equal(options.headers.authorization,'Bearer private-token','request remains bound to initiating account');
    if(scenario==='switch'||scenario==='switch-unauthorized')switchAccount();
    return{status:scenario.includes('unauthorized')?401:scenario==='failure'?503:200,ok:!['failure','unauthorized','switch-unauthorized'].includes(scenario),json:async()=>({ok:true,deleted:scenario!=='unconfirmed',...(scenario==='switch-during-confirm'?{manageGooglePlayUrl:'https://play.google.com/store/account/subscriptions'}:{})})};
@@ -50,6 +68,9 @@ try{
   vm.runInContext(ts.transpileModule('globalThis.subject='+handler.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);await c.subject();
   assert.equal(items.get(other),'private-b','another account cache must survive');assert.equal(items.get('other-application-key'),'preserve');
   if(['success','switch','switch-during-alert','switch-during-confirm'].includes(scenario))assert(!items.has(own),'only initiating account is erased after confirmed success');else assert.equal(items.get(own),'private-a');
+  // The handler gains this call in scripts/roster-archive/apply.mjs, so raw sources never make it.
+  const confirmedDeletion=['success','blocked-erasure','switch','switch-during-alert','switch-during-confirm'].includes(scenario);
+  assert.deepEqual(archivesErased,confirmedDeletion&&handler.getText(ast).includes('eraseRosterArchive')?['synthetic-a']:[],'old-roster archive: only the initiating account, only after confirmed deletion');
   if(scenario==='success'){assert(!items.has('crewcheck_auth_token'));assert.equal(window.location.href,'/login');}
   if(scenario.startsWith('switch')){assert.equal(items.get('crewcheck_auth_token'),'token-b','new session survives');assert.equal(user().id,'synthetic-b');assert.equal(window.location.href,'','new session is not redirected');}
   if(['cancel','switch-before-request'].includes(scenario))assert.equal(requests,0);

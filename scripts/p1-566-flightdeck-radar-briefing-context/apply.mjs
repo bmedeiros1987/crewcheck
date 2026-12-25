@@ -66,12 +66,24 @@ update('client/src/pages/Home.tsx', (source) => {
     next = next.replace(anchor, `${anchor}\n  const flightSurfaceContext = (view === 'radar' || view === 'weather') ? peekPendingNavigationContext(view) : null;\n  const contextualFlightEvent = flightSurfaceContext?.programId\n    ? events.find((candidate) => candidate.id === flightSurfaceContext.programId && candidate.kind === 'flight' && !candidate.placeholder) || null\n    : null;\n  // Contexto explícito deve falhar fechado: se a programação sumiu da escala ativa,\n  // nunca substitua silenciosamente por outro voo. Entrada global continua usando flightEvent.\n  const flightSurfaceEvent = flightSurfaceContext?.programId ? contextualFlightEvent : flightEvent;`);
   }
 
+  if (next.includes("noticeEntry={Boolean(gateNoticeEvent)}")) {
+    const raw = "event={gateNoticeEvent || flightEvent} noticeEntry={Boolean(gateNoticeEvent)}/>";
+    const prepared = "event={gateNoticeEvent || flightSurfaceEvent} noticeEntry={Boolean(gateNoticeEvent)}/>";
+    const oldNotice = " : <RadarView key={gateNoticeEvent ? 'notice:'+gateNoticeEvent.id : 'radar'} " + prepared + ")}";
+    const newNotice = " : gateNoticeEvent || flightSurfaceEvent ? <RadarView key={gateNoticeEvent ? 'notice:'+gateNoticeEvent.id : 'radar'} event={(gateNoticeEvent || flightSurfaceEvent)!} noticeEntry={Boolean(gateNoticeEvent)}/> : <><Brand back/><FlightDeckContextUnavailable targetView=\"radar\"/></>)}";
+    if (!next.includes(newNotice)) {
+      if (next.includes(raw)) next = next.replace(raw, prepared);
+      if (!next.includes(oldNotice)) throw new Error(`[${MARKER}] Âncora ausente: entrada do Radar por aviso`);
+      next = next.replace(oldNotice,newNotice);
+    }
+  } else {
   next = required(
     next,
     "    {view === 'radar' && <RadarView event={flightEvent}/>}",
     "    {view === 'radar' && (flightSurfaceEvent ? <RadarView event={flightSurfaceEvent}/> : <><Brand back/><FlightDeckContextUnavailable targetView=\"radar\"/></>)}",
     'render contextual do Radar',
   );
+  }
 
   const weatherContextual = "    {view === 'weather' && (flightSurfaceEvent ? <><MeteoFollowPanel event={flightSurfaceEvent}/><WeatherView event={flightSurfaceEvent}/></> : <><Brand back/><FlightDeckContextUnavailable targetView=\"weather\"/></>)}";
   if (!next.includes(weatherContextual)) {

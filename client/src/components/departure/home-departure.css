@@ -1,0 +1,10 @@
+html body #root .cz-app[data-version] .cc-home-departure{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;width:100%;margin:0 0 14px;padding:14px 16px!important;border:1px solid #294258;border-radius:16px;background:#101c29;color:#edf4fb;text-align:left}
+html body #root .cz-app[data-version] .cc-home-departure>span{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+html body #root .cz-app[data-version] .cc-home-departure strong{font-size:calc(1.35rem * var(--cc-text-scale,1))!important;line-height:1.2;font-variant-numeric:tabular-nums;color:inherit}
+html body #root .cz-app[data-version] .cc-home-departure small{font-size:calc(.85rem * var(--cc-text-scale,1))!important;color:#b9c9d8}
+html body #root .cz-app[data-version] .cc-home-departure>svg:first-child{width:26px;height:26px;color:#4fc38a}
+html body #root .cz-app[data-version] .cc-home-departure[data-state=unknown]>svg:first-child{color:#ffc861}
+html[data-crew-theme=light] body #root .cz-app[data-version] .cc-home-departure{background:#fff;border-color:#cfd9e3;color:#10283b}
+html[data-crew-theme=light] body #root .cz-app[data-version] .cc-home-departure small{color:#4a6072}
+html[data-crew-theme=light] body #root .cz-app[data-version] .cc-home-departure>svg:first-child{color:#14764a}
+html[data-crew-theme=light] body #root .cz-app[data-version] .cc-home-departure[data-state=unknown]>svg:first-child{color:#8a4b00}

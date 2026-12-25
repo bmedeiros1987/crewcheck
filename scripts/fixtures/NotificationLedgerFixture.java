@@ -19,8 +19,9 @@ public class NotificationLedgerFixture {
   at=d.now+60_000;check(l.schedule(key,at,armed::add));String old=s.epoch;check(l.scope(""));check(s.scope.isEmpty()&&s.rows.isEmpty());check(d.cancelled.contains(key));check(!l.claim(key,old,at));check(!l.schedule(key,at,armed::add));
   check(l.scope("account-B"));check(!old.equals(s.epoch));check(l.schedule(key,at,armed::add));old=s.epoch;check(l.scope("account-A"));check(!l.claim(key,old,at));
   check(l.schedule(key,at,armed::add));old=s.epoch;d.fail=true;check(!l.scope("account-B"));check(!old.equals(s.epoch)&&s.rows.isEmpty());check(!l.claim(key,old,at));check(!l.schedule(key,at,armed::add));d.fail=false;check(l.scope("account-B"));
-  check(l.schedule(key,at,armed::add));String epoch=s.epoch;check(!l.claim("wrong",epoch,at));check(!l.claim(key,"old",at));check(!l.claim(key,epoch,at+1));d.now=at+120_001;check(!l.claim(key,epoch,at));
-  at=d.now+60_000;check(l.schedule(key,at,armed::add));d.now=at+120_000;check(l.claim(key,s.epoch,at));
+  check(l.schedule(key,at,armed::add));String epoch=s.epoch;check(!l.claim("wrong",epoch,at));check(!l.claim(key,"old",at));check(!l.claim(key,epoch,at+1));d.now=at+3_600_001;check(!l.claim(key,epoch,at));
+  at=d.now+60_000;check(l.schedule(key,at,armed::add));d.now=at+3_600_000;check(l.claim(key,s.epoch,at));
+  at=d.now+60_000;check(l.schedule(key,at,armed::add));s.rows.put(key,at+120_000);d.now=at+90_000;check(l.claim(key,s.epoch,at));
   at=d.now+60_000;check(!l.schedule(key,at,e->{throw new SecurityException();}));check(!s.rows.containsKey(key));
   s.fail=true;check(!l.scope("account-C"));check(!l.claim(key,s.epoch,at));check(!l.schedule(key,at,armed::add));s.fail=false;check(l.scope("account-C"));
   for(int i=0;i<256;i++)check(l.schedule("k"+i,d.now+60_000,armed::add));check(!l.schedule("overflow",d.now+60_000,armed::add));check(s.rows.size()==256);check(l.schedule("k0",d.now+60_000,armed::add));

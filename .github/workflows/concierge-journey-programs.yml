@@ -12,6 +12,7 @@ on:
       - 'scripts/v139/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'vendor/**'
       - '.env.example'
       - 'scripts/**'
       - 'server/**'
@@ -35,6 +36,7 @@ on:
       - 'scripts/v139/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'vendor/**'
       - '.env.example'
       - 'scripts/**'
       - 'server/**'
@@ -76,7 +78,8 @@ jobs:
           job="$RUNNER_TEMP/staged-concierge-job"
           mkdir -p "$job/dependencies"
           cp package.json package-lock.json "$job/dependencies/"
-          env -i PATH="$PATH" HOME="$job" npm ci --prefix "$job/dependencies" --cache "$job/npm-cache" --ignore-scripts --no-audit --no-fund
+          cp -R vendor "$job/dependencies/"
+          env -i PATH="$PATH" HOME="$job" npm ci --install-links --prefix "$job/dependencies" --cache "$job/npm-cache" --ignore-scripts --no-audit --no-fund
       - name: Required raw prepared parity idempotency build and final typecheck
         run: |
           set -euo pipefail

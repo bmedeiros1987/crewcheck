@@ -115,10 +115,11 @@ try {
     localStorage.setItem(searchKey, JSON.stringify({ ...search, status: 'found', expiresAt: '2030-01-11T10:00:00Z' }));
   }, { search, searchKey });
   await go('cockpit');
-  await waitLabel(smartLabel(), 'CC900', 'smart');
+  await waitLabel(smartLabel(), '01:45', 'smart'); // voo 03:00 em Brasília − 60 min no aeroporto − 15 min até lá
   await capture('Home SmartCard: confirmed same-day flight');
   await go('departure');
-  await waitLabel(departureLabel(), 'CC900', 'departure');
+  await waitLabel(departureLabel(), '01:45', 'departure');
+  assert.match(await page.locator('.cz-depart-hero').innerText(), /CC900/, 'the flight itself stays visible');
   await capture('Departure: confirmed same-day flight');
   meters = 12000;
   await go('departure');

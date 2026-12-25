@@ -71,13 +71,16 @@ export function regulationAutomaticAssessment(context:ReturnType<typeof regulati
  const finalOperating=classifications.at(-1)==='OP';
  const minimumPost=form.operation==='domestic'?30:form.operation==='international'?45:null;
  const cut=normalEnd!==null&&finalOperating&&minimumPost!==null&&post!==null&&post>=minimumPost&&tasks!==null&&stamp!==null&&normalEnd-(post+tasks)*60_000>=stamp?normalEnd-(post+tasks)*60_000:null;
+ // The published clocks belong to the scenario offset, never to the device.
+ const arrival=context.scheduledArrival!==null?explicitInstant(civil(context.scheduledArrival)+form.offset):null;
  const derivedEnd=context.plannedEndSource==='scheduled_arrival_plus_scenario_postflight'&&form.plannedEnd===context.form.plannedEnd
-  ?context.scheduledArrival!==null&&minimumPost!==null&&post!==null&&post>=minimumPost&&tasks!==null?context.scheduledArrival+(post+tasks)*60_000:null:end;
- const validEnd=derivedEnd!==null&&stamp!==null&&derivedEnd>=stamp;
+  ?arrival!==null&&minimumPost!==null&&post!==null&&post>=minimumPost&&tasks!==null?arrival+(post+tasks)*60_000:null:end;
+ // A published end stands on its own when the report is absent.
+ const validEnd=context.scoped&&derivedEnd!==null&&(stamp===null||derivedEnd>=stamp);
  const projected=validEnd&&delay!==null?derivedEnd!+delay*60_000:null;
  const iso=(value:number|null)=>value===null?null:new Date(value).toISOString();
  const margin=normalEnd!==null&&projected!==null&&tasks!==null?(normalEnd-projected)/60_000:null;
- return {version:REGULATION_AUTOMATIC_REFERENCE_VERSION,reference,referenceDutyEnd:iso(referenceEnd),normalDutyEnd:iso(normalEnd),engineStopLimit:iso(cut),projectedDutyEnd:iso(projected),marginMinutes:margin,missing,conditions,aircraft,
+ return {version:REGULATION_AUTOMATIC_REFERENCE_VERSION,reference,referenceDutyEnd:iso(referenceEnd),normalDutyEnd:iso(normalEnd),lastPositioning:classifications.at(-1)==='PS',engineStopLimit:iso(cut),projectedDutyEnd:iso(projected),marginMinutes:margin,missing,conditions,aircraft,
   evidence:{positioningSectors:hasPositioning?'LATAM_user_operational_confirmation_scenario_only':'not_applicable',regulatoryApplicability:'not_assessed',presentation:editedPresentation?'user_scenario':context.publicationReport?'published':'missing',publicationClock:form.offset===context.form.offset?'BRT_convention_not_document_confirmation':'user_scenario',composition:form.composition===context.form.composition&&automaticCompositionDefault(legs)==='simple'?'NB_scenario_default':form.composition?'user_scenario':'simple_comparison_hypothesis',acclimatization:form.acclimatization===context.form.acclimatization?'scenario_default':'user_scenario',tasks:form.tasks===context.form.tasks?'zero_scenario_default':'user_scenario',postFlight:form.postFlight===context.form.postFlight?'existing_scenario_parameter':'user_scenario'},
   state:normalEnd===null?'unavailable':'conditional',authorization:'not_assessed',operationalCompliance:'not_assessed'};
 }

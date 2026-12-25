@@ -3,6 +3,8 @@ import type { ComplianceResult, GymRecommendation } from './complianceEngine';
 import { isActionableComplianceAlert } from './complianceAlertSemantics';
 import { authFetch, getStoredUser, getToken } from './authClient';
 import { captureAuthSession as captureRosterReadSession } from './authClient';
+import { clearPendingAccountRoster, pendingAccountRosterKey, readPendingAccountRosters } from './rosterAccountPending';
+import { rosterContainsPublication, rosterImportInstant } from './rosterImportOrder';
 
 export interface DatabaseStatus {
   ok: boolean;
@@ -204,6 +206,77 @@ export async function saveRosterAnalysis(payload: SaveRosterPayload): Promise<Sa
     body: JSON.stringify(onlinePayload),
   });
   return result.roster;
+}
+
+/**
+ * Sends the imports this device could not confirm on the account, on the person's request.
+ * Each POST makes its roster the account's active one, so months go oldest import first and
+ * the roster on screen goes last. A month the account received again later is never replaced.
+ * The device history is not rewritten: a late upload is not a new import.
+ */
+export async function sendPendingRosters(current: CrewRoster): Promise<{ sent: number; newerOnAccount: number; remaining: number }> {
+  const session = captureRosterReadSession();
+  const assertSession = () => {
+    if (!session.isCurrent()) throw Object.assign(new Error('A conta mudou durante o envio da escala.'), { code: 'STALE_SESSION' });
+  };
+  const key = pendingAccountRosterKey();
+  const pending = readPendingAccountRosters(key).sort((a, b) => a.savedAt.localeCompare(b.savedAt));
+  const result = { sent: 0, newerOnAccount: 0, remaining: pending.length };
+  if (!pending.length || !hasCrewCheckAuthToken()) return result;
+
+  const periodOf = (roster: CrewRoster) => ({ crew: crewIdentityToken(roster), year: Number(roster.year), month: Number(roster.month) });
+  const same = (a: ReturnType<typeof periodOf>, b: ReturnType<typeof periodOf>) => a.crew === b.crew && a.year === b.year && a.month === b.month;
+  const post = async (payload: SaveRosterPayload) => {
+    const response = await jsonFetch<{ ok: boolean }>('/api/rosters', { method: 'POST', body: JSON.stringify(payload) });
+    assertSession();
+    if (!response?.ok) throw new Error('Envio da escala não confirmado.');
+  };
+  const payloadOf = (item: LocalHistoryItem): SaveRosterPayload => ({ roster: item.roster, compliance: item.compliance, gym: item.gym, sourceFileName: item.sourceFileName });
+
+  let onAccount: SavedRosterSummary[];
+  try {
+    const listed = await jsonFetch<{ ok: boolean; rosters: SavedRosterSummary[] }>('/api/rosters?limit=72&manager=1', { cache: 'no-store' });
+    assertSession();
+    if (!listed?.ok || !Array.isArray(listed.rosters)) return result;
+    onAccount = listed.rosters;
+  } catch {
+    assertSession();
+    return result;
+  }
+
+  const history = readLocalHistory();
+  const onScreen = periodOf(current);
+  let replacedActive = false;
+  for (const item of [...pending.filter((entry) => !same(entry, onScreen)), ...pending.filter((entry) => same(entry, onScreen))]) {
+    const saved = history.find((entry) => same(periodOf(entry.roster), item));
+    const newer = onAccount.find((entry) => crewIdentityToken(entry) === item.crew && Number(entry.year) === item.year
+      && Number(entry.month) === item.month && (rosterImportInstant(entry.createdAt) ?? 0) > Date.parse(item.savedAt));
+    if (saved && newer) {
+      // Either another device imported this month later, or this very upload arrived and only its answer was lost.
+      const remote = (await openSavedRoster(newer.id, newer).catch(() => null))?.roster;
+      assertSession();
+      if (!remote) break;
+      if (rosterContainsPublication(remote, saved.roster) && rosterContainsPublication(saved.roster, remote)) result.sent += 1;
+      else result.newerOnAccount += 1;
+    } else if (saved) {
+      try {
+        await post(payloadOf(saved));
+      } catch {
+        assertSession();
+        break;
+      }
+      result.sent += 1;
+      replacedActive = !same(item, onScreen);
+    }
+    clearPendingAccountRoster(item, key);
+    result.remaining -= 1;
+  }
+  if (replacedActive && current.days?.length) {
+    // Another month was sent last and is now active on the account: put the one in use back.
+    const saved = history.find((entry) => same(periodOf(entry.roster), onScreen));
+    if (saved) await post(payloadOf(saved)).catch(() => assertSession());
+  }
+  return result;
 }
 
 function assertExpectedRosterPeriod(roster: CrewRoster, expected?: Pick<SavedRosterSummary, 'year' | 'month'>): void {
@@ -551,7 +624,7 @@ export async function getStoredStats(): Promise<StoredStatsResponse> {
 
 const LEGACY_LOCAL_HISTORY_KEY = 'crewcheck_local_history_v1';
 
-function localHistoryKey(): string {
+export function localHistoryKey(): string {
   try {
     const user = getStoredUser();
     const raw = String(user?.id || user?.email || 'anon').trim().toLowerCase();

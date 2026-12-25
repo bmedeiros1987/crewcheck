@@ -1,4 +1,5 @@
 import { payrollMonthBounds } from './financialPayrollPeriods';
+import { actIndexationAt, salaryBasisPoints } from './actIndexation';
 
 export const FINANCIAL_SOURCES = Object.freeze({
   cabin:'https://aeronautas.org.br/wp-content/uploads/2025/12/20251208-ACT-Aeronautas-Comissarios-25-27_v9-site.pdf',
@@ -14,17 +15,21 @@ const printedFloors = {cabin:{probation:269480,regular:301365},copilot:{probatio
 const roles=new Set(Object.keys(printedFloors));
 
 /** A floor including CO is not a guaranteed individual base salary. No writes,
- * automatic adoption, annual carry-forward or second indexation take place. */
+ * automatic adoption or adjustment beyond ACT_INDEXATION takes place. */
 export function salaryFloorReference(args:{company:string;role:FinancialCrewRole;stage:EmploymentStage;month:string}) {
-  if(args.company!=='TAM'||!roles.has(args.role)||!['probation','regular'].includes(args.stage)||!payrollMonthBounds(args.month)||args.month<'2025-12'||args.month>'2026-11')return null;
+  if(args.company!=='TAM'||!roles.has(args.role)||!['probation','regular'].includes(args.stage)||!payrollMonthBounds(args.month))return null;
+  const steps=actIndexationAt(args.month);if(!steps)return null;
+  const current=steps[steps.length-1];
   const printedMinor=printedFloors[args.role][args.stage];
-  const amountMinor=Number((BigInt(printedMinor)*10209n+5000n)/10000n);
-  return Object.freeze({id:`${FLOOR_REFERENCE_VERSION}:${args.role}:${args.stage}`,version:FLOOR_REFERENCE_VERSION,
+  // Each yearly adjustment applies to the floor in force, already in cents.
+  const amountMinor=steps.reduce((minor,step)=>Number((BigInt(minor)*BigInt(10000+salaryBasisPoints(step))+5000n)/10000n),printedMinor as number);
+  const version=steps.length===1?FLOOR_REFERENCE_VERSION:`tam-floor-with-co:${current.from}:inpc${current.inpcBasisPoints}:v1`;
+  return Object.freeze({id:`${version}:${args.role}:${args.stage}`,version,
     company:'TAM' as const,role:args.role,stage:args.stage,month:args.month,currency:'BRL' as const,amountMinor,
     kind:'derived_floor_including_co' as const,includesCO:true as const,individualSalaryGuaranteed:false as const,
-    requiresConfirmation:true as const,effectiveFrom:'2025-12-01',effectiveTo:'2026-11-30',
-    printedMinor,adjustmentBasisPoints:209,inpcBasisPoints:418,
-    sources:Object.freeze([args.role==='cabin'?FINANCIAL_SOURCES.cabin:FINANCIAL_SOURCES.pilots,FINANCIAL_SOURCES.inpc]),
+    requiresConfirmation:true as const,effectiveFrom:current.from+'-01',effectiveTo:current.to+'-30',
+    printedMinor,adjustmentBasisPoints:salaryBasisPoints(current),inpcBasisPoints:current.inpcBasisPoints,
+    sources:Object.freeze([args.role==='cabin'?FINANCIAL_SOURCES.cabin:FINANCIAL_SOURCES.pilots,...steps.map(step=>step.source)]),
     clauses:'2.3.1/2.3.2',unconfigured:Object.freeze(['chiefSupplement','personalDeductions'])});
 }
 

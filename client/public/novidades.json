@@ -1,0 +1,328 @@
+[
+ {
+  "id": "2026-12-25-chefe-mes",
+  "date": "25/12/2026",
+  "title": "Voou como chefe no mês? Marque tudo de uma vez",
+  "items": [
+   "No extrato do salário, toque em \"Sou chefe em\" no mês desejado: os voos daquele mês já aparecem marcados. Os outros meses não mudam.",
+   "Desmarque só os voos em que você não foi chefe. O que você já tinha marcado continua igual."
+  ],
+  "technical": [
+   "Voo extra (PS/DFS) ou cancelado não é pré-marcado. A resposta por trecho vence o perfil; o perfil vale só no mês escolhido e nunca é deduzido.",
+   "\"Marcar todos\" grava a resposta apenas dos voos do período na tela."
+  ]
+ },
+ {
+  "id": "2026-12-25-diarias-arquivo",
+  "date": "25/12/2026",
+  "title": "Escalas antigas e diárias de dezembro",
+  "items": [
+   "Guarde suas escalas antigas em Histórico de escalas, sem trocar a escala atual.",
+   "A refeição de dezembro está confirmada. O que ainda é estimativa aparece marcado."
+  ],
+  "technical": [
+   "#1445: arquivo local por conta (IndexedDB), PDFs ou ZIP, sem duplicar.",
+   "#1442: tarifas de dezembro/2026 pelo INPC marcadas como estimativa; pilotos com reajuste de 2,09% desde 12/2025."
+  ]
+ },
+ {
+  "id": "2026-12-25-chefe",
+  "date": "25/12/2026",
+  "title": "Voou como chefe? Marque a estrela",
+  "items": [
+   "No extrato do salário, toque em Chefe nos voos em que você exerceu a função.",
+   "O app estima a gratificação; desmarcar tira só ela, sem mexer em KM ou diárias."
+  ],
+  "technical": [
+   "Estimativa: 40% do salário-base ÷ 30 por jornada + 10% do valor dos KM do trecho. Divisor e arredondamento da rubrica 1037 ainda não confirmados.",
+   "Valor manual por trecho continua com prioridade."
+  ]
+ },
+ {
+  "id": "2026-12-25-km-noturno",
+  "date": "25/12/2026",
+  "title": "Previsão de salário mais próxima do real",
+  "items": [
+   "KM noturno agora conta das 18h às 6h, como a empresa paga.",
+   "Voo que vira para domingo ou feriado é dividido no minuto certo.",
+   "Voos para Sinop, Juazeiro do Norte, Campina Grande e outros destinos agora entram na previsão."
+  ],
+  "technical": [
+   "Tarifa majorada dividida por minuto às 06:00, 18:00 e meia-noite; antes era 22:00–05:00 e pelo dia da partida.",
+   "Coordenadas de 66 aeroportos da América do Sul e do Caribe acrescentadas; a distância segue geográfica."
+  ]
+ },
+ {
+  "id": "2026-12-25-ferias-13",
+  "date": "25/12/2026",
+  "title": "Férias, 13º e PPR em recibos separados",
+  "items": [
+   "Envie o PDF e veja líquido, depósito e descontos num quadro simples.",
+   "O adiantamento do 13º aparece destacado, sem contar duas vezes.",
+   "Esses pagamentos não se misturam com o salário do mês."
+  ],
+  "technical": [
+   "Recibo de férias lido pelas colunas; o desdobramento por mês só confere o líquido.",
+   "Diárias: aceita a linha final do dia que traz só o total."
+  ]
+ },
+ {
+  "id": "2026-12-25-holerite-diarias",
+  "date": "25/12/2026",
+  "title": "Holerite e diárias lidos direto do PDF",
+  "items": [
+   "O holerite mensal da LATAM agora é lido por completo.",
+   "O demonstrativo de diárias também, com cada refeição no seu dia.",
+   "Se algum valor não fechar, o app pede sua conferência."
+  ],
+  "technical": [
+   "Cabeçalho Empresa/CNPJ/Unidade Organizacional aceito; antes só Cargo.",
+   "Diárias: tabela DATA VOO … TOTAL DIA, com total do dia conferido.",
+   "Férias, 13º e PPR ainda pedem revisão separada."
+  ]
+ },
+ {
+  "id": "2026-12-25-total-do-dia",
+  "date": "25/12/2026",
+  "title": "Escala sem valores repetidos",
+  "items": [
+   "Total do dia separado do quadro e mais fácil de ler.",
+   "O total só aparece quando soma mais de um valor.",
+   "Início e fim do descanso lado a lado."
+  ],
+  "technical": [
+   "Valores e cálculos não mudaram.",
+   "O build tenta de novo quando o servidor do modelo de leitura de imagens falha."
+  ]
+ },
+ {
+  "id": "2026-12-25-mapa-do-mes",
+  "date": "25/12/2026",
+  "title": "Mapa do mês mais claro",
+  "items": [
+   "Nome certo das cidades: João Pessoa, Porto Seguro, Goiânia, Foz do Iguaçu e outras.",
+   "O mapa liga só as cidades que você voou.",
+   "Botões e lista de cidades mais compactos."
+  ],
+  "technical": [
+   "Os nomes também aparecem na escala, nos voos e nos pernoites.",
+   "Continua uma única imagem por abertura do mapa. Sem consultas pagas novas."
+  ]
+ },
+ {
+  "id": "2026-12-25-tempo-convites",
+  "date": "25/12/2026",
+  "title": "Alertas de tempo na hora certa",
+  "items": [
+   "Alerta de tempo só perto do voo: 3 h antes da saída e 2 h antes do pouso.",
+   "O mesmo boletim não gera aviso repetido.",
+   "Convite repetido a um colega não desfaz mais a conexão já aceita."
+  ],
+  "technical": [
+   "Reúne #1031 e a parte essencial de #893.",
+   "Sem consultas pagas novas e sem canal novo."
+  ]
+ },
+ {
+  "id": "2026-12-25-concierge-avisos",
+  "date": "25/12/2026",
+  "title": "Concierge e avisos mais confiáveis",
+  "items": [
+   "Escala importada: o app avisa se ela não foi salva no Concierge.",
+   "Avisos do navegador: dá para concluir uma desativação que ficou pendente.",
+   "Ao trocar de conta, os avisos da conta anterior são fechados."
+  ],
+  "technical": [
+   "Reúne #1328 e #1354.",
+   "Não ativa nenhum canal novo e não faz consultas pagas."
+  ]
+ },
+ {
+  "id": "2026-12-25-feriados",
+  "date": "25/12/2026",
+  "title": "Feriados no calendário e no Salário",
+  "items": [
+   "Domingos e feriados nacionais destacados na escala.",
+   "Salário: voos em feriado nacional entram na tarifa de domingo e feriado.",
+   "Configurações: mostra o nome que você confirmou no perfil."
+  ],
+  "technical": [
+   "Reúne #969 e #1110.",
+   "Feriados da cidade ou do estado ainda não são reconhecidos sozinhos.",
+   "Sem consultas pagas novas."
+  ]
+ },
+ {
+  "id": "2026-12-25-radar-despertar",
+  "date": "25/12/2026",
+  "title": "Radar, hora de acordar e Salário",
+  "items": [
+   "Radar: horários certos em João Pessoa e matrícula do avião quando a fonte informa.",
+   "Pernoite: copie a hora de acordar para o Relógio do celular.",
+   "Concierge: resposta mais curta quando não há academia confirmada na cidade.",
+   "Salário e Diárias abrem no topo da tela.",
+   "Publicada x executada: mostra o que falta para calcular."
+  ],
+  "technical": [
+   "Reúne #1388, #1383, #1355 e #1182, além da #1435.",
+   "Sem consultas pagas novas."
+  ]
+ },
+ {
+  "id": "2026-12-25-voo-repetido",
+  "date": "25/12/2026",
+  "title": "Salário sem voo contado em dobro",
+  "items": [
+   "Salário: um voo que aparece em dois dias da escala agora soma os KM uma vez só.",
+   "Concierge: mostra quando a escala no Telegram está antiga."
+  ],
+  "technical": [
+   "A projeção do salário passou a usar a conferência de retorno entre saídas de mesmo número (parte de #1414).",
+   "Reúne #1397 (testes de aviso de portão) e a parte do app da #1415."
+  ]
+ },
+ {
+  "id": "2026-12-25-concierge",
+  "date": "25/12/2026",
+  "title": "Concierge mais prático no Telegram",
+  "items": [
+   "Aviso no Telegram antes da apresentação. Ative em Menu → Concierge Telegram.",
+   "Os botões do Telegram não expiram mais, e o menu ficou mais curto.",
+   "Novo Status: sua próxima programação em um toque.",
+   "Dúvidas de repouso: a mesma resposta no app e no Telegram."
+  ],
+  "technical": [
+   "Reúne #1399, #1400 e #1403. O aviso usa o bot e a fila que já existem, sem serviço pago.",
+   "Admin: \"Testar Asaas\" só consulta a conta e o webhook; não cria cobrança.",
+   "WhatsApp continua desligado: depende de conta e custo por mensagem."
+  ]
+ },
+ {
+  "id": "2026-12-25-rodape-rapido",
+  "date": "25/12/2026",
+  "title": "Rodapé mais rápido e igual em todas as telas",
+  "items": [
+   "Rodapé: o botão acende na hora, a Escala abre bem mais rápido e a barra não muda mais de tamanho.",
+   "Atalhos do Início: sem repetir a tela em que você já está.",
+   "Regulamentação: apresentação, previsão e corte dos motores mais corretos.",
+   "Salário: o histórico acompanha as mudanças do mês."
+  ],
+  "technical": [
+   "Troca Início → Escala, mês cheio simulado e processador 4x mais lento: de 7,7 s para 1,7 s.",
+   "Reaproveita a lógica de #1416 e a parte segura de #1369; inclui #1380.",
+   "Android: testes do relógio usam o espelho do Google, porque o Maven Central limitava o GitHub."
+  ]
+ },
+ {
+  "id": "2026-12-25-escala-aims",
+  "date": "25/12/2026",
+  "title": "Escala AIMS mais fácil de ler",
+  "items": [
+   "Escala AIMS: o zoom não encolhe mais demais, e um toque volta a 100% no mesmo dia.",
+   "Conexões curtas: o voo seguinte continua no dia certo.",
+   "Mesmo voo em dois dias seguidos: os dois contam, com os quilômetros de cada um.",
+   "Regulamentação: simule um atraso e veja o repouso que sobra."
+  ],
+  "technical": [
+   "Reúne #1398, #1418, #1413 e #1396.",
+   "Play: o fluxo de teste interno publica só o mostrador do relógio (com.crewcheck.watch.app).",
+   "#1402 ficou de fora: aceitar nomes antigos de chaves pode ligar consultas pagas de radar."
+  ]
+ },
+ {
+  "id": "2026-12-25-financeiro",
+  "date": "25/12/2026",
+  "title": "Início mais claro, salário e 13º sozinhos",
+  "items": [
+   "Início: apresentação em destaque, decolagem, pouso e limite da jornada logo na primeira tela.",
+   "Saída Inteligente: \"Saia às…\" já no início. Fora de base, o horário considera o voo para assumir.",
+   "Jornada: corrigida a hora de liberação, que podia mostrar a duração do último voo e deixar a margem negativa sem motivo.",
+   "Escala: na virada do mês, vale a escala importada por último, igual no início e no calendário.",
+   "Novidades: o aviso agora é só um botão \"O que mudou\". Toque nele para ver todas as atualizações.",
+   "Salário: mostra o total estimado já com o descanso remunerado (DSR), sem precisar preencher nada.",
+   "Valores de dezembro: tarifas, pisos e diárias atualizados com o INPC de 4,89%.",
+   "13º: aparece pronto, com as duas parcelas. Mude só o salário ou os meses, se precisar.",
+   "Jornada: o limite mostra como foi calculado e a etiqueta \"Provisório\" enquanto a tripulação não for confirmada.",
+   "Escala: a primeira importada do mês é a publicada. As seguintes são a executada.",
+   "Importação: nova animação de voo no lugar do avião girando."
+  ],
+  "technical": [
+   "Incorpora a #1422 (jornada e margem na tela inicial).",
+   "normalizeRosterDays descarta como liberação o relógio igual à duração da última etapa e usa chegada + 30 min como estimativa; vale para escalas já salvas.",
+   "As notas saíram do pacote principal: /novidades.json é lido só ao abrir /atualizacoes.",
+   "Saída com voo: decolagem − 60 min no aeroporto − deslocamento estimado; a tela inicial não faz consultas pagas.",
+   "client/src/lib/actIndexation.ts concentra os reajustes: um novo INPC é uma linha e corrige KM, reserva, sobreaviso, pisos e diária nacional.",
+   "INPC de 12 meses até nov/2026: 4,89% (IBGE, tabela 1736), aplicado integralmente conforme CCT 2.2.2, 2.3, 2.4.1, 3.2.7 e 3.2.8.",
+   "A estimativa (DSR 8/22 ou 9/21, piso como salário-base quando não informado, INSS/IRRF de 2026) fica separada da composição conferida por holerite.",
+   "A publicada passa a ser guardada por mês (até 6 meses por conta neste aparelho)."
+  ]
+ },
+ {
+  "id": "2026-12-24-simbolos",
+  "date": "24/12/2026",
+  "title": "Telas mais limpas e com símbolos",
+  "items": [
+   "Início: o calendário com o dia de hoje abre a escala direto em hoje.",
+   "Rodapé: \"Escala\" mostra o dia de hoje no ícone e abre o mês completo.",
+   "Voltar: o botão mostra o símbolo da tela para onde você vai.",
+   "Radar: os botões não são mais cortados, e \"Acompanhados\" ficou mais espaçado.",
+   "Personalizar: Salvar e Cancelar lado a lado, com Restaurar padrão embaixo.",
+   "Menos textos e explicações nas telas principais."
+  ],
+  "technical": [
+   "O corte no hover vinha de overflow:hidden em .cz-tool-actions somado a translateY(-1px).",
+   "Abrir em hoje ou pelo rodapé não altera a preferência de visualização salva.",
+   "scripts/ui-symbols roda por último na preparação e falha se Brand ou BottomNav mudarem."
+  ]
+ },
+ {
+  "id": "2026-12-24-radar-diarias",
+  "date": "24/12/2026",
+  "title": "Radar, diárias e avisos mais claros",
+  "items": [
+   "Radar: o portão informado aparece direto no cartão. Toque no ícone de informação para lembrar que ele pode mudar.",
+   "Diárias: o valor na tela inicial considera o ciclo de pagamento certo, inclusive perto das férias.",
+   "Diárias: pernoite sem horário na escala fica como pendente, em vez de mostrar um valor que pode estar errado.",
+   "Extrato: as datas de cada diária estão mais fáceis de entender.",
+   "Madrugadas: o alerta separa jornadas seguidas de noites seguidas.",
+   "Lembretes: os avisos param quando você sai ou troca de conta."
+  ],
+  "technical": [
+   "#1395: portão reportado no cartão do Radar, sem mudar autorização, cache ou disparo de avisos.",
+   "#1374, #1356 e #1360: fontes do ciclo no FlightDeck, intervalo sem evidência fica pendente e rótulos de data.",
+   "#1378: texto e evidência do alerta noturno; critérios do motor e janela de 168h inalterados.",
+   "#1353: lembretes do navegador vinculados à sessão que os agendou.",
+   "#1343: aria-current no menu inferior."
+  ]
+ },
+ {
+  "id": "2026-12-24-login-home",
+  "date": "24/12/2026",
+  "title": "Login, tela inicial e tripulação",
+  "items": [
+   "Login: com internet lenta, o app não volta mais sozinho para uma conta de que você já saiu.",
+   "Tela inicial: a escala ativa vem sempre primeiro, sem se misturar com voos antigos.",
+   "CrewTopia: nomes da tripulação que ocupam mais de uma linha são lidos corretamente."
+  ],
+  "technical": [
+   "PR #1427, que reúne #1424, #1329, #1337 e #1371.",
+   "#1371: cálculo de INSS e IRRF do 13º de 2026, ainda sem ligação com a interface."
+  ]
+ },
+ {
+  "id": "2026-12-22-base",
+  "date": "24/12/2026",
+  "title": "Melhorias acumuladas desde novembro",
+  "items": [
+   "Radar: portão em destaque e detalhes do voo separados.",
+   "Escala: correção da data de chegada em alguns voos.",
+   "Avisos de portão: ao tocar, abre o voo certo.",
+   "Salário e diárias: explicações mais claras sobre o que ainda falta para calcular.",
+   "Segurança: componentes internos atualizados."
+  ],
+  "technical": [
+   "14 merges entre 0f8f89e (17/11) e 1dee6361 (22/12), parados porque o Auto-Deploy do Render estava desligado.",
+   "Inclui #1385, #1391, #1390, #1393, #1366, #1373 e as correções de dependências #1384, #1389, #1411 e #1421."
+  ]
+ }
+]

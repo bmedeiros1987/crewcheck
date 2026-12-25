@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluateCriticalWeatherDelivery } from './server/weather/critical-observation.mjs';
+import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from './server/weather/critical-observation.mjs';
 import './server/telegram-fast-ack.mjs';
 import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
@@ -1251,6 +1251,8 @@ async function handleAviationWeather(req, res, url) {
         tafDecoded: decodeTafPtBr(taf.raw, icao),
         source: { metar: metar.source || '', taf: taf.source || '' },
         provider: { metar: metar.provider || '', taf: taf.provider || '' },
+        official: { metar: metar.official === true, taf: taf.official === true },
+        available: { metar: metar.ok === true, taf: taf.ok === true },
         observedAt: { metar: metar.observedAt || '', taf: taf.observedAt || '' },
         cache: { metar: metar.cache, taf: taf.cache },
         monitoring: aviationReportMetrics(metar.raw),
@@ -2940,8 +2942,23 @@ async function handleTelegramRosterSync(req, res, url) {
   }
   const roster = body.roster;
   if (!roster || !Array.isArray(roster.days) || !roster.days.length) return sendJson(res, 400, { ok: false, message: 'Escala sem dias válidos.' });
-  const snapshot = await conciergeSaveSnapshotAsync(profile, roster, { source: String(body.source || 'app'), fileName: String(body.fileName || ''), diagnostics: body.diagnostics || null });
-  return sendJson(res, 200, { ok: true, linked: profile.linked, diagnostics: snapshot?.diagnostics, updatedAt: snapshot?.updatedAt, message: profile.linked ? 'Escala sincronizada com o Concierge Telegram.' : 'Escala preparada. Vincule o Telegram para consultar pelo bot.' });
+  // This receipt belongs only to app roster-sync. Other writer/loader contracts
+  // remain unchanged. A failed ACK does not prove the durable write was absent.
+  let snapshot = null;
+  let cache = 'unconfirmed', persistence = 'unconfirmed';
+  try {
+    snapshot = conciergeSaveSnapshot(profile, roster, { source: String(body.source || 'app'), fileName: String(body.fileName || ''), diagnostics: body.diagnostics || null, premiumAccess: user.premiumAccess, subscriptionPlan: user.subscriptionPlan, subscriptionStatus: user.subscriptionStatus, preferences: { premiumAccess: user.premiumAccess, subscriptionPlan: user.subscriptionPlan, subscriptionStatus: user.subscriptionStatus, userRole: user.role || body.rank || body.role || '', conciergeName: existingSnapshot?.preferences?.conciergeName || DEFAULT_CONCIERGE_NAME } });
+    if (snapshot) {
+      try {
+        if (JSON.stringify(conciergeSnapshotForProfile(profile)) === JSON.stringify(snapshot)) cache = 'updated';
+      } catch { /* Local readback is unconfirmed; still attempt durable persistence. */ }
+      if (await conciergeDbPut(`snapshot:${snapshot.key}`, snapshot) === true) persistence = 'confirmed';
+    }
+    if (cache !== 'updated' || persistence !== 'confirmed') throw Error('CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED');
+  } catch {
+    return sendJson(res, 503, { ok: false, code: 'CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED', cache, persistence, message: 'Sincronização do Concierge não confirmada. A escala continua no app.' });
+  }
+  return sendJson(res, 200, { ok: true, cache, persistence: 'confirmed', linked: profile.linked, diagnostics: snapshot.diagnostics, updatedAt: snapshot.updatedAt, message: 'Escala salva no Concierge.' });
 }
 async function handleTelegramConciergeAsk(req, res) {
   if (req.method !== 'POST') return sendJson(res, 200, { ok: true, commands: ['/hoje','/amanha','/proximo','/escala','/radar','/saida','/metar','/hoteis','/academias','/rotina','/diarias','/conformidade'], message: 'Concierge pronto.' });
@@ -3422,7 +3439,11 @@ async function handleTelegramSetupWebhook(req, res) {
     const data = await response.json().catch(() => ({}));
     const menu = await configureTelegramBotMenu();
     const diagnostic = await telegramWebhookDiagnostic();
-    return sendJson(res, 200, { ok: Boolean(response.ok && data.ok !== false && diagnostic.ok), configured: true, expectedWebhookUrl: webhookUrl, telegramDescription: safeText(data?.description).slice(0, 180), menu, diagnostic, message: response.ok && data.ok !== false ? 'Webhook e menu do bot atualizados.' : safeText(data?.description || 'Webhook não atualizado agora.') });
+    const webhookOk = Boolean(response.ok && data.ok === true && diagnostic.ok);
+    const menuOk = Boolean(menu.commands && menu.menuButton);
+    const message = !webhookOk ? safeText(data?.description || 'Webhook não validado agora.')
+      : menuOk ? 'Webhook e menu do bot atualizados.' : 'Webhook validado; menu do bot não configurado por completo.';
+    return sendJson(res, 200, { ok: webhookOk && menuOk, configured: true, expectedWebhookUrl: webhookUrl, telegramDescription: safeText(data?.description).slice(0, 180), menu, diagnostic, message });
   } catch {
     return sendJson(res, 200, { ok: false, configured: true, expectedWebhookUrl: webhookUrl, message: 'Webhook não atualizado agora.' });
   }
@@ -3455,11 +3476,11 @@ async function configureTelegramBotMenu() {
     try {
       const response = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       const result = await response.json().catch(() => ({}));
-      return Boolean(response.ok && result.ok !== false);
+      return Boolean(response.ok && result.ok === true && result.result === true);
     } catch { return false; }
   };
   const [commandsOk, buttonOk] = await Promise.all([
-    call('setMyCommands', { commands, language_code: 'pt-br' }),
+    call('setMyCommands', { commands, language_code: 'pt' }),
     call('setChatMenuButton', { menu_button: { type: 'commands' } }),
   ]);
   return { commands: commandsOk, menuButton: buttonOk };
@@ -3615,10 +3636,10 @@ function conciergeWeatherCandidates(snapshot = {}, now = new Date()) {
       const key = `${conciergeRecordDateKey(record)}:${flight}:${index}`;
       const origin = airportIcao(leg?.origin || '');
       const destination = airportIcao(leg?.destination || '');
-      if (/^[A-Z]{4}$/.test(origin) && now.getTime() >= departure.getTime() - 180 * 60_000 && now.getTime() <= departure.getTime() + 30 * 60_000) {
+      if (/^[A-Z]{4}$/.test(origin) && weatherFlightWindow({ departure: departure.getTime(), arrival: arrival.getTime(), role: 'origin', now: now.getTime() }).eligible) {
         candidates.push({ key, role: 'origem', station: origin, flight, scheduledAt: departure, route: `${leg?.origin || origin} → ${leg?.destination || destination}` });
       }
-      if (/^[A-Z]{4}$/.test(destination) && now.getTime() >= arrival.getTime() - 120 * 60_000 && now.getTime() <= arrival.getTime() + 45 * 60_000) {
+      if (/^[A-Z]{4}$/.test(destination) && weatherFlightWindow({ departure: departure.getTime(), arrival: arrival.getTime(), role: 'destination', now: now.getTime() }).eligible) {
         candidates.push({ key, role: 'destino', station: destination, flight, scheduledAt: arrival, route: `${leg?.origin || origin} → ${leg?.destination || destination}` });
       }
     }

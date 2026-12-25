@@ -43,7 +43,7 @@ try {
  for(const role of ['guest','visitor']){data.set('crewcheck_auth_user',JSON.stringify({id:'synthetic-a',role}));assert.equal(j.readFinancialActApplicability().state,'unavailable');}login('synthetic-a');
  const args={category:'domestic',slot:'mainMeal',date:'2026-01-01',context:j.readFinancialActApplicability(),owned:null};
  assert.equal(r.resolveSharedAllowanceSlot(args).value,109.44);
- assert.equal(r.resolveSharedAllowanceSlot({...args,date:'2026-12-01'}).kind,'pending');
+ assert.equal(r.resolveSharedAllowanceSlot({...args,date:'2026-12-01'}).value,114.79);assert.equal(r.resolveSharedAllowanceSlot({...args,date:'2027-12-01'}).kind,'pending');
  assert.equal(r.resolveSharedAllowanceSlot({...args,category:'north_america'}).kind,'reference');
  assert.equal(r.resolveSharedAllowanceSlot({...args,category:'mexico'}).kind,'pending');
  login('synthetic-b');const unknown=j.readFinancialActApplicability();assert.equal(r.resolveSharedAllowanceSlot({...args,context:unknown}).kind,'pending');

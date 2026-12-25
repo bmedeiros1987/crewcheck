@@ -1,4 +1,7 @@
 import type {PayrollPage} from './privatePayrollExtraction';
+// Printed crew allowance report: exact column header, then one closed grammar per dated row.
+const reportHeader=/^\s*DATA VOO\s+VOO\s+ORIG\s+DEST\s+APRE\s+MOTOR\s+MOTOR\s+JORNADA\s+DIARIA\s+DIARIA\s+TOTAL DIA\s*$/;
+const reportRow=/^\s*(\d{2})\/(\d{2})\/(\d{4})(?:\s+(?:\d{1,5}|(?!(?:CAFE|CEIA|TAXI)\b)[A-Z]{1,4}))?(?:\s+[A-Z]{3}\s+[A-Z]{3})?(?:\s+\d{2}:\d{2}){0,4}(?:\s+(CAFE|ALMOCO|JANTAR|CEIA|TAXI)\s+R\$\s*(\S+))?(?:\s+R\$\s*(\S+))?\s*$/;
 type Rubric='breakfast'|'lunch'|'dinner'|'supper'|'taxi';
 const aliases:Record<string,Rubric>={CAFE:'breakfast',ALMOCO:'lunch',JANTAR:'dinner',CEIA:'supper',TAXI:'taxi'};
 const validDay=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
@@ -14,10 +17,29 @@ export function reconcileAllowanceOccurrences(pages:readonly PayrollPage[],from:
  // Section ambiguity survives a physical page break. A repeated report/period
  // header is not evidence that an advance section ended. Dates themselves do
  // not carry across pages: a new dated row retains its own page/line origin.
- let historical=false,ambiguous=false;
+ let historical=false,ambiguous=false,report=false;const dayTotals=new Map<string,number>();
  for(const page of pages){let date='',dateLine=0;
   page.text.split(/\r?\n/).forEach((text,index)=>{
    const line=text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+   if(reportHeader.test(line)){report=true;historical=false;ambiguous=false;return;}
+   if(report){
+    const row=reportRow.exec(line);
+    if(!row){
+     // Footers may repeat on each page; any other money or dated line is not understood.
+     if(!/TOTAL\s+DEPOSITADO/.test(line)&&/R\$|US\$|€|£|^\s*\d{2}\/\d{2}\/\d{4}|\b(?:CAFE|ALMOCO|JANTAR|CEIA|TAXI)\b/.test(line))invalid=true;
+     return;
+    }
+    const iso=`${row[3]}-${row[2]}-${row[1]}`;
+    if(!validDay(iso)||iso<from||iso>through){invalid=true;return;}
+    const minor=(token:string)=>/^(?:\d+|\d{1,3}(?:\.\d{3})+),\d{2}$/.test(token)?Number(token.replace(/[.,]/g,'')):NaN;
+    // The last flight of the day may carry only the day total, with no meal of its own.
+    if(row[6]!==undefined){const total=minor(row[6]);if(!Number.isSafeInteger(total)||dayTotals.has(iso))invalid=true;else dayTotals.set(iso,total);}
+    if(!row[4])return;
+    const amountMinor=minor(row[5]),rubric=aliases[row[4]],where={page:page.page,origin:page.origin||'document-logical' as const,line:index+1,rubric,amountMinor};
+    if(!Number.isSafeInteger(amountMinor)){invalid=true;return;}
+    result.unitCandidates.push(where);result.rows.push({...where,dateLine:index+1,iso});result.counts[rubric]=(result.counts[rubric]||0)+1;
+    return;
+   }
    if(/ADIANTAMENTO/.test(line)){date='';dateLine=0;historical=true;return;}
    if(/TOTAL\s+DEPOSITADO|PAGAMENTO/.test(line)){date='';dateLine=0;return;}
    const dates=[...line.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)].map(x=>x[1]);
@@ -57,6 +79,8 @@ export function reconcileAllowanceOccurrences(pages:readonly PayrollPage[],from:
    }
   });
  }
+ // The day total printed by the company must equal the rows read for that day.
+ for(const [iso,total] of dayTotals)if(result.rows.filter(row=>row.iso===iso).reduce((sum,row)=>sum+row.amountMinor,0)!==total)invalid=true;
  const sum=result.rows.reduce((total,row)=>total+BigInt(row.amountMinor),0n);
  if(result.rows.length&&sum<=BigInt(Number.MAX_SAFE_INTEGER))result.sumMinor=Number(sum);
  result.datedRowsComplete=!unresolved&&!invalid&&result.sumMinor!==null;

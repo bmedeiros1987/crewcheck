@@ -9,9 +9,8 @@ export default function PwaUpdateNotice(){
  if(native||state.phase==='idle'||state.deferred)return null;
  return <aside className="cc-play-update-notice cc-pwa-update-notice" aria-label="Atualização do CrewCheck">
  <strong>{state.phase==='ready'?'Versão nova preparada':'Atualização disponível'}</strong>
- <p role="status">{state.phase==='ready'?'A atualização foi ativada. Esta tela não foi recarregada.':state.phase==='activating'?'Confirmando a ativação…':state.phase==='error'?'A ativação não foi confirmada. Sua tela continua aberta.':'Os arquivos da nova versão foram baixados.'}</p>
- <p>Formulários, importações e ações desta tela continuam aqui. Abra a versão nova em outra aba quando quiser.</p>
+ <p role="status">{state.phase==='ready'?'A atualização foi ativada. Esta tela não foi recarregada.':state.phase==='activating'?'Confirmando a ativação…':state.phase==='error'?'A ativação não foi confirmada. Sua tela continua aberta.':'O que está aberto nesta tela não se perde.'}</p>
  {!state.online&&<p>Sem conexão. A atualização permanece adiada.</p>}
- <div className="cc-play-update-actions"><button type="button" onClick={deferPwaUpdate}>Depois</button>{state.phase==='ready'?<a href="/" target="_blank" rel="noopener noreferrer" aria-disabled={!state.online} onClick={event=>{if(!state.online)event.preventDefault();}}>Abrir versão nova</a>:<button type="button" disabled={!state.online||state.phase==='activating'} onClick={()=>{void requestPwaUpdate();}}>{state.phase==='error'?'Tentar novamente':'Atualizar agora'}</button>}</div>
+ <div className="cc-play-update-actions"><button type="button" onClick={deferPwaUpdate}>Depois</button><a className="cc-pwa-whats-new" href="/atualizacoes" target="_blank" rel="noopener">O que mudou</a>{state.phase==='ready'?<a href="/" target="_blank" rel="noopener noreferrer" aria-disabled={!state.online} onClick={event=>{if(!state.online)event.preventDefault();}}>Abrir versão nova</a>:<button type="button" disabled={!state.online||state.phase==='activating'} onClick={()=>{void requestPwaUpdate();}}>{state.phase==='error'?'Tentar novamente':'Atualizar agora'}</button>}</div>
  </aside>;
 }

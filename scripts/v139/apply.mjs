@@ -219,6 +219,9 @@ await import('../p1-infobip-whatsapp-off/apply.mjs');
 await import('../telegram-concierge-menu/apply.mjs');
 await import('../departure-roster-projection/apply.mjs');
 await import('../follow-flight/apply.mjs');
+await import('../ui-symbols/apply.mjs');
+await import('../home-departure/apply.mjs');
+await import('../roster-archive/apply.mjs');
 
 }
 

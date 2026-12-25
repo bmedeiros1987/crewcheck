@@ -4,7 +4,7 @@ import fs from 'node:fs';import vm from 'node:vm';import ts from 'typescript';im
 import {loadClientModules} from './lib/ts-module-harness.mjs';
 
 // Real selectors/store, synthetic accounts and memory only. No account migration.
-const modules=loadClientModules({files:['personalAllowanceReference','financialStatementLearning','ownerPerDiemReview','financialAmounts','financialSettingStore','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialForecastPeriods','rosterDayAllowanceSummary','rosterDisplayDate','financialPrivacyPreference','scheduleActivityClassification','rosterPresentation'].map(name=>'client/src/lib/'+name+'.ts')});
+const modules=loadClientModules({files:['latamAllowanceCatalog','personalAllowanceReference','financialStatementLearning','ownerPerDiemReview','financialAmounts','financialSettingStore','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialForecastPeriods','rosterDayAllowanceSummary','rosterDisplayDate','financialPrivacyPreference','scheduleActivityClassification','rosterPresentation'].map(name=>'client/src/lib/'+name+'.ts')});
 const previous={localStorage:globalThis.localStorage,window:globalThis.window},navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
 const memory=new Map(),queues=new Map();let beforeLock=()=>{},writes=0;
 globalThis.localStorage={getItem:key=>memory.get(key)??null,setItem:(key,value)=>{writes++;memory.set(key,String(value));}};
@@ -101,7 +101,8 @@ try{
  const reactFixture={...React,useSyncExternalStore:(subscribe,snapshot,serverSnapshot)=>React.useSyncExternalStore(subscribe,snapshot,clientPrivacySnapshot?snapshot:serverSnapshot)};
  const shell={
   'lucide-react':new Proxy({},{get:()=>decoration}),
-  './useRosterLayout':{useRosterLayout:()=>({layout:'list',zoom:'month',choose(){},chooseZoom(){},message:''})},
+  '@/components/navigation/HeaderSymbols':{TodayCalendarIcon:decoration,BackSymbol:decoration},
+  './useRosterLayout':{useRosterLayout:()=>({layout:'list',zoom:'month',choose(){},chooseZoom(){},showOnce(){},message:''})},
   '@/lib/navigationContext':{peekPendingNavigationContext:()=>null,setPendingNavigationContext(){}},
   '@/lib/rosterFocus':{consumePendingRosterFocus:()=>null},
   '../alerts/AlertRosterNavigation':{AlertRosterNavigation:decoration},

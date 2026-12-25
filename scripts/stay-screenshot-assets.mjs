@@ -28,7 +28,14 @@ for (const asset of manifest.assets) {
     if (!bytes && localModels) bytes = await readFile(path.join(localModels, asset.name));
     if (!bytes) {
       const url = `https://raw.githubusercontent.com/naptha/tessdata/${manifest.modelsRevision}/${manifest.modelsDirectory}/${asset.name}`;
-      const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
+      // The host sometimes answers 5xx for a moment. Same pinned URL, same size and hash checks below.
+      let response;
+      for (let attempt = 1; ; attempt += 1) {
+        response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
+        if (response.status < 500 || attempt === 4) break;
+        await response.body?.cancel();
+        await new Promise(resolve => setTimeout(resolve, attempt * 3_000));
+      }
       if (!response.ok) throw new Error(`Pinned OCR model download failed (${response.status})`);
       if (Number(response.headers.get('content-length')) > 3_000_000) throw new Error('Unexpected OCR model size');
       bytes = Buffer.from(await response.arrayBuffer());

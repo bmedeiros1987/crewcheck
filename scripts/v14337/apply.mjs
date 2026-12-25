@@ -76,7 +76,7 @@ const menuDrawerBlock = `function MenuDrawer({ open, close, view, setView, actio
     { title: 'Hoje', items: [
       ['cockpit','FlyDeck','Sequência operacional do dia',HomeIcon],
       ['roster','Escala oficial','Todos os dias e programações',CalendarDays],
-      ['compare','Planejado x atual','Mudanças da escala publicada',GitCompareArrows],
+      ['compare','Publicada x executada','Mudanças da escala publicada',GitCompareArrows],
     ] },
     { title: 'Preparação', items: [
       ['departure','Saída Inteligente','Quando sair, rota e trânsito',Navigation],

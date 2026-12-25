@@ -42,6 +42,7 @@ assert.ok(links, 'Use actual prepared production CSS, not a mock stylesheet');
 const entry = `
 import React, {useState,useEffect,useMemo} from 'react';
 import {alertText} from '@/lib/alertExperienceText';
+import {BackSymbol,TodayCalendarIcon} from '@/components/navigation/HeaderSymbols';
 import PresentationStayManagerView from '@/components/v1391/PresentationStayManagerView';
 import {isFinancialSetting,readFinancialSetting,writeFinancialSetting} from '@/lib/financialSettingStore';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';

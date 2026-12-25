@@ -16,12 +16,12 @@ class Response:
 
 class Session:
     def __init__(self, state=m.PUBLISHED, fail=False):
-        self.state, self.fail, self.calls = state, fail, []
+        self.state, self.fail, self.redirect_options = state, fail, []
 
     def request(self, method, url, **kwargs):
         assert method == 'GET' and '/edits' not in url and m.PACKAGE in url
         assert 'com.crewcheck.watch.app' not in url and 'json' not in kwargs
-        self.calls.append(url)
+        self.redirect_options.append(kwargs.get('allow_redirects'))
         if self.fail:
             raise TimeoutError('synthetic sensitive text must never be emitted')
         from urllib.parse import unquote
@@ -32,7 +32,7 @@ for state in (m.PUBLISHED, 'RELEASE_LIFECYCLE_STATE_IN_REVIEW',
               'RELEASE_LIFECYCLE_STATE_DRAFT', 'NEW_UNKNOWN_STATE'):
     session = Session(state)
     report = m.inspect(session)
-    assert len(session.calls) == len(m.TRACKS)
+    assert session.redirect_options == [False] * len(m.TRACKS), 'Expected one direct GET per track'
     assert report['publicationAllowed'] is False and report['productionEligibility'] == 'unknown'
     assert report['completeVersionInventory'] is False
     assert report['tracks']['production']['releases'][0]['versionCodes'] == [144200]
@@ -143,6 +143,34 @@ for code in (True, 144200.5, '00144200', '１４４２００', '1e5', '', -1, 21
     assert result['tracks']['production']['state'] == 'unverified'
     assert m.inspection_failed(result) is True
 print('PASS: malformed version codes are not coerced/truncated into release evidence')
+
+
+class ActiveArtifactsSession(MixedSession):
+    def __init__(self, release):
+        super().__init__({})
+        self.release = release
+
+    def request(self, method, url, **kwargs):
+        result = super().request(method, url, **kwargs)
+        if self.calls[-1] == 'production':
+            return PayloadResponse({'releases': [self.release]})
+        return result
+
+
+release = {'track': 'production', 'releaseLifecycleState': m.PUBLISHED}
+for valid in (release, {**release, 'activeArtifacts': []}):
+    report = m.inspect(ActiveArtifactsSession(valid))
+    assert report['tracks']['production']['releases'] == [{'state': m.PUBLISHED, 'versionCodes': []}]
+    assert report['readAccessVerified'] is True and m.inspection_failed(report) is False
+
+for invalid in ({}, '', None, {'versionCode': 144200}, [None], [{}], ['synthetic sensitive artifact']):
+    report = m.inspect(ActiveArtifactsSession({**release, 'activeArtifacts': invalid}))
+    assert report['tracks']['production'].get('state') == 'unverified'
+    assert 'releases' not in report['tracks']['production']
+    assert report['readAccessVerified'] is False and m.inspection_failed(report) is True
+    assert report['publicationAllowed'] is False
+    assert 'synthetic sensitive artifact' not in str(report)
+print('PASS: only an omitted or empty artifact list can represent no active artifacts')
 
 
 class ReportedShapeSession:

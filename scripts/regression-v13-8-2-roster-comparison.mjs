@@ -89,7 +89,7 @@ assert.match(packageJson, /"version":\s*"13\.8\.2"/);
 assert.match(home, /type PlannedRosterSnapshot/);
 assert.match(home, /preservePlannedRosterBeforeImport/);
 assert.match(home, /CompareRosterView/);
-assert.match(home, /Planejado x atual/);
+assert.match(home, /Publicada x executada/);
 assert.match(home, /Não é marcada como realizada sem espelho de voo/);
 assert.match(home, /opensComparison \? 'compare' : 'roster'/);
 assert.match(styles, /\.cz-compare-change\.lost-rest/);
