@@ -24,8 +24,8 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const orig
 const { chromium } = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import.meta.url)('playwright');
 const browser = await chromium.launch({ headless: true });
 const matrix = [];
-for (const theme of ['light', 'dark']) for (const name of ['limit', 'over', 'none']) matrix.push({ theme, name, width: 390, scale: 1 });
-for (const language of ['pt', 'en', 'es', 'fr', 'it', 'de']) matrix.push({ theme: 'light', name: 'limit', width: 320, scale: 2, language });
+for (const theme of ['light', 'dark']) for (const name of ['limit', 'over', 'none', 'extra']) matrix.push({ theme, name, width: 390, scale: 1 });
+for (const language of ['pt', 'en', 'es', 'fr', 'it', 'de']) for (const name of ['limit', 'extra']) matrix.push({ theme: 'light', name, width: 320, scale: 2, language });
 try {
   for (const { theme, name, width, scale, language = 'pt' } of matrix) {
     const id = `${name}-${language}-${theme}-${width}`;
@@ -39,7 +39,7 @@ try {
     const page = await context.newPage(), errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(`${origin}/?case=${name}`); await page.locator('[data-night-monitor]').waitFor();
     const level = meter => page.locator(`[data-night-meter="${meter}"]`).getAttribute('data-night-level');
-    assert.deepEqual([await level('streak'), await level('window')], { limit: ['limit', 'limit'], over: ['limit', 'over'], none: ['ok', 'ok'] }[name], id);
+    assert.deepEqual([await level('streak'), await level('window')], { limit: ['limit', 'limit'], over: ['limit', 'over'], none: ['ok', 'ok'], extra: ['extra', 'ok'] }[name], id);
     assert.equal(await page.locator('[data-night-notice]').count(), name === 'limit' ? 1 : 0, `${id}: notice only before the fifth`);
     const cards = await page.locator('.cc-alert-card h2').allTextContents();
     if (language === 'pt') assert.equal(cards.filter(text => /madrugada/i.test(text)).length, name === 'over' ? 1 : 0, `${id}: ${cards}`);

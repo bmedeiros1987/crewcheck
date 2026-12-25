@@ -163,7 +163,7 @@ export function analyzeNightMonitor(roster: CrewRoster): NightMonitor & { legalR
   const { nightOps } = getActRulesForProfile(getLegalProfile(roster));
   const events = buildCanonicalRosterEvents(roster);
   const sequence = publishedNightJourneySequence(events, isActiveDuty, nightOps.resetAfterFreeHours, hasMadrugadaDuty);
-  return { ...buildNightMonitor(sequence, events, nightOps), legalReference: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}` };
+  return { ...buildNightMonitor(sequence, events, nightOps, roster.base), legalReference: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}` };
 }
 
 export interface GymRecommendation {
@@ -2418,8 +2418,12 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
 
   // Enrich after the raw/prepared calculation, preserving its exact boundaries.
   const nightEvidenceEvents = buildCanonicalRosterEvents(roster);
-  const nightEvidenceSequence = publishedNightJourneySequence(nightEvidenceEvents, isActiveDuty, actRules.nightOps.resetAfterFreeHours, hasMadrugadaDuty);
-  const nightMonitor = buildNightMonitor(nightEvidenceSequence, nightEvidenceEvents, actRules.nightOps);
+  const publishedSequence = publishedNightJourneySequence(nightEvidenceEvents, isActiveDuty, actRules.nightOps.resetAfterFreeHours, hasMadrugadaDuty);
+  const nightMonitor = buildNightMonitor(publishedSequence, nightEvidenceEvents, actRules.nightOps, roster.base);
+  // A evidência do alerta é a mesma sequência mostrada no painel.
+  const streakIds = new Set(nightMonitor.streak.map(item => item.journeyId));
+  const nightEvidenceSequence = { ...publishedSequence, maxConsecutive: nightMonitor.streak.length, longest: publishedSequence.journeys.filter(journey => streakIds.has(journey.journeyId)) };
+  if (nightMonitor.streakLevel !== 'over') alerts = alerts.filter(alert => !/^Madrugadas (?:trabalhadas )?consecutivas/.test(alert.title));
   // As 168h contam da apresentação publicada (art. 42; ACT 3.3.14), não da primeira decolagem.
   metrics.maxNightOps168hCount = nightMonitor.busiest?.nights.length || 0;
   for (const alert of alerts) {
@@ -2437,7 +2441,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     }
     alert.dateEvidence = nightSequenceEvidence(nightEvidenceSequence, nightEvidenceEvents, pending);
     alert.evidence = `Contagem comprovada: ${nightEvidenceSequence.maxConsecutive} jornada(s); possível: ${nightEvidenceSequence.maxPossibleConsecutive}. Datas da programação: ${[...new Set(alert.dateEvidence.map(row => row.date))].join(', ')}. Uma contagem por jornada, mesmo com várias etapas ou passagem da meia-noite.`;
-    alert.details = `Critério aplicado: atividade trabalhada que toca 00:00–06:00 BRT; referência de ${limits.maxConsecutiveNightOps} jornadas consecutivas. Jornada diurna comprovada interrompe a sequência; ${actRules.nightOps.resetAfterFreeHours}h livres comprovadas a reiniciam. HSB/reserva sem acionamento não contam como trabalho, mas disponibilidade aberta impede presumir tempo livre. Início/término ausentes mantêm a hipótese pendente. As datas clicáveis são as da programação, que podem diferir da data civil após a meia-noite. A terceira jornada tem exceção quando é extra a serviço no retorno à base contratual, encerra a jornada e não houve atuação na tripulação antes dela nessa jornada. Atenção para revisão, sem afirmar infração automática.`;
+    alert.details = `Critério aplicado: atividade trabalhada que toca 00:00–06:00 BRT; referência de ${limits.maxConsecutiveNightOps} jornadas consecutivas. A sequência zera com uma programação sem madrugada no meio, com uma noite sem trabalho de 00:00 a 06:00 ou com ${actRules.nightOps.resetAfterFreeHours}h livres comprovadas; a lei e o ACT não definem esse ponto, e este é o critério do CrewCheck. HSB/reserva sem acionamento não contam como trabalho, mas disponibilidade aberta impede presumir tempo livre. Início/término ausentes mantêm a hipótese pendente. As datas clicáveis são as da programação, que podem diferir da data civil após a meia-noite. A terceira jornada tem exceção quando é extra a serviço no retorno à base contratual, encerra a jornada e não houve atuação na tripulação antes dela nessa jornada. Atenção para revisão, sem afirmar infração automática.`;
   }
 
   // Um único alerta de madrugadas. O sobreaviso sem acionamento não é trabalho: aparece no painel de
@@ -2452,8 +2456,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     const program = (item: NightMonitor['journeys'][number]) => `${item.nights.join(' e ')}${item.label ? ` (${item.label})` : ''}`;
     const facts: string[] = [], programs: string[] = [];
     if (sequenceAlert) {
-      const run = nightMonitor.runs.find(items => items.length === nightMonitor.maxConsecutive) || [];
-      facts.push(`${nightMonitor.maxConsecutive} jornadas seguidas de madrugada; o limite é ${limits.maxConsecutiveNightOps}`);
+      const run = nightMonitor.streak;
+      facts.push(`${run.length} jornadas seguidas de madrugada; o limite é ${limits.maxConsecutiveNightOps}`);
       if (run.length) programs.push(`Em sequência: ${run.map(program).join(', ')}`);
     }
     if (nightsOver) {

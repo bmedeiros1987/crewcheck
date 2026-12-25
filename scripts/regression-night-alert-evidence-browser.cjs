@@ -45,13 +45,13 @@ function swap({owner,roster,returnBefore=false}) {
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'roster'})));await page.locator('.cc-roster-premium-v1397').getByRole('heading',{name:'Escala',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Voltar ao alerta',exact:true}).count(),0);assert.equal(await page.locator('[data-roster-iso="2032-09-30"]').count(),0);
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'alerts'})));assert.equal(await page.getByRole('button',{name:/Abrir .* na escala/}).count(),0);
-  const pending={...kind,days:[{...night('01/10/2032','LA9904'),dutyDebrief:null,dutyDebriefSource:undefined},{date:'02/10/2032',year:2032,month:10,type:'HSB',pairingCode:'HSB',dutyReport:'12:00',dutyReportSource:'published',legs:[]},{...night('09/10/2032','LA9905'),dutyReport:'20:10',dutyDebrief:'01:00',legs:[{flightNumber:'LA9905',origin:'GRU',destination:'REC',departureTime:'20:50',arrivalTime:'00:30',presentationTime:'20:10',workType:'OP'}]}]};
+  const pending={...kind,days:[{...night('01/10/2032','LA9904'),dutyDebrief:null,dutyDebriefSource:undefined},{date:'02/10/2032',year:2032,month:10,type:'CRM',pairingCode:'CRM',dutyReport:'08:00',dutyReportSource:'published',legs:[]}]};
   await page.evaluate(swap,{owner:'pending-qa',roster:pending});await page.locator('.cz-app[data-view="cockpit"]').waitFor();
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'alerts'})));
   const pendingDetails=page.locator('.cc-alert-center details').filter({has:page.locator('summary').filter({hasText:'Sequência de madrugadas indeterminada'})});
   await pendingDetails.waitFor();await pendingDetails.locator('summary').click();assert.match(await pendingDetails.innerText(),/Contagem comprovada: 1 jornada\(s\); possível: 2/);
   assert.equal(await page.locator('.cc-alert-card').filter({has:page.getByRole('heading',{name:/^(?:Jornadas consecutivas com trabalho de madrugada|Madrugadas seguidas acima do limite)/})}).count(),0,'possible sequence is not a confirmed three-night warning');
-  for(const date of ['01/10/2032','09/10/2032']) {
+  for(const date of ['01/10/2032','02/10/2032']) {
    await pendingDetails.getByRole('button',{name:'Abrir '+date+' na escala',exact:true}).click();await page.getByRole('button',{name:'Voltar ao alerta',exact:true}).click();
    await pendingDetails.waitFor();assert.equal(await pendingDetails.getAttribute('data-alert-selected'),'true');assert.equal(await pendingDetails.getAttribute('open'),'');
    assert.equal(await page.getByText('Esta ocorrência mudou ou não está mais na escala selecionada.',{exact:true}).count(),0,'existing pending occurrence remains findable on return');
@@ -73,20 +73,28 @@ function swap({owner,roster,returnBefore=false}) {
    overnight('25/10/2032','13:45','00:55','21:45','00:25','GRU','REC','LA9904'),
    overnight('26/10/2032','17:10','02:10','23:45','01:40','REC','GRU','LA9905'),
   ]};
-  await page.evaluate(swap,{owner:'civil-nights-qa',roster:twoPairs});
-  await page.locator('.cz-app[data-view="cockpit"]').waitFor();
-  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'alerts'})));
+  const open=async(owner,days)=>{
+   await page.evaluate(swap,{owner,roster:{...kind,days}});await page.locator('.cz-app[data-view="cockpit"]').waitFor();
+   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'alerts'})));await page.locator('[data-night-monitor]').waitFor();
+  };
+  // Nights 23, 24 | 26, 27: the night of 25 was not worked, so the panel and the alerts both say two in a row.
+  await open('civil-nights-qa',twoPairs.days);
+  assert.equal(await page.locator('[data-night-meter="streak"]').getAttribute('data-night-level'),'limit');
+  assert.match(await page.locator('[data-night-meter="streak"]').innerText(),/2 de 2/);
+  assert.match(await page.locator('[data-night-meter="window"]').innerText(),/4 de 4/);
+  assert.equal(await card.count(),0,'two pairs of nights are not four in a row');
+  // Nights 23, 24, 25 in a row: panel and alert agree on three.
+  await open('three-nights-qa',[...twoPairs.days.slice(0,2),overnight('25/10/2032','03:40','11:15','04:15','07:00','GRU','REC','LA9906')]);
+  assert.equal(await page.locator('[data-night-meter="streak"]').getAttribute('data-night-level'),'over');
   await card.waitFor();
   const summary=await card.innerText();
-  assert.match(summary,/4 jornadas seguidas de madrugada; o limite é 2/);
-  for(const night of ['23/10/2032','24/10/2032','26/10/2032','27/10/2032'])assert(summary.includes(night+' ('),night);
+  assert.match(summary,/3 jornadas seguidas de madrugada; o limite é 2/);
+  for(const night of ['23/10/2032','24/10/2032','25/10/2032'])assert(summary.includes(night+' ('),night);
   await card.locator('summary').click();
   const details=await card.innerText();
-  assert.match(details,/4 jornadas seguidas tocaram a madrugada/);
-  assert.match(details,/23\/10\/2032, 24\/10\/2032, 26\/10\/2032, 27\/10\/2032/);
-  assert.match(details,/Máximo de noites seguidas: 2/);
-  assert.match(details,/janela de 168h na escala: 4/);
-  assert.equal(await card.getByRole('button',{name:/Abrir .* na escala/}).count(),4);
+  assert.match(details,/3 jornadas seguidas tocaram a madrugada/);
+  assert.match(details,/23\/10\/2032, 24\/10\/2032, 25\/10\/2032/);
+  assert.equal(await card.getByRole('button',{name:/Abrir .* na escala/}).count(),3);
   await card.getByRole('button',{name:'Abrir 22/10/2032 na escala',exact:true}).click();
   await page.locator('.cc-roster-premium-v1397').getByRole('heading',{name:'Escala',exact:true}).waitFor();
   await page.locator('[data-roster-iso="2032-10-22"]').first().waitFor();
@@ -94,7 +102,7 @@ function swap({owner,roster,returnBefore=false}) {
   await page.getByRole('button',{name:'Voltar ao alerta',exact:true}).click();
   await card.waitFor();
   assert.equal(await card.getAttribute('data-alert-selected'),'true');
-  console.log('PASS civil-night pattern '+timezoneId+': 4 night journeys, 2 consecutive civil nights, 4 in 168h, overnight link opens published duty date');
+  console.log('PASS civil-night pattern '+timezoneId+': two pairs are 2 in a row and 4 in 168h, three adjacent nights warn, overnight link opens published duty date');
   assert.deepEqual(errors,[]);await context.close();console.log('PASS actual compiled app '+timezoneId+': dates/evidence, repeated date opens and returns, offscreen dates, close, account switch, pending lower/upper count and return; synthetic, all APIs intercepted');
  }}finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

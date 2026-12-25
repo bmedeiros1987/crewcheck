@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { analyzeNightMonitor } from '../../lib/complianceEngine';
-import { consecutiveLevel, fullWindowAhead, windowLevel, type NightJourney, type NightLevel } from '../../lib/nightMonitor';
+import { fullWindowAhead, windowLevel, type NightJourney, type NightLevel } from '../../lib/nightMonitor';
 import { NIGHT_MONITOR_TEXT } from '../../lib/nightMonitorText';
 import { formatCivilDateRanges, groupCivilDates } from '../../lib/alertDateRanges';
 import { alertLocale } from '../../lib/alertExperienceText';
@@ -24,7 +24,6 @@ export function NightMonitorPanel({ roster, now = Date.now() }: { roster: CrewRo
     <div className="cc-night-meter" data-night-meter={id} data-night-level={level}>
       <dt>{label}</dt><dd><strong>{copy.of(count, limit)}</strong><span>{copy.level[level]}</span>{when && <small>{when}</small>}</dd>
     </div>;
-  const longest = monitor.runs.find(run => run.length === monitor.maxConsecutive) || [];
   return <section className="cc-night" aria-label={copy.title} data-night-monitor>
     <header><h2>{copy.title}</h2><span>{copy.active}</span></header>
     {ahead && next && <div className="cc-night-notice" role="status" data-night-notice={ahead.next.availability ? 'standby' : 'program'}>
@@ -32,7 +31,7 @@ export function NightMonitorPanel({ roster, now = Date.now() }: { roster: CrewRo
     </div>}
     {monitor.journeys.length === 0 && <p>{copy.none}</p>}
     <dl>
-      {meter('streak', copy.streakMeter, monitor.maxConsecutive, monitor.limits.maxConsecutive, consecutiveLevel(monitor), dates(longest))}
+      {meter('streak', copy.streakMeter, monitor.streak.length, monitor.limits.maxConsecutive, monitor.streakLevel, dates(monitor.streak))}
       {meter('window', copy.windowMeter, monitor.busiest?.nights.length || 0, monitor.limits.maxIn168h, windowLevel(monitor), dates(monitor.busiest?.nights || []))}
     </dl>
     {monitor.journeys.length > 0 && <ul className="cc-night-list">
