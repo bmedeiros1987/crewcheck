@@ -9,9 +9,9 @@ type SalaryLine=PaymentLine & {amountMinor:number|null};
 type SalaryProjection=Omit<ReturnType<typeof consumeSalaryDsr>,'inventoryComplete'> & {inventoryComplete:boolean};
 export type PayrollSalary = {
   dsr?:SalaryProjection;
-  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean;baseFromAct?:boolean};
+  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean;instructionEstimated?:boolean;baseFromAct?:boolean};
   production:number; reserve:number; standby:number; chief:number; instructorPay:number;
-  rows:Array<{iso:string;flight:string;route:string;total:number;timeKnown:boolean;distanceKnown:boolean;source:string;chiefEligible?:boolean;chiefKey?:string;chiefMarkable?:boolean}>;
+  rows:Array<{iso:string;flight:string;route:string;total:number;timeKnown:boolean;distanceKnown:boolean;source:string;chiefEligible?:boolean;chiefKey?:string;chiefMarkable?:boolean;instructing?:boolean}>;
   reserveAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};standbyAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};
 };
 export type PayrollSnapshot = {month:string;salary:PayrollSalary;publishedDays:string[];presetScope?:FinancialPresetScope|null;aircraft?:readonly (string|undefined)[]};
@@ -22,7 +22,7 @@ const baseMissing='Informe o valor do seu holerite.';
 // From December 2026 the ACT amount carries the INPC estimate, not LATAM's payroll.
 const actBaseNote=(month:string)=>`Valor da ACT para a sua função, com compensação orgânica.${month>='2026-12'?' Reajuste de dezembro estimado.':''} Se estiver nos primeiros 90 dias ou receber outro valor, informe o seu.`;
 const additionsMissing='Informe se você recebe algum valor fixo além do salário-base.';
-const chiefNeedsBase='Falta o salário-base';
+const needsBase='Falta o salário-base';
 const monthName=(month:string)=>month.slice(5)+'/'+month.slice(0,4);
 const count=(total:number,one:string,many:string)=>total+' '+(total===1?one:many);
 
@@ -49,10 +49,14 @@ function lineStatus(s:PayrollSalary,key:string,month:string,known:boolean,missin
   if(!s.rows.length)return {pendingReason:`Nenhum voo na escala de ${name}.`+absent,valueLabel:missingDays?'Nada até agora':'Sem ocorrência'};
   if(!legs.length&&!known)return {pendingReason:'Calculado só para comissários.',valueLabel:'Não se aplica'};
   if(!chosen)return {pendingReason:`Nenhum voo de ${name} está marcado como chefe.`,valueLabel:'Falta marcar',action};
-  if(!known)return {pendingReason:`${count(chosen,'voo marcado','voos marcados')} como chefe. Falta o salário-base, porque a conta usa 40% dele.`,valueLabel:chiefNeedsBase,action};
+  if(!known)return {pendingReason:`${count(chosen,'voo marcado','voos marcados')} como chefe. Falta o salário-base, porque a conta usa 40% dele.`,valueLabel:needsBase,action};
   return {pendingReason:s.config.chiefEstimated===false?`${count(chosen,'voo','voos')} como chefe, pelo valor por trecho informado.`:`Estimativa de ${count(chosen,'voo','voos')} como chefe: 40% do salário-base por jornada, dividido por 30, mais 10% do KM.`,action};
  }
- return {pendingReason:'O app ainda não calcula o adicional de instrução. Se você teve, confira no holerite.',valueLabel:'Não calculado'};
+ const taught=s.rows.filter(row=>row.instructing).length,action:PaymentLine['action']={kind:'instruction'};
+ if(!s.rows.length)return {pendingReason:`Nenhum voo na escala de ${name}.`+absent,valueLabel:missingDays?'Nada até agora':'Sem ocorrência'};
+ if(!taught)return {pendingReason:'Deu instrução? Marque os voos.',valueLabel:'Nenhum voo',action};
+ if(!known)return s.config.instructionEstimated?{pendingReason:`${count(taught,'voo marcado','voos marcados')} com instrução. Falta o salário-base, porque a conta usa 20% dele.`,valueLabel:needsBase,action}:{pendingReason:'Falta o valor por voo, em Ajustes.',valueLabel:'Não calculado',action};
+ return {pendingReason:s.config.instructionEstimated?`Estimativa de ${count(taught,'voo','voos')} com instrução: 20% do salário-base por jornada, dividido por 30.`:`${count(taught,'voo','voos')} com instrução, pelo valor por trecho informado.`,action};
 }
 function componentSourceValid(item:SalaryProjection['components'][number]|undefined,owner:string,month:string){
  const bounds=payrollMonthBounds(month);
@@ -156,7 +160,7 @@ export function composePayrollPayment(cycle:Cycle,snapshots:PayrollSnapshot[],pe
  const observedLines:PaymentLine[]|null=opObserved||fixedObserved?[...(fixedObserved?.lines.slice(0,2)||lines.slice(0,2)),...(opObserved?.lines.slice(2)||lines.slice(2))]:null;
  // The base line asks for the salary. When the payroll month already has one,
  // only the operational month lacks it, so the chief line asks instead.
- if(observedLines&&observedLines[0].value!==null)for(const line of observedLines)if(line.action?.kind==='chief'&&line.valueLabel===chiefNeedsBase)line.action={...line.action,askBase:true};
+ if(observedLines&&observedLines[0].value!==null)for(const line of observedLines)if((line.action?.kind==='chief'||line.action?.kind==='instruction')&&line.valueLabel===needsBase)line.action={...line.action,askBase:true};
  const composedLines=opObserved?.owner&&fixedObserved?.owner&&opObserved.owner!==fixedObserved.owner?lines.map(line=>({...line,value:null,pendingReason:'Contas de origem divergentes.'})):canonical||observedLines||lines;
  const calculationTotals=canonical||opObserved||fixedObserved?knownCanonicalTotals(composedLines):knownPaymentTotals(composedLines);
  const issues=[

@@ -235,3 +235,17 @@ const exception = estimate();
 assert.deepEqual(exception.marks, [false,true,false,false], 'the unmarked flight stays out');
 near(exception.result.chief, 40 + exception.result.rows[1].production * .1);
 console.log('PASS chief profile pre-marks regular flights and keeps exceptions');
+
+// Instruction: the switch alone pays nothing; marked legs pay one share per duty and move nothing else.
+settings.crewcheck_instructor = '1';
+const switched = estimate();
+assert.equal(switched.result.instructorPay, 0, 'the switch does not add every flight');
+settings.crewcheck_act_instruction_legs = JSON.stringify(Object.fromEntries(switched.result.rows.slice(0, 2).map(row => [row.legKey, true])));
+const taught = estimate();
+near(taught.result.instructorPay, 20);
+for (const key of ['kmTotal','production','chief','reserve','standby']) assert.equal(taught.result[key], switched.result[key], key + ' does not depend on instruction');
+settings.crewcheck_act_instructor_sector_brl = '7';
+near(estimate().result.instructorPay, 14);
+settings.crewcheck_instructor = '0';
+assert.equal(estimate().result.instructorPay, 0, 'switched off, marks are kept but not paid');
+console.log('PASS instruction counts only marked flights, once per duty');

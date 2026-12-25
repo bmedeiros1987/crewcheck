@@ -40,7 +40,7 @@ function seed({theme,roster}){
   const money=text=>Number(text.replace(/[^\d,]/g,'').replace(',','.'));
   await open();
   assert.match(await page.locator('.cc-next-payment-lines h3').innerText(),/Extrato previsto do próximo ciclo/);
-  assert.equal(await amount('Chefe'),'Falta marcar');assert.equal(await amount('Reserva'),'Sem ocorrência');assert.equal(await amount('Instrução'),'Não calculado');
+  assert.equal(await amount('Chefe'),'Falta marcar');assert.equal(await amount('Reserva'),'Sem ocorrência');assert.equal(await amount('Instrução'),'Nenhum voo');
   assert.equal(money(await amount('Salário-base')),3227.09,'ACT salary of the function, with no January roster');
   assert.match(await line('Salário-base').innerText(),/Valor da ACT para a sua função.*Reajuste de dezembro estimado.*primeiros 90 dias/s);
   assert.doesNotMatch(await page.locator('.cc-next-payment-lines').innerText(),/Rubrica|instrutoria|inventário|comprovad|competência\/origem|salary-estimate/i);
@@ -61,7 +61,27 @@ function seed({theme,roster}){
   await open();assert.equal(money(await amount('Salário-base')),3000,'kept after reload');
   await line('Salário-base').locator('summary').click();await input.fill('');await save.click();await reads('3\\.227,09');await chief(3227.09,'clearing it returns to the ACT');
   await line('Chefe').locator('summary').click();await line('Chefe').getByRole('button',{name:'Sou chefe em 12/2026'}).click();await reads('Nenhum voo de 12/2026 está marcado como chefe');
-  await line('Chefe').getByRole('button',{name:'Escolher voo a voo'}).click();await page.locator('[data-salary-items] .cc-chief-toggle').first().waitFor();
+  await line('Chefe').getByRole('button',{name:'Escolher voo a voo'}).click();
+  // One list, two roles: chief starts marked and instruction starts empty.
+  const list=page.locator('.cc-flight-roles'),box=name=>list.getByRole('checkbox',{name}),footer=()=>list.locator('tfoot').innerText();
+  await list.waitFor();assert.equal(await list.getByRole('checkbox').count(),0,'no list for who is neither');
+  await list.getByRole('button',{name:'Sou chefe em 12/2026'}).click();await list.getByRole('button',{name:'Dei instrução'}).click();
+  await box(/^Instrução no voo/).first().waitFor();
+  const states=async name=>box(name).evaluateAll(items=>items.map(item=>item.checked));
+  assert.deepEqual(await states(/^Chefe no voo/),[true,true,true]);assert.deepEqual(await states(/^Instrução no voo/),[false,false,false]);
+  await box('Instrução no voo LA9001 de 08/12').check();await box('Instrução no voo LA9002 de 08/12').check();
+  assert.match(await footer(),/Instrução: 2 voos · R\$\s21,51/,'two legs of one duty are one share');
+  await box('Instrução no voo LA9003 de 10/12').check();assert.match(await footer(),/Instrução: 3 voos · R\$\s43,03/);
+  await box('Chefe no voo LA9003 de 10/12').uncheck();
+  assert.match(await footer(),/Chefe: 2 voos/);assert.deepEqual(await states(/^Chefe no voo/),[true,true,false]);
+  assert.equal(await box('Chefe em todos os voos').evaluate(item=>item.indeterminate),true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow in the list');
+  assert(await list.locator('tbody label').evaluateAll(items=>items.every(item=>item.getBoundingClientRect().height>=44&&item.getBoundingClientRect().width>=44)),'touch targets');
+  await list.screenshot({path:path.join(out,`lista-${width}-${theme}.png`)});
+  await open();assert.equal(money(await amount('Instrução')),43.03,'kept after reload');
+  await line('Instrução').locator('summary').click();await line('Instrução').getByRole('button',{name:'Marcar voos'}).click();
+  await list.getByRole('button',{name:'Dei instrução'}).click();await box(/^Instrução no voo/).first().waitFor({state:'detached'});
+  await open();assert.equal(await amount('Instrução'),'Nenhum voo','switched off, nothing is paid');
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('PASS chief gratification in the forecast: one tap with the ACT salary, the typed salary wins and can be cleared, light/dark/mobile/desktop');
