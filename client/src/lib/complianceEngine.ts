@@ -2177,11 +2177,10 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
           const expectedReference = [law, extended > statutory && 'RBAC 117, B117.23(c)', actHour && actRules.rest.legalReference].filter(Boolean).join(' · ');
           if (rest < statutory) {
             pushAlert(alerts, {
-              severity: 'error',
+              // Every error counts as confirmed: an estimated clock only asks for a check.
+              severity: hasPublishedClocks(previousWorkedDay) && hasPublishedClocks(day) ? 'error' : 'warning',
               title: 'Repouso mínimo entre jornadas não atingido',
               description: `${day.date}: repouso de ${hoursAndMinutes(rest)} ${afterDuty}; o mínimo é ${hoursAndMinutes(statutory)}.`,
-              // Every error is confirmed by default; an estimated clock only asks for a check.
-              ...(hasPublishedClocks(previousWorkedDay) && hasPublishedClocks(day) ? {} : { confidence: 'media' as const, classification: 'atencao' as const }),
               details: actHour ? `${clocks} Com jornada acima de ${actRules.rest.additionalAfterSimpleDutyOverHours} h, a ACT soma ${actRules.rest.additionalRestHours} h a esse mínimo.` : clocks,
               legalReference: law,
               date: day.date,
