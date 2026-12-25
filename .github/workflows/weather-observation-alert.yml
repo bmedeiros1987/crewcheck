@@ -14,6 +14,9 @@ on:
       - 'scripts/tests/critical-weather-observation.test.mjs'
       - 'scripts/tests/operational-weather-flight.test.mjs'
       - 'scripts/regression-operational-weather-browser.cjs'
+      - 'scripts/ci/prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-browser-mirror-coverage.py'
       - '.github/workflows/weather-observation-alert.yml'
 
 permissions:
@@ -64,6 +67,14 @@ jobs:
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/tests/operational-weather-flight.test.mjs
           done
+      - name: Prefer Ubuntu archive for browser system dependencies
+        run: |
+          python3 scripts/ci/test-prefer-ubuntu-archive.py
+          python3 scripts/ci/test-browser-mirror-coverage.py
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            python3 scripts/ci/prefer-ubuntu-archive.py /etc/apt/apt-mirrors.txt > "$RUNNER_TEMP/browser-apt-mirrors.txt"
+            sudo install -m 644 "$RUNNER_TEMP/browser-apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
       - name: Build exact-SHA client and verify actual Home weather behavior
         env:
           SOURCE_VERSION: ${{ github.event.pull_request.head.sha }}
