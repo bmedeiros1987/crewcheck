@@ -4,6 +4,7 @@ import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
 import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
 import { minimumRestMinutes } from '../../../shared/minimumRest.mjs';
 import { hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
+import { buildNightMonitor, type NightMonitor } from './nightMonitor';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
 import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type LegalProfileSummary } from './actRules';
@@ -45,7 +46,7 @@ export interface ComplianceAlert {
   };
   evidence?: string;
   dateEvidence?: AlertDateEvidence[];
-  /** Texto curto para o usuário: o problema, o que foi medido, em qual programação e por qual regra. */
+  /** O que está sendo alertado: problema, número medido e limite, programação que o causa e fonte. */
   explain?: { headline: string; fact: string; programming: string; rule: string };
 }
 
@@ -152,6 +153,14 @@ export interface ComplianceResult {
   summary: string;
   loadAnalysis: LoadAnalysis;
   legalProfile: LegalProfileSummary;
+}
+
+/** Contagem de madrugadas para o painel de Alertas, com os mesmos critérios do motor. */
+export function analyzeNightMonitor(roster: CrewRoster): NightMonitor & { legalReference: string } {
+  const { nightOps } = getActRulesForProfile(getLegalProfile(roster));
+  const events = buildCanonicalRosterEvents(roster);
+  const sequence = publishedNightJourneySequence(events, isActiveDuty, nightOps.resetAfterFreeHours, hasMadrugadaDuty);
+  return { ...buildNightMonitor(sequence, events, nightOps), legalReference: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}` };
 }
 
 export interface GymRecommendation {
@@ -1960,7 +1969,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
           title: 'Mais de 6 atividades consecutivas sem folga formal — revisar',
           description: `${day.date}: identificados ${consecutiveWorkPeriods} períodos consecutivos de atividade sem folga periódica.`,
           details: 'O sistema agora conta apenas atividades efetivas; DOP/DOPR/DO/DR/DOF/VC contam como folga formal; OFF e inativo/pernoite interrompem a sequência operacional, mas não entram como folga formal mensal.',
-          legalReference: 'RBAC 117, Apêndice A, A117.25(a)',
+          legalReference: 'Lei 13.475/2017, art. 50, § 1º',
           date: day.date,
         });
       }
@@ -2363,6 +2372,9 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   // Enrich after the raw/prepared calculation, preserving its exact boundaries.
   const nightEvidenceEvents = buildCanonicalRosterEvents(roster);
   const nightEvidenceSequence = publishedNightJourneySequence(nightEvidenceEvents, isActiveDuty, actRules.nightOps.resetAfterFreeHours, hasMadrugadaDuty);
+  const nightMonitor = buildNightMonitor(nightEvidenceSequence, nightEvidenceEvents, actRules.nightOps);
+  // As 168h contam da apresentação publicada (art. 42; ACT 3.3.14), não da primeira decolagem.
+  metrics.maxNightOps168hCount = nightMonitor.busiest?.nights.length || 0;
   for (const alert of alerts) {
     const pending = alert.code === 'night-sequence-pending';
     if (!pending && !/^Madrugadas (?:trabalhadas )?consecutivas/.test(alert.title)) continue;
@@ -2379,6 +2391,37 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     alert.dateEvidence = nightSequenceEvidence(nightEvidenceSequence, nightEvidenceEvents, pending);
     alert.evidence = `Contagem comprovada: ${nightEvidenceSequence.maxConsecutive} jornada(s); possível: ${nightEvidenceSequence.maxPossibleConsecutive}. Datas da programação: ${[...new Set(alert.dateEvidence.map(row => row.date))].join(', ')}. Uma contagem por jornada, mesmo com várias etapas ou passagem da meia-noite.`;
     alert.details = `Critério aplicado: atividade trabalhada que toca 00:00–06:00 BRT; referência de ${limits.maxConsecutiveNightOps} jornadas consecutivas. Jornada diurna comprovada interrompe a sequência; ${actRules.nightOps.resetAfterFreeHours}h livres comprovadas a reiniciam. HSB/reserva sem acionamento não contam como trabalho, mas disponibilidade aberta impede presumir tempo livre. Início/término ausentes mantêm a hipótese pendente. As datas clicáveis são as da programação, que podem diferir da data civil após a meia-noite. A terceira jornada tem exceção quando é extra a serviço no retorno à base contratual, encerra a jornada e não houve atuação na tripulação antes dela nessa jornada. Atenção para revisão, sem afirmar infração automática.`;
+  }
+
+  // Um único alerta de madrugadas. O sobreaviso sem acionamento não é trabalho: aparece no painel de
+  // madrugadas, não como alerta.
+  const nightWindow = nightMonitor.busiest;
+  const nightsOver = nightWindow !== null && nightWindow.nights.length > limits.maxNightOps168h;
+  const sequenceAlert = alerts.find(alert => alert.code === 'NIGHT_WORKED_SEQUENCE');
+  alerts = alerts.filter(alert => !/^HSB iniciado na madrugada/.test(alert.title)
+    && (!/^Madrugadas (?:trabalhadas )?em 168h/.test(alert.title) || (nightsOver && !sequenceAlert)));
+  const nightAlert = sequenceAlert || alerts.find(alert => /^Madrugadas (?:trabalhadas )?em 168h/.test(alert.title));
+  if (nightAlert) {
+    const program = (item: NightMonitor['journeys'][number]) => `${item.nights.join(' e ')}${item.label ? ` (${item.label})` : ''}`;
+    const facts: string[] = [], programs: string[] = [];
+    if (sequenceAlert) {
+      const run = nightMonitor.runs.find(items => items.length === nightMonitor.maxConsecutive) || [];
+      facts.push(`${nightMonitor.maxConsecutive} jornadas seguidas de madrugada; o limite é ${limits.maxConsecutiveNightOps}`);
+      if (run.length) programs.push(`Em sequência: ${run.map(program).join(', ')}`);
+    }
+    if (nightsOver) {
+      facts.push(`${nightWindow.nights.length} madrugadas em 168 h; o limite é ${limits.maxNightOps168h}`);
+      programs.push(`Na janela de 168 h: ${nightWindow.nights.map(program).join(', ')}. A que passa do limite é ${program(nightWindow.nights[limits.maxNightOps168h])}`);
+    }
+    nightAlert.explain = {
+      headline: sequenceAlert ? 'Madrugadas seguidas acima do limite' : 'Mais madrugadas que o limite em 168 h',
+      fact: `${facts.join('. ')}.`, programming: programs.length ? `${programs.join('. ')}.` : '',
+      rule: `Lei 13.475/2017, art. 42; ${actRules.nightOps.legalReference}`,
+    };
+    if (!sequenceAlert) {
+      nightAlert.code = 'NIGHT_168H_LIMIT';
+      nightAlert.description = `${nightAlert.explain.fact} ${nightAlert.explain.programming}`;
+    }
   }
 
   alerts = consolidateComplianceAlerts(alerts, {
