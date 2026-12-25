@@ -46,7 +46,7 @@ export function estimateSalary(snapshots:readonly PayrollSnapshot[],month:string
   {key:'production',label:'Voos',amountMinor:production||0},
   {key:'reserve',label:'Reserva',amountMinor:reserve},
   {key:'standby',label:'Sobreaviso',amountMinor:standby},
-  {key:'chief',label:'Chefia',amountMinor:chief},
+  {key:'chief',label:'Chefe',amountMinor:chief},
   {key:'dsr',label:regime==='NB'?'DSR (8/22)':'DSR (9/21)',amountMinor:dsrMinor},
  ].filter(line=>line.amountMinor>0||line.key==='base');
  const variableMinor=(production||0)+reserve+standby+chief+dsrMinor,fixedMinor=baseMinor+additionsMinor,grossMinor=fixedMinor+variableMinor;
