@@ -1,5 +1,19 @@
 [
  {
+  "id": "2026-12-25-concierge-avisos",
+  "date": "25/12/2026",
+  "title": "Concierge e avisos mais confiáveis",
+  "items": [
+   "Escala importada: o app avisa se ela não foi salva no Concierge.",
+   "Avisos do navegador: dá para concluir uma desativação que ficou pendente.",
+   "Ao trocar de conta, os avisos da conta anterior são fechados."
+  ],
+  "technical": [
+   "Reúne #1328 e #1354.",
+   "Não ativa nenhum canal novo e não faz consultas pagas."
+  ]
+ },
+ {
   "id": "2026-12-25-feriados",
   "date": "25/12/2026",
   "title": "Feriados no calendário e no Salário",
