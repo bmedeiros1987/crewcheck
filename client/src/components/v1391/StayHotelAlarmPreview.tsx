@@ -107,7 +107,7 @@ export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, 
     {nativeTestReady
       ? <p>A tentativa de notificação exige confirmação explícita; recibo não confirma entrega ou som.</p>
       : <div>
-        <p><strong>Nenhum alarme foi programado aqui.</strong> Use o app Relógio para criar o alarme e confira a data e o fuso.</p>
+        <p><strong>Nenhum alarme foi programado.</strong> Crie no Relógio do celular.</p>
         {manualClock?.status === 'available' && <>
           <p>Horário sugerido neste aparelho: <strong>{manualClock.clock}</strong> · {manualClock.date} · {manualClock.timeZone}</p>
           <button type="button" onClick={() => { void copyClock(); }}>Copiar horário</button>

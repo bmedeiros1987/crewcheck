@@ -1,5 +1,21 @@
 [
  {
+  "id": "2026-12-25-radar-despertar",
+  "date": "25/12/2026",
+  "title": "Radar, despertar e Telegram",
+  "items": [
+   "Radar: horários certos em João Pessoa e matrícula do avião quando a fonte informa.",
+   "Pernoite: copie a hora de acordar para o Relógio do celular.",
+   "Telegram: farmácias e hospitais com um toque em \"Ver rota\".",
+   "Salário e Diárias abrem no topo da tela.",
+   "Publicada x executada: mostra o que falta para calcular."
+  ],
+  "technical": [
+   "Reúne #1388, #1383, #1355, #1182 e #920, além da #1435.",
+   "Sem consultas pagas novas."
+  ]
+ },
+ {
   "id": "2026-12-25-voo-repetido",
   "date": "25/12/2026",
   "title": "Salário sem voo contado em dobro",
