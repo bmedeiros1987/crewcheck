@@ -6,6 +6,7 @@ const DAY = 24 * 60 * MINUTE;
 const BRT = 3 * 60 * MINUTE;
 
 type Interval = { start: number; end: number };
+export type PublishedDuty = { start: number; end: number; proven: boolean; sectors: number; label: string };
 export type WorkPeriod = { startDate: string; endDate: string; minutes: number };
 
 /** Whole minutes, so parts always add up and one minute above a limit is visible: 44h, 44h01. */
@@ -15,8 +16,8 @@ export function hoursAndMinutes(minutes: number): string {
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
-const civilMidnight = (year: number, month: number, day: number) => Date.UTC(year, month - 1, day) + BRT;
-function civilDate(instant: number): string {
+export const civilMidnight = (year: number, month: number, day: number) => Date.UTC(year, month - 1, day) + BRT;
+export function civilDate(instant: number): string {
   const date = new Date(instant - BRT);
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()}`;
 }
@@ -38,25 +39,37 @@ function union(intervals: Interval[]): Interval[] {
  * end is left out, so every sum is a floor: it can prove an excess, never the absence of one.
  */
 export function provenWork(events: readonly CanonicalRosterEvent[]) {
-  const full: Interval[] = [], standby: Interval[] = [];
+  const full: Interval[] = [], standby: Interval[] = [], missing: number[] = [];
+  const duties: PublishedDuty[] = [];
   const seen = new Set<string>();
   for (const event of events) {
     if (event.kind !== 'flight' && event.kind !== 'duty') continue;
     const key = `${event.kind}|${event.journeyId || event.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const measured = measureCanonicalDuty(events, event.id);
-    if (measured?.state !== 'available' || !measured.start || !measured.end) continue;
-    const interval = { start: Date.parse(measured.start), end: Date.parse(measured.end) };
-    // No single duty lasts a day: a longer span is a reading that joined two of them.
-    if (interval.end <= interval.start || interval.end - interval.start > DAY) continue;
     const code = `${event.publishedDay.type || ''} ${event.publishedDay.pairingCode || ''}`.toUpperCase();
-    (event.kind === 'duty' && /\bHSBE?\b|SOBREAVISO/.test(code) ? standby : full).push(interval);
+    const isStandby = event.kind === 'duty' && /\bHSBE?\b|SOBREAVISO/.test(code);
+    const measured = measureCanonicalDuty(events, event.id);
+    const interval = { start: Date.parse(measured?.start || ''), end: Date.parse(measured?.end || '') };
+    // No single duty lasts a day: a longer span is a reading that joined two of them.
+    const proven = measured?.state === 'available' && interval.end > interval.start && interval.end - interval.start <= DAY;
+    const flights = event.kind === 'flight' ? events.filter(item => item.kind === 'flight' && item.journeyId === event.journeyId) : [];
+    if (!isStandby) duties.push({ start: proven ? interval.start : Date.parse(event.startDateTime), end: proven ? interval.end : Date.parse(event.endDateTime), proven,
+      sectors: flights.length, label: flights.map(item => item.flightNumber).join(', ') || event.publishedDay.pairingCode || event.publishedDay.type });
+    if (!proven) { missing.push(Date.parse(event.startDateTime)); continue; }
+    (isStandby ? standby : full).push(interval);
   }
   const work = union(full);
   // A standby that meets a duty may have been called out; its remaining credit is not proven.
-  const uncalled = union(standby).filter(interval => !work.some(duty => overlap(duty, interval.start, interval.end) > 0));
+  const uncalled: Interval[] = [];
+  for (const interval of union(standby)) {
+    if (work.some(duty => overlap(duty, interval.start, interval.end) > 0)) missing.push(interval.start);
+    else uncalled.push(interval);
+  }
   return {
+    duties: duties.sort((a, b) => a.start - b.start),
+    /** Published duties left out of the sum because their hours are not proven. */
+    leftOutBetween: (start: number, end: number) => missing.filter(instant => instant >= start && instant < end).length,
     minutesBetween: (start: number, end: number) => (work.reduce((sum, item) => sum + overlap(item, start, end), 0)
       + uncalled.reduce((sum, item) => sum + overlap(item, start, end), 0) / 3) / MINUTE,
   };
