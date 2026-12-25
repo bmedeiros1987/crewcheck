@@ -12,6 +12,9 @@ on:
       - 'client/src/lib/alertExperienceText.ts'
       - 'client/src/lib/i18n.ts'
       - 'client/src/lib/nightAlertEvidence.ts'
+      - 'client/src/lib/nightMonitor*.ts'
+      - 'client/src/lib/alertPhoneNotice.ts'
+      - 'scripts/regression-night-monitor*.mjs'
       - 'scripts/fixtures/alerts-language-app.tsx'
       - 'scripts/regression-alerts-language-*'
       - 'scripts/v139/apply.mjs'
@@ -44,8 +47,12 @@ jobs:
         env:
           CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/alerts-dom/node_modules/jsdom/package.json
         run: node scripts/regression-alerts-language-dates.mjs
+      - name: Night duties monitor (raw sources, three time zones)
+        run: for zone in UTC America/Sao_Paulo Asia/Tokyo; do TZ="$zone" node scripts/regression-night-monitor.mjs || exit 1; done
       - name: Prepare canonical CrewCheck sources
         run: node scripts/v139/apply.mjs
+      - name: Night duties monitor (prepared sources, three time zones)
+        run: for zone in UTC America/Sao_Paulo Asia/Tokyo; do TZ="$zone" node scripts/regression-night-monitor.mjs || exit 1; done
       - name: Grouping, languages and translator (prepared sources)
         env:
           CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/alerts-dom/node_modules/jsdom/package.json
@@ -71,6 +78,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/alerts-browser/package.json
         run: node scripts/regression-alerts-language-dates-browser.mjs
+      - name: Night duties panel at 320 and 390 px, light and dark
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/alerts-browser/package.json
+        run: node scripts/regression-night-monitor-browser.mjs
       - name: Integrated compiled app (real BottomNav and AlertCenter, language switches)
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/alerts-browser/package.json
@@ -83,4 +94,5 @@ jobs:
           path: |
             artifacts/alerts-language-dates
             artifacts/alerts-language-integrated
+            artifacts/night-monitor
           if-no-files-found: warn
