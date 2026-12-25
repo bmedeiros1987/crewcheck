@@ -193,7 +193,9 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   const durationKnown = Boolean(clockParts(start) && clockParts(end)) && !datesUnconfirmed
     && instantClock(event.canonical?.startDateTime, zone) === clockParts(start)
     && instantClock(event.canonical?.endDateTime, zone) === clockParts(end);
-  return { category, mode, title, code, context, detail, location, hotel, start, end, durationKnown, startDate, endDate, datesUnconfirmed, presentation, nonOperational, atBase, note: [note, mode === 'rest' && (start === '—' || end === '—') ? 'Horário não informado ou não confirmado; ordem na lista não define sequência.' : ''].filter(Boolean).join(' ') };
+  // A ground card is titled by its published code; its source detail would only say it again.
+  const codeIsTitle = !flight && normalized(code) === normalized(title);
+  return { category, mode, title, code, codeIsTitle, context, detail, location, hotel, start, end, durationKnown, startDate, endDate, datesUnconfirmed, presentation, nonOperational, atBase, note: [note, mode === 'rest' && (start === '—' || end === '—') ? 'Horário não informado ou não confirmado; ordem na lista não define sequência.' : ''].filter(Boolean).join(' ') };
 }
 
 function stableData(value: any): any {
