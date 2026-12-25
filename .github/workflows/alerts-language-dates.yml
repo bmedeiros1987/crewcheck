@@ -20,6 +20,8 @@ on:
       - 'scripts/regression-clear-compliance-alerts.mjs'
       - 'client/src/lib/complianceChecks.ts'
       - 'scripts/regression-compliance-checks.mjs'
+      - 'client/src/lib/dayOffStart.ts'
+      - 'scripts/regression-day-off-start.mjs'
       - 'client/src/lib/nightMonitor*.ts'
       - 'client/src/lib/alertPhoneNotice.ts'
       - 'scripts/regression-night-monitor*.mjs'
@@ -56,7 +58,7 @@ jobs:
           CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/alerts-dom/node_modules/jsdom/package.json
         run: node scripts/regression-alerts-language-dates.mjs
       - name: Clear alerts and ACT weekly/monthly limits (raw sources)
-        run: node scripts/regression-clear-compliance-alerts.mjs && node scripts/regression-compliance-checks.mjs
+        run: node scripts/regression-clear-compliance-alerts.mjs && node scripts/regression-compliance-checks.mjs && node scripts/regression-day-off-start.mjs
       - name: Night duties monitor (raw sources, three time zones)
         run: for zone in UTC America/Sao_Paulo Asia/Tokyo; do TZ="$zone" node scripts/regression-night-monitor.mjs || exit 1; done
       - name: Prepare canonical CrewCheck sources
@@ -68,7 +70,7 @@ jobs:
           CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/alerts-dom/node_modules/jsdom/package.json
         run: node scripts/regression-alerts-language-dates.mjs
       - name: Clear alerts and ACT weekly/monthly limits (prepared sources)
-        run: node scripts/regression-clear-compliance-alerts.mjs && node scripts/regression-compliance-checks.mjs
+        run: node scripts/regression-clear-compliance-alerts.mjs && node scripts/regression-compliance-checks.mjs && node scripts/regression-day-off-start.mjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: Build web

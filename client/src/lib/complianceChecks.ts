@@ -1,6 +1,7 @@
 import type { ActRuleSet } from './actRules';
 import type { ComplianceAlert, Metrics } from './complianceEngine';
 import { civilMidnight, hoursAndMinutes, monthWorkMinutes, type provenWork } from './crewWorkLimits';
+import type { DayOffStartReview } from './dayOffStart';
 import type { NightMonitor } from './nightMonitor';
 
 /** above: a limit was passed. near: close to it. partial: no excess found, but part could not be read. none: nothing of this kind in the roster. */
@@ -41,6 +42,7 @@ export type ComplianceCheckInput = {
   flightDuties: number;
   standbys: { total: number; unproven: number };
   reserves: { total: number; unproven: number };
+  dayOffStarts: DayOffStartReview;
 };
 
 const DAY = 86_400_000;
@@ -112,6 +114,8 @@ export function buildComplianceChecks(input: ComplianceCheckInput): ComplianceCh
 
     row({ key: 'days-off', group: 'Folgas', title: 'Folgas no mês', value: String(metrics.totalDaysOff), limit: `mínimo de ${daysOff.mainParameter}`, rule: daysOff.minimumLegalReference, over: /^Quantidade mensal de folgas/, notes: [missingNote] }),
     row({ key: 'weekend', group: 'Folgas', title: 'Sábado e domingo seguidos de folga', limit: `mínimo de ${rules.weekendOff.perMonth} por mês`, rule: rules.weekendOff.legalReference, over: /^Poucas folgas com sábado e domingo/, notes: [metrics.weekendPairs === 0 && missingNote] }),
+    row({ key: 'day-off-start', group: 'Folgas', title: 'Início da folga depois do repouso', limit: 'depois de 12h, 16h ou 24h de repouso, conforme a jornada', rule: rules.dayOffStart.legalReference, over: /^DAY_OFF_START$/,
+      applies: input.dayOffStarts.checked > 0, notes: [input.dayOffStarts.unread > 0 && `${plural(input.dayOffStarts.unread, 'folga', 'folgas')} sem horário que permita conferir.`] }),
     row({ key: 'single-off', group: 'Folgas', title: 'Monofolgas em 30 dias', limit: `${rules.singleDayOff.per30Days}, ou ${rules.singleDayOff.opposedPeriodMonth} no mês com folga do período oposto`, rule: rules.singleDayOff.legalReference, over: /^SINGLE_DAY_OFF_LIMIT$/, notes: [missingNote] }),
     row({ key: 'days-in-a-row', group: 'Folgas', title: 'Tempo seguido sem folga', limit: '6 períodos de 24h (144h)', rule: 'Lei 13.475/2017, art. 50, § 1º', over: /Mais de 6 (?:atividades|períodos)/, notes: [missingNote] }),
   ];

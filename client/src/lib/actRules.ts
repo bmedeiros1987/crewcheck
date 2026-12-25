@@ -83,6 +83,7 @@ export interface ActRuleSet {
   /** Limite semanal da ACT: ao mudar o acordo (aditivo), troque só `weekHours` e a cláusula. */
   workHours: { weekHours: number; monthHours: number; legalReference: string; monthLegalReference: string };
   weekendOff: { perMonth: number; legalReference: string };
+  dayOffStart: { legalReference: string };
   singleDayOff: { per30Days: number; opposedPeriodMonth: number; legalReference: string };
   flightLimits: {
     narrowBody28Days: number;
@@ -153,6 +154,7 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       monthLegalReference: 'Lei 13.475/2017, art. 41, § 1º',
     },
     weekendOff: { perMonth: 1, legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.3' },
+    dayOffStart: { legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.4, §§ 1º a 3º' },
     singleDayOff: { per30Days: 1, opposedPeriodMonth: 3, legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.10, § 3º' },
     flightLimits: {
       narrowBody28Days: 90,
@@ -220,6 +222,7 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       monthLegalReference: 'Lei 13.475/2017, art. 41, § 1º',
     },
     weekendOff: { perMonth: 1, legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.3' },
+    dayOffStart: { legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.4, §§ 1º a 3º' },
     singleDayOff: { per30Days: 1, opposedPeriodMonth: 3, legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.10, § 3º' },
     flightLimits: {
       narrowBody28Days: 90,
