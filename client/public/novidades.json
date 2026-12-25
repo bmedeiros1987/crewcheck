@@ -1,5 +1,19 @@
 [
  {
+  "id": "2026-12-25-mapa-do-mes",
+  "date": "25/12/2026",
+  "title": "Mapa do mês mais claro",
+  "items": [
+   "Nome certo das cidades: João Pessoa, Porto Seguro, Goiânia, Foz do Iguaçu e outras.",
+   "O mapa liga só as cidades que você voou.",
+   "Botões e lista de cidades mais compactos."
+  ],
+  "technical": [
+   "Os nomes também aparecem na escala, nos voos e nos pernoites.",
+   "Continua uma única imagem por abertura do mapa. Sem consultas pagas novas."
+  ]
+ },
+ {
   "id": "2026-12-25-tempo-convites",
   "date": "25/12/2026",
   "title": "Alertas de tempo na hora certa",
