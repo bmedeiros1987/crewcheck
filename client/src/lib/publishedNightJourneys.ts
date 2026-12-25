@@ -68,6 +68,8 @@ export function publishedNightJourneySequence(
   let longest: typeof journeys = [];
   const confirmedSequence: typeof journeys = [];
   let possibleLongest: typeof journeys = [];
+  /** Every proven night streak in order, not only the longest one. */
+  const confirmedRuns: (typeof journeys)[] = [];
   for (const journey of journeys) {
     // Only the previous release and this presentation delimit the free gap.
     // This journey's own release is irrelevant to proving that preceding gap.
@@ -115,8 +117,9 @@ export function publishedNightJourneySequence(
     }
     current += 1; sequence.push(journey);
     if (current > maxPossibleConsecutive) { maxPossibleConsecutive = current; possibleLongest = [...sequence]; }
-    confirmedCurrent += 1; confirmedSequence.push(journey);
+    if (!confirmedCurrent) confirmedRuns.push([]);
+    confirmedCurrent += 1; confirmedSequence.push(journey); confirmedRuns[confirmedRuns.length - 1].push(journey);
     if (confirmedCurrent > maxConsecutive) { maxConsecutive = confirmedCurrent; longest = [...confirmedSequence]; }
   }
-  return { maxConsecutive, maxPossibleConsecutive, indeterminate: maxConsecutive !== maxPossibleConsecutive, journeys, longest, possibleLongest, resets, uncertainEnds, blockingEnds: [...blockingEnds.keys()], sequenceBoundaries };
+  return { maxConsecutive, maxPossibleConsecutive, indeterminate: maxConsecutive !== maxPossibleConsecutive, journeys, longest, possibleLongest, confirmedRuns, resets, uncertainEnds, blockingEnds: [...blockingEnds.keys()], sequenceBoundaries };
 }
