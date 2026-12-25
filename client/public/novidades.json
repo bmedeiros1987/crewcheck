@@ -1,14 +1,14 @@
 [
  {
-  "id": "2026-12-25-chefe-perfil",
+  "id": "2026-12-25-chefe-mes",
   "date": "25/12/2026",
-  "title": "É chefe de cabine? Marque tudo de uma vez",
+  "title": "Voou como chefe no mês? Marque tudo de uma vez",
   "items": [
-   "Toque em \"Sou chefe de cabine\" no extrato do salário: os voos já aparecem marcados.",
+   "No extrato do salário, toque em \"Sou chefe em\" no mês desejado: os voos daquele mês já aparecem marcados. Os outros meses não mudam.",
    "Desmarque só os voos em que você não foi chefe. O que você já tinha marcado continua igual."
   ],
   "technical": [
-   "Voo extra (PS/DFS) ou cancelado não é pré-marcado. A resposta por trecho vence o perfil; o perfil nunca é deduzido.",
+   "Voo extra (PS/DFS) ou cancelado não é pré-marcado. A resposta por trecho vence o perfil; o perfil vale só no mês escolhido e nunca é deduzido.",
    "\"Marcar todos\" grava a resposta apenas dos voos do período na tela."
   ]
  },
