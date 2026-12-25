@@ -1,0 +1,33 @@
+name: CrewCheck iFlight connection
+
+on:
+  pull_request:
+    paths:
+      - 'client/src/lib/iflightConnection.ts'
+      - 'client/src/components/premium/IFlightConnection.tsx'
+      - 'client/src/components/premium/iflight-connection.css'
+      - 'client/src/pages/Home.tsx'
+      - 'scripts/iflight-connection/**'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-iflight-connection.mjs'
+      - '.github/workflows/iflight-connection.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  iflight-connection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node scripts/v139/apply.mjs
+      - run: node --test scripts/regression-iflight-connection.mjs
+      - run: npx tsc --noEmit
