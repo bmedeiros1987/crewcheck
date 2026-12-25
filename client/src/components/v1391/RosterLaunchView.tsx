@@ -413,6 +413,12 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         const groupPendingCurrencies = Array.from(new Set(groupPerDiems.filter(row => row.convertedBRL === null).map(row => row.currency)));
         const groupProduction = salaryRowsTotal(groupEarnings);
         const groupKm = groupEarnings.reduce((sum, row) => sum + Number(row.km || 0), 0);
+        // A single value already printed on a visible card of this day is not a total: do not repeat it.
+        const singlePerDiemShown = groupPerDiems.length === 1 && groupPerDiems[0].currency === 'BRL' && groupPerDiemTotal === groupPerDiems[0].value
+          && group.events.some((event) => perDiemForEvent(event).includes(groupPerDiems[0]));
+        const singleEarningShown = groupEarnings.length === 1 && group.events.some((event) => event.id === groupEarnings[0].id);
+        const showPerDiemTotal = groupPerDiems.length > 0 && !singlePerDiemShown;
+        const showEarningTotal = groupEarnings.length > 0 && !singleEarningShown;
         return <section className="cc-roster-day-v1397" key={`${group.iso}:${groupIndex}`} data-roster-iso={group.iso}>
           <header className="cc-roster-day-header-v1397">
             <time dateTime={group.iso}><b>{group.iso.slice(8).padStart(2, '0')}</b><span>{shortMonth.format(group.date!)}</span></time>
@@ -479,7 +485,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 </section>}
 
                 <div className="cc-roster-detail-chips-v1397">
-                  {['operating', 'extra'].includes(mode) && ground >= 60 && <span><Clock/> Solo/conexão {ground} min</span>}
+                  {['operating', 'extra'].includes(mode) && ground >= 60 && !card.detail.includes(`Conexão/Solo ${ground} min`) && <span><Clock/> Solo/conexão {ground} min</span>}
                   {card.hotel && <span><Hotel/> {card.hotel}</span>}
                 </div>
 
@@ -491,9 +497,10 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
               </article>;
             })}
           </div>
-            {(groupPerDiems.length > 0 || groupEarnings.length > 0) && <div className="cc-roster-day-money-v1397" aria-label="Totais do dia, sem filtro de categoria">
-              {groupPerDiems.length > 0 && <span><Utensils/><small>Diárias</small><b>{groupPerDiemTotal === null ? 'Não calculável' : groupPendingCurrencies.length ? `${groupPendingCurrencies.join('/')} pendente` : money(groupPerDiemTotal)}</b></span>}
-              {groupEarnings.length > 0 && <span><Route/><small>{groupKm} km</small><b>{scopedFinance?.salary?.configured ? money(groupProduction) : 'A calibrar'}</b></span>}
+            {(showPerDiemTotal || showEarningTotal) && <div className="cc-roster-day-money-v1397" role="group" aria-label="Totais do dia, sem filtro de categoria">
+              <strong>Total do dia</strong>
+              {showPerDiemTotal && <span><Utensils/><small>Diárias</small><b>{groupPerDiemTotal === null ? 'Não calculável' : groupPendingCurrencies.length ? `${groupPendingCurrencies.join('/')} pendente` : money(groupPerDiemTotal)}</b></span>}
+              {showEarningTotal && <span><Route/><small>{groupKm} km</small><b>{scopedFinance?.salary?.configured ? money(groupProduction) : 'A calibrar'}</b></span>}
             </div>}
         </section>;
       })}
