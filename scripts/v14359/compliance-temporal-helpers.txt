@@ -13,7 +13,7 @@ type RegulatoryNightEvent = {
 type OperationalInterval = { start: number; end: number };
 
 type ConsecutiveOperationalWindow = {
-  hours: number;
+  minutes: number;
   periods: number;
   startDate: string;
   endDate: string;
@@ -77,15 +77,16 @@ function analyzeConsecutiveOperationalWindow(days: RosterDay[]): ConsecutiveOper
   let sequenceStart: number | null = null;
   let sequenceStartDate = '';
   let lastOperationalEnd: number | null = null;
-  let best: ConsecutiveOperationalWindow = { hours: 0, periods: 0, startDate: '', endDate: '' };
+  let best: ConsecutiveOperationalWindow = { minutes: 0, periods: 0, startDate: '', endDate: '' };
 
   const closeWindow = (boundary: number | null, boundaryDate: string) => {
     if (sequenceStart === null || boundary === null || boundary <= sequenceStart) return;
-    const hours = (boundary - sequenceStart) / HOUR_MS;
-    if (hours > best.hours) {
+    // Compared in whole minutes: rounding to a tenth of an hour hid 144h01 and 144h02.
+    const minutes = Math.round((boundary - sequenceStart) / 60000);
+    if (minutes > best.minutes) {
       best = {
-        hours: round1(hours),
-        periods: Math.ceil(hours / 24),
+        minutes,
+        periods: Math.ceil(minutes / (24 * 60)),
         startDate: sequenceStartDate,
         endDate: boundaryDate,
       };
