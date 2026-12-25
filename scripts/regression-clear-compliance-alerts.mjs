@@ -117,6 +117,10 @@ assert.deepEqual(restOf('20:01', '19:00', '05:00')[0], ['error', 'Repouso de 22h
 assert.deepEqual(restOf('20:01', '10:00', '08:00', { dutyDebriefSource: 'estimated' }), [], 'a duty without published clocks never raises the 12 h floor');
 assert.match(restAlerts(duty(9, '08:00', '20:01'), duty(10, '10:00', '15:00'))[0].explain.rule, /Lei 13\.475\/2017, art\. 48/);
 
+// Only a breach proven by published clocks is confirmed, and only a confirmed one reaches the phone.
+const breach = extra => restAlerts({ ...duty(9, '08:00', '18:00'), ...extra }, duty(10, '05:00', '12:00'))[0].classification;
+assert.deepEqual([breach({}), breach({ dutyDebriefSource: 'estimated' })], ['confirmada', 'atencao']);
+
 // Standby and reserve: rest before and after them counts, unless the next duty is their own call-out.
 const around = (first, second) => restAlerts(first, second).map(alert => [alert.severity, alert.explain.fact, alert.explain.rule.replace(/^ACT .*cláusula/, 'ACT')]);
 const standby = duty(9, '08:00', '20:00', 'HSB');

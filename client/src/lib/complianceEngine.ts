@@ -817,6 +817,7 @@ function addAvailabilityRestAlerts(alerts: ComplianceAlert[], sortedDays: Roster
     pushAlert(alerts, {
       severity: 'error',
       title: 'Repouso mínimo antes ou depois de sobreaviso ou reserva não atingido',
+      confidence: 'alta', classification: 'confirmada',
       description: `${next.date}: ${hoursAndMinutes(rest)} de repouso entre ${name(prev)}${duty ? ` de ${hoursAndMinutes(duty)}` : ''} e ${name(next)}; o mínimo é ${hoursAndMinutes(minimum)}.`,
       details: `A programação anterior terminou às ${prev.dutyDebrief}; a seguinte começa às ${next.dutyReport}.`,
       legalReference: standbyFloor !== null ? `${actRules.standby.legalReference}, § 4º` : 'Lei 13.475/2017, arts. 46 e 48',
@@ -2179,6 +2180,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
               severity: 'error',
               title: 'Repouso mínimo entre jornadas não atingido',
               description: `${day.date}: repouso de ${hoursAndMinutes(rest)} ${afterDuty}; o mínimo é ${hoursAndMinutes(statutory)}.`,
+              // Every error is confirmed by default; an estimated clock only asks for a check.
+              ...(hasPublishedClocks(previousWorkedDay) && hasPublishedClocks(day) ? {} : { confidence: 'media' as const, classification: 'atencao' as const }),
               details: actHour ? `${clocks} Com jornada acima de ${actRules.rest.additionalAfterSimpleDutyOverHours} h, a ACT soma ${actRules.rest.additionalRestHours} h a esse mínimo.` : clocks,
               legalReference: law,
               date: day.date,
