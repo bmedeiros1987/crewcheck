@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_internal_drafts:
-        description: 'Release verified bundles to internal testing (main only; never production)'
+        description: 'Release the verified watch face to internal testing (main only; never production)'
         type: boolean
         default: false
 
@@ -106,7 +106,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_internal_drafts
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: python3 scripts/android-play/allocate_versions.py
+        run: python3 scripts/android-play/allocate_versions.py --package com.crewcheck.watch.app
       - name: Prepare canonical sources and final store policy
         run: node scripts/v139/apply.mjs
       - name: Test negative publication gates
@@ -211,4 +211,4 @@ jobs:
           path: verified-bundles
       - run: python3 -m pip install 'google-auth==2.40.3' 'requests==2.32.4'
       - name: Check live version codes and release to internal testing only
-        run: python3 scripts/android-play/publish.py verified-bundles
+        run: python3 scripts/android-play/publish.py verified-bundles --package com.crewcheck.watch.app

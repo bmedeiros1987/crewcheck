@@ -1,5 +1,21 @@
 [
  {
+  "id": "2026-12-25-escala-aims",
+  "date": "25/12/2026",
+  "title": "Escala AIMS mais fácil de ler",
+  "items": [
+   "Escala AIMS: o zoom não encolhe mais demais, e um toque volta a 100% no mesmo dia.",
+   "Conexões curtas: o voo seguinte continua no dia certo.",
+   "Mesmo voo em dois dias seguidos: os dois contam, com os quilômetros de cada um.",
+   "Regulamentação: simule um atraso e veja o repouso que sobra."
+  ],
+  "technical": [
+   "Reúne #1398, #1418, #1413 e #1396.",
+   "Play: o fluxo de teste interno publica só o mostrador do relógio (com.crewcheck.watch.app).",
+   "#1402 ficou de fora: aceitar nomes antigos de chaves pode ligar consultas pagas de radar."
+  ]
+ },
+ {
   "id": "2026-12-25-financeiro",
   "date": "25/12/2026",
   "title": "Início mais claro, salário e 13º sozinhos",

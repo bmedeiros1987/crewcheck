@@ -1251,29 +1251,94 @@ function projectedFlightQuality(event: ZeroLeg): number {
   return plausibleDuration + hasTimes + hasRoute;
 }
 
-function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
-  const output: ZeroLeg[] = [];
-  const flightIndex = new Map<string, number>();
-  for (const event of events) {
-    if (event.kind !== 'flight') {
-      output.push(event);
-      continue;
-    }
+function dedupeProjectedLegs(events: ZeroLeg[], pendingRotations?: Set<ZeroLeg>): ZeroLeg[] {
+  // Compare intervals only inside this projection. A revised clock must never
+  // become a persistent identity or move a flight's published competence.
+  type Candidate = { index: number; day: string; start: number; end: number; quality: number; timed: boolean };
+  const routes = new Map<string, Candidate[]>();
+  const arrivals = new Map<string, Candidate[]>();
+  const clock = (value?: string | null) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(value || ''));
+  events.forEach((event, index) => {
+    if (event.kind !== 'flight') return;
     const key = [
-      dateChip(event.date),
       String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
       String(event.origin || '').toUpperCase(),
       String(event.destination || '').toUpperCase(),
     ].join('|');
-    const existingIndex = flightIndex.get(key);
-    if (existingIndex === undefined) {
-      flightIndex.set(key, output.length);
-      output.push(event);
-      continue;
+    const group = routes.get(key) || [];
+    const start = Date.parse(event.canonical?.startDateTime || '');
+    const end = Date.parse(event.canonical?.endDateTime || '');
+    // A canonical midnight placeholder is not evidence of another departure.
+    const timed = end > start && clock(event.leg?.departureTime) && clock(event.leg?.arrivalTime);
+    const candidate = { index, day: event.canonical?.date || dateChip(event.date), start, end, timed, quality: projectedFlightQuality(event) };
+    group.push(candidate);
+    if (timed && event.destination && event.origin && event.origin !== event.destination) {
+      const incoming = arrivals.get(event.destination) || [];
+      incoming.push(candidate);
+      arrivals.set(event.destination, incoming);
     }
-    if (projectedFlightQuality(event) > projectedFlightQuality(output[existingIndex])) output[existingIndex] = event;
+    routes.set(key, group);
+  });
+  // Only the payroll projection narrows the estimate. Keep the original
+  // schedule (including both published days) available to other consumers.
+  const connections = pendingRotations ? [...arrivals.values()].flat()
+    .filter(leg => events[leg.index].salaryClockKnown !== false)
+    .sort((a, b) => a.start - b.start) : [];
+  const departureDay = (candidate: Candidate) => {
+    const event = events[candidate.index];
+    return rosterInstantIso(new Date(candidate.start), (event as any).operationalTimeZone ?? ROSTER_DISPLAY_TIME_ZONE);
+  };
+  const connectedReturn = (first: Candidate, last: Candidate) => {
+    // Reach the next origin from the previous destination in time order.
+    // An unrelated inbound leg alone cannot establish a second rotation.
+    const reached = new Map([[events[first.index].destination, first.end]]);
+    for (const leg of connections) {
+      if (leg.start >= last.start) break;
+      const { origin, destination } = events[leg.index];
+      if (leg.end > last.start || leg.start < (reached.get(origin) ?? Infinity)) continue;
+      if (destination === events[last.index].origin) return true;
+      reached.set(destination, Math.min(leg.end, reached.get(destination) ?? Infinity));
+    }
+    return false;
+  };
+  const selected = new Set<number>();
+  for (const group of routes.values()) {
+    // Prefer the existing quality ranking for overlapping versions. Disjoint
+    // returns on the same route survive, even on the same published day.
+    const timedRows = group.filter(item => item.timed);
+    const coveredDays = new Set(timedRows.map(item => item.day));
+    const retained: Candidate[] = [];
+    group.sort((a, b) => Number(b.timed) - Number(a.timed) || b.quality - a.quality || (a.timed ? a.start - b.start : 0));
+    for (const item of group) {
+      if (item.timed) {
+        const returns = arrivals.get(events[item.index].origin);
+        const duplicate = retained.some(other => {
+          if (item.start < other.end && other.start < item.end) return true;
+          const [first, last] = item.start < other.start ? [item, other] : [other, item];
+          if (!pendingRotations) {
+            return item.day === other.day && !returns?.some(leg => leg.start >= first.end && leg.end <= last.start);
+          }
+          // APZ before midnight can put two different publication dates on
+          // the same operational departure day. Never compare UTC slices.
+          if (item.day !== other.day && departureDay(item) !== departureDay(other)) return false;
+          if (connectedReturn(first, last)) return false;
+          pendingRotations.add(events[other.index]);
+          return true;
+        });
+        if (duplicate) continue;
+        retained.push(item);
+      } else {
+        // Preserve at most one incomplete row if this day has no timed source.
+        if (coveredDays.has(item.day)) continue;
+        const leg = events[item.index].leg;
+        if (timedRows.some(flight => (clock(leg?.departureTime) && flight.start === item.start) ||
+          (clock(leg?.arrivalTime) && flight.end === item.end))) continue;
+        coveredDays.add(item.day);
+      }
+      selected.add(item.index);
+    }
   }
-  return output;
+  return events.filter((event, index) => event.kind !== 'flight' || selected.has(index));
 }
 
 function eventStartDateTime(event: ZeroLeg): Date {
