@@ -26,7 +26,6 @@ try {
  vm.runInContext(ts.transpileModule(functions.map(n=>n.getText(home)).join('\n')+'\nglobalThis.subject={buildLegs,calculateSalary,calculatePerDiem,financialFlightRule,eventStartDateTime,eventEndDateTime,nightHoursInsideWindow,isSundayOrConfiguredHoliday,moneyBRL};',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
  installAllowanceDependencies(context, {stubConfig:true});
  const calendar=modules.load('brazilNationalHolidays');
- const outputs=[];
  for(const timezone of ['UTC','America/Sao_Paulo','Asia/Tokyo']) {
   process.env.TZ=timezone;
   for(const year of [2024,2026,2027,2032]) for(const date of ['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25']) assert.ok(calendar.brazilNationalHolidayName(`${year}-${date}`));
@@ -52,11 +51,9 @@ try {
   assert.equal(context.subject.isSundayOrConfiguredHoliday({...crossed,operationalTimeZone:'Invalid/Zone'}),null);
   const meals=iso=>context.subject.calculatePerDiem([event(iso)],roster,new Date('2026-10-30T12:00:00-03:00'));
   assert.deepEqual(Array.from(meals('2026-10-12').rows,r=>r.value),Array.from(meals('2026-10-13').rows,r=>r.value),'diárias unchanged');
-  outputs.push({timezone,regularProduction:regular.production,chief:holiday.chief,production:holiday.production});
  }
  const css=fs.readFileSync('client/src/components/v1391/roster-layout.css','utf8');
  assert.match(css,/data-calendar-special="true"\]\[data-today="false"/);
  assert.match(css,/button:focus-visible/);
- fs.mkdirSync('artifacts/national-holidays',{recursive:true});fs.writeFileSync('artifacts/national-holidays/report.json',JSON.stringify({synthetic:true,outputs},null,2));
  console.log('PASS national holidays, years, 3 device zones, operational zone boundaries, manual dedup and excluded payment invariants');
 } finally {modules.cleanup();}
