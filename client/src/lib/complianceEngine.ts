@@ -2,6 +2,7 @@ import { nightSequenceEvidence, workedCivilNightEvidence, type AlertDateEvidence
 import { publishedNightJourneySequence } from './publishedNightJourneys';
 import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
 import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
+import { minimumRestMinutes } from '../../../shared/minimumRest.mjs';
 import { hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
 import { buildNightMonitor, type NightMonitor } from './nightMonitor';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
@@ -672,19 +673,25 @@ function finishesLate(day: RosterDay): boolean {
 }
 
 function getRestBetween(prev: RosterDay, next: RosterDay): number | null {
+  const minutes = getRestMinutesBetween(prev, next);
+  return minutes === null ? null : round1(minutes / 60);
+}
+
+/** Exact minutes: one decimal of an hour would turn 11h58 into 12h and hide a short rest. */
+function getRestMinutesBetween(prev: RosterDay, next: RosterDay): number | null {
   if (!prev.dutyDebrief || !next.dutyReport) return null;
 
   const prevDate = parseDate(prev.date);
   const nextDate = parseDate(next.date);
-  const dayDiff = (nextDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60);
+  const dayDiff = Math.round((nextDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60)) * 60;
   const prevEnd = minutesOfDay(prev.dutyDebrief);
   const nextStart = minutesOfDay(next.dutyReport);
   if (prevEnd === null || nextStart === null) return null;
 
-  let rest = dayDiff + (nextStart - prevEnd) / 60;
-  if (prev.isNextDay) rest -= 24;
-  while (rest < 0) rest += 24;
-  return round1(rest);
+  let rest = dayDiff + nextStart - prevEnd;
+  if (prev.isNextDay) rest -= 24 * 60;
+  while (rest < 0) rest += 24 * 60;
+  return rest;
 }
 
 function isSameOperationalContinuation(prev: RosterDay, next: RosterDay): boolean {
@@ -722,21 +729,13 @@ function shouldEvaluateMinimumRest(prev: RosterDay, next: RosterDay): boolean {
   return true;
 }
 
-function requiredRestAfterDuty(dutyHours: number, prev?: RosterDay, next?: RosterDay): number {
-  // v10.8.37: 13h somente para escala originalmente publicada.
-  // Acionamento, PS, voo extra, alteração ou reprogramação voltam para a régua de 12h.
-  // Jornada muito longa mantém atenção operacional, mas só sobe para 16h quando não houver marca de alteração.
-  if (isActivationOrScheduleChange(prev) || isActivationOrScheduleChange(next)) return 12;
-  if (dutyHours > 15) return 16;
-  return isOriginallyPublishedSchedule(prev) && isOriginallyPublishedSchedule(next) ? 13 : 12;
-}
-
-function isOriginallyPublishedSchedule(day?: RosterDay): boolean {
-  if (!day) return false;
-  if (isActivationOrScheduleChange(day)) return false;
-  const raw = `${day.rawText || ''} ${day.type || ''} ${day.pairingCode || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-  if (/\b(ORIGINAL|PUBLICADA|ESCALA ORIGINAL|PLANEJADA|PLANNED|PUBLISHED)\b/.test(raw)) return true;
-  return Boolean(day.dutyReport || day.dutyDebrief || (day.legs || []).length);
+/** Rest owed after the published duty. A duty without published clocks never raises the 12 h floor. */
+function requiredRestAfterDuty(day: RosterDay): { duty: number | null; statutory: number; extended: number } {
+  const breakdown = getRegulatoryDutyBreakdown(day);
+  const publishedWindow = breakdown.mode === 'janela' && day.dutyReportSource === 'published' && day.dutyDebriefSource === 'published'
+    && day.dutyReport && day.dutyDebrief ? windowDurationMinutes(day.dutyReport, day.dutyDebrief, day.isNextDay) : null;
+  const duty = breakdown.dutyMinutes ?? publishedWindow;
+  return { duty, ...minimumRestMinutes(duty ?? 0) };
 }
 
 function isActivationOrScheduleChange(day?: RosterDay): boolean {
@@ -2124,39 +2123,36 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
         .reverse()
         .find(item => isActiveDuty(item) && Boolean(item.dutyDebrief));
       if (previousWorkedDay && isActiveDuty(day) && day.dutyReport && shouldEvaluateMinimumRest(previousWorkedDay, day)) {
-        const rest = getRestBetween(previousWorkedDay, day);
+        const rest = getRestMinutesBetween(previousWorkedDay, day);
         if (rest !== null) {
-          restTotal += rest;
+          restTotal += rest / 60;
           restCount += 1;
-          const required = requiredRestAfterDuty(getDutyHours(previousWorkedDay), previousWorkedDay, day);
-          if (rest < required) {
+          const { duty, statutory, extended } = requiredRestAfterDuty(previousWorkedDay);
+          const actHour = duty !== null && duty > actRules.rest.additionalAfterSimpleDutyOverHours * 60
+            && !isActivationOrScheduleChange(previousWorkedDay) && !isActivationOrScheduleChange(day);
+          const expected = Math.max(statutory, extended) + (actHour ? actRules.rest.additionalRestHours * 60 : 0);
+          const afterDuty = duty === null ? 'após a programação anterior' : `após jornada de ${hoursAndMinutes(duty)}`;
+          const clocks = `Jornada anterior encerrou ${previousWorkedDay.dutyDebrief}; nova apresentação ${day.dutyReport}.`;
+          const law = 'Lei 13.475/2017, art. 48';
+          const expectedReference = [law, extended > statutory && 'RBAC 117, B117.23(c)', actHour && actRules.rest.legalReference].filter(Boolean).join(' · ');
+          if (rest < statutory) {
             pushAlert(alerts, {
               severity: 'error',
               title: 'Repouso mínimo entre jornadas não atingido',
-              description: `${day.date}: repouso calculado de ${rest.toFixed(1)}h; mínimo parametrizado de ${required}h após a jornada anterior.`,
-              details: `Jornada anterior encerrou ${previousWorkedDay.dutyDebrief}; nova apresentação ${day.dutyReport}.`,
-              legalReference: 'RBAC 117, Apêndice A, A117.23(b)',
+              description: `${day.date}: repouso de ${hoursAndMinutes(rest)} ${afterDuty}; o mínimo é ${hoursAndMinutes(statutory)}.`,
+              details: actHour ? `${clocks} Com jornada acima de ${actRules.rest.additionalAfterSimpleDutyOverHours} h, a ACT soma ${actRules.rest.additionalRestHours} h a esse mínimo.` : clocks,
+              legalReference: law,
               date: day.date,
             });
-          } else if (rest < required + 1) {
+          } else if (rest < expected) {
             pushAlert(alerts, {
               severity: 'warning',
-              title: 'Repouso entre jornadas muito justo',
-              description: `${day.date}: repouso calculado de ${rest.toFixed(1)}h, apenas ${(rest - required).toFixed(1)}h acima do mínimo.`,
-              legalReference: 'RBAC 117, Apêndice A, A117.23(b)',
-              date: day.date,
-            });
-          }
-
-          const previousDuty = getDutyHours(previousWorkedDay);
-          const actAdditionalRequired = required + actRules.rest.additionalRestHours;
-          if (!isActivationOrScheduleChange(previousWorkedDay) && !isActivationOrScheduleChange(day) && previousDuty > actRules.rest.additionalAfterSimpleDutyOverHours && rest < actAdditionalRequired) {
-            pushAlert(alerts, {
-              severity: 'warning',
-              title: 'Repouso adicional do ACT após jornada acima de 10h pode não ter sido observado',
-              description: `${day.date}: repouso calculado de ${rest.toFixed(1)}h após jornada anterior de ${previousDuty.toFixed(1)}h. Parâmetro ACT: +${actRules.rest.additionalRestHours}h em tripulação simples.`,
-              details: 'Marcado como ponto de atenção porque o PDF nem sempre informa se a programação utilizou tripulação simples, composta ou revezamento.',
-              legalReference: actRules.rest.legalReference,
+              title: actHour && rest >= Math.max(statutory, extended)
+                ? 'Repouso adicional do ACT após jornada acima de 10h pode não ter sido observado'
+                : 'Repouso após jornada longa abaixo do previsto',
+              description: `${day.date}: repouso de ${hoursAndMinutes(rest)} ${afterDuty}; o previsto é ${hoursAndMinutes(expected)}.`,
+              details: `${clocks} Ponto de atenção: o PDF nem sempre informa a composição da tripulação, e o RBAC 117 admite reduções autorizadas.`,
+              legalReference: expectedReference,
               date: day.date,
             });
           }

@@ -16,6 +16,7 @@ on:
       - 'client/src/lib/complianceAlertConsolidation.ts'
       - 'client/src/lib/complianceEngine.ts'
       - 'client/src/lib/crewWorkLimits.ts'
+      - 'shared/minimumRest.*'
       - 'scripts/regression-clear-compliance-alerts.mjs'
       - 'client/src/lib/nightMonitor*.ts'
       - 'client/src/lib/alertPhoneNotice.ts'
