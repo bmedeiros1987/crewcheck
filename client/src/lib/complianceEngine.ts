@@ -751,7 +751,9 @@ function isActivatedStandbyOrReserve(day?: RosterDay): boolean {
   if (!(isStandby(day) || isReserve(day))) return false;
   if ((day.legs || []).length > 0) return true;
   const raw = `${day.rawText || ''} ${day.type || ''} ${day.pairingCode || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-  return /\b(ACIONAMENTO|ACIONAD[OA]|CHAMAD[OA]|CALL\s*OUT|CALL-OUT|ATIVAD[OA]|CONVOCAD[OA]|REPROGRAMAD[OA]|ALTERACAO|ALTERAD[OA]|MUDANCA|MUDADO|VOO|LA\s*\d{3,4}|PS|EXTRA|ASB|RESERVA)\b/.test(raw);
+  return /\b(ACIONAMENTO|ACIONAD[OA]|CHAMAD[OA]|CALL\s*OUT|CALL-OUT|ATIVAD[OA]|CONVOCAD[OA]|REPROGRAMAD[OA]|ALTERACAO|ALTERAD[OA]|MUDANCA|MUDADO|VOO|LA\s*\d{3,4}|PS|EXTRA)\b/.test(raw)
+    // A reserve's own code is not a call-out; only a standby that names a reserve was called to it.
+    || (isStandby(day) && /\b(ASB|RESERVA)\b/.test(raw));
 }
 
 function isActivationLikeDuty(day?: RosterDay): boolean {
@@ -761,6 +763,8 @@ function isActivationLikeDuty(day?: RosterDay): boolean {
   const raw = `${day.rawText || ''} ${day.type || ''} ${day.pairingCode || ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
   return /\b(LA\s*\d{3,4}|PS|EXTRA|ASB|RES|RESERVA|ACIONAMENTO|ACIONAD[OA]|CHAMAD[OA]|CALL\s*OUT|VOO)\b/.test(raw);
 }
+
+const CALL_OUT_GAP_MINUTES = 6 * 60;
 
 function hasLinkedActivationInRoster(days: RosterDay[], day: RosterDay, index: number): boolean {
   if (!(isStandby(day) || isReserve(day))) return false;
@@ -777,12 +781,48 @@ function hasLinkedActivationInRoster(days: RosterDay[], day: RosterDay, index: n
       const gap = normalizedCandidate - dayEnd;
       // Acionamento típico: reserva/voo começa logo após o sobreaviso/reserva,
       // mas o PDF pode quebrar ou arredondar horário. Aceita até 6h para não gerar falso positivo.
-      if (gap >= -15 && gap <= 6 * 60) return true;
+      if (gap >= -15 && gap <= CALL_OUT_GAP_MINUTES) return true;
     }
     if (dayStart !== null && candidateStart !== null) {
       return Math.abs(candidateStart - dayStart) <= 12 * 60;
     }
     return true;
+  });
+}
+
+/** Published clocks of a standby or reserve: an estimated or unread clock proves no rest. */
+const hasPublishedClocks = (day: RosterDay) => Boolean(day.dutyReport && day.dutyDebrief)
+  && [day.dutyReportSource, day.dutyDebriefSource].every(source => source !== 'unknown' && source !== 'estimated');
+
+/**
+ * Rest before and after a standby or reserve that was not called out. Rest is time free of any service
+ * (Lei 13.475, art. 46), so it is measured against the program published right before, of any kind.
+ */
+function addAvailabilityRestAlerts(alerts: ComplianceAlert[], sortedDays: RosterDay[], actRules: ReturnType<typeof getActRulesForProfile>) {
+  const isAvailability = (day: RosterDay) => (isStandby(day) || isReserve(day)) && !(day.legs || []).length;
+  const programs = sortedDays.filter(day => isAvailability(day) || isActiveDuty(day));
+  programs.slice(1).forEach((next, index) => {
+    const prev = programs[index];
+    if (prev.date === next.date || !(isAvailability(prev) || isAvailability(next))) return;
+    if (!hasPublishedClocks(prev) || !hasPublishedClocks(next)) return;
+    if (isAvailability(prev) && hasLinkedActivationInRoster(sortedDays, prev, sortedDays.indexOf(prev))) return;
+    const rest = getRestMinutesBetween(prev, next);
+    // Same tolerance as a call-out published on one date: a duty this close was called out, not rested for.
+    if (rest === null || (isAvailability(prev) && rest <= CALL_OUT_GAP_MINUTES)) return;
+    const standbyFloor = isStandby(prev) && isAvailability(prev) ? actRules.standby.restIfNotCalledHours * 60 : null;
+    const { duty, statutory } = requiredRestAfterDuty(prev);
+    const minimum = standbyFloor ?? statutory;
+    if (rest >= minimum) return;
+    const name = (day: RosterDay) => isAvailability(day) ? (isStandby(day) ? 'sobreaviso' : 'reserva') : 'jornada';
+    pushAlert(alerts, {
+      severity: 'error',
+      title: 'Repouso mínimo antes ou depois de sobreaviso ou reserva não atingido',
+      confidence: 'alta', classification: 'confirmada',
+      description: `${next.date}: ${hoursAndMinutes(rest)} de repouso entre ${name(prev)}${duty ? ` de ${hoursAndMinutes(duty)}` : ''} e ${name(next)}; o mínimo é ${hoursAndMinutes(minimum)}.`,
+      details: `A programação anterior terminou às ${prev.dutyDebrief}; a seguinte começa às ${next.dutyReport}.`,
+      legalReference: standbyFloor !== null ? `${actRules.standby.legalReference}, § 4º` : 'Lei 13.475/2017, arts. 46 e 48',
+      date: next.date,
+    });
   });
 }
 
@@ -2137,7 +2177,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
           const expectedReference = [law, extended > statutory && 'RBAC 117, B117.23(c)', actHour && actRules.rest.legalReference].filter(Boolean).join(' · ');
           if (rest < statutory) {
             pushAlert(alerts, {
-              severity: 'error',
+              // Every error counts as confirmed: an estimated clock only asks for a check.
+              severity: hasPublishedClocks(previousWorkedDay) && hasPublishedClocks(day) ? 'error' : 'warning',
               title: 'Repouso mínimo entre jornadas não atingido',
               description: `${day.date}: repouso de ${hoursAndMinutes(rest)} ${afterDuty}; o mínimo é ${hoursAndMinutes(statutory)}.`,
               details: actHour ? `${clocks} Com jornada acima de ${actRules.rest.additionalAfterSimpleDutyOverHours} h, a ACT soma ${actRules.rest.additionalRestHours} h a esse mínimo.` : clocks,
@@ -2160,6 +2201,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       }
     }
   });
+
+  addAvailabilityRestAlerts(alerts, sortedDays, actRules);
 
   metrics.weekendPairs = calculateWeekendPairs(sortedDays);
   metrics.averageTurnaround = restCount > 0 ? restTotal / restCount : 0;
