@@ -59,7 +59,7 @@ try{
  const overflowed=project(overflow);assert.equal(overflowed.calculationTotals,null,'safe individual components cannot overflow the aggregate cent boundary');assert.equal(overflowed.totals,null);assert(overflowed.lines.filter(line=>line.value!==null).length>=3,'component observations survive an unavailable aggregate');
  const unprovedInstructor={...full,rows:[{...flight,total:9999}],dsr:{...dsr,inventoryComplete:false,observedParts:dsr.observedParts.map(p=>p.key==='instructor'?{...p,amountMinor:null}:p)}};
  assert.deepEqual(project(unprovedInstructor).calculationTotals,{BRL:3120},'global/raw instructor row total cannot enter canonical observed subtotal');
- assert.equal(project(unprovedInstructor).lines.find(line=>line.label==='Instrutoria').value,null);
+ assert.equal(project(unprovedInstructor).lines.find(line=>line.label==='Instrução').value,null);
  const fixedMonth='2026-12',fixedSource={...source,competence:fixedMonth,effectiveFrom:fixedMonth+'-01',effectiveTo:fixedMonth+'-31'};
  const fixedComponents=components.map(c=>({...c,...fixedSource,amountMinor:['base','fixedAdditions'].includes(c.key)?c.amountMinor:null,status:['base','fixedAdditions'].includes(c.key)?'estimated':'unavailable'}));
  const fixedDsr={...dsr,inventoryComplete:false,components:fixedComponents,composition:{...composition,competence:fixedMonth,state:'partial',grossMinor:null},observedParts:fixedComponents.map(({key,amountMinor})=>({key,amountMinor}))};

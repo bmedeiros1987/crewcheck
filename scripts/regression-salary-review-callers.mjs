@@ -78,7 +78,7 @@ assert.equal(produced.rows[0].instructor,19);assert.equal(produced.dsr.observedP
 const paymentFile=path.join(adapterDir,'payment.cjs');await build({entryPoints:['client/src/lib/payrollPaymentComposition.ts'],bundle:true,platform:'node',format:'cjs',outfile:paymentFile});
 const {composeOperationalPayrollEstimate}=createRequire(import.meta.url)(paymentFile);
 const projected=composeOperationalPayrollEstimate({month:'2032-02',salary:produced,publishedDays:fullDays.map(d=>d.date)});
-assert.equal(projected.totals,null);assert.equal(projected.calculationPartial,true);assert.equal(Math.round(projected.calculationTotals.BRL*100),produced.dsr.observedSubtotalMinor,'actual Home and summary share the exact observed component subtotal');assert.equal(projected.lines.find(line=>line.label==='Instrutoria').value,null);
+assert.equal(projected.totals,null);assert.equal(projected.calculationPartial,true);assert.equal(Math.round(projected.calculationTotals.BRL*100),produced.dsr.observedSubtotalMinor,'actual Home and summary share the exact observed component subtotal');assert.equal(projected.lines.find(line=>line.label==='Instrução').value,null);
 console.log('PASS real producer to payment: scalar inputs and global instructor flag never certify inventory or inflate observed canonical subtotal');
 
 // Fully observed components and modeled DSR still require evidence that the

@@ -41,7 +41,8 @@ function seed({theme,roster}){
   await open();
   assert.match(await page.locator('.cc-next-payment-lines h3').innerText(),/Extrato previsto do próximo ciclo/);
   assert.equal(await amount('Chefe'),'Falta marcar');assert.equal(await amount('Reserva'),'Sem ocorrência');assert.equal(await amount('Salário-base'),'Não informado');
-  assert.doesNotMatch(await page.locator('.cc-next-payment-lines').innerText(),/Rubrica|inventário|comprovad|competência\/origem|salary-estimate/i);
+  assert.equal(await amount('Instrução'),'Não calculado');
+  assert.doesNotMatch(await page.locator('.cc-next-payment-lines').innerText(),/Rubrica|instrutoria|inventário|comprovad|competência\/origem|salary-estimate/i);
   await shot('antes');
   await line('Chefe').getByRole('button',{name:'Sou chefe em 12/2026'}).click();
   await page.waitForFunction(()=>/3 voos marcados como chefe/.test(document.querySelector('.cc-next-payment-lines').innerText));
