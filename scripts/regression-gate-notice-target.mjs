@@ -117,9 +117,10 @@ function entryFixture({loaded=false,response=read.payload.target,initialHash='#c
  const values=[],effects=[],queued=[],responses=[],timers=new Map();
  const window=new EventTarget();window.location=new URL('https://fixture.invalid/app?view='+initialView+initialHash);window.setTimeout=(run,delay)=>{const id=++nextTimer;timers.set(id,{run,at:currentTime+delay});return id;};window.clearTimeout=id=>timers.delete(id);
  const history={state:null,replaceState(state,_title,url){this.state=state;window.location=new URL(String(url),window.location);}};
+ const ownedRosters=new Set([roster]);
  const ctx={window,history,URL,bundle:{roster:loaded?roster:{days:[]}},events:loaded?events:[],rosterOwned:true,view:initialView,activeViewRef:{current:initialView},gateNoticeNavigation:{current:0},
   Date:class extends Date{static now(){return currentTime;}},
-  captureAuthSession:()=>{const generation=authGeneration;return{isCurrent:()=>currentSession&&generation===authGeneration};},alertRosterOwned:value=>value===roster&&ctx.rosterOwned,
+  captureAuthSession:()=>{const generation=authGeneration;return{isCurrent:()=>currentSession&&generation===authGeneration};},alertRosterOwned:value=>ownedRosters.has(value)&&ctx.rosterOwned,
   gateNoticeRosterEvent:(r,e,target)=>lib.gateNoticeRosterEvent(r,e,target,currentTime),
   readGateNoticeFromLocation:()=>{if(!window.location.hash.startsWith('#cc-gate='))return Promise.resolve(null);window.location.hash='';fetches++;return new Promise(resolve=>responses.push(resolve));},
   setView:view=>{ctx.gateNoticeNavigation.current++;const url=new URL(window.location.href);url.searchParams.set('view',view);history.replaceState(history.state,'',url);ctx.setViewState(view);},
@@ -135,6 +136,7 @@ function entryFixture({loaded=false,response=read.payload.target,initialHash='#c
  return{get view(){return ctx.view;},get selected(){return rendered.selected;},get hasNotice(){return rendered.hasNotice;},get fetches(){return fetches;},
   async reply(index=responses.length-1,answer=response){assert(responses[index],'expected one admitted marker request');responses[index](answer);await Promise.resolve();await Promise.resolve();flush();},
   load({owned=true,duplicate=false}={}){ctx.bundle={roster};ctx.events=duplicate?[...events,...events]:events;ctx.rosterOwned=owned;flush();},
+  replaceRoster(next){ownedRosters.add(next);ctx.bundle={roster:next};ctx.events=flightEvents(next);ctx.rosterOwned=true;flush();},
   navigate(view){ctx.setView(view);flush();},
   expire(){currentTime=Date.parse(read.payload.target.expiresAt)+1;for(const[id,timer]of[...timers])if(timer.at<=currentTime){timers.delete(id);timer.run();}flush();},
   invalidate(name='crewcheck:auth-changed'){currentSession=false;authGeneration++;window.dispatchEvent(Object.assign(new Event(name),name==='storage'?{key:'crewcheck_auth_user'}:{}));flush();},
@@ -209,3 +211,24 @@ for(const prior of ['cockpit','weather','radar']){
 entry=entryFixture({loaded:true,initialView:'radar',response:null});await entry.reply();assert.equal(entry.reloadView,'radar','invalid marker preserves ordinary manual Radar navigation');
 entry=entryFixture({loaded:true,initialHash:''});entry.navigate('radar');assert.equal(entry.view,'radar');assert.equal(entry.reloadView,'radar','manual Radar remains an ordinary persistent navigation');
 console.log('PASS transient notice presentation: URL keeps safe prior view after exact match, prior Radar falls back to cockpit on remount, no persisted digest/flight, invalid markers and manual Radar remain unchanged.');
+
+// Reimport a different operation without changing the authenticated owner.
+// A late tap must not open the replacement, even if one identifier is reused.
+for(const replacement of [{flightNumber:'LA101'}, {destination:'BSB'}]){
+ const revised={...roster,days:[{...roster.days[0],legs:[{...roster.days[0].legs[0],...replacement}]}]};
+ assert.equal(flightEvents(revised).length,1,'replacement must produce a real canonical flight');
+ entry=entryFixture({loaded:true});
+ entry.replaceRoster(revised);
+ await entry.reply();
+ assert.equal(entry.view,'cockpit','old in-flight tap may not switch to replacement flight');
+ assert.equal(entry.selected,null);
+ assert.equal(entry.fetches,1,'replacement must not cause a retry');
+ entry=entryFixture({loaded:true});
+ await entry.reply();
+ assert.equal(entry.selected?.id,events[0].id);
+ entry.replaceRoster(revised);
+ assert.equal(entry.selected,null,'previous selection becomes unavailable after reimport');
+ assert.equal(entry.hasNotice,true,'never substitute the replacement as notice context');
+ assert.equal(entry.fetches,1);
+}
+console.log('PASS same-session roster replacement before and after exact gate notice opens.');
