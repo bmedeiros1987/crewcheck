@@ -22,7 +22,7 @@ const signed = { [TOKEN]: 'synthetic', crewcheck_last_loaded_version: 'old' };
 try {
   const ids = notes.map(n => n.id), texts = notes.flatMap(n => n.items).join('\n');
   assert.equal(new Set(ids).size, ids.length, 'ids únicos');
-  assert(!/#\d|\bPR\b|cache|commit|merge|deploy|aria-|json/i.test(texts), 'texto do usuário sem termos técnicos');
+  assert(!/#\d|(?<!\p{L})PRs?(?!\p{L})|cache|commit|merge|deploy|aria-|json/iu.test(texts), 'texto do usuário sem termos técnicos');
   const [fresh, returning, seenOld, current, guest, elsewhere, busy, updating] = await Promise.all([
     open({ [TOKEN]: 'synthetic' }), open(signed), open({ ...signed, [SEEN]: ids[1] }), open({ ...signed, [SEEN]: ids[0] }), open({ crewcheck_last_loaded_version: 'old' }), open(signed, '/results'), open(signed), open(signed)]);
   assert.equal(await fresh.evaluate(() => window.latest), ids[0], 'o id do app é o da novidade mais recente');
