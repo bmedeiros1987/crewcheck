@@ -29,7 +29,7 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
  if(!d?.current||!d.isCurrent()||d.inventoryComplete!==true||c?.state!=='complete'||c.dsr?.state!=='complete'||c.competence!==month||!c.ownerId||!Number.isSafeInteger(c.grossMinor)||c.grossMinor<0)return null;
  const keys=['base','fixedAdditions','production','reserve','standby','chief','instructor'];
  if(d.components.length!==keys.length||keys.some(key=>{const matches=d.components.filter(item=>item.key===key);return matches.length!==1||!componentSourceValid(matches[0],c.ownerId,month)||!componentAmountValid(matches[0]);}))return null;
- const labels:Record<string,string>={base:'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefia',instructor:'Instrutoria'};
+ const labels:Record<string,string>={base:'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrutoria'};
  const lines:SalaryLine[]=keys.map(key=>d.components.find(item=>item.key===key)!).map(item=>({iso:month,label:labels[item.key],currency:'BRL',value:Number(item.amountMinor)/100,amountMinor:item.amountMinor,source:item.sourceId}));
  if(!Number.isSafeInteger(c.dsr.amountMinor)||c.dsr.amountMinor<0)return null;
  lines.push({iso:month,label:'DSR',currency:'BRL',value:c.dsr.amountMinor/100,amountMinor:c.dsr.amountMinor,source:'Composição canônica da competência'});
@@ -42,7 +42,7 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
  * from row.total or turn an empty category into zero. Detail by flight remains
  * in the existing statement; payment composition follows canonical rubrics. */
 function observedProjection(s:PayrollSalary|undefined,month:string){
- const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefia',instructor:'Instrutoria'};
+ const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrutoria'};
  if(!d)return null;
  const current=d.current&&d.isCurrent()&&Boolean(c?.ownerId)&&c?.competence===month;
  const lines:SalaryLine[]=Object.keys(labels).map(key=>{const parts=d.observedParts.filter(part=>part.key===key),sources=d.components.filter(part=>part.key===key);const amount=parts.length===1?parts[0].amountMinor:null;
