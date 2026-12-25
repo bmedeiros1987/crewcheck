@@ -23,7 +23,8 @@ import {BackSymbol,TodayCalendarIcon} from '${path.resolve('client/src/component
 import * as reviews from '${path.resolve('client/src/lib/alertReviewStore.ts')}';
 import * as ground from '${path.resolve('client/src/lib/groundAlertDispositions.ts')}';
 const {isGroundAlertIgnored,GROUND_DISPOSITION_EVENT}=ground;
-import {alertText} from '${path.resolve('client/src/lib/alertExperienceText.ts')}';
+import {alertLocale,alertText} from '${path.resolve('client/src/lib/alertExperienceText.ts')}';
+import {phoneNoticeDue,recordPhoneNotice} from '${path.resolve('client/src/lib/alertPhoneNotice.ts')}';
 import {getSavedLanguage} from '${path.resolve('client/src/lib/i18n.ts')}';
 import {alertRosterOwned} from '${path.resolve('client/src/lib/alertRosterOwnership.ts')}';
 import * as runtime from '${path.resolve('client/src/components/pulse/pulseRuntime.ts')}';
@@ -98,6 +99,18 @@ try{
   const owner=await page.evaluate(()=>{fixture.runtime.publishCrewCheckPulse({id:'header-close-B',title:'Synthetic account B',autoDismissMs:0,systemNotification:'never'});fixture.runtime.dismissCrewCheckPulse(staleA);return{current:fixture.runtime.currentCrewCheckPulseState().message?.id,reviews:fixture.reviews.readAlertReviews().length};});assert.deepEqual(owner,{current:'header-close-B',reviews:0},'stale A callback cannot dismiss B');
   await page.locator('.cc-pulse-compact-trigger').click();await page.getByRole('button',{name:'Dispensar aviso',exact:true}).click();await official.waitFor();
   await page.evaluate(()=>{window.dispatchEvent(new Event('crewcheck:auth-will-change'));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYN-A');window.dispatchEvent(new Event('crewcheck:auth-changed'));fixture.runtime.publishCrewCheckPulse(closeMessages[0]);});assert.equal(await mark.count(),0,'A reviewed original stays dismissed after relogin');
+ }
+ if (!selected || selected==='phone-limit') {
+  // Only an exceeded limit reaches the phone, with its cause, once per fact even after a restart.
+  const isolated=await browser.newContext({viewport:{width:390,height:844}}),tab=await isolated.newPage();tab.on('pageerror',e=>errors.push(String(e)));tab.setDefaultTimeout(8000);
+  await tab.addInitScript(()=>{localStorage.setItem('crewcheck:notification-preferences:v1:SYN-A',JSON.stringify({ownerId:'SYN-A',revision:0,preferences:{settings:{crewcheck_pulse_enabled:true}}}));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYNTHETIC_TOKEN');localStorage.setItem('crewcheck_language','pt-BR');localStorage.setItem('crewcheck_device_notifications','1');localStorage.setItem('crewcheck_roster_choice_v1_syn-a',JSON.stringify({owner:'syn-a',roster:{year:2032,month:10,days:[{date:'01/10/2032',type:'VOO',dutyReport:'01:00',dutyDebrief:'04:30',legs:[]}]}}));window.phoneCalls=[];window.CrewCheckNative={permissionStatus:()=>({notifications:true}),notify:(title,body)=>{window.phoneCalls.push([title,body]);return true}}});
+  const exceed=description=>tab.evaluate(description=>{const next=structuredClone(fixture.initial);next.compliance.alerts.push({id:'alert_2',code:'NIGHT_168H_LIMIT',title:'Madrugadas sintéticas',description,severity:'warning',actionable:true,explain:{headline:'Mais madrugadas que o limite em 168 h',fact:'5 madrugadas em 168 h; o limite é 4.',programming:'',rule:''}});fixture.update(next)},description).then(()=>tab.waitForTimeout(80)).then(()=>tab.evaluate(()=>phoneCalls));
+  const load=()=>tab.goto(`http://127.0.0.1:${server.address().port}`).then(()=>tab.waitForSelector('.cc-pulse-compact-trigger'));
+  await load();assert.deepEqual(await tab.evaluate(()=>phoneCalls),[],'an ordinary review alert never reaches the phone');
+  assert.deepEqual(await exceed('cinco'),[['Mais madrugadas que o limite em 168 h','5 madrugadas em 168 h; o limite é 4.']]);
+  await load();assert.deepEqual(await exceed('cinco'),[],'the same fact is not repeated after reopening the app');
+  assert.equal((await exceed('seis')).length,1,'a changed roster may notify again');
+  await isolated.close();
  }
  if (!selected || selected==='ground-controls') {
   await page.evaluate(()=>{const next=structuredClone(fixture.initial);next.compliance.alerts=[{code:'GROUND_LIMIT',title:'Tempo em solo entre etapas acima do limite ACT',description:'SYNTHETIC ground limit',date:'01/10/2032',legalReference:'SYNTHETIC ACT',severity:'warning',actionable:true}];fixture.update(next);fixture.open()});

@@ -9,6 +9,7 @@ import './alert-center.css';
 import { AlertDateEvidence, AlertDateSummary, alertRosterVersion } from './AlertDateEvidence';
 import { formatCivilDate, parseCivilDate } from '../../lib/alertDateRanges';
 import { alertRosterOwned } from '../../lib/alertRosterOwnership';
+import { NightMonitorPanel } from './NightMonitorPanel';
 
 export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysis = [] }: { alerts: any[]; roster: CrewRoster; onImport(): void; onChoose(): void; pendingAnalysis?: any[] }) {
   const [revision, setRevision] = useState(0);
@@ -52,6 +53,7 @@ export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysi
   }
   return <section className="cc-alert-center" data-review-revision={revision}>
     <div className="cz-panel-head"><h1>{copy.alerts}</h1><p>{copy.saved}</p></div>
+    {ready && roster.days?.length > 0 && <NightMonitorPanel roster={roster}/>}
     {targetValid && target?.alertOccurrence && !currentTarget && <p role="status">{copy.missing}</p>}
     {!roster.days?.length && <article className="cc-alert-card"><h2>{copy.noRoster}</h2><div className="cc-alert-actions"><button type="button" onClick={onImport}>{copy.import}</button><button type="button" onClick={onChoose}>{copy.choose}</button></div></article>}
     {roster.days?.length > 0 && !ready && <p role="status">{copy.pending}</p>}
