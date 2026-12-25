@@ -28,6 +28,7 @@ import { radarFailurePayload, radarAvailabilityLabel } from '@/lib/radarAvailabi
 import { gateQueryDay, gateQuerySuppressed, originFlightDate, radarResultDecision, publishedGateDate, radarSourceEpoch } from '../../../shared/gate-query-day.mjs';
 import {NotificationCenter,openNotificationSettings} from '@/components/notifications/NotificationCenter';
 import {OperationalBriefing} from '@/components/notifications/OperationalBriefing';
+import {AdminAsaasCheck} from '@/components/admin/AdminAsaasCheck';
 import {ConciergeChannels} from '@/components/concierge/ConciergeChannels';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {useFreeDayPostponementReview,type FreeDayPostponementEvaluation} from '@/lib/useFreeDayPostponementReview';
@@ -3411,6 +3412,7 @@ function AdminControlView() {
   return <><Brand back/><section className="cz-panel-head"><h1>Admin CrewCheck</h1><p>Operação, termos e concessões protegidas. Sua conta possui Premium Unlimited como agradecimento por construir o CrewCheck.</p></section>
     <section className="cz-toolbox cc-admin-honor"><ShieldCheck/><div><small>CONDECORAÇÃO CREWCHECK</small><h2>Fundador · Premium Unlimited</h2><p>Obrigado por transformar a rotina de tripulantes em um produto mais seguro, humano e útil.</p></div></section>
     <AdminSystemHealthDashboard/>
+    <AdminAsaasCheck/>
     <section className="cz-toolbox"><h2>Conceder Premium Unlimited</h2><p>Este plano não aparece na vitrine pública. Somente a administração pode concedê-lo a uma conta cadastrada.</p><div className="cz-form-grid"><label><span>Nome</span><input value={memberName} onChange={(event) => setMemberName(event.target.value)} placeholder="Nome do usuário"/></label><label><span>E-mail</span><input type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} placeholder="usuario@exemplo.com"/></label></div><div className="cz-tool-actions"><button className="primary" onClick={saveUnlimited} disabled={Boolean(busy)}><ShieldCheck/> {busy === 'unlimited' ? 'Atualizando...' : 'Conceder acesso'}</button></div></section>
     <section className="cz-toolbox"><h2>Termos de Uso e Privacidade</h2><p>Edite com cuidado. Publicar cria uma nova versão e solicita novo aceite somente quando o conteúdo muda.</p><div className="cz-form-grid"><label><span>Título</span><input value={termsTitle} onChange={(event) => setTermsTitle(event.target.value)}/></label><label className="wide"><span>Texto completo</span><textarea className="cz-update-textarea" rows={16} value={termsBody} onChange={(event) => setTermsBody(event.target.value)}/></label></div><div className="cz-tool-actions"><button className="primary" onClick={saveTerms} disabled={Boolean(busy)}><FileText/> {busy === 'terms' ? 'Publicando...' : 'Publicar nova versão'}</button></div></section>
     <AdminFinancialCalibration/>

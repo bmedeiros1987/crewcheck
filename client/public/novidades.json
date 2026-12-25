@@ -1,5 +1,21 @@
 [
  {
+  "id": "2026-12-25-concierge",
+  "date": "25/12/2026",
+  "title": "Concierge mais prático no Telegram",
+  "items": [
+   "Aviso no Telegram antes da apresentação. Ative em Menu → Concierge Telegram.",
+   "Os botões do Telegram não expiram mais, e o menu ficou mais curto.",
+   "Novo Status: sua próxima programação em um toque.",
+   "Dúvidas de repouso: a mesma resposta no app e no Telegram."
+  ],
+  "technical": [
+   "Reúne #1399, #1400 e #1403. O aviso usa o bot e a fila que já existem, sem serviço pago.",
+   "Admin: \"Testar Asaas\" só consulta a conta e o webhook; não cria cobrança.",
+   "WhatsApp continua desligado: depende de conta e custo por mensagem."
+  ]
+ },
+ {
   "id": "2026-12-25-rodape-rapido",
   "date": "25/12/2026",
   "title": "Rodapé mais rápido e igual em todas as telas",

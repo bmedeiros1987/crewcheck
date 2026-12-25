@@ -1,6 +1,7 @@
 import {resolveOwnedGatePublication} from './radar-publication-authority.mjs';
 import { PLATFORM_PLAN_IDS as PLAN_IDS, readPlatformEntitlement } from './platform-entitlement.mjs';
 import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-webhook-inbox.mjs';
+import { checkAsaas } from './asaas-check.mjs';
 import {createFinancialFxHandler,FINANCIAL_FX_PATH} from './financial-fx.mjs';
 import {createFinancialLedgerHandler, FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
 import {financialLedgerErasureStatements} from './financial-ledger-erasure.mjs';
@@ -1481,6 +1482,14 @@ async function handleAdminAsaasInbox(req, res) {
   catch { return sendJson(res, 503, { ok: false, code: 'ASAAS_INBOX_UNAVAILABLE' }); }
 }
 
+async function handleAdminAsaasCheck(req, res) {
+  if (req.method !== 'GET') return sendJson(res, 405, { ok: false });
+  const identity = mainIdentity(req);
+  if (!identity.authenticated || !identity.token || identity.token.aud === 'crewcheck-visitor' || identity.role === 'visitor') return sendJson(res, 401, { ok: false });
+  if (!identity.admin) return sendJson(res, 403, { ok: false });
+  return sendJson(res, 200, await checkAsaas({ key: env('ASAAS_API_KEY'), base: env('ASAAS_API_BASE_URL', 'https://api.asaas.com/v3'), webhookToken: env('ASAAS_WEBHOOK_TOKEN') }));
+}
+
 async function handleGoogleRtdn(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método não permitido.' });
   await verifyGooglePubSubIdentity(req);
@@ -2571,6 +2580,7 @@ export async function handlePlatformRoute(req, res, url) {
     if (url.pathname === '/api/platform/admin/terms') { await handleAdminTerms(req, res); return true; }
     if (url.pathname === '/api/platform/admin/unlimited') { await handleAdminUnlimited(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/asaas-webhooks') { await handleAdminAsaasInbox(req, res); return true; }
+    if (url.pathname === '/api/platform/admin/diagnostics/asaas') { await handleAdminAsaasCheck(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/cirium') { await handleAdminCiriumDiagnostic(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/cirium/flight') { await handleAdminCiriumFlightDiagnostic(req, res, url); return true; }
     if (url.pathname === '/api/platform/health/amil') { await handleAmilHealth(req, res); return true; }

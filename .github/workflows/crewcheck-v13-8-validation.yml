@@ -70,6 +70,7 @@ jobs:
           node scripts/regression-notification-scheduler-heartbeat-health.mjs
           node scripts/regression-asaas-webhook-inbox.mjs
           node scripts/regression-asaas-webhook-http.mjs
+          node --test scripts/tests/asaas-check.test.mjs
           node scripts/regression-asaas-webhook-mysql.mjs
           node scripts/regression-escala-contact-mysql.mjs
           node scripts/regression-platform-entitlement.mjs
