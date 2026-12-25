@@ -91,6 +91,7 @@ const WORDING: Record<string, Wording> = {
   'Horas de voo próximas do limite de 28 dias': { headline: 'Horas de voo perto do limite de 28 dias' },
   'Horas de voo: revisar base de cálculo': { headline: 'Total de horas de voo a conferir' },
   [TITLE.restMinimum]: { headline: 'Repouso menor que o mínimo' },
+  'Repouso mínimo antes ou depois de sobreaviso ou reserva não atingido': { headline: 'Repouso menor que o mínimo' },
   'Repouso após jornada longa abaixo do previsto': { headline: 'Repouso curto depois de jornada longa' },
   [TITLE.restAdditional]: { headline: 'Repouso sem a hora adicional da ACT' },
   'Tempo em solo entre etapas acima do limite ACT': { headline: 'Tempo em solo acima do limite' },

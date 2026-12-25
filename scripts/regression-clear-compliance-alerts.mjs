@@ -117,6 +117,20 @@ assert.deepEqual(restOf('20:01', '19:00', '05:00')[0], ['error', 'Repouso de 22h
 assert.deepEqual(restOf('20:01', '10:00', '08:00', { dutyDebriefSource: 'estimated' }), [], 'a duty without published clocks never raises the 12 h floor');
 assert.match(restAlerts(duty(9, '08:00', '20:01'), duty(10, '10:00', '15:00'))[0].explain.rule, /Lei 13\.475\/2017, art\. 48/);
 
+// Standby and reserve: rest before and after them counts, unless the next duty is their own call-out.
+const around = (first, second) => restAlerts(first, second).map(alert => [alert.severity, alert.explain.fact, alert.explain.rule.replace(/^ACT .*cláusula/, 'ACT')]);
+const standby = duty(9, '08:00', '20:00', 'HSB');
+assert.deepEqual(around(standby, duty(10, '08:00', '14:00')), [], '12 h after a standby not called');
+assert.deepEqual(around(standby, duty(10, '07:59', '14:00')), [['error', '11h59 de repouso entre sobreaviso e jornada; o mínimo é 12 h.', 'ACT 3.3.11, § 4º']]);
+assert.deepEqual(around(standby, duty(10, '02:00', '08:00')), [], 'six hours after it is read as its call-out');
+assert.equal(around(standby, duty(10, '07:00', '12:00', 'ASB')).length, 1, 'a reserve is a new task too');
+assert.deepEqual(around(duty(9, '08:00', '14:00', 'ASB'), duty(10, '02:00', '08:00')), [], '12 h after a reserve');
+assert.deepEqual(around(duty(9, '14:00', '20:00', 'ASB'), duty(10, '07:00', '12:00')), [['error', '11 h de repouso entre reserva e jornada; o mínimo é 12 h.', 'Lei 13.475/2017, arts. 46 e 48']]);
+assert.deepEqual(around(duty(9, '08:00', '20:01'), duty(10, '11:00', '20:00', 'HSB')), [['error', '14h59 de repouso entre jornada de 12h01 e sobreaviso; o mínimo é 16 h.', 'Lei 13.475/2017, arts. 46 e 48']]);
+assert.deepEqual(around({ ...standby, dutyDebriefSource: 'estimated' }, duty(10, '07:00', '14:00')), [], 'an estimated clock proves nothing');
+const reserve = (end, extra = {}) => titled(analyze({ 9: { ...duty(9, '08:00', end, 'ASB'), ...extra } }), 'Reserva acima').length;
+assert.deepEqual([reserve('14:00'), reserve('15:00'), reserve('15:00', { rawText: 'ASB ACIONADO' })], [0, 1, 0], 'a reserve lasts up to 6 h; its own code is not a call-out');
+
 // Every actionable alert of a crowded roster says fact, duty and rule.
 const crowded = analyze(month(28, '18:00'));
 for (const alert of crowded.alerts.filter(item => item.actionable !== false && item.classification !== 'dados_insuficientes' && !/madrugada/i.test(item.title))) {
