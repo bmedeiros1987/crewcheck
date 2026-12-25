@@ -20,7 +20,7 @@ export function ComplianceChecklist({ checks }: { checks: readonly ComplianceChe
       <h3>{group}</h3>
       <ul>{checks.filter(check => check.group === group).map(check => <li key={check.key} data-check={check.key} data-check-state={check.state}>
         <div><strong>{check.title}</strong><span>{STATE[check.state]}</span></div>
-        <p>{check.value && check.state !== 'none' ? `${check.value} · ` : ''}Limite: {check.limit}</p>
+        <p>{check.value && check.state !== 'none' ? `Na escala: ${check.value} · ` : ''}Limite: {check.limit}</p>
         {check.note && <p>{check.note}</p>}
         <small>{check.rule}</small>
       </li>)}</ul>

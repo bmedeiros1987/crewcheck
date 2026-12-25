@@ -97,7 +97,7 @@ export function buildComplianceChecks(input: ComplianceCheckInput): ComplianceCh
 
     row({ key: 'rest', group: 'Repouso', title: 'Repouso entre jornadas', limit: 'mínimo de 12h, 16h ou 24h, conforme a jornada', rule: 'Lei 13.475/2017, art. 48', over: /Repouso mínimo entre jornadas/, near: /Repouso após jornada longa/, applies: work.duties.length > 1, notes: [unprovenNote] }),
     row({ key: 'rest-act', group: 'Repouso', title: 'Hora extra de repouso após jornada longa', limit: `mais ${rules.rest.additionalRestHours}h quando a jornada passa de ${rules.rest.additionalAfterSimpleDutyOverHours}h`, rule: rules.rest.legalReference, over: /Repouso adicional do ACT/, applies: work.duties.length > 1, notes: [unprovenNote] }),
-    row({ key: 'rest-availability', group: 'Repouso', title: 'Repouso antes e depois de sobreaviso e reserva', limit: `mínimo de ${standby.restIfNotCalledHours}h`, rule: `${standby.legalReference}, § 4º · Lei 13.475/2017, art. 48`, over: /Repouso mínimo antes ou depois/, applies: availability > 0,
+    row({ key: 'rest-availability', group: 'Repouso', title: 'Repouso antes e depois de sobreaviso e reserva', limit: `mínimo de ${standby.restIfNotCalledHours}h, ou mais após jornada longa`, rule: `${standby.legalReference}, § 4º · Lei 13.475/2017, art. 48`, over: /Repouso mínimo antes ou depois/, applies: availability > 0,
       notes: [unread(input.standbys.unproven + input.reserves.unproven)] }),
 
     row({ key: 'nights-streak', group: 'Madrugadas', title: 'Madrugadas seguidas', value: String(nights.maxConsecutive), limit: String(nightOps.maxConsecutive), rule: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}`,
@@ -111,7 +111,7 @@ export function buildComplianceChecks(input: ComplianceCheckInput): ComplianceCh
     row({ key: 'reserve-hours', group: 'Sobreaviso e reserva', title: 'Duração de cada reserva', limit: `${reserve.minHours}h a ${reserve.maxHours}h`, rule: reserve.legalReference, over: /Reserva acima do limite/, near: /Reserva abaixo de 3 horas/, applies: input.reserves.total > 0, notes: [unread(input.reserves.unproven)] }),
 
     row({ key: 'days-off', group: 'Folgas', title: 'Folgas no mês', value: String(metrics.totalDaysOff), limit: `mínimo de ${daysOff.mainParameter}`, rule: daysOff.minimumLegalReference, over: /^Quantidade mensal de folgas/, notes: [missingNote] }),
-    row({ key: 'weekend', group: 'Folgas', title: 'Sábado e domingo seguidos de folga', limit: `${rules.weekendOff.perMonth} por mês`, rule: rules.weekendOff.legalReference, over: /^Poucas folgas com sábado e domingo/, notes: [metrics.weekendPairs === 0 && missingNote] }),
+    row({ key: 'weekend', group: 'Folgas', title: 'Sábado e domingo seguidos de folga', limit: `mínimo de ${rules.weekendOff.perMonth} por mês`, rule: rules.weekendOff.legalReference, over: /^Poucas folgas com sábado e domingo/, notes: [metrics.weekendPairs === 0 && missingNote] }),
     row({ key: 'single-off', group: 'Folgas', title: 'Monofolgas em 30 dias', limit: `${rules.singleDayOff.per30Days}, ou ${rules.singleDayOff.opposedPeriodMonth} no mês com folga do período oposto`, rule: rules.singleDayOff.legalReference, over: /^SINGLE_DAY_OFF_LIMIT$/, notes: [missingNote] }),
     row({ key: 'days-in-a-row', group: 'Folgas', title: 'Tempo seguido sem folga', limit: '6 períodos de 24h (144h)', rule: 'Lei 13.475/2017, art. 50, § 1º', over: /Mais de 6 (?:atividades|períodos)/, notes: [missingNote] }),
   ];
