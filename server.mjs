@@ -5,6 +5,7 @@ import { formatWeatherNoticeDetails } from './shared/weatherNoticeDetails.mjs';
 import { buildCanonicalRosterEvents } from './server/concierge/generated/canonicalRoster.mjs';
 import { customGateSourceUpdate } from './server/gate-source-update.mjs';
 import { selectAeroDataBoxOccurrence } from './server/aerodatabox-occurrence.mjs';
+import { selectAviationstackOccurrence } from './server/aviationstack-occurrence.mjs';
 import { radarOperationalConflicts, radarFieldEvidenceGaps, verifiedRadarFields, radarEvidenceGapLabel, RADAR_FIELD_FRESH_MS, retainAgreeingRadarGateProof } from './shared/radar-field-evidence.mjs';
 import { gateQueryDay, findPublishedGateOccurrence, findPublishedGateLeg, publishedGateDate, gateQuerySuppressed, originFlightDate, radarResultDecision } from './shared/gate-query-day.mjs';
 import {verifiedMysqlTls} from './server/mysql-verified-tls.mjs';
@@ -254,9 +255,9 @@ async function providerAviationstack(ctx, timeoutMs) {
     markProvider('aviationstack', false, response.status);
     return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   }
-  const row = Array.isArray(payload?.data) ? payload.data[0] : null;
+  const row = selectAviationstackOccurrence(payload, ctx?.gateQueryEvidence);
   if (!row) {
-    markProvider('aviationstack', false);
+    // As in AeroDataBox: a valid response without this occurrence is not a provider failure.
     return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' });
   }
   markProvider('aviationstack', true);
