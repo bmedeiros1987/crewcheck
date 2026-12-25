@@ -531,7 +531,7 @@ function inferCanonicalRosterPeriod(roster: CrewRoster, days: RosterDay[], fallb
 }
 
 /** Alguns PDFs trazem a duração da etapa ao lado da chegada. Quando a "liberação" é exatamente essa
- *  duração, ela não é um horário: vale chegada + 30 min, marcada como estimativa. Corrige também escalas já salvas. */
+ *  duração e não cabe como pós-voo, ela não é um horário: vale chegada + 30 min, marcada como estimativa. Corrige também escalas já salvas. */
 export function repairDurationAsRelease(day: RosterDay): RosterDay {
   const last = day.legs?.at(-1);
   const arrival = normalizeTime(last?.arrivalTime), departure = normalizeTime(last?.departureTime), release = normalizeTime(day.dutyDebrief);
@@ -539,8 +539,8 @@ export function repairDurationAsRelease(day: RosterDay): RosterDay {
   const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
   const forward = (from: string, to: string) => (minutes(to) - minutes(from) + 1440) % 1440;
   const afterArrival = forward(arrival, release);
-  // 30 e 45 min são os pós-voos usuais: aí a coincidência com a duração é só coincidência.
-  if (forward(departure, arrival) !== minutes(release) || afterArrival === 30 || afterArrival === 45) return day;
+  // Até 90 min depois da chegada a liberação é plausível: a igualdade com a duração é coincidência e o horário publicado vale.
+  if (forward(departure, arrival) !== minutes(release) || (afterArrival >= 15 && afterArrival <= 90)) return day;
   const end = (minutes(arrival) + 30) % 1440;
   const dutyDebrief = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
   const report = normalizeTime(day.dutyReport);

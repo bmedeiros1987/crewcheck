@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 const lib = name => JSON.stringify(path.resolve('client/src/lib', name));
@@ -31,4 +32,17 @@ for (const [release, arrivalTime] of [['00:55', '00:25'], ['01:25', '00:25']]) {
 }
 const coincidence = m.normalizeRosterDays({ days: [{ ...day('01:30'), legs: [{ ...legs[2], departureTime: '23:30', arrivalTime: '01:00' }] }], year: 2026, month: 12 }).days[0];
 assert.deepEqual([coincidence.dutyDebrief, coincidence.dutyDebriefSource], ['01:30', 'published']);
+// Liberação oficial uma hora depois da chegada, por acaso igual à duração da etapa: vale o horário publicado.
+const official = m.normalizeRosterDays({ days: [{ ...day('01:45'), legs: [{ ...legs[2], departureTime: '23:00', arrivalTime: '00:45' }] }], year: 2026, month: 12 }).days[0];
+assert.deepEqual([official.dutyDebrief, official.dutyDebriefSource], ['01:45', 'published'], 'a plausible published release always wins');
+// Leitura do PDF: a duração cede ao pós-voo ao lado, mas a liberação igual à duração não é descartada.
+const parser = fs.readFileSync('server/rosterParser.mjs', 'utf8'), pick = name => parser.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}`))?.[0] || parser.match(new RegExp(`function ${name}\\(.*`))[0];
+const debrief = (times, leg) => new Function('isTimeToken', 'normalizeTimeToken', `const toMin=t=>{const [h,m]=t.split(':').map(Number);return h*60+m;};${pick('inferAimsDebriefV3')};return inferAimsDebriefV3`)(t => /^\d\d:\d\d$/.test(t), t => t)(['JPA', ...times], { destination: 'JPA', ...leg });
+const late = { departureTime: '21:45', arrivalTime: '00:25' }, hour = { departureTime: '23:00', arrivalTime: '00:45' };
+assert.equal(debrief(['00:25', '02:40', '00:55'], late), '00:55');
+assert.equal(debrief(['00:25', '02:40'], late), '00:25');
+assert.equal(debrief(['00:45', '01:45'], hour), '01:45');
+assert.equal(debrief(['00:45', '01:45', '01:45'], hour), '01:45');
+assert.equal(debrief(['00:45', '01:45', '01:15'], hour), '01:15');
+assert.equal(debrief(['00:25', '00:55'], late), '00:55');
 console.log('PASS release: reported night duty, saved roster repair, estimate label and real releases untouched');

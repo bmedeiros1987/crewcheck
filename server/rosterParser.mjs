@@ -688,12 +688,12 @@ function inferAimsDebriefV3(tokens, lastLeg) {
  const destIdx = upper.findLastIndex ? upper.findLastIndex((token) => token === lastLeg.destination) : (() => { for (let i=upper.length-1;i>=0;i--) if (upper[i]===lastLeg.destination) return i; return -1; })();
  if (destIdx < 0) return null;
  const after = tokens.slice(destIdx + 1).filter(isTimeToken).map(normalizeTimeToken);
- // A duração da etapa também aparece como HH:MM depois da chegada; não é liberação.
+ // A duração da etapa também aparece como HH:MM depois da chegada. Só cede lugar quando há outro
+ // pós-voo plausível ao lado, ou quando ela própria não cabe como liberação.
  const flown = (toMin(lastLeg.arrivalTime) - toMin(lastLeg.departureTime) + 1440) % 1440;
- const release = after.slice(1).find((value) => {
-  const elapsed = (toMin(value) - toMin(lastLeg.arrivalTime) + 1440) % 1440;
-  return toMin(value) !== flown || elapsed === 30 || elapsed === 45;
- });
+ const plausible = (value) => { const elapsed = (toMin(value) - toMin(lastLeg.arrivalTime) + 1440) % 1440; return elapsed >= 15 && elapsed <= 90; };
+ const candidates = after.slice(1), isDuration = (value) => toMin(value) === flown;
+ const release = isDuration(candidates[0] || '') ? candidates.find((value) => !isDuration(value) && plausible(value)) || candidates.find((value) => !isDuration(value) || plausible(value)) : candidates[0];
  if (release) return release;
  return after[0] || null;
 }
