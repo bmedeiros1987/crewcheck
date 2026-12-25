@@ -1,5 +1,18 @@
 [
  {
+  "id": "2026-12-25-chefe",
+  "date": "25/12/2026",
+  "title": "Voou como chefe? Marque a estrela",
+  "items": [
+   "No extrato do salário, toque em Chefe nos voos em que você exerceu a função.",
+   "O app estima a gratificação; desmarcar tira só ela, sem mexer em KM ou diárias."
+  ],
+  "technical": [
+   "Estimativa: 40% do salário-base ÷ 30 por jornada + 10% do valor dos KM do trecho. Divisor e arredondamento da rubrica 1037 ainda não confirmados.",
+   "Valor manual por trecho continua com prioridade."
+  ]
+ },
+ {
   "id": "2026-12-25-km-noturno",
   "date": "25/12/2026",
   "title": "Previsão de salário mais próxima do real",
