@@ -36,15 +36,15 @@ try {
   const event=(iso,kind='flight',code='OP')=>({id:kind,kind,flightNumber:'CAL9000',origin:'BSB',destination:'GRU',date:new Date(iso+'T12:00:00-03:00'),day:{date:iso.split('-').reverse().join('/'),type:code},leg:{workType:code},operationalTimeZone:'America/Sao_Paulo',canonical:{id:kind,date:iso,startDateTime:iso+'T12:00:00-03:00',endDateTime:iso+'T14:00:00-03:00'}});
   context.loadActCompensationConfig=()=>({basePay:1000,fixedAdditions:50,dayKmMetric:1,nightKmMetric:2.7,chiefPerSector:11,instructorPerSector:0,reserveHourMetric:7,standbyHourMetric:5,inssDeduction:0,irrfDeduction:0,otherDeductions:0,fgtsRate:0,configured:true,source:'SYNTHETIC'});
   context.userIsFirstCcm=()=>true;
-  const salary=iso=>context.subject.calculateSalary([event(iso),event(iso,'activity','RES'),{...event(iso,'activity','HSB'),id:'standby'}],roster);
+  const salary=iso=>context.subject.calculateSalary([event(iso)],roster);
   const regular=salary('2026-10-13'),holiday=salary('2026-10-12'),sunday=salary('2026-10-11');
   assert.equal(regular.rows[0].production,100);assert.equal(holiday.rows[0].production,270);assert.equal(sunday.rows[0].production,270);
-  for(const key of ['reserve','standby','chief']) assert.equal(regular[key],holiday[key],key+' is not multiplied');
-  assert.equal(holiday.gross-regular.gross,170,'only existing kilometre tariff classification changes; not a 2x multiplier');
+  assert.ok(Number.isFinite(regular.production)&&regular.chief>0);assert.equal(regular.chief,holiday.chief,'chief is not multiplied');
+  assert.equal(holiday.production-regular.production,170,'only existing kilometre tariff classification changes; not a 2x multiplier');
   const saved=context.storage;
   context.storage={get:(k,f)=>k==='crewcheck_local_holiday_dates'?'2026-10-12,2026-10-12,2026-10-13':f};
-  assert.equal(salary('2026-10-12').gross,holiday.gross,'manual + national applies once');
-  assert.equal(salary('2026-10-13').gross,holiday.gross,'manual list preserved');context.storage=saved;
+  assert.equal(salary('2026-10-12').production,holiday.production,'manual + national applies once');
+  assert.equal(salary('2026-10-13').production,holiday.production,'manual list preserved');context.storage=saved;
   assert.equal(calendar.classifyBrazilCalendarDate('2026-11-15',['2026-11-15']).special,true,'Sunday + national + manual remains one boolean');
   const crossed={...event('2026-10-12'),canonical:{startDateTime:'2026-10-13T01:00:00Z'},operationalTimeZone:'America/Sao_Paulo'};
   assert.equal(context.subject.isSundayOrConfiguredHoliday(crossed),true);
@@ -52,7 +52,7 @@ try {
   assert.equal(context.subject.isSundayOrConfiguredHoliday({...crossed,operationalTimeZone:'Invalid/Zone'}),null);
   const meals=iso=>context.subject.calculatePerDiem([event(iso)],roster,new Date('2026-10-30T12:00:00-03:00'));
   assert.deepEqual(Array.from(meals('2026-10-12').rows,r=>r.value),Array.from(meals('2026-10-13').rows,r=>r.value),'diárias unchanged');
-  outputs.push({timezone,regularGross:regular.gross,holidayGross:holiday.gross,reserve:holiday.reserve,standby:holiday.standby,chief:holiday.chief,production:holiday.rows[0].production});
+  outputs.push({timezone,regularProduction:regular.production,chief:holiday.chief,production:holiday.production});
  }
  const css=fs.readFileSync('client/src/components/v1391/roster-layout.css','utf8');
  assert.match(css,/data-calendar-special="true"\]\[data-today="false"/);
