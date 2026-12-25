@@ -371,6 +371,8 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
     if (!currentDate) continue;
     const parsed = parseTransposedColumnGroup(group, currentDate, base);
     if (!parsed || !isPublishedRosterContextMonth(parsed.month || defaultMonth, parsed.year || defaultYear, defaultMonth, defaultYear)) continue;
+    // Uma coluna só com sigla, sem data nem horário, é a legenda do PDF: não é programação do último dia.
+    if (!parsed.legs?.length && !/\d/.test(group.text)) continue;
     if (parsed.type === 'VOO' && parsed.legs?.length && !dateToken && openFlightDuty) {
       mergeTransposedFlightDuty(openFlightDuty, parsed);
       continue;

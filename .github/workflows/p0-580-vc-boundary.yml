@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'client/src/lib/pdfParser.ts'
+      - 'client/src/lib/canonicalRoster.ts'
+      - 'scripts/regression-roster-legend-leftovers.mjs'
       - 'client/src/lib/databaseClient.ts'
       - 'client/src/lib/localRosterOverlap.ts'
       - 'client/src/pages/WatchPage.tsx'
@@ -56,6 +58,8 @@ jobs:
         run: node scripts/v139/apply.mjs
       - name: Validate real VC/LEGEND final-page boundary
         run: node scripts/regression-p0-580-real-vc-legend-boundary.mjs
+      - name: Validate saved rosters without PDF legend codes
+        run: node scripts/regression-roster-legend-leftovers.mjs
       - name: Validate normal-page transposed VC boundary
         run: node scripts/regression-p0-580-transposed-vc-boundary.mjs
       - name: Validate overlap reimport and fail-closed apply

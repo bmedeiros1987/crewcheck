@@ -2,7 +2,7 @@ import {installAllowanceDependencies} from './lib/shared-allowance-fixture.mjs';
 import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';import assert from 'node:assert/strict';import crypto from 'node:crypto';import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';
 const root=path.resolve(process.env.FINANCIAL_SOURCE_ROOT || '.');const require=createRequire(path.join(root,'package.json'));const ts=require('typescript'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
 const {loadClientModules,TYPE_ONLY_PDF_PARSER_STUB}=await import(pathToFileURL(root+'/scripts/lib/ts-module-harness.mjs'));
-const libNames=['aimsParser','canonicalRoster','financialIntervalEvidence','compensationPolicy','financialJourneyGrouping','financialForecastPeriods','financialAmounts','financialHistoryPeriods'];
+const libNames=['rosterComparison','absenceImpact','aimsParser','canonicalRoster','financialIntervalEvidence','compensationPolicy','financialJourneyGrouping','financialForecastPeriods','financialAmounts','financialHistoryPeriods'];
 const m=loadClientModules({files:libNames.map(n=>'client/src/lib/'+n+'.ts'),stubs:TYPE_ONLY_PDF_PARSER_STUB});
 try{
 const libs=Object.assign({},...libNames.map(n=>m.load(n)));const home=fs.readFileSync(root+'/client/src/pages/Home.tsx','utf8'),ast=ts.createSourceFile('Home.tsx',home,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
