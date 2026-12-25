@@ -1,0 +1,33 @@
+name: Roster upload pending on the account
+
+on:
+  pull_request:
+    paths:
+      - 'client/src/lib/databaseClient.ts'
+      - 'client/src/lib/offlineSync.ts'
+      - 'client/src/lib/rosterAccountPending*.ts'
+      - 'client/src/components/roster/RosterAccountPendingNotice.tsx'
+      - 'client/src/pages/Home.tsx'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/v14338/**'
+      - 'scripts/regression-roster-account-pending.mjs'
+      - '.github/workflows/roster-account-pending.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  roster-account-pending:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/v139/apply.mjs
+      - run: node scripts/regression-roster-account-pending.mjs
+      - run: npx tsc --noEmit
