@@ -1,5 +1,19 @@
 [
  {
+  "id": "2026-12-25-ferias-13",
+  "date": "25/12/2026",
+  "title": "Férias, 13º e PPR em recibos separados",
+  "items": [
+   "Envie o PDF e veja líquido, depósito e descontos num quadro simples.",
+   "O adiantamento do 13º aparece destacado, sem contar duas vezes.",
+   "Esses pagamentos não se misturam com o salário do mês."
+  ],
+  "technical": [
+   "Recibo de férias lido pelas colunas; o desdobramento por mês só confere o líquido.",
+   "Diárias: aceita a linha final do dia que traz só o total."
+  ]
+ },
+ {
   "id": "2026-12-25-holerite-diarias",
   "date": "25/12/2026",
   "title": "Holerite e diárias lidos direto do PDF",

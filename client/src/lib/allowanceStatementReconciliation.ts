@@ -1,7 +1,7 @@
 import type {PayrollPage} from './privatePayrollExtraction';
 // Printed crew allowance report: exact column header, then one closed grammar per dated row.
 const reportHeader=/^\s*DATA VOO\s+VOO\s+ORIG\s+DEST\s+APRE\s+MOTOR\s+MOTOR\s+JORNADA\s+DIARIA\s+DIARIA\s+TOTAL DIA\s*$/;
-const reportRow=/^\s*(\d{2})\/(\d{2})\/(\d{4})(?:\s+(?:\d{1,5}|(?!(?:CAFE|CEIA|TAXI)\b)[A-Z]{1,4}))?(?:\s+[A-Z]{3}\s+[A-Z]{3})?(?:\s+\d{2}:\d{2}){0,4}(?:\s+(CAFE|ALMOCO|JANTAR|CEIA|TAXI)\s+R\$\s*(\S+)(?:\s+R\$\s*(\S+))?)?\s*$/;
+const reportRow=/^\s*(\d{2})\/(\d{2})\/(\d{4})(?:\s+(?:\d{1,5}|(?!(?:CAFE|CEIA|TAXI)\b)[A-Z]{1,4}))?(?:\s+[A-Z]{3}\s+[A-Z]{3})?(?:\s+\d{2}:\d{2}){0,4}(?:\s+(CAFE|ALMOCO|JANTAR|CEIA|TAXI)\s+R\$\s*(\S+))?(?:\s+R\$\s*(\S+))?\s*$/;
 type Rubric='breakfast'|'lunch'|'dinner'|'supper'|'taxi';
 const aliases:Record<string,Rubric>={CAFE:'breakfast',ALMOCO:'lunch',JANTAR:'dinner',CEIA:'supper',TAXI:'taxi'};
 const validDay=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s+'T12:00:00Z'))&&new Date(s+'T12:00:00Z').toISOString().slice(0,10)===s;
@@ -31,12 +31,13 @@ export function reconcileAllowanceOccurrences(pages:readonly PayrollPage[],from:
     }
     const iso=`${row[3]}-${row[2]}-${row[1]}`;
     if(!validDay(iso)||iso<from||iso>through){invalid=true;return;}
-    if(!row[4])return;
     const minor=(token:string)=>/^(?:\d+|\d{1,3}(?:\.\d{3})+),\d{2}$/.test(token)?Number(token.replace(/[.,]/g,'')):NaN;
+    // The last flight of the day may carry only the day total, with no meal of its own.
+    if(row[6]!==undefined){const total=minor(row[6]);if(!Number.isSafeInteger(total)||dayTotals.has(iso))invalid=true;else dayTotals.set(iso,total);}
+    if(!row[4])return;
     const amountMinor=minor(row[5]),rubric=aliases[row[4]],where={page:page.page,origin:page.origin||'document-logical' as const,line:index+1,rubric,amountMinor};
     if(!Number.isSafeInteger(amountMinor)){invalid=true;return;}
     result.unitCandidates.push(where);result.rows.push({...where,dateLine:index+1,iso});result.counts[rubric]=(result.counts[rubric]||0)+1;
-    if(row[6]!==undefined){const total=minor(row[6]);if(!Number.isSafeInteger(total)||dayTotals.has(iso))invalid=true;else dayTotals.set(iso,total);}
     return;
    }
    if(/ADIANTAMENTO/.test(line)){date='';dateLine=0;historical=true;return;}

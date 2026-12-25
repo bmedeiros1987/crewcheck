@@ -113,7 +113,9 @@ on:
       - 'scripts/regression-salary-prerequisites-browser.cjs'
       - 'client/src/lib/databaseClient.ts'
       - 'client/src/lib/positionedPayrollExtraction.ts'
+      - 'client/src/lib/vacationReceiptExtraction.ts'
       - 'scripts/fixtures/synthetic-tabular-payroll.mjs'
+      - 'scripts/fixtures/synthetic-vacation-receipt.mjs'
       - 'scripts/regression-payroll-tabular-pdf-browser.mjs'
       - '.github/workflows/financial-history-foundation.yml'
   workflow_dispatch:
