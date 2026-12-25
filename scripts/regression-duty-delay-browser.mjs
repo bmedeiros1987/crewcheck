@@ -49,7 +49,7 @@ try{
    [[{workType:'PS'}],null,null,'passenger leg'],[[{destination:'MIA'}],null,null,'acclimatization unknown'],[[{destination:'MIA'}],{acclimatization:'acclimatized'},45,'acclimatization stated'],[[{destination:'EZE'}],null,45,'South America'],[[{destination:'ZZZ'}],null,null,'flight type unknown'],
    [[{}],{composition:'relief'},null,'relief'],[[{}],{composition:'augmented'},null,'augmented'],[[{}],{acclimatization:'not_acclimatized'},null,'not acclimatized'],[[{}],{delay:'37'},8,'stated delay']]){
    await mount(legs,choice);await expectBoth(value,label);
-   if(value===null){const limits=await page.locator('#rules .cc-reg-deadlines strong').allInnerTexts();assert.deepEqual(limits,['-','-'],label);assert.doesNotMatch(await page.locator('#home .cc-home-roster-limit').first().innerText(),/Corte dos motores até\s+\d/,label);}
+   if(value===null){const limits=await page.locator('#rules .cc-reg-deadlines strong').allInnerTexts();assert.deepEqual(limits,[label==='passenger leg'?'Não se aplica':'-','-'],label);assert.doesNotMatch(await page.locator('#home .cc-home-roster-limit').first().innerText(),/Corte dos motores até\s+\d/,label);}
   }
   // The limit does not depend on the forecast: without a readable end only the margin waits, on both screens.
   await page.evaluate(()=>window.mountWithoutEnd());await expectBoth(null,'no forecast end');assert.match(await page.locator('#home .cc-home-roster-limit').first().innerText(),/Corte dos motores até\s+16:30[\s\S]*Falta: fim da jornada/);assert.deepEqual(await page.locator('#rules .cc-reg-deadlines strong').allInnerTexts(),['16:30','17:00']);

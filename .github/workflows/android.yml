@@ -98,6 +98,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.13'
+      # Robolectric downloads its Android runtime outside Gradle's cache; one
+      # failed download used to fail every watch test and block publishing.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android-wrapper/wear/build.gradle') }}
       - run: npm ci
       - name: Install Play API client for version allocation
         if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_internal_drafts
