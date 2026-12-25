@@ -27,6 +27,24 @@ try{
  const afterWrite=createFinancialCalculationCache(),oldOwner=ctx.owner;ctx={...ctx,signature:'write-race'};
  assert.throws(()=>afterWrite.read(current,calculate,{...store,setItem(k,v){store.setItem(k,v);ctx={...ctx,owner:'different-after-write'};}}),/CONTEXT_CHANGED/);ctx={...ctx,owner:oldOwner};
  const tooLarge={...store,length:1,key:()=> 'crewcheck_financial_calculation_cache_v1:other',getItem:()=> 'x'.repeat(510000)};ctx={...ctx,signature:'budget'};assert.equal(createFinancialCalculationCache().read(current,calculate,tooLarge).state,'not_saved','cache budget never displaces other application data');
+ // CC-R065: a full month (23 duty days x 3 legs, each row carrying its flight and roster day) did not
+ // fit in the entry limit, so every opening recalculated it. It must be saved and restored exactly.
+ const leg=(d,l)=>({id:`2032-02-${d}-${l}`,flightNumber:'LA'+(3000+d*4+l),origin:['BSB','GRU','REC'][l],destination:['GRU','REC','BSB'][l],departureTime:'07:0'+l,arrivalTime:'08:5'+l,date:`${String(d).padStart(2,'0')}/02/2032`,aircraft:'320',isExtra:false,distanceKm:852.5+d,note:undefined,hotel:null});
+ const fullMonth=()=>({salary:{rows:Array.from({length:69},(_,i)=>{const d=1+Math.floor(i/3),flight=leg(d,i%3);return {...flight,label:'Produção '+flight.flightNumber,amount:i?i*1.37:NaN,event:{...flight,raw:flight},day:{date:flight.date,legs:[0,1,2].map(l=>leg(d,l))}};})},empty:{},list:[],text:'0',zero:0,no:false});
+ const monthData=new Map(),monthStore={get length(){return monthData.size;},key:i=>[...monthData.keys()][i],getItem:k=>monthData.get(k)??null,setItem:(k,v)=>monthData.set(k,v),removeItem:k=>monthData.delete(k)};
+ const monthCtx={...ctx,signature:'full-month'};let monthRuns=0;const month=()=>{monthRuns++;return fullMonth();};
+ assert(JSON.stringify(fullMonth()).length>90000,'fixture is as large as a real full month');
+ assert.equal(createFinancialCalculationCache().read(()=>monthCtx,month,monthStore).state,'calculated','a full month is saved');
+ const monthAgain=createFinancialCalculationCache().read(()=>monthCtx,month,monthStore);
+ assert.equal(monthAgain.state,'saved','a full month is reused after reopening');assert.equal(monthRuns,1);assert.deepEqual(monthAgain.value,fullMonth());
+ // A saved entry with a broken reference and a valid checksum is recalculated, never half restored.
+ const [monthSlot]=monthData.keys(),monthEntry=JSON.parse(monthData.get(monthSlot));
+ for(const damage of [v=>{v.texts.pop();},v=>{v.shapes=[];},v=>{v.root={o:[99]};},v=>{v.root=[1,2];}]){const entry=structuredClone(monthEntry);damage(entry.value);entry.checksum=digest(JSON.stringify(entry.value));monthData.set(monthSlot,JSON.stringify(entry));assert.equal(createFinancialCalculationCache().read(()=>monthCtx,month,monthStore).state,'calculated','damaged entry');}
+ // A full budget first frees this owner's entries from an earlier build, and nothing else.
+ const prefix='crewcheck_financial_calculation_cache_v1:',old=JSON.stringify({version:'earlier-build',value:'x'.repeat(240000)}),live=JSON.stringify({version:monthCtx.version,value:'x'});
+ monthData.clear();for(const [k,v] of [[prefix+encodeURIComponent(monthCtx.owner)+':2031-12:forecast',old],[prefix+encodeURIComponent(monthCtx.owner)+':2032-01:forecast',live],[prefix+'synthetic-other:2031-12:forecast',old],['unrelated-key','keep']])monthData.set(k,v);
+ assert.equal(createFinancialCalculationCache().read(()=>monthCtx,month,monthStore).state,'calculated');
+ assert.deepEqual([...monthData.keys()].filter(k=>k!==monthSlot),[prefix+encodeURIComponent(monthCtx.owner)+':2032-01:forecast',prefix+'synthetic-other:2031-12:forecast','unrelated-key']);
  const sessionCache=createFinancialCalculationCache();sessionCache.read(current,calculate,store);ctx={...ctx,session:'new-login'};assert.notEqual(sessionCache.read(current,calculate,store).state,'memory','session change drops memory');
  const invalid=createFinancialCalculationCache();assert.equal(invalid.read(current,calculate,store,()=>false).state,'calculated','invalid persisted result shape is not used');
  assert.equal(signature({b:1,a:2}),signature({a:2,b:1}));assert.notEqual(signature({a:NaN}),signature({a:null}));assert.notEqual(signature({a:0}),signature({a:NaN}));

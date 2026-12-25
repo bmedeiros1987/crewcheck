@@ -7,8 +7,9 @@
  * base salary; the divisor of this item and its rounding are still unconfirmed.
  */
 export const CHIEF_LEGS_SETTING = 'crewcheck_act_chief_legs';
-/** '1' only when the user says they work as cabin chief; never inferred. */
-export const CHIEF_PROFILE_SETTING = 'crewcheck_act_chief_profile';
+/** Months (YYYY-MM) in which the user says they work as cabin chief. Never inferred, and no month answers
+ * for another. The earlier all-months switch (crewcheck_act_chief_profile) is not read. */
+export const CHIEF_MONTHS_SETTING = 'crewcheck_act_chief_months';
 const BASE_SHARE = 0.4, KM_SHARE = 0.1, MONTH_DAYS = 30, MAX_CHOICES = 1500;
 
 export type ChiefChoices = Readonly<Record<string, boolean>>;
@@ -27,6 +28,19 @@ export function withChiefChoice(raw: string, key: string | readonly string[], ch
   const entries = Object.entries({ ...parseChiefChoices(raw), ...answers }).sort(([left], [right]) => left.localeCompare(right));
   return JSON.stringify(Object.fromEntries(entries.slice(-MAX_CHOICES)));
 }
+
+export function parseChiefMonths(raw: string): string[] {
+  try {
+    const value = JSON.parse(raw || '[]');
+    return Array.isArray(value) ? [...new Set(value.filter((month): month is string => typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month)))].sort() : [];
+  } catch { return []; }
+}
+export function withChiefMonth(raw: string, month: string, chief: boolean): string {
+  const others = parseChiefMonths(raw).filter(item => item !== month);
+  return JSON.stringify(parseChiefMonths(JSON.stringify(chief ? [...others, month] : others)));
+}
+/** A leg key starts with its date. */
+export const chiefKeyMonth = (key: string) => key.slice(0, 7);
 
 /** The user's answer for the leg wins. Nothing is pre-marked on extra or cancelled flights. */
 export function resolveChiefLeg(leg: { choice?: boolean; profile: boolean; markable: boolean; listedFirst: boolean }): boolean {

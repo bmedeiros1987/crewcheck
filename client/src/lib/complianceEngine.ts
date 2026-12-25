@@ -1954,7 +1954,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
           title: 'Mais de 6 atividades consecutivas sem folga formal — revisar',
           description: `${day.date}: identificados ${consecutiveWorkPeriods} períodos consecutivos de atividade sem folga periódica.`,
           details: 'O sistema agora conta apenas atividades efetivas; DOP/DOPR/DO/DR/DOF/VC contam como folga formal; OFF e inativo/pernoite interrompem a sequência operacional, mas não entram como folga formal mensal.',
-          legalReference: 'RBAC 117, Apêndice A, A117.25(a)',
+          legalReference: 'Lei 13.475/2017, art. 50, § 1º',
           date: day.date,
         });
       }

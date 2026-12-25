@@ -118,7 +118,15 @@ try {
     assert.equal(card.title, expected, `Published ${type} must preserve its distinct Care title`);
     assert.equal(card.mode, 'rest', 'Published Care days remain Folga, not inferred rest');
   }
+  // CC-R015: the source detail opens only when it says something the card title does not.
+  for (const [event, repeats] of [
+    [{ kind: 'standby', day: { type: 'HSB' }, canonical: { kind: 'standby', code: 'HSB' } }, true],
+    [{ kind: 'reserve', day: { type: 'ASB' }, canonical: { kind: 'reserve', code: 'ASB' } }, true],
+    [{ kind: 'rest', day: { type: 'DR' }, canonical: { kind: 'rest', publishedDay: { type: 'DR' } } }, false],
+    [{ kind: 'flight', flightNumber: 'QA0001', origin: 'AAA', destination: 'BBB', canonical: { kind: 'flight' } }, false],
+  ]) assert.equal(rosterCardPresentation(event).codeIsTitle, repeats, JSON.stringify(event));
 } finally { presentationHarness.cleanup(); }
+assert.match(roster, /!card\.codeIsTitle && <details className="cc-roster-source-code">/, 'Roster hides only a repeated source code');
 assert.match(
   roster,
   /carePresentation\?\.label \|\| meta\.label/,
