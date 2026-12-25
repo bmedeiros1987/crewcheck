@@ -41,8 +41,8 @@ try{
   const user=()=>JSON.parse(items.get('crewcheck_auth_user')||'null');
   const switchAccount=()=>{generation++;items.set('crewcheck_auth_user',JSON.stringify({id:'synthetic-b'}));items.set('crewcheck_auth_token','token-b');};
   const captureAuthSession=()=>{const g=generation,owner=user()?.id,token=items.get('crewcheck_auth_token');return{token,isCurrent:()=>g===generation&&owner===user()?.id&&token===items.get('crewcheck_auth_token')};};
-  const alerts=[],window={localStorage:storage,confirm:()=>{confirmations++;if(scenario==='switch-before-request'||scenario==='switch-during-confirm'&&confirmations===2)switchAccount();return scenario!=='cancel';},prompt:()=> 'EXCLUIR',location:{href:''},open:()=>{throw Error('not authorized');}};
-  const c=vm.createContext({window,getStoredUser:user,captureAuthSession,alert:x=>{alerts.push(x);if(scenario==='switch-during-alert')switchAccount();},eraseFinancialCalculationCache,fetch:async(url,options)=>{
+  const archivesErased=[],alerts=[],window={localStorage:storage,confirm:()=>{confirmations++;if(scenario==='switch-before-request'||scenario==='switch-during-confirm'&&confirmations===2)switchAccount();return scenario!=='cancel';},prompt:()=> 'EXCLUIR',location:{href:''},open:()=>{throw Error('not authorized');}};
+  const c=vm.createContext({window,getStoredUser:user,captureAuthSession,alert:x=>{alerts.push(x);if(scenario==='switch-during-alert')switchAccount();},eraseFinancialCalculationCache,eraseRosterArchive:async owner=>{archivesErased.push(owner);return true;},fetch:async(url,options)=>{
    requests++;assert.equal(options.headers.authorization,'Bearer private-token','request remains bound to initiating account');
    if(scenario==='switch'||scenario==='switch-unauthorized')switchAccount();
    return{status:scenario.includes('unauthorized')?401:scenario==='failure'?503:200,ok:!['failure','unauthorized','switch-unauthorized'].includes(scenario),json:async()=>({ok:true,deleted:scenario!=='unconfirmed',...(scenario==='switch-during-confirm'?{manageGooglePlayUrl:'https://play.google.com/store/account/subscriptions'}:{})})};
@@ -50,6 +50,9 @@ try{
   vm.runInContext(ts.transpileModule('globalThis.subject='+handler.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);await c.subject();
   assert.equal(items.get(other),'private-b','another account cache must survive');assert.equal(items.get('other-application-key'),'preserve');
   if(['success','switch','switch-during-alert','switch-during-confirm'].includes(scenario))assert(!items.has(own),'only initiating account is erased after confirmed success');else assert.equal(items.get(own),'private-a');
+  // The handler gains this call in scripts/roster-archive/apply.mjs, so raw sources never make it.
+  const confirmedDeletion=['success','blocked-erasure','switch','switch-during-alert','switch-during-confirm'].includes(scenario);
+  assert.deepEqual(archivesErased,confirmedDeletion&&handler.getText(ast).includes('eraseRosterArchive')?['synthetic-a']:[],'old-roster archive: only the initiating account, only after confirmed deletion');
   if(scenario==='success'){assert(!items.has('crewcheck_auth_token'));assert.equal(window.location.href,'/login');}
   if(scenario.startsWith('switch')){assert.equal(items.get('crewcheck_auth_token'),'token-b','new session survives');assert.equal(user().id,'synthetic-b');assert.equal(window.location.href,'','new session is not redirected');}
   if(['cancel','switch-before-request'].includes(scenario))assert.equal(requests,0);
