@@ -1,0 +1,172 @@
+// History-only roster archive in the compiled app: node scripts/v139/apply.mjs && npx vite build first.
+// Synthetic PDFs only; every non-local request is aborted and every /api call is recorded.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import JSZip from 'jszip';
+const { chromium } = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import.meta.url)('playwright');
+const dist = path.resolve('dist');
+const out = path.resolve('artifacts/SYNTHETIC-roster-archive');
+fs.mkdirSync(out, { recursive: true });
+
+function pdf(lines) {
+  const text = ['BT /F1 10 Tf', ...lines.map((line, i) => `1 0 0 1 35 ${800 - i * 20} Tm (${line}) Tj`), 'ET'].join('\n');
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [4 0 R] /Count 1 >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>', `<< /Length ${text.length} >>\nstream\n${text}\nendstream`];
+  let body = '%PDF-1.4\n'; const offsets = [];
+  objects.forEach((object, i) => { offsets.push(body.length); body += `${i + 1} 0 obj\n${object}\nendobj\n`; });
+  const xref = body.length;
+  return Buffer.from(`${body}xref\n0 6\n0000000000 65535 f \n${offsets.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+const roster = (month, name, flight, days = 30) => pdf(['Escala de Tripulante Convertida para padrao AIMS', `Tripulante: SYNTHETIC OWNER - BP: 99999999 - Base: BSB - 01/${month}/2032 ${days}/${month}/2032`,
+  `10${name} Wed LA ${flight} 07:25 08:20 BSB GRU 10:50 11:20`, `12${name} Fri LA 9003 06:05 07:00 BSB GRU 08:00 08:30`, `13${name} Sat LA 9004 06:05 07:00 GRU BSB 08:00 08:30`]);
+const active = roster('11', 'Nov', 9001), september = roster('09', 'Sep', 9101), revised = roster('09', 'Sep', 9102), june = roster('06', 'Jun', 9201);
+const pdfFile = (name, buffer) => ({ name, mimeType: 'application/pdf', buffer });
+const zip = new JSZip();
+zip.file('pacote/2032-09/setembro.pdf', september).file('pacote/2032-09/setembro-copia.pdf', september).file('pacote/2032-09/setembro-b.pdf', revised)
+  .file('pacote/sem-texto.pdf', pdf(['texto sem escala'])).file('pacote/falso.pdf', 'isto nao e um pdf').file('pacote/LEIA-ME.md', 'ignorado').file('__MACOSX/._setembro.pdf', 'x');
+const zipFile = { name: 'pacote.zip', mimeType: 'application/zip', buffer: await zip.generateAsync({ type: 'nodebuffer' }) };
+
+const types = { '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url, 'http://localhost');
+  const file = path.join(dist, pathname.startsWith('/assets/') ? path.normalize(pathname) : 'index.html');
+  if (!fs.existsSync(file)) return res.writeHead(404).end();
+  res.setHeader('Content-Type', types[path.extname(file)] || 'text/html');
+  res.end(fs.readFileSync(file));
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+let browser;
+try {
+  browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
+  const context = await browser.newContext({ viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+  const calls = [];
+  await context.route('**/*', (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (url.origin !== origin) { calls.push(`EXTERNAL ${url.origin}`); return route.abort(); }
+    if (!url.pathname.startsWith('/api/')) return route.continue();
+    calls.push(`${request.method()} ${url.pathname}`);
+    if (url.pathname === '/api/rosters') return route.fulfill({ json: { ok: true, rosters: [] } });
+    if (url.pathname === '/api/platform/account/delete') return route.fulfill({ json: { ok: true, deleted: true } });
+    return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
+  });
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('crewcheck_auth_token')) {
+      localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', role: 'user' }));
+      localStorage.setItem('crewcheck_auth_token', 'synthetic-a');
+    }
+    localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
+    localStorage.setItem('crewcheck_demo_mode_seen', '1');
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.clock.setFixedTime(new Date('2032-11-10T09:00:00Z'));
+  await page.goto(`${origin}/app`);
+
+  // The active roster comes in through the normal import.
+  await page.locator('input[hidden][accept="application/pdf,.pdf"]').setInputFiles(pdfFile('ativa.pdf', active));
+  await page.getByRole('button', { name: 'Ativar escala', exact: true }).click();
+  await page.waitForFunction(() => sessionStorage.getItem('crewcheck_roster') && !document.querySelector('.cc-import-confirm-overlay'));
+
+  const openHistory = async () => {
+    await page.locator('.cz-app').waitFor();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'database' })));
+    await page.getByRole('heading', { name: 'Escalas antigas' }).waitFor();
+  };
+  // Every roster, choice, planned-roster, review, notice, calendar and gate key the app keeps.
+  const appState = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage].map((storage) => Object.keys(storage).sort().map((key) => [key, storage.getItem(key)]))));
+  const status = page.locator('.cc-roster-archive [role=status]');
+  const archiveInput = page.locator('.cc-roster-archive input[type=file]');
+  const rows = page.locator('.cc-roster-archive ul > li');
+  await openHistory();
+  await page.waitForLoadState('networkidle');
+  const before = await appState();
+  assert.match(before, /LA ?9001/);
+  const events = await page.evaluateHandle(() => {
+    const seen = [], dispatch = window.dispatchEvent.bind(window);
+    window.dispatchEvent = (event) => { seen.push(event.type); return dispatch(event); };
+    return seen;
+  });
+  calls.length = 0;
+
+  await archiveInput.setInputFiles([pdfFile('junho.pdf', june), pdfFile('ativa.pdf', active), zipFile]);
+  await status.getByText('5 escalas arquivadas · 1 já estava no arquivo · 1 guardada sem leitura').waitFor();
+  await status.getByText('falso.pdf: não é um PDF').waitFor();
+  assert.deepEqual(await rows.locator('summary').allInnerTexts().then((all) => all.map((text) => text.replace(/\s*\n\s*/g, ' | '))), [
+    'Novembro de 2032 | ativa.pdf', 'Setembro de 2032 | setembro-b.pdf', 'Setembro de 2032 | setembro.pdf', 'Junho de 2032 | junho.pdf', 'Período não identificado | sem-texto.pdf']);
+  await rows.nth(2).locator('summary').click();
+  await rows.nth(2).getByText('LA9101', { exact: false }).waitFor();
+  assert.equal(await page.locator('.cc-roster-archive').evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'no horizontal overflow');
+  // Sending everything again changes nothing.
+  await archiveInput.setInputFiles([pdfFile('junho-outro-nome.pdf', june), zipFile]);
+  await status.getByText('0 escalas arquivadas · 5 já estavam no arquivo').waitFor();
+  assert.equal(await rows.count(), 5);
+
+  await rows.nth(3).locator('summary').click();
+  const [download] = await Promise.all([page.waitForEvent('download'), rows.nth(3).getByRole('button', { name: 'Baixar PDF' }).click()]);
+  assert.deepEqual(fs.readFileSync(await download.path()), june, 'the archived file is the original, byte for byte');
+  page.once('dialog', (dialog) => dialog.accept());
+  await rows.nth(3).getByRole('button', { name: 'Remover' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.cc-roster-archive ul > li').length === 4);
+
+  assert.equal(await appState(), before, 'active roster, choices, notices and every other stored key are untouched');
+  assert.deepEqual(calls, [], 'no roster, Telegram, calendar or any other request');
+  assert.deepEqual((await events.jsonValue()).filter((type) => type.startsWith('crewcheck:')), [], 'no app event announced a roster');
+
+  // Reload: the archive persists and the active roster is still the active one.
+  await page.reload();
+  await openHistory();
+  await rows.nth(3).waitFor();
+  assert.match(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), /LA ?9001/);
+  await rows.nth(2).locator('summary').click();
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => {
+      localStorage.setItem('crewcheck:appearance:v1', value);
+      localStorage.setItem('crewcheck_theme_mode', value);
+      window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_theme_mode' }));
+      window.dispatchEvent(new CustomEvent('crewcheck:theme-change'));
+    }, theme);
+    await page.waitForTimeout(400);
+    await page.locator('.cc-roster-archive').screenshot({ path: path.join(out, `SYNTHETIC-${theme}.png`) });
+  }
+
+  // Another account on the same device sees nothing, and a switch during a batch stops the writes.
+  const login = (id) => page.evaluate((user) => {
+    localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: user, name: 'SYNTHETIC', role: 'user' }));
+    localStorage.setItem('crewcheck_auth_token', user.toLowerCase());
+    window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
+  }, id);
+  await login('SYNTHETIC-B');
+  await openHistory();
+  await page.waitForFunction(() => !document.querySelector('.cc-roster-archive ul > li'));
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      if (this.name === 'troca.pdf') localStorage.setItem('crewcheck_auth_token', 'synthetic-c');
+      return read.call(this);
+    };
+  });
+  await archiveInput.setInputFiles([pdfFile('troca.pdf', june)]);
+  await status.getByText('A conta mudou durante a operação', { exact: false }).waitFor();
+  await login('SYNTHETIC-B');
+  await openHistory();
+  assert.equal(await rows.count(), 0, 'nothing was written after the switch');
+
+  // Deleting the account deletes its archive and only its archive.
+  await login('SYNTHETIC-A');
+  await openHistory();
+  await rows.nth(3).waitFor();
+  await page.goto(`${origin}/delete-account`);
+  page.on('dialog', (dialog) => dialog.accept('EXCLUIR'));
+  await page.getByRole('button', { name: 'Excluir agora no app' }).click();
+  await page.waitForURL('**/login');
+  const databases = await page.evaluate(async () => (await indexedDB.databases()).map((entry) => entry.name).filter((name) => name.startsWith('crewcheck-roster-archive')));
+  assert.deepEqual(databases, ['crewcheck-roster-archive-v1:account:synthetic-b']);
+  console.log('PASS history-only roster archive: batch and ZIP, byte dedupe, original preserved, active roster/storage/requests/events untouched, account isolation, erasure');
+} finally {
+  await browser?.close();
+  server.close();
+}

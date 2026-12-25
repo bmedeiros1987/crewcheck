@@ -1,0 +1,56 @@
+name: History-only roster archive
+on:
+  pull_request:
+    paths:
+      - 'scripts/ci/prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-browser-mirror-coverage.py'
+      - 'client/src/lib/rosterArchive.ts'
+      - 'client/src/lib/fileSha256.ts'
+      - 'client/src/lib/pdfParser.ts'
+      - 'client/src/lib/authClient.ts'
+      - 'client/src/components/roster/RosterArchivePanel.tsx'
+      - 'client/src/components/roster/roster-archive-panel.css'
+      - 'client/src/pages/Home.tsx'
+      - 'client/src/pages/InfoPage.tsx'
+      - 'scripts/roster-archive/**'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-roster-archive-browser.mjs'
+      - '.github/workflows/roster-archive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/v139/apply.mjs
+      - run: npx tsc --noEmit
+      - run: npx vite build
+      - name: Prefer Ubuntu archive for browser system dependencies
+        run: |
+          python3 scripts/ci/test-prefer-ubuntu-archive.py
+          python3 scripts/ci/test-browser-mirror-coverage.py
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            python3 scripts/ci/prefer-ubuntu-archive.py /etc/apt/apt-mirrors.txt > "$RUNNER_TEMP/browser-apt-mirrors.txt"
+            sudo install -m 644 "$RUNNER_TEMP/browser-apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
+      - name: Install isolated synthetic browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/roster-archive" --ignore-scripts --no-audit --no-fund playwright@1.55.0
+          node "$RUNNER_TEMP/roster-archive/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify the archive never touches the active roster
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/roster-archive/package.json
+        run: node scripts/regression-roster-archive-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-roster-archive
+          path: artifacts/SYNTHETIC-roster-archive
