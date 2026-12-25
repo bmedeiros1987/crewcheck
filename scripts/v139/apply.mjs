@@ -221,6 +221,7 @@ await import('../departure-roster-projection/apply.mjs');
 await import('../follow-flight/apply.mjs');
 await import('../ui-symbols/apply.mjs');
 await import('../home-departure/apply.mjs');
+await import('../iflight-connection/apply.mjs');
 
 }
 

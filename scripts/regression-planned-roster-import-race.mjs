@@ -22,6 +22,7 @@ try{
  const scope=vm.createContext({...store,...auth,...comparison,console,Date,Intl,window,localStorage,sessionStorage,Event,CustomEvent,setTimeout,
   bundle:captured,publicationOwner:()=>auth.financialRateOwner(),currentPublicationReview:()=>null,...startupScope.exports,
   parsePDFResilient:()=>new Promise(r=>parseResolve=r),confirmRosterImport:()=>({ok:true,hasFuture:true}),
+  auditMode:false,takeIFlightRun:()=>false,iflightReportIssuedAt:async()=>0,reviewIFlightRoster:()=>'import',recordIFlightRoster:()=>writes.push('iflight'),
   setBusy:()=>{},toast:new Proxy({}, {get:()=>()=>{}}),saveRoster:()=>{writes.push('roster');return{};},
   storage:{set:()=>writes.push('storage')},setBundle:()=>writes.push('bundle'),recordPublication:async()=>{writes.push('publication');return true;},
   buildCanonicalRosterEvents:()=>[],normalizeRosterDays:x=>x,recomputeComplianceWithRegulatoryHistory:async()=>({compliance:{}}),getGymRecommendations:()=>[],
