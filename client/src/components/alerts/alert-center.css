@@ -21,3 +21,6 @@ html body #root .cz-app[data-version] .cc-alert-center .cc-alert-actions button:
 .cc-alert-center{font-size:calc(1rem * var(--cc-text-scale,1))}.cc-alert-card h2{font-size:calc(1.05rem * var(--cc-text-scale,1))}
 .cc-alert-card .cc-alert-dates{margin:10px 0 0;font-variant-numeric:tabular-nums}
 .cc-alert-card .cc-alert-dates strong{font-weight:650}
+.cc-alert-explain{display:grid;gap:8px;margin:12px 0}
+.cc-alert-explain dt{font-size:.85em;color:var(--cc-text-muted)}
+.cc-alert-explain dd{margin:0;line-height:1.5}

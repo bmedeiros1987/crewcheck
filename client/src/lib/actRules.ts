@@ -80,6 +80,10 @@ export interface ActRuleSet {
     windowEnd: string;
     legalReference: string;
   };
+  /** Limite semanal da ACT: ao mudar o acordo (aditivo), troque só `weekHours` e a cláusula. */
+  workHours: { weekHours: number; monthHours: number; legalReference: string; monthLegalReference: string };
+  weekendOff: { perMonth: number; legalReference: string };
+  singleDayOff: { per30Days: number; opposedPeriodMonth: number; legalReference: string };
   flightLimits: {
     narrowBody28Days: number;
     narrowBody365Days: number;
@@ -94,6 +98,8 @@ export interface ActRuleSet {
     wideDsr: string;
     nineDaysOffCompensation: Record<string, string>;
     legalReference: string;
+    /** A ACT só trata da escala com 9; o mínimo de 10 vem da Lei. */
+    minimumLegalReference: string;
   };
   rest: {
     additionalAfterSimpleDutyOverHours: number;
@@ -140,6 +146,14 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       windowEnd: '06:00',
       legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.3.14',
     },
+    workHours: {
+      weekHours: 44,
+      monthHours: 176,
+      legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.3.9',
+      monthLegalReference: 'Lei 13.475/2017, art. 41, § 1º',
+    },
+    weekendOff: { perMonth: 1, legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.3' },
+    singleDayOff: { per30Days: 1, opposedPeriodMonth: 3, legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.10, § 3º' },
     flightLimits: {
       narrowBody28Days: 90,
       narrowBody365Days: 900,
@@ -154,6 +168,7 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       wideDsr: '21 dias de labor x 9 dias de folga — wide body',
       nineDaysOffCompensation: { default: 'Comissário de voo: R$ 430,00' },
       legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusulas 3.4.7, 3.4.8 e 3.4.12',
+      minimumLegalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.12 · Lei 13.475/2017, art. 51',
     },
     rest: {
       additionalAfterSimpleDutyOverHours: 10,
@@ -198,6 +213,14 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       windowEnd: '06:00',
       legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.3.14',
     },
+    workHours: {
+      weekHours: 44,
+      monthHours: 176,
+      legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.3.9',
+      monthLegalReference: 'Lei 13.475/2017, art. 41, § 1º',
+    },
+    weekendOff: { perMonth: 1, legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.3' },
+    singleDayOff: { per30Days: 1, opposedPeriodMonth: 3, legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.10, § 3º' },
     flightLimits: {
       narrowBody28Days: 90,
       narrowBody365Days: 900,
@@ -218,6 +241,7 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
         default: 'Copiloto: R$ 1.000,00 · Comandante: R$ 2.000,00',
       },
       legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusulas 3.4.7, 3.4.8 e 3.4.12',
+      minimumLegalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.12 · Lei 13.475/2017, art. 51',
     },
     rest: {
       additionalAfterSimpleDutyOverHours: 10,

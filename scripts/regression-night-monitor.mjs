@@ -85,8 +85,13 @@ try {
   store.set('crewcheck_auth_token', 'synthetic'); store.set('crewcheck_auth_user', JSON.stringify({ id: 'A' }));
   assert.equal(phoneNoticeDue({ code: 'night-sequence-pending' }, identity, month, now), false);
   assert.equal(phoneNoticeDue({}, identity, month, now), false);
+  assert.equal(phoneNoticeDue({ severity: 'warning', classification: 'atencao' }, identity, month, now), false, 'ponto de atenção não notifica');
+  assert.equal(phoneNoticeDue({ severity: 'error', classification: 'dados_insuficientes' }, identity, month, now), false);
   assert.equal(phoneNoticeDue(over, identity, { year: 2032, month: 9 }, now), false);
   assert.equal(phoneNoticeDue(over, identity, month, now), true);
+  for (const exceeded of [{ code: 'WEEKLY_WORK_LIMIT' }, { code: 'MONTHLY_WORK_LIMIT' }, { code: 'SINGLE_DAY_OFF_LIMIT' }, { severity: 'error', classification: 'confirmada' }]) {
+    assert.equal(phoneNoticeDue(exceeded, identity, month, now), true, JSON.stringify(exceeded));
+  }
   recordPhoneNotice(identity);
   assert.equal(phoneNoticeDue(over, identity, month, now), false);
   assert.equal(phoneNoticeDue(over, { ...identity, version: 'v2' }, month, now), true, 'escala alterada pode notificar de novo');
