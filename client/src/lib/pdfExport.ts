@@ -248,6 +248,9 @@ export async function exportReport(
   const pageWidth = doc.internal.pageSize.getWidth();
 
   const actionableAlerts = compliance.alerts.filter(isActionableComplianceAlert);
+  const alertTableRow = ({ explain, title, description, legalReference }: ComplianceResult['alerts'][number]) => explain
+    ? [explain.headline, [explain.fact, explain.programming].filter(Boolean).join('\n'), explain.rule || '-']
+    : [title, description, legalReference || '-'];
   const irregularities = actionableAlerts.filter((alert) => alert.severity === 'error');
   const warnings = actionableAlerts.filter((alert) => alert.severity === 'warning');
 
@@ -266,7 +269,7 @@ export async function exportReport(
     autoTable(doc, {
       startY: y,
       head: [['Problema', 'Descrição', 'Base legal']],
-      body: irregularities.map((item) => [item.title, item.description, item.legalReference || '-']),
+      body: irregularities.map(alertTableRow),
       ...premiumTableDefaults(COLOR.red),
       columnStyles: {
         0: { cellWidth: 43, fontStyle: 'bold' },
@@ -283,7 +286,7 @@ export async function exportReport(
     autoTable(doc, {
       startY: y,
       head: [['Ponto', 'Descrição', 'Base legal']],
-      body: warnings.map((item) => [item.title, item.description, item.legalReference || '-']),
+      body: warnings.map(alertTableRow),
       ...premiumTableDefaults(COLOR.amber),
       columnStyles: {
         0: { cellWidth: 43, fontStyle: 'bold' },

@@ -1,5 +1,8 @@
 import { nightSequenceEvidence, workedCivilNightEvidence, type AlertDateEvidence } from './nightAlertEvidence';
 import { publishedNightJourneySequence } from './publishedNightJourneys';
+import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
+import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
+import { monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
 import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type LegalProfileSummary } from './actRules';
@@ -41,6 +44,8 @@ export interface ComplianceAlert {
   };
   evidence?: string;
   dateEvidence?: AlertDateEvidence[];
+  /** Texto curto para o usuário: o problema, o que foi medido, em qual programação e por qual regra. */
+  explain?: { headline: string; fact: string; programming: string; rule: string };
 }
 
 export interface Metrics {
@@ -1767,6 +1772,64 @@ function flightHoursByRosterMonth(days: RosterDay[]): Array<{ key: string; fligh
 }
 
 
+const singleDecimal = (minutes: number) => (Math.floor(minutes / 6) / 10).toFixed(1).replace('.', ',');
+
+/** Jornada semanal, jornada mensal e monofolga: só o que a escala publicada comprova vira alerta. */
+function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sortedDays: RosterDay[], actRules: ReturnType<typeof getActRulesForProfile>): void {
+  const year = Number(roster.year), month = Number(roster.month);
+  const { workHours, singleDayOff } = actRules;
+  const work = provenWork(buildCanonicalRosterEvents(roster));
+  const composition = 'Soma a jornada, a reserva e o treinamento por inteiro e um terço do sobreaviso não acionado (Lei 13.475/2017, art. 41). Programações sem início e fim publicados ficam fora da soma.';
+
+  const weeks = weeksAboveLimit(work, year, month, workHours.weekHours);
+  if (weeks.length) {
+    const worst = weeks.reduce((best, week) => week.minutes > best.minutes ? week : best);
+    pushAlert(alerts, {
+      severity: 'warning', code: 'WEEKLY_WORK_LIMIT', confidence: 'alta', classification: 'atencao',
+      title: `Trabalho acima de ${workHours.weekHours} horas em 7 dias`,
+      description: weeks.map(week => `${week.startDate} a ${week.endDate}: ${singleDecimal(week.minutes)} h`).join('; ') + `. Limite: ${workHours.weekHours} h por semana.`,
+      details: `Pela ACT, a hora acima do limite semanal é compensada ou paga. ${composition}`,
+      legalReference: workHours.legalReference,
+      explain: {
+        headline: `Mais de ${workHours.weekHours} horas de trabalho em 7 dias`,
+        fact: `${weeks.length > 1 ? 'Na semana mais carregada, ' : ''}${singleDecimal(worst.minutes)} h de trabalho; o limite é ${workHours.weekHours} h. O excedente deve ser compensado ou pago.`,
+        programming: weeks.map(week => `De ${week.startDate.slice(0, 5)} a ${week.endDate.slice(0, 5)} (${singleDecimal(week.minutes)} h)`).join('; '),
+        rule: workHours.legalReference,
+      },
+    });
+  }
+
+  const monthMinutes = monthWorkMinutes(work, year, month);
+  if (monthMinutes > workHours.monthHours * 60) pushAlert(alerts, {
+    severity: 'error', code: 'MONTHLY_WORK_LIMIT', confidence: 'alta', classification: 'confirmada',
+    title: `Trabalho acima de ${workHours.monthHours} horas no mês`,
+    description: `${singleDecimal(monthMinutes)} h de trabalho no mês; o limite é ${workHours.monthHours} h.`,
+    details: composition,
+    legalReference: workHours.monthLegalReference,
+  });
+
+  const singles = sortedDays.filter((day, index) => isLikelySingleDayOff(sortedDays, index) && getPrimaryRosterCode(day) !== 'VC'
+    && Math.round((parseDate(day.date).getTime() - parseDate(sortedDays[index - 1].date).getTime()) / 86400000) === 1
+    && Math.round((parseDate(sortedDays[index + 1].date).getTime() - parseDate(day.date).getTime()) / 86400000) === 1
+    // Uma folga que já começou depois da jornada da véspera faz deste dia parte de uma folga composta.
+    && embeddedDaysOff([sortedDays[index - 1]]) === 0).map(day => day.date);
+  const opposed = new Set(sortedDays.filter(day => ['DOP', 'DOPR'].includes(getPrimaryRosterCode(day))).map(day => day.date.slice(3)));
+  const excess = singleDaysOffAboveLimit(singles, opposed, year, month, singleDayOff);
+  if (excess) pushAlert(alerts, {
+    severity: 'warning', code: 'SINGLE_DAY_OFF_LIMIT', confidence: 'alta', classification: 'atencao',
+    title: 'Monofolgas acima do limite em 30 dias',
+    description: `${excess.dates.length} folgas de um só dia em 30 dias (${excess.dates.join(', ')}); o limite é ${excess.limit}.`,
+    details: 'Monofolga é a folga de um único período de 24 horas. A ACT permite 1 a cada 30 dias, ou até 3 no mês em que houver folga do período oposto.',
+    legalReference: singleDayOff.legalReference,
+    explain: {
+      headline: 'Monofolgas demais em 30 dias',
+      fact: `${excess.dates.length} folgas de um só dia em 30 dias; o limite é ${excess.limit}.`,
+      programming: excess.dates.map(date => date.slice(0, 5)).join(', '),
+      rule: singleDayOff.legalReference,
+    },
+  });
+}
+
 export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {
   let alerts: ComplianceAlert[] = [];
   const legalProfile = getLegalProfile(roster, roleSelection);
@@ -2213,7 +2276,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       severity: 'error',
       title: 'Quantidade mensal de folgas abaixo do patamar mínimo',
       description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal: ${limits.minDaysOffRequired}; piso de exceção usado como crítico: ${limits.minDaysOffFallback}.`,
-      legalReference: 'RBAC 117, Apêndice A, A117.25(e)',
+      legalReference: actRules.daysOff.minimumLegalReference,
     });
   } else if (metrics.totalDaysOff < limits.minDaysOffRequired) {
     pushAlert(alerts, {
@@ -2221,7 +2284,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       title: 'Quantidade mensal de folgas abaixo do parâmetro principal',
       description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal usado pelo sistema: ${limits.minDaysOffRequired}.`,
       details: 'Pode haver redução para 9 em hipótese específica; confirmar ACT, enquadramento e proporcionalidade.',
-      legalReference: 'RBAC 117, Apêndice A, A117.25(e)',
+      legalReference: actRules.daysOff.minimumLegalReference,
     });
   }
 
@@ -2234,6 +2297,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       legalReference: actRules.daysOff.legalReference,
     });
   }
+
+  addWorkLimitAlerts(alerts, roster, sortedDays, actRules);
 
   if (metrics.totalStandby > limits.maxStandbyMonth) {
     pushAlert(alerts, {
@@ -2278,13 +2343,13 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     });
   }
 
-  if (metrics.weekendPairs < limits.minWeekendPairs && metrics.totalDaysOff < limits.minDaysOffRequired) {
+  if (monthWeekendOff(sortedDays.map(day => ({ date: day.date, off: isDayOff(day) })), Number(roster.year), Number(roster.month)) === 'none') {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Poucas folgas com sábado e domingo consecutivos',
       description: `${metrics.weekendPairs} fim(ns) de semana completo(s) com folga.`,
-      details: 'O critério exato varia pelo enquadramento operacional; foi mantido como ponto de atenção.',
-      legalReference: 'RBAC 117, Apêndice A, A117.25(f)',
+      details: 'A ACT prevê um sábado e domingo consecutivos de folga por mês, com exceção para motivo de força maior e rodízio quando não houver quadro. Confirme se é o caso.',
+      legalReference: actRules.weekendOff.legalReference,
     });
   }
 
@@ -2312,6 +2377,12 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     alert.evidence = `Contagem comprovada: ${nightEvidenceSequence.maxConsecutive} jornada(s); possível: ${nightEvidenceSequence.maxPossibleConsecutive}. Datas da programação: ${[...new Set(alert.dateEvidence.map(row => row.date))].join(', ')}. Uma contagem por jornada, mesmo com várias etapas ou passagem da meia-noite.`;
     alert.details = `Critério aplicado: atividade trabalhada que toca 00:00–06:00 BRT; referência de ${limits.maxConsecutiveNightOps} jornadas consecutivas. Jornada diurna comprovada interrompe a sequência; ${actRules.nightOps.resetAfterFreeHours}h livres comprovadas a reiniciam. HSB/reserva sem acionamento não contam como trabalho, mas disponibilidade aberta impede presumir tempo livre. Início/término ausentes mantêm a hipótese pendente. As datas clicáveis são as da programação, que podem diferir da data civil após a meia-noite. A terceira jornada tem exceção quando é extra a serviço no retorno à base contratual, encerra a jornada e não houve atuação na tripulação antes dela nessa jornada. Atenção para revisão, sem afirmar infração automática.`;
   }
+
+  alerts = consolidateComplianceAlerts(alerts, {
+    year: Number(roster.year), month: Number(roster.month), days: sortedDays,
+    daysOff: metrics.totalDaysOff, daysOffRequired: limits.minDaysOffRequired, daysOffFallback: limits.minDaysOffFallback,
+    standbyCount: metrics.totalStandby, standbyLimit: limits.maxStandbyMonth,
+  });
 
   const loadAnalysis = analyzeDayLoads(roster);
   const errorCount = alerts.filter(alert => alert.severity === 'error').length;

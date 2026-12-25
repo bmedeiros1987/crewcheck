@@ -12,6 +12,11 @@ on:
       - 'client/src/lib/alertExperienceText.ts'
       - 'client/src/lib/i18n.ts'
       - 'client/src/lib/nightAlertEvidence.ts'
+      - 'client/src/lib/actRules.ts'
+      - 'client/src/lib/complianceAlertConsolidation.ts'
+      - 'client/src/lib/complianceEngine.ts'
+      - 'client/src/lib/crewWorkLimits.ts'
+      - 'scripts/regression-clear-compliance-alerts.mjs'
       - 'scripts/fixtures/alerts-language-app.tsx'
       - 'scripts/regression-alerts-language-*'
       - 'scripts/v139/apply.mjs'
@@ -44,12 +49,16 @@ jobs:
         env:
           CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/alerts-dom/node_modules/jsdom/package.json
         run: node scripts/regression-alerts-language-dates.mjs
+      - name: Clear alerts and ACT weekly/monthly limits (raw sources)
+        run: node scripts/regression-clear-compliance-alerts.mjs
       - name: Prepare canonical CrewCheck sources
         run: node scripts/v139/apply.mjs
       - name: Grouping, languages and translator (prepared sources)
         env:
           CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/alerts-dom/node_modules/jsdom/package.json
         run: node scripts/regression-alerts-language-dates.mjs
+      - name: Clear alerts and ACT weekly/monthly limits (prepared sources)
+        run: node scripts/regression-clear-compliance-alerts.mjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: Build web
