@@ -324,6 +324,8 @@ jobs:
         run: npm run build 2>&1 | tee "$RUNNER_TEMP/vite-build.log"
       - name: Validate that a repeated flight is paid once
         run: node scripts/regression-salary-repeated-flight.mjs
+      - name: Validate national holidays in salary and calendar
+        run: node scripts/regression-national-holidays.mjs
       - name: Validate SOS after source preparation
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Smoke configured Render build and start without credentials or egress

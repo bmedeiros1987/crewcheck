@@ -11,7 +11,7 @@ import ts from 'typescript';
 const source = fs.readFileSync('client/src/pages/Home.tsx', 'utf8');
 const home = ts.createSourceFile('Home.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const modules = new Set([
-  'authClient', 'canonicalRoster', 'cabinSalaryRateReference', 'financialJourneyGrouping',
+  'authClient', 'brazilNationalHolidays', 'canonicalRoster', 'cabinSalaryRateReference', 'financialJourneyGrouping',
   'financialMonthlySettings', 'financialReserveCredits', 'financialRules', 'financialSettingStore',
   'financialStatementLearning', 'monthlySalaryInputs', 'notificationPreferences', 'rosterComparison',
   'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer',
