@@ -103,6 +103,20 @@ const run = consolidateComplianceAlerts([{ id: '1', severity: 'warning', title: 
 assert.equal(run.fact, '144h01 entre a primeira apresentação e o início da recuperação publicada; o limite é 144 h.');
 assert.equal(run.programming, 'De 01/03 a 07/03');
 
+// Rest follows the duty just finished (Lei 13.475, art. 48; ACT 3.5.3; RBAC 117, B117.23), to the minute.
+const restAlerts = (first, second) => analyze({ 9: first, 10: second }).alerts.filter(alert => /^Repouso/.test(alert.title));
+const restOf = (end, next, start = '08:00', extra = {}) => restAlerts({ ...duty(9, start, end), ...extra }, duty(10, next, `${pad((Number(next.slice(0, 2)) + 4) % 24)}:00`)).map(alert => [alert.severity, alert.explain.fact]);
+assert.deepEqual(restOf('17:00', '06:00'), [], '9 h duty, 13 h rest');
+assert.deepEqual(restOf('18:00', '05:59'), [['error', 'Repouso de 11h59 após jornada de 10 h; o mínimo é 12 h.']], 'one minute short is not rounded away');
+assert.deepEqual(restOf('18:00', '06:00'), [], '12 h after 10 h is regular: 13 h is only owed above 10 h of duty');
+assert.deepEqual(restOf('18:01', '06:30'), [['warning', 'Repouso de 12h29 após jornada de 10h01; o previsto é 13 h.']], 'ACT hour above 10 h');
+assert.deepEqual(restOf('20:00', '09:00'), [], '12:00 of duty: 12 h plus the ACT hour');
+assert.deepEqual(restOf('20:01', '10:00'), [['error', 'Repouso de 13h59 após jornada de 12h01; o mínimo é 16 h.']]);
+assert.deepEqual(restOf('19:30', '11:45', '05:00'), [['warning', 'Repouso de 16h15 após jornada de 14h30; o previsto é 18 h.']], 'RBAC 117 above the legal floor is attention, not a confirmed breach');
+assert.deepEqual(restOf('20:01', '19:00', '05:00')[0], ['error', 'Repouso de 22h59 após jornada de 15h01; o mínimo é 24 h.']);
+assert.deepEqual(restOf('20:01', '10:00', '08:00', { dutyDebriefSource: 'estimated' }), [], 'a duty without published clocks never raises the 12 h floor');
+assert.match(restAlerts(duty(9, '08:00', '20:01'), duty(10, '10:00', '15:00'))[0].explain.rule, /Lei 13\.475\/2017, art\. 48/);
+
 // Every actionable alert of a crowded roster says fact, duty and rule.
 const crowded = analyze(month(28, '18:00'));
 for (const alert of crowded.alerts.filter(item => item.actionable !== false && item.classification !== 'dados_insuficientes' && !/madrugada/i.test(item.title))) {
