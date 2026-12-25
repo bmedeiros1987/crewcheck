@@ -99,6 +99,10 @@ assert.equal(merged[0].explain.programming, '04/03 · LA3000 GRU–BSB · aprese
 assert.equal(merged[0].explain.rule, 'A · B');
 assert.equal(merged[2], night, 'night alerts belong to their own block');
 
+const run = consolidateComplianceAlerts([{ id: '1', severity: 'warning', title: 'Mais de 6 períodos de 24h sem folga formal — revisar', description: '01/03/2032 a 07/03/2032: 144h01 entre a primeira apresentação e o início da recuperação publicada.', legalReference: 'L', date: date(7) }], context)[0].explain;
+assert.equal(run.fact, '144h01 entre a primeira apresentação e o início da recuperação publicada; o limite é 144 h.');
+assert.equal(run.programming, 'De 01/03 a 07/03');
+
 // Every actionable alert of a crowded roster says fact, duty and rule.
 const crowded = analyze(month(28, '18:00'));
 for (const alert of crowded.alerts.filter(item => item.actionable !== false && item.classification !== 'dados_insuficientes' && !/madrugada/i.test(item.title))) {
