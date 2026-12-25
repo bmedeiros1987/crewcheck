@@ -202,3 +202,4 @@ html body #root .cz-app[data-version] .cc-salary-history [data-salary-items] {di
 .cc-per-diem-items strong>.cc-chief-toggle {display:flex;width:max-content}
 .cc-chief-toggle[aria-pressed="true"] {border-color:currentColor;background:color-mix(in srgb,currentColor 12%,transparent);font-weight:700}
 .cc-chief-toggle[aria-pressed="true"] svg {fill:currentColor}
+.cc-chief-bar {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}

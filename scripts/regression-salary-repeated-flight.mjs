@@ -39,8 +39,9 @@ const built = await build({
   },
   alias: { '@': path.resolve('client/src') }, platform: 'node', format: 'cjs', bundle: true, write: false,
 });
+let saved = () => null;
 const sandbox = {
-  Date, Intl, localStorage: { getItem: () => null },
+  Date, Intl, localStorage: { getItem: key => saved(key) },
   applyPresentationManagement: event => event, addMinutesToTime: () => '',
   city: code => code, normalizedAirlineCode: () => 'QA', airlineNameFor: () => 'Synthetic',
 };
@@ -196,3 +197,29 @@ try {
   if (originalTZ === undefined) delete process.env.TZ;
   else process.env.TZ = originalTZ;
 }
+
+// Chief profile on the real calculation: regular legs only, exceptions kept, KM untouched.
+const settings = {};
+saved = key => key === 'crewcheck_auth_token' ? 'synthetic' : key === 'crewcheck_auth_user' ? '{"id":"synthetic-qa"}'
+  : settings[key.split(':').pop()] ?? null;
+const chiefRoster = {...repeatedRoute, days:[
+  {...baseDay, date:'20/01/2026', dutyReport:'07:00', dutyDebrief:'12:30', legs:[
+    leg('QA1000','POA','GRU','08:00','09:00'), leg('QA1001','GRU','POA','09:30','10:30'),
+    {...leg('QA1002','POA','GRU','11:00','12:00'), workType:'PS'}]},
+  {...baseDay, type:'CANCEL', date:'22/01/2026', dutyReport:'07:00', dutyDebrief:'09:30', legs:[leg('QA1003','POA','GRU','08:00','09:00')]},
+]};
+const estimate = () => { const result = calculateSalary(buildLegs(chiefRoster), chiefRoster); return {result, marks:Array.from(result.rows, row => row.chiefEligible)}; };
+settings.crewcheck_salary_base_brl = '3000';
+const plain = estimate();
+assert.deepEqual(plain.marks, [false,false,false,false], 'no profile, nothing is marked');
+settings.crewcheck_act_chief_profile = '1';
+const profile = estimate();
+assert.deepEqual(profile.marks, [true,true,false,false], 'extra and cancelled flights are not pre-marked');
+const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-6, value + ' != ' + expected);
+near(profile.result.chief, 40 + (profile.result.rows[0].production + profile.result.rows[1].production) * .1);
+for (const key of ['kmTotal','production','reserve','standby']) assert.equal(profile.result[key], plain.result[key], key + ' does not depend on the chief mark');
+settings.crewcheck_act_chief_legs = JSON.stringify({[profile.result.rows[0].chiefKey]:false});
+const exception = estimate();
+assert.deepEqual(exception.marks, [false,true,false,false], 'the unmarked flight stays out');
+near(exception.result.chief, 40 + exception.result.rows[1].production * .1);
+console.log('PASS chief profile pre-marks regular flights and keeps exceptions');

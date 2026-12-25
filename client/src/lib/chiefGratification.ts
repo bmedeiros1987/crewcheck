@@ -7,6 +7,8 @@
  * base salary; the divisor of this item and its rounding are still unconfirmed.
  */
 export const CHIEF_LEGS_SETTING = 'crewcheck_act_chief_legs';
+/** '1' only when the user says they work as cabin chief; never inferred. */
+export const CHIEF_PROFILE_SETTING = 'crewcheck_act_chief_profile';
 const BASE_SHARE = 0.4, KM_SHARE = 0.1, MONTH_DAYS = 30, MAX_CHOICES = 1500;
 
 export type ChiefChoices = Readonly<Record<string, boolean>>;
@@ -20,9 +22,15 @@ export function parseChiefChoices(raw: string): ChiefChoices {
   } catch { return {}; }
 }
 /** Keys start with the date, so the oldest answers leave first. */
-export function withChiefChoice(raw: string, key: string, chief: boolean): string {
-  const entries = Object.entries({ ...parseChiefChoices(raw), [key]: chief }).sort(([left], [right]) => left.localeCompare(right));
+export function withChiefChoice(raw: string, key: string | readonly string[], chief: boolean): string {
+  const answers = Object.fromEntries([key].flat().map(item => [item, chief]));
+  const entries = Object.entries({ ...parseChiefChoices(raw), ...answers }).sort(([left], [right]) => left.localeCompare(right));
   return JSON.stringify(Object.fromEntries(entries.slice(-MAX_CHOICES)));
+}
+
+/** The user's answer for the leg wins. Nothing is pre-marked on extra or cancelled flights. */
+export function resolveChiefLeg(leg: { choice?: boolean; profile: boolean; markable: boolean; listedFirst: boolean }): boolean {
+  return leg.choice ?? (leg.markable && (leg.profile || leg.listedFirst));
 }
 
 /** One amount per leg: the duty share enters once, on the first chief leg of each duty. */

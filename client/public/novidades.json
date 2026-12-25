@@ -1,5 +1,31 @@
 [
  {
+  "id": "2026-12-25-chefe-perfil",
+  "date": "25/12/2026",
+  "title": "É chefe de cabine? Marque tudo de uma vez",
+  "items": [
+   "Toque em \"Sou chefe de cabine\" no extrato do salário: os voos já aparecem marcados.",
+   "Desmarque só os voos em que você não foi chefe. O que você já tinha marcado continua igual."
+  ],
+  "technical": [
+   "Voo extra (PS/DFS) ou cancelado não é pré-marcado. A resposta por trecho vence o perfil; o perfil nunca é deduzido.",
+   "\"Marcar todos\" grava a resposta apenas dos voos do período na tela."
+  ]
+ },
+ {
+  "id": "2026-12-25-diarias-arquivo",
+  "date": "25/12/2026",
+  "title": "Escalas antigas e diárias de dezembro",
+  "items": [
+   "Guarde suas escalas antigas em Histórico de escalas, sem trocar a escala atual.",
+   "A refeição de dezembro está confirmada. O que ainda é estimativa aparece marcado."
+  ],
+  "technical": [
+   "#1445: arquivo local por conta (IndexedDB), PDFs ou ZIP, sem duplicar.",
+   "#1442: tarifas de dezembro/2026 pelo INPC marcadas como estimativa; pilotos com reajuste de 2,09% desde 12/2025."
+  ]
+ },
+ {
   "id": "2026-12-25-chefe",
   "date": "25/12/2026",
   "title": "Voou como chefe? Marque a estrela",

@@ -42,7 +42,7 @@ import { activatePublishedRoster, beginOwnedPlannedImport, loadOwnedPlannedRoste
 import { payableReserveHours } from '@/lib/financialReserveCredits';
 import { premiumKmFraction } from '@/lib/salaryKmClock';
 import { airportDistancePoint } from '@/lib/airportDistancePoints';
-import { CHIEF_LEGS_SETTING, chiefLegKey, estimateChiefGratification, parseChiefChoices, withChiefChoice, type ChiefChoices } from '@/lib/chiefGratification';
+import { CHIEF_LEGS_SETTING, CHIEF_PROFILE_SETTING, chiefLegKey, estimateChiefGratification, parseChiefChoices, resolveChiefLeg, withChiefChoice, type ChiefChoices } from '@/lib/chiefGratification';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
 import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
@@ -3879,6 +3879,7 @@ type ActCompensationConfig = {
   /** Cabin only, when the account has no manual amount per leg. */
   chiefEstimated?: boolean;
   chiefChoices?: ChiefChoices;
+  chiefProfile?: boolean;
   instructorPerSector: number;
   nightHourMetric: number;
   basePay: number;
@@ -3924,6 +3925,7 @@ type FlightEarningRow = {
   total: number;
   chiefEligible: boolean;
   chiefKey?: string;
+  chiefMarkable?: boolean;
   dayRateApplied: number;
   nightRateApplied: number;
   payRule: string;
@@ -4040,7 +4042,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     reserveHourMetric,
     standbyHourMetric,
     chiefPerSector,
-    ...(cabin && { chiefChoices: parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), chiefEstimated: readOptionalNumberSetting('crewcheck_act_chief_sector_brl') === null }),
+    ...(cabin && { chiefChoices: parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), chiefProfile: storage.get(CHIEF_PROFILE_SETTING, '0') === '1', chiefEstimated: readOptionalNumberSetting('crewcheck_act_chief_sector_brl') === null }),
     instructorPerSector,
     nightHourMetric: 0,
     basePay,
@@ -4460,6 +4462,18 @@ function isSpecialSalaryDate(iso: string): boolean {
   return classifyBrazilCalendarDate(iso, configured).special;
 }
 
+/** The profile pre-marks regular flights; "all" answers only for the flights on screen. */
+function ChiefProfileBar({ rows }: { rows: readonly FlightEarningRow[] }) {
+  const legs = rows.filter(row => row.chiefKey && (row.chiefMarkable || row.chiefEligible));
+  if (!legs.length) return null;
+  const profile = storage.get(CHIEF_PROFILE_SETTING, '0') === '1', all = legs.every(row => row.chiefEligible);
+  const save = (key: string, value: string) => { if (!storage.set(key, value)) toast.error('Não foi possível salvar.'); };
+  return <div className="cc-chief-bar">
+    <button type="button" className="cc-chief-toggle" aria-pressed={profile} onClick={() => save(CHIEF_PROFILE_SETTING, profile ? '0' : '1')}><Star size={16} aria-hidden="true"/> Sou chefe de cabine</button>
+    <button type="button" className="cc-chief-toggle" onClick={() => save(CHIEF_LEGS_SETTING, withChiefChoice(storage.get(CHIEF_LEGS_SETTING, ''), legs.map(row => row.chiefKey!), !all))}>{all ? 'Desmarcar todos' : 'Marcar todos'}</button>
+  </div>;
+}
+
 function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'forecast') {
   const competencePrefix = nominalFinancialCompetencePrefix(roster);
   events = events.filter(event => Boolean(competencePrefix && rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE })?.startsWith(competencePrefix + '-')));
@@ -4485,7 +4499,8 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
     const nightProduction = nightKm === 0 ? 0 : nightKm * nightRateApplied;
     const production = timeKnown ? dayProduction + nightProduction : NaN;
     const chiefKey = cfg.chiefChoices && chiefLegKey({ iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', flight: safe(event.flightNumber, 'Voo'), route: safe(event.origin, '—') + '→' + safe(event.destination, '—') });
-    const chiefEligible = (chiefKey ? cfg.chiefChoices?.[chiefKey] : undefined) ?? userIsFirstCcm(event, roster);
+    const chiefMarkable = !payRule.extra && !/CANCEL/i.test([event.status, event.title, (event.day as any)?.type, (event.day as any)?.pairingCode].join(' '));
+    const chiefEligible = resolveChiefLeg({ choice: chiefKey ? cfg.chiefChoices?.[chiefKey] : undefined, profile: Boolean(cfg.chiefProfile), markable: chiefMarkable, listedFirst: userIsFirstCcm(event, roster) });
     const chief = chiefEligible ? cfg.chiefPerSector : 0;
     const instructorPay = instructor ? cfg.instructorPerSector : 0;
     const workType = flightWorkType(event) || 'OP';
@@ -4514,7 +4529,7 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
       night: nightProduction,
       total: production + chief + instructorPay,
       chiefEligible,
-      ...(chiefKey && { chiefKey }),
+      ...(chiefKey && { chiefKey, chiefMarkable }),
       dayRateApplied,
       nightRateApplied,
       payRule: isSundayOrConfiguredHoliday(event) ? `${payRule.reason} · domingo/feriado na tarifa dobrada` : payRule.reason,
@@ -4825,7 +4840,7 @@ function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;
         <section data-salary-dsr aria-label="DSR e parcelas conhecidas">{selected.map(item=>{const dsr=item.snapshot.salary.dsr;if(!dsr.isCurrent())return null;return <div key={`${item.roster.year}-${item.roster.month}`}><strong>{item.roster.month}/{item.roster.year} · DSR conferido: {dsr.composition.dsr.amountMinor===null?'sem holerite':moneyBRL(dsr.composition.dsr.amountMinor/100)}</strong><p>Subtotal conhecido, sem DSR: {moneyBRL(dsr.observedSubtotalMinor===null?null:dsr.observedSubtotalMinor/100)}</p><details><summary>Detalhes do DSR</summary><p>Inventário de atividades incompleto; ausência de registro não confirma zero. Bruto e líquido completos permanecem pendentes.</p>{dsr.composition.reportedDsrMinor!==null&&<p data-reported-dsr>DSR informado no demonstrativo: {moneyBRL(dsr.composition.reportedDsrMinor/100)} · folha {dsr.sourcePayrollMonth} · trabalho {dsr.sourceOperationalMonth}. Separado desta previsão.</p>}</details></div>;})}</section>
         <details className="cz-toolbox"><summary>Composição mensal e descontos informados</summary>{selected.length?selected.map(item=>{const salary=item.snapshot.salary, itemDiagnostic=salaryCalculationDiagnostic([salaryDiagnosticItem(item.snapshot)],financialRange('month',`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,'','',''),[]), cycle=reviewedPayrollCycleForOperationalMonth(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`), deductionsKnown=salaryDeductionEvidence(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary), observedPart=(key:string)=>{const value=salary.dsr.observedParts.find(part=>part.key===key)?.amountMinor;return salary.dsr.isCurrent()&&value!==null&&value!==undefined?moneyBRL(value/100):'Não informado';};return <article key={`${item.roster.year}-${item.roster.month}`}><h2>{item.roster.month}/{item.roster.year}</h2>{cycle && <p data-payroll-competences="reviewed-company-cycle">Variáveis operacionais: {cycle.operationalVariableMonth}. Fixos e competência da folha: {cycle.fixedMonth}. Mês esperado de crédito: {cycle.expectedCreditMonth}; data exata e liquidação não confirmadas. Origem: orientação empresarial fornecida pelo usuário e revisada nesta conta.</p>}<p>Fonte operacional: {item.source}. {privacy.text(salary.config.source)}</p><p>{salary.config.baseLabel||'Salário-base'}: {salary.config.baseConfigured?moneyBRL(salary.config.basePay):'Não informado'}. Fixos informados: {salary.config.fixedAdditionsConfigured?moneyBRL(salary.config.fixedAdditions):'Não informado'}.</p>{itemDiagnostic.variable===null&&<p>Variáveis e total: não calculáveis; há dados ou função profissional pendentes.</p>}<p data-salary-observed-parts>Parcelas observadas: voos {observedPart('production')}, chefe {observedPart('chief')}, instrutor {observedPart('instructor')}, reserva {observedPart('reserve')}, sobreaviso {observedPart('standby')}.</p>{[salary.reserveAssessment,salary.standbyAssessment].map((assessment,index)=>assessment.pendingCount>0&&<p key={index} data-salary-activity-pending={index===0?'reserve':'standby'}>{index===0?'Reserva':'Sobreaviso'}: {assessment.knownCount>0?`subtotal com horários comprovados ${moneyBRL(assessment.knownAmount)}; `:''}{assessment.pendingCount} intervalo(s) sem horários publicados comprovados. O subtotal não representa a parcela completa.</p>)}{(salary.reserveAssessment.rows.length>0||salary.standbyAssessment.rows.length>0)&&<details className="cc-per-diem-source"><summary>Horários de reservas e sobreaviso</summary>{[...salary.reserveAssessment.rows,...salary.standbyAssessment.rows].map(row=><p key={row.id}>{row.date} · {row.code} · {row.timeKnown?moneyBRL(row.value!):'Não calculável'}<small>{row.report||'Início ausente'} até {row.release||'Fim ausente'} · {row.issue||'Intervalo publicado; previsão sem confirmação de pagamento.'}</small></p>)}</details>}<p>Descontos informados: INSS {deductionsKnown.inss?moneyBRL(salary.inss):'Não informado'}, IRRF {deductionsKnown.irrf?moneyBRL(salary.irrf):'Não informado'}, outros {deductionsKnown.otherDeductions?moneyBRL(salary.otherDeductions):'Não informado'}. Líquido simulado da competência: {itemDiagnostic.ready&&deductionsKnown.complete&&payrollOperationalCoverage(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,item.roster.days.map(day=>day.date)).complete?moneyBRL(salary.net):'Não calculável'}.</p><p>Valores integrais da competência, sem rateio pelo filtro de dias.</p></article>}):<p>Nenhuma competência disponível.</p>}</details>
         </FinancialScreen>
-        <FinancialScreen names={['statement']}><section className="cz-finance-table cc-per-diem-items" data-salary-items><h3>Extrato previsto · Componentes por voo · {rows.length} itens</h3><details className="cc-per-diem-source"><summary aria-label="Entender os KM da previsão salarial">?</summary><p data-km-source="operational-estimate">KM exibido nesta previsão é uma estimativa operacional pela distância entre aeroportos. Distância geográfica estimada não confirma KM remunerável. A quilometragem remunerável da folha pode usar a tabela corporativa por trecho. Confira o demonstrativo da empresa.</p><p>O grupo de tarifa majorada pode incluir noturno estimado, extra e domingo/feriado. Não representa KM noturno físico.</p></details><p>Somente as parcelas com vínculo a um voo. Salário-base, reserva, sobreaviso e descontos mensais não são rateados.</p>{rows.length?[...rows].sort((a,b)=>a.iso.localeCompare(b.iso)).map(row=><div className="cz-finance-row" key={row.id}><span>{row.iso}</span><strong>{row.flight} · {row.route}{row.rotationPending&&<small data-salary-repeated-flight> · repetido na escala, somado uma vez</small>}{row.chiefKey&&<button type="button" className="cc-chief-toggle" aria-pressed={row.chiefEligible} onClick={()=>{if(!storage.set(CHIEF_LEGS_SETTING,withChiefChoice(storage.get(CHIEF_LEGS_SETTING,''),row.chiefKey!,!row.chiefEligible)))toast.error('Não foi possível salvar.');}}><Star size={16} aria-hidden="true"/> Chefe</button>}</strong><b><MoneyText value={rowAvailable(row)?moneyBRL(row.total):'Não calculável'}/></b><details className="cc-per-diem-source"><summary>Origem e regra</summary><small><span data-salary-distance-basis={row.distanceBasis || 'unavailable'}>{row.distanceKnown?'Distância geográfica estimada entre aeroportos; KM remunerável não confirmado. ':'KM remunerável não confirmado. '}Grupos de tarifa base/majorada: o grupo majorado inclui noturno estimado, extra e domingo/feriado; não representa KM noturno físico.</span>{!row.timeKnown?'Horários ou fuso operacional ausentes ou ambíguos; parcela não calculável. ':''}{!row.distanceKnown?'Distância operacional desconhecida; os zeros internos do motor não são valores confirmados. ':''}{rowAvailable(row)?(privacy.hidden?hiddenValue:`${row.dayKm} km à tarifa base × R$ ${row.dayRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})} · ${row.nightKm} km no grupo de tarifa majorada × R$ ${row.nightRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})}`):'Parcela indisponível; distância, tarifas ou função profissional pendentes.'}{row.chiefEligible&&row.chiefKey?` · Chefe de cabine (estimativa: 40% do salário-base por jornada, dividido por 30, + 10% do KM do trecho): ${row.chief>0?moneyBRL(row.chief):'informe o salário-base'}`:''} · {privacy.text(row.payRule)} · {privacy.text(row.source)}</small></details></div>):<p>Sem parcelas por voo disponíveis no intervalo.</p>}</section></FinancialScreen>
+        <FinancialScreen names={['statement']}><section className="cz-finance-table cc-per-diem-items" data-salary-items><h3>Extrato previsto · Componentes por voo · {rows.length} itens</h3><details className="cc-per-diem-source"><summary aria-label="Entender os KM da previsão salarial">?</summary><p data-km-source="operational-estimate">KM exibido nesta previsão é uma estimativa operacional pela distância entre aeroportos. Distância geográfica estimada não confirma KM remunerável. A quilometragem remunerável da folha pode usar a tabela corporativa por trecho. Confira o demonstrativo da empresa.</p><p>O grupo de tarifa majorada pode incluir noturno estimado, extra e domingo/feriado. Não representa KM noturno físico.</p></details><p>Somente as parcelas com vínculo a um voo. Salário-base, reserva, sobreaviso e descontos mensais não são rateados.</p><ChiefProfileBar rows={rows}/>{rows.length?[...rows].sort((a,b)=>a.iso.localeCompare(b.iso)).map(row=><div className="cz-finance-row" key={row.id}><span>{row.iso}</span><strong>{row.flight} · {row.route}{row.rotationPending&&<small data-salary-repeated-flight> · repetido na escala, somado uma vez</small>}{row.chiefKey&&<button type="button" className="cc-chief-toggle" aria-pressed={row.chiefEligible} onClick={()=>{if(!storage.set(CHIEF_LEGS_SETTING,withChiefChoice(storage.get(CHIEF_LEGS_SETTING,''),row.chiefKey!,!row.chiefEligible)))toast.error('Não foi possível salvar.');}}><Star size={16} aria-hidden="true"/> Chefe</button>}</strong><b><MoneyText value={rowAvailable(row)?moneyBRL(row.total):'Não calculável'}/></b><details className="cc-per-diem-source"><summary>Origem e regra</summary><small><span data-salary-distance-basis={row.distanceBasis || 'unavailable'}>{row.distanceKnown?'Distância geográfica estimada entre aeroportos; KM remunerável não confirmado. ':'KM remunerável não confirmado. '}Grupos de tarifa base/majorada: o grupo majorado inclui noturno estimado, extra e domingo/feriado; não representa KM noturno físico.</span>{!row.timeKnown?'Horários ou fuso operacional ausentes ou ambíguos; parcela não calculável. ':''}{!row.distanceKnown?'Distância operacional desconhecida; os zeros internos do motor não são valores confirmados. ':''}{rowAvailable(row)?(privacy.hidden?hiddenValue:`${row.dayKm} km à tarifa base × R$ ${row.dayRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})} · ${row.nightKm} km no grupo de tarifa majorada × R$ ${row.nightRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})}`):'Parcela indisponível; distância, tarifas ou função profissional pendentes.'}{row.chiefEligible&&row.chiefKey?` · Chefe de cabine (estimativa: 40% do salário-base por jornada, dividido por 30, + 10% do KM do trecho): ${row.chief>0?moneyBRL(row.chief):'informe o salário-base'}`:''} · {privacy.text(row.payRule)} · {privacy.text(row.source)}</small></details></div>):<p>Sem parcelas por voo disponíveis no intervalo.</p>}</section></FinancialScreen>
       </section></>;
     }}/>
 }
