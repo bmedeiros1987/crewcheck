@@ -45,6 +45,8 @@ import { payableReserveHours } from '@/lib/financialReserveCredits';
 import { premiumKmFraction } from '@/lib/salaryKmClock';
 import { airportDistancePoint } from '@/lib/airportDistancePoints';
 import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, chiefKeyMonth, chiefLegKey, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, resolveChiefLeg, type ChiefChoices } from '@/lib/chiefGratification';
+import { AbsenceImpact, type AbsenceEstimate } from '@/components/finance/AbsenceImpact';
+import { rosterWithExecutedDays } from '@/lib/absenceImpact';
 import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
@@ -2835,6 +2837,23 @@ function comparisonChangeLabel(change: RosterChange): string {
   return 'Alterado';
 }
 
+/** What only these days changed in the published month: the same engine, run with and without them. */
+function estimateAbsence(planned: CrewRoster, executed: CrewRoster, dates: readonly string[]): AbsenceEstimate {
+  const [before, after] = [planned, rosterWithExecutedDays(planned, executed, dates)].map(roster => {
+    const events = buildLegs(roster), salary = calculateSalary(events, roster, 'comparison-absence'), perdiem = calculatePerDiem(events, roster);
+    const known = salary.rows.filter(row => row.timeKnown && row.distanceKnown);
+    const pending = salary.rows.length - known.length + salary.reserveAssessment.pendingCount + salary.standbyAssessment.pendingCount;
+    return { salary, perdiem, pending, variable: known.reduce((sum, row) => sum + row.total, 0) + salary.reserveAssessment.knownAmount + salary.standbyAssessment.knownAmount };
+  });
+  const { config } = before.salary, delta = after.variable - before.variable;
+  // Work without a time or distance is worth zero inside the engine; if these days hold any, the difference is unknown.
+  const variable = config.requiresManualFunction || !before.salary.configured || before.pending !== after.pending || !Number.isFinite(delta) ? null : delta;
+  const totals = [before.perdiem.nativeSummary, after.perdiem.nativeSummary], unclear = totals.some(item => item.state === 'invalid_amount') || before.perdiem.unclassifiedItems.length !== after.perdiem.unclassifiedItems.length;
+  const allowances = unclear ? null : [...new Set(totals.flatMap(item => Object.keys(item.knownTotalsByCurrency)))]
+    .map(currency => ({ currency, value: (totals[1].knownTotalsByCurrency[currency] || 0) - (totals[0].knownTotalsByCurrency[currency] || 0) })).filter(item => Math.abs(item.value) >= 0.005);
+  return { variable, allowances, fixedDay: config.baseConfigured ? (config.basePay + config.fixedAdditions) / 30 : null };
+}
+
 function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload: () => void }) {
   const privacy = useFinancialPrivacy();
   const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
@@ -2977,6 +2996,7 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
         <div className="cz-finance-row"><span>Diárias</span><strong>Diferença por moeda</strong><small>Sem somar moedas diferentes e sem presumir câmbio</small><b>{perDiemDeltaText}</b></div>
         <div className="cz-finance-row"><span>Início da folga</span><strong>{freeDayDelay.toFixed(2).replace('.', ',')} h de postergação</strong><small>{exceptionalNeed ? 'Exceção operacional comprovada: limite de 12 h' : 'Regra geral do ACT: acima de 4 h'} · uma indenização por sequência agrupada</small><b>{moneyBRL(freeDayIndemnity)}</b></div>
       </section>
+      <AbsenceImpact planned={planned.roster} executed={bundle.roster} estimate={dates => estimateAbsence(planned.roster, bundle.roster, dates)}/>
       <section className="cz-toolbox">
         <h2>Conferir postergação/inversão de folga</h2>
         <p>Informe o atraso efetivo entre o início publicado e o início realizado da folga. O modo excepcional só deve ser marcado quando houver a hipótese do ACT documentada; falha administrativa comum não entra nessa exceção.</p>

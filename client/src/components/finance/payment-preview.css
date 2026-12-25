@@ -226,3 +226,15 @@ html body #root .cz-app[data-version] form.cc-payroll-line-action button {flex:0
 .cc-payroll-line-action small {display:block;margin-top:6px;font-size:12px}
 .cc-payroll-line-action .cc-chief-toggle {padding:0 14px;border-width:1px;border-style:solid;display:inline-flex;align-items:center;gap:6px;border-color:color-mix(in srgb,currentColor 28%,transparent);border-radius:999px;font-weight:400}
 .cc-payroll-line-action .cc-chief-toggle[aria-pressed="true"] {border-color:currentColor;font-weight:700}
+
+/* Published x executed: what an absence changed, closed until asked for. */
+.cc-absence-impact {display:block;margin:0 0 16px}
+.cc-absence-impact>summary {display:flex;align-items:center;min-height:48px;font-weight:600;cursor:pointer}
+.cc-absence-impact article {padding:12px 0;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)}
+.cc-absence-impact header {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+html body #root .cz-app[data-version] .cc-absence-impact select {width:auto!important;min-height:44px!important;margin:0!important;font-size:16px!important}
+.cc-absence-impact small {display:block;margin-top:6px;font-size:12px;line-height:1.5}
+.cc-absence-impact dl {margin:8px 0 0;font-size:14px}
+.cc-absence-impact dl>div {display:flex;justify-content:space-between;gap:12px;padding:4px 0}
+.cc-absence-impact dd {display:flex;flex-wrap:wrap;flex:0 0 auto;max-width:60%;justify-content:flex-end;gap:0 12px;margin:0;font-weight:700}
+.cc-absence-impact dd span {white-space:nowrap}
