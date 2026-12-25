@@ -100,8 +100,9 @@ export function buildComplianceChecks(input: ComplianceCheckInput): ComplianceCh
     row({ key: 'rest-availability', group: 'Repouso', title: 'Repouso antes e depois de sobreaviso e reserva', limit: `mínimo de ${standby.restIfNotCalledHours}h, ou mais após jornada longa`, rule: `${standby.legalReference}, § 4º · Lei 13.475/2017, art. 48`, over: /Repouso mínimo antes ou depois/, applies: availability > 0,
       notes: [unread(input.standbys.unproven + input.reserves.unproven)] }),
 
-    row({ key: 'nights-streak', group: 'Madrugadas', title: 'Madrugadas seguidas', value: String(nights.maxConsecutive), limit: String(nightOps.maxConsecutive), rule: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}`,
-      over: /^NIGHT_WORKED_SEQUENCE$/, notes: [metrics.maxConsecutiveNightsPending && 'Falta horário para fechar a sequência.', nights.untimed > 0 && unread(nights.untimed)] }),
+    row({ key: 'nights-streak', group: 'Madrugadas', title: 'Madrugadas seguidas', value: String(nights.streak.length), limit: String(nightOps.maxConsecutive), rule: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}`,
+      // Same result as the night panel and its alert.
+      exceeded: nights.streakLevel === 'over', notes: [nights.streakLevel === 'extra' && 'A terceira parece ser extra no retorno à base, que é permitida. Confira.', metrics.maxConsecutiveNightsPending && 'Falta horário para fechar a sequência.', nights.untimed > 0 && unread(nights.untimed)] }),
     row({ key: 'nights-168', group: 'Madrugadas', title: 'Madrugadas em 168 horas', value: String(metrics.maxNightOps168hCount), limit: String(nightOps.maxIn168h), rule: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}`,
       // One alert may state both night rules, so this one is read from its own count.
       exceeded: metrics.maxNightOps168hCount > nightOps.maxIn168h, notes: [nights.untimed + nights.unplaced.length > 0 && unread(nights.untimed + nights.unplaced.length)] }),

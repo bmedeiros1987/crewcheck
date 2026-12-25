@@ -53,6 +53,15 @@ const nights = analyze(days([2, 3, 4], day => duty(day, '00:30', '05:30')));
 assert.equal(nights.row('nights-streak').state, 'above');
 assert.equal(nights.row('nights-streak').value, '3');
 assert.equal(nights.row('nights-168').state, 'ok', 'the other night rule keeps its own answer');
+// The checklist, the night panel and the alert give one answer.
+const apart = analyze(days([2, 3, 5, 6], day => duty(day, '00:30', '05:30')));
+assert.equal(apart.row('nights-streak').value, '2', 'a night without work in between restarts the streak');
+assert.equal(apart.row('nights-streak').state, 'ok');
+const extraReturn = analyze(days([2, 3, 4], day => day < 4 ? duty(day, '00:30', '05:30') : ({ ...duty(day, '00:30', '05:30', 'VOO'),
+  legs: [{ flightNumber: 'LA9904', origin: 'REC', destination: 'GRU', departureTime: '01:30', arrivalTime: '05:00', presentationTime: '00:30', workType: 'PS' }] })));
+assert.equal(extraReturn.row('nights-streak').value, '3');
+assert.equal(extraReturn.row('nights-streak').state, 'partial', 'a possible permitted third night is never shown as regular');
+assert.match(extraReturn.row('nights-streak').note, /extra no retorno à base.*Confira/);
 
 // A visible alert about a checked rule always shows in its row, and rows create no alert.
 for (const result of [calm, heavy, rest, standbys, nights]) {
