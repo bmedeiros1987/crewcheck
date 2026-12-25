@@ -1,3 +1,4 @@
+import { normalizeRadarRegistration } from '../shared/radar-field-evidence.mjs';
 import { radarFlightId, radarResultDecision } from '../shared/gate-query-day.mjs';
 
 // Cirium FlightStats Flex Flight Status (Commercial Plan) as the Radar primary.
@@ -55,7 +56,7 @@ export function normalizeCiriumFlexRow(row = {}, appendix = {}) {
     actualDepartureUtc: utc(times.actualGateDeparture),
     arrival: text(times.actualGateArrival?.dateLocal) || text(times.estimatedGateArrival?.dateLocal) || text(times.scheduledGateArrival?.dateLocal),
     aircraft: text(equipment.actualEquipmentIataCode) || text(equipment.scheduledEquipmentIataCode),
-    registration: text(equipment.tailNumber), cancelled: row.status === 'C',
+    registration: normalizeRadarRegistration(equipment.tailNumber), cancelled: row.status === 'C',
   };
 }
 
@@ -77,7 +78,7 @@ export async function fetchCiriumFlexOccurrence({ identity, credentials, fetchIm
     const payload = await response.json();
     const receivedAt = now(), row = selectCiriumFlexOccurrence(payload, identity, receivedAt);
     if (!row) return { ok: false, configured: true, provider: 'cirium-flex', providerState: 'not_found', message: 'Voo não localizado na fonte operacional.' };
-    const fields = Object.fromEntries([['departureGate', row.gate], ['departureTerminal', row.terminal], ['status', row.status]].filter(([, value]) => value)
+    const fields = Object.fromEntries([['departureGate', row.gate], ['departureTerminal', row.terminal], ['status', row.status], ['registration', row.registration]].filter(([, value]) => value)
       .map(([field, value]) => [field, { value, provider: 'cirium-flex', observedAt: null, receivedAt: new Date(receivedAt).toISOString(), coverageState: 'provided_no_source_freshness' }]));
     return { ...row, sourceReceivedAt: receivedAt, gateUpdate: null, provenance: { occurrenceKey: '', matchedProviders: ['cirium-flex'], fields } };
   } catch {
