@@ -344,7 +344,7 @@ test('reordered plain Cancelar from before current prompt cannot cancel it',asyn
 });
 
 
-for(const text of ['/emergencia','SOS','🚨 Emergência','🚨 Emergência','Ajuda','/ajuda','Menu','/menu','HELP','/emergencia@CrewCheckBot']) {
+for(const text of ['/emergencia','SOS','🚨 Emergência','🚨 Emergência','Ajuda','/ajuda','HELP','/emergencia@CrewCheckBot']) {
   for(const replyToOther of [false,true]) test(`priority ${text} reaches downstream router with old reply: ${replyToOther}`,async()=>{
     const f=fixture(); const prompt=await openQuestion(f,'📡 Radar');
     const message=f.makeInput(text,replyToOther?{message_id:1}:null);
@@ -370,13 +370,23 @@ for(const other of ['foreign-sender','other-chat','group-chat']) test(`priority 
   assert.deepEqual(f.producers,['/radar LA1234']);
 });
 
-for(const text of ['/emergencia','SOS','Ajuda','/menu']) test(`priority ${text} also passes with an expired question`,async()=>{
+for(const text of ['/emergencia','SOS','Ajuda']) test(`priority ${text} also passes with an expired question`,async()=>{
   const f=fixture(); const prompt=await openQuestion(f,'📡 Radar');f.expire();
   await f.handoff(f.makeInput(text,{message_id:1}));
   assert.equal(f.routes.length,1);assert.equal(await f.input(f.makeInput('LA1234',prompt)),false);
   const current=await openQuestion(f,'🌤️ METAR');await f.press(prompt,'✖️ Cancelar');
   assert.equal(await f.input(f.makeInput('SBGR',current)),true);
   assert.deepEqual(f.producers,['/metar SBGR']);
+});
+
+for(const text of ['Menu','/menu','/inicio','🏠 Início']) for(const expired of [false,true]) test(`private ${text} opens status and retires guided question; expired=${expired}`,async()=>{
+  const f=fixture(),prompt=await openQuestion(f,'📡 Radar'); if(expired)f.expire();
+  await f.handoff(f.makeInput(text,{message_id:1}));
+  assert.deepEqual(f.routes,[]);assert.deepEqual(f.producers,[]);
+  assert.match(f.latest().text,/CrewCierge · Status/);
+  const sends=f.count('sendMessage');await f.press(prompt,'✖️ Cancelar');
+  assert.match(f.answers.at(-1),/expirou/);assert.equal(f.count('sendMessage'),sends);
+  assert.equal(await f.input(f.makeInput('LA1234',prompt)),false);
 });
 
 test('ordinary answer attached to old message remains ignored without interrupting current question',async()=>{
@@ -387,7 +397,7 @@ test('ordinary answer attached to old message remains ignored without interrupti
   assert.deepEqual(f.producers,['/radar LA1234']);
 });
 
-for(const text of ['/emergencia','SOS','Ajuda','/menu']) test(`priority ${text} passes without a pending prompt`,async()=>{
+for(const text of ['/emergencia','SOS','Ajuda']) test(`priority ${text} passes without a pending prompt`,async()=>{
   const f=fixture();await f.handoff(f.makeInput(text,{message_id:1}));
   assert.equal(f.routes.length,1);assert.equal(f.producers.length,0);
   assert.equal(f.count('sendMessage'),0);
@@ -471,21 +481,21 @@ test('categories invoke only the selected existing handler and preserve result o
   }
 });
 
-test('short financial states disclose details on touch without reading a source or invoking a producer',async()=>{
+test('financial detail does not read a source; returning home separately refreshes the status',async()=>{
   const f=fixture();
   for(const label of ['💰 Financeiro','🧾 Diárias']) {
-    await f.root(); if (label==='💰 Financeiro') await f.press(f.latest(),'➕ Mais'); await f.press(f.latest(),label); const summary=f.latest().text;
+    await f.root(); const reads=f.snapshotReads.length; if (label==='💰 Financeiro') await f.press(f.latest(),'➕ Mais'); await f.press(f.latest(),label); const summary=f.latest().text;
     assert(summary.length<160); assert.match(summary,/indisponíveis/); assert(!summary.includes('pernoites'));
     await f.press(f.latest(),'🔎 Detalhes'); assert.match(f.latest().text,/fonte autorizada/);
-    await f.press(f.latest(),'↩️ Voltar'); assert.equal(f.latest().text,summary); await f.press(f.latest(),'🏠 Início');
+    await f.press(f.latest(),'↩️ Voltar'); assert.equal(f.latest().text,summary); assert.equal(f.snapshotReads.length,reads); await f.press(f.latest(),'🏠 Início'); assert.equal(f.snapshotReads.length,reads+2);
   }
-  assert.deepEqual(f.producers,[]); assert.deepEqual(f.snapshotReads,[]); assert(f.requests.every(r=>!r.body.reply_markup?.keyboard));
+  assert.deepEqual(f.producers,[]); assert.equal(f.snapshotReads.length,4); assert(f.requests.every(r=>!r.body.reply_markup?.keyboard));
 });
 
-test('refresh rereads existing snapshot once and rotates controls without running any other producer',async()=>{
+test('refresh reads and revalidates the snapshot, rotates controls, and runs no other producer',async()=>{
   const f=fixture(); await f.root(); await f.press(f.latest(),'➕ Mais'); const old=structuredClone(f.latest());
   await Promise.all([f.press(old,'🔄 Atualizar'),f.press(old,'🔄 Atualizar')]);
-  assert.deepEqual(f.snapshotReads,['synthetic@example.test']); assert.deepEqual(f.producers,[]); assert.match(f.latest().text,/Menu atualizado/);
+  assert.deepEqual(f.snapshotReads,['synthetic@example.test','synthetic@example.test']); assert.deepEqual(f.producers,[]); assert.match(f.latest().text,/Menu atualizado[\s\S]*CrewCierge · Status/);
   await f.press(f.latest(),'📅 Programação'); await f.press(f.latest(),'📅 Hoje'); assert.deepEqual(f.producers,['/hoje']);
 });
 

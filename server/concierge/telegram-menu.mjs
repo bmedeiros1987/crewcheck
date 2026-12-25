@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { replyToRestQuestion, restFaq } from './rest-questions.mjs';
 
 const pages = {
@@ -279,6 +279,12 @@ export function createTelegramMenu(deps, now = Date.now) {
       if (owner(confirmed) !== expectedFactsOwner) return null;
     }
     if (!navigation) return extra;
+    // Status on the home menu is private, and must match the saved copy at delivery.
+    if (navigationContext?.homeProof) {
+      const latest = await homePanel(profile);
+      const expected = navigationContext.homeProof;
+      if (!latest || latest.revision !== expected.revision || latest.text !== expected.text) return null;
+    }
     if (promptContext && !currentPrompt(chat, promptContext)) return null;
     prune(tickets);
     const token = randomBytes(12).toString('hex');
@@ -349,8 +355,8 @@ export function createTelegramMenu(deps, now = Date.now) {
       if (await stillOwner(profile)) await send(chat, 'Não consegui abrir a pergunta agora. Escolha a consulta novamente.');
     }
   }
-  async function navigation(profile, query, ticket, text, page) {
-    const context = { owner: owner(profile), text, messageId: null, token: null };
+  async function navigation(profile, query, ticket, text, page, homeProof = null) {
+    const context = { owner: owner(profile), text, messageId: null, token: null, homeProof };
     const extra = { [navigationGuard]: context, reply_markup: menuTemplate(page) };
     const previous = ticket.navigation;
     if (deps.edit && messageId(query.message?.message_id) && previous?.messageId === messageId(query.message?.message_id)
@@ -374,6 +380,37 @@ export function createTelegramMenu(deps, now = Date.now) {
     const snapshot = await deps.snapshot(profile);
     if (!await stillOwner(profile)) return null;
     return formatTelegramStatus(deps.status?.(profile, snapshot, new Date(now())));
+  }
+  async function homePanel(profile) {
+    // The existing status producer is the only source. No sync, import or paid query.
+    let snapshot = null;
+    try { snapshot = await deps.snapshot(profile); } catch {}
+    const current = await identity({ chat: { id: profile.chatId, type: 'private' }, from: { id: profile.chatId } });
+    if (!current || owner(current) !== owner(profile) || String(current.chatId) !== String(profile.chatId)) return null;
+    // A legacy or foreign cached body without the verified owner is not authority
+    // for a private home summary. The normal menu is still navigable.
+    const owned = snapshot && typeof snapshot.email === 'string'
+      && snapshot.email.trim().toLowerCase() === profile.email.trim().toLowerCase()
+      && (!snapshot.chatId || String(snapshot.chatId) === String(profile.chatId));
+    let data = null, revision = 'unavailable';
+    if (owned) {
+      try {
+        data = deps.status?.(profile, snapshot, new Date(now())) || null;
+        revision = createHash('sha256').update(JSON.stringify([
+          snapshot.updatedAt ?? null, snapshot.accountPublication ?? null, snapshot.roster ?? null,
+        ])).digest('hex');
+      } catch { data = null; revision = 'unavailable'; }
+    }
+    const text = formatTelegramStatus(data) + (data ? '\nFonte: escala disponível no Concierge.' : '') + '\n\nUse os botões para consultar detalhes.';
+    return { text, revision };
+  }
+  async function openHome(profile) {
+    const panel = await homePanel(profile);
+    if (!panel) return;
+    const context = { owner: owner(profile), text: panel.text, messageId: null, token: null, homeProof: panel };
+    const delivered = await deps.send(profile.chatId, panel.text, { [navigationGuard]: context, reply_markup: menuTemplate('home') });
+    if (delivered?.ok === true) context.messageId = messageId(delivered.data?.result?.message_id);
+    if (!context.messageId) tickets.delete(context.token);
   }
   async function openStatus(profile) {
     const text = await statusText(profile);
@@ -478,19 +515,18 @@ export function createTelegramMenu(deps, now = Date.now) {
         if (panel) await navigation(profile, query, ticket, panel, 'status');
         return true;
       }
+      if (action === 'home' || action === 'refresh') {
+        if (String(profile.chatId) !== String(query.message?.chat?.id)) return true;
+        const panel = await homePanel(profile);
+        if (panel) await navigation(profile, query, ticket, (action === 'refresh' ? 'Menu atualizado.\n\n' : '') + panel.text, 'home', panel);
+        return true;
+      }
       if (pages[action]) {
-        await navigation(profile, query, ticket, action === 'home' ? menuGreeting() : pageText[action] || 'Escolha uma opção:', action);
+        await navigation(profile, query, ticket, pageText[action] || 'Escolha uma opção:', action);
         return true;
       }
       if (action === 'rest_faq') {
         await navigation(profile, query, ticket, restFaq, 'regulamentacao');
-        return true;
-      }
-      if (action === 'refresh') {
-        // Reread only the existing conversation snapshot. This does not sync the
-        // browser, import a roster or start a provider/reminder/financial job.
-        await deps.snapshot(profile);
-        if (await stillOwner(profile)) await navigation(profile, query, ticket, `Menu atualizado.\n\n${menuGreeting()}`, 'home');
         return true;
       }
       if (['diarias', 'financeiro', 'finance_details', 'financeiro_details'].includes(action)) {
@@ -522,6 +558,13 @@ export function createTelegramMenu(deps, now = Date.now) {
       if (!profile) return false;
       await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
       if (await stillOwner(profile)) await send(profile.chatId, 'Consulta reiniciada.\n\n' + menuGreeting(), 'home', profile);
+      return true;
+    }
+    if (/^(?:\/?(?:menu|in[ií]cio)(?:@\w+)?|voltar ao menu)$/i.test(factText.replace(/^🏠\s*/u, ''))) {
+      const profile = await identity(message);
+      if (!profile || String(profile.chatId) !== chat) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      await openHome(profile);
       return true;
     }
     if (/^(?:\/status(?:@\w+)?|status)$/i.test(factText)) {
