@@ -81,10 +81,20 @@ function sameSourceClock(left: string, right: string) {
   return Boolean(leftClock && rightClock && leftClock === rightClock
     && (left.match(/\(\+\d+\)$/)?.[0] || '') === (right.match(/\(\+\d+\)$/)?.[0] || ''));
 }
+// Building a formatter costs far more than using it; a month needs thousands.
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+function clockFormatter(zone: string) {
+  let formatter = clockFormatters.get(zone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    clockFormatters.set(zone, formatter);
+  }
+  return formatter;
+}
 function instantClock(value: unknown, zone: string) {
   const instant = rosterStrictInstant(typeof value === 'string' || value instanceof Date ? value : undefined);
   if (!instant) return null;
-  try { return new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant); } catch { return null; }
+  try { return clockFormatter(zone).format(instant); } catch { return null; }
 }
 function clockBoundary(value: unknown, clock: string, displayedDay: string, zone: string) {
   const iso = rosterInstantIso(value as string, zone);

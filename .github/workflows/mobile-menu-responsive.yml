@@ -95,6 +95,7 @@ on:
       - 'scripts/regression-menu-role-favorites.mjs'
       - 'scripts/regression-menu-favorites-interaction.mjs'
       - 'scripts/regression-shell-navigation-browser.mjs'
+      - 'scripts/regression-bottom-nav-uniform-browser.mjs'
       - 'scripts/regression-web-desktop-shell.mjs'
       - 'scripts/ci/prefer-ubuntu-archive.py'
       - 'scripts/ci/test-prefer-ubuntu-archive.py'
@@ -201,6 +202,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
         run: node scripts/regression-shell-navigation-browser.mjs
+      - name: Keep the footer identical on every screen
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/regression-bottom-nav-uniform-browser.mjs
       - name: Exercise reading preference and overlay scroll recovery with synthetic accounts
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json

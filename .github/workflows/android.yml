@@ -37,7 +37,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: crewcheck-play-release
+  # A pull request never publishes; sharing main's queue cancelled its pending run.
+  group: ${{ github.event_name == 'pull_request' && format('crewcheck-android-pr-{0}', github.event.number) || 'crewcheck-play-release' }}
   cancel-in-progress: false
 
 jobs:

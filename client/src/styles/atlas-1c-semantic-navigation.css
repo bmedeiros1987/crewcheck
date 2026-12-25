@@ -176,7 +176,6 @@
   background: color-mix(in srgb, var(--cc-atlas-tone) 15%, var(--cc1515-dark-surface)) !important;
   color: var(--cc1515-dark-title) !important;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cc-atlas-tone) 30%, transparent) !important;
-  transform: translateY(-1px);
 }
 
 [data-crew-theme='light'] .cz-bottom-nav > button.active {

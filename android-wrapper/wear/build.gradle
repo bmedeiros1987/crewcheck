@@ -84,6 +84,13 @@ android {
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
+        // Robolectric fetches its Android runtime itself, with no retry or Gradle
+        // cache, and Maven Central rate limits shared CI addresses (HTTP 429).
+        // This is Google's mirror of Maven Central; the SHA-512 is still checked.
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.id', 'google-maven-central-mirror'
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+        }
     }
 }
 
