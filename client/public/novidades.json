@@ -2,16 +2,16 @@
  {
   "id": "2026-12-25-radar-despertar",
   "date": "25/12/2026",
-  "title": "Radar, despertar e Telegram",
+  "title": "Radar, hora de acordar e Salário",
   "items": [
    "Radar: horários certos em João Pessoa e matrícula do avião quando a fonte informa.",
    "Pernoite: copie a hora de acordar para o Relógio do celular.",
-   "Telegram: farmácias e hospitais com um toque em \"Ver rota\".",
+   "Concierge: resposta mais curta quando não há academia confirmada na cidade.",
    "Salário e Diárias abrem no topo da tela.",
    "Publicada x executada: mostra o que falta para calcular."
   ],
   "technical": [
-   "Reúne #1388, #1383, #1355, #1182 e #920, além da #1435.",
+   "Reúne #1388, #1383, #1355 e #1182, além da #1435.",
    "Sem consultas pagas novas."
   ]
  },
