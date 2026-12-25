@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {build} from 'esbuild';
 import {loadClientModules} from './lib/ts-module-harness.mjs';
 // Invented base and legs: 40% of the base per duty (month of 30) + 10% of the KM pay flown as chief.
 const modules=loadClientModules({files:['client/src/lib/chiefGratification.ts'],prefix:'chief-gratification-'});
@@ -24,4 +25,9 @@ assert.deepEqual([...months(month(chosen,'2032-02',false))],['2032-01'],'turning
 for(const bad of ['','1','{}','[','null','[1,"2032-13","2032-2"]'])assert.deepEqual([...months(bad)],[]);
 assert.deepEqual({...parse(choose('{"a":false,"z":true}',['a','b'],true))},{a:true,b:true,z:true},'mark all answers only for the given flights');
 modules.cleanup();
+// The salary the user types is read as money or refused, never guessed.
+const {outputFiles}=await build({entryPoints:['client/src/lib/personalFixedPay.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {parseReais}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'));
+for(const [text,value] of [['3.500,50',3500.5],['3500,5',3500.5],['3500.50',3500.5],['R$ 3.500',3500],['0',0]])assert.equal(parseReais(text),value,text);
+for(const text of ['','abc','-1','1,2,3','3,500.50','1e5','99999999'])assert.equal(parseReais(text),null,text);
 console.log('PASS chief gratification estimate: one share per duty, KM only as chief, reversible per leg, unknown base stays unknown');

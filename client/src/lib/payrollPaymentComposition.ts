@@ -3,20 +3,55 @@ import { payrollMonthBounds } from './financialPayrollPeriods';
 import { validFinancialDay } from './financialHistoryPeriods';
 import {knownPaymentTotals,type NextPayment,type PayrollCandidate,type PaymentLine} from './nextFinancialPayment';
 import type {FinancialPresetScope} from './payrollProjectionPeriods';
+import type {PersonalFixedPay} from './personalFixedPay';
 
 type SalaryLine=PaymentLine & {amountMinor:number|null};
 type SalaryProjection=Omit<ReturnType<typeof consumeSalaryDsr>,'inventoryComplete'> & {inventoryComplete:boolean};
 export type PayrollSalary = {
   dsr?:SalaryProjection;
-  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string};
+  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean};
   production:number; reserve:number; standby:number; chief:number; instructorPay:number;
-  rows:Array<{iso:string;flight:string;route:string;total:number;timeKnown:boolean;distanceKnown:boolean;source:string}>;
+  rows:Array<{iso:string;flight:string;route:string;total:number;timeKnown:boolean;distanceKnown:boolean;source:string;chiefEligible?:boolean;chiefKey?:string;chiefMarkable?:boolean}>;
   reserveAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};standbyAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};
 };
 export type PayrollSnapshot = {month:string;salary:PayrollSalary;publishedDays:string[];presetScope?:FinancialPresetScope|null;aircraft?:readonly (string|undefined)[]};
 const inventoryPending='Falta confirmar todas as rubricas do salário bruto. Os valores disponíveis são parciais.';
 /** Consume the SAME canonical composition; a day list or a scalar total cannot
  * certify category completeness. No producer is manufactured by this adapter. */
+const baseMissing='Informe o valor do seu holerite. O piso do ACT não é o seu salário.';
+const additionsMissing='Informe se você recebe algum valor fixo além do salário-base.';
+const chiefNeedsBase='Falta o salário-base';
+const monthName=(month:string)=>month.slice(5)+'/'+month.slice(0,4);
+const count=(total:number,one:string,many:string)=>total+' '+(total===1?one:many);
+
+/** Says why a line has no amount and what would complete it: work absent from
+ * the roster, evidence missing in it, or an answer only the user can give. */
+function lineStatus(s:PayrollSalary,key:string,month:string,known:boolean,missingDays:number):Pick<PaymentLine,'pendingReason'|'valueLabel'|'action'>{
+ const absent=missingDays?` ${missingDays===1?'Falta':'Faltam'} ${count(missingDays,'dia','dias')} da escala.`:'',name=monthName(month);
+ if(key==='base')return {pendingReason:known?undefined:baseMissing,...(!s.config.baseLabel&&{action:{kind:'base'}})};
+ if(key==='fixedAdditions')return {pendingReason:known?undefined:additionsMissing,action:{kind:'additions'}};
+ if(s.config.requiresManualFunction)return {pendingReason:'Falta a sua função para escolher as tarifas.',valueLabel:'Não calculado'};
+ if(key==='production'){
+  const ready=s.rows.filter(row=>row.timeKnown&&row.distanceKnown).length,out=s.rows.length-ready;
+  if(!s.rows.length)return {pendingReason:`Nenhum voo na escala de ${name}.`+absent,valueLabel:missingDays?'Nada até agora':'Sem ocorrência'};
+  return {pendingReason:(known?`Estimativa de ${count(ready,'voo','voos')} da escala.`:'Falta distância, horário ou tarifa dos voos.')+(known&&out?` ${count(out,'voo ficou','voos ficaram')} fora por falta de distância ou horário.`:'')+absent,...(!known&&{valueLabel:'Não calculado'})};
+ }
+ if(key==='reserve'||key==='standby'){
+  const assessment=key==='reserve'?s.reserveAssessment:s.standbyAssessment,pending=assessment.pendingCount,item=key==='reserve'?'reserva':'sobreaviso',items=key==='reserve'?'reservas':'sobreavisos';
+  if(!known&&!pending)return {pendingReason:`${key==='reserve'?'Nenhuma':'Nenhum'} ${item} na escala de ${name}.`+absent,valueLabel:missingDays?'Nada até agora':'Sem ocorrência'};
+  return {pendingReason:(known?`Estimativa de ${count(assessment.knownCount||0,item,items)} da escala.`:'')+(pending?`${known?' ':''}${count(pending,item,items)} sem horário ou tarifa para calcular.`:'')+absent,...(!known&&{valueLabel:'Não calculado'})};
+ }
+ if(key==='chief'){
+  const legs=s.rows.filter(row=>row.chiefKey),chosen=s.rows.filter(row=>row.chiefEligible).length,markable=legs.some(row=>row.chiefMarkable);
+  const action:PaymentLine['action']=legs.length?{kind:'chief',month,markable}:undefined;
+  if(!s.rows.length)return {pendingReason:`Nenhum voo na escala de ${name}.`+absent,valueLabel:missingDays?'Nada até agora':'Sem ocorrência'};
+  if(!legs.length&&!known)return {pendingReason:'Calculado só para comissários.',valueLabel:'Não se aplica'};
+  if(!chosen)return {pendingReason:`Nenhum voo de ${name} está marcado como chefe.`,valueLabel:'Falta marcar',action};
+  if(!known)return {pendingReason:`${count(chosen,'voo marcado','voos marcados')} como chefe. Falta o salário-base, porque a conta usa 40% dele.`,valueLabel:chiefNeedsBase,action};
+  return {pendingReason:s.config.chiefEstimated===false?`${count(chosen,'voo','voos')} como chefe, pelo valor por trecho informado.`:`Estimativa de ${count(chosen,'voo','voos')} como chefe: 40% do salário-base por jornada, dividido por 30, mais 10% do KM.`,action};
+ }
+ return {pendingReason:'O app ainda não calcula o adicional de instrução. Se você teve, confira no holerite.',valueLabel:'Não calculado'};
+}
 function componentSourceValid(item:SalaryProjection['components'][number]|undefined,owner:string,month:string){
  const bounds=payrollMonthBounds(month);
  return Boolean(item&&bounds&&item.ownerId===owner&&item.competence===month&&item.currency==='BRL'&&item.sourceId?.trim()&&Number.isSafeInteger(item.revision)&&item.revision>0&&validFinancialDay(item.effectiveFrom)&&validFinancialDay(item.effectiveTo)&&item.effectiveFrom<=bounds.start&&item.effectiveTo>=bounds.end);
@@ -29,7 +64,7 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
  if(!d?.current||!d.isCurrent()||d.inventoryComplete!==true||c?.state!=='complete'||c.dsr?.state!=='complete'||c.competence!==month||!c.ownerId||!Number.isSafeInteger(c.grossMinor)||c.grossMinor<0)return null;
  const keys=['base','fixedAdditions','production','reserve','standby','chief','instructor'];
  if(d.components.length!==keys.length||keys.some(key=>{const matches=d.components.filter(item=>item.key===key);return matches.length!==1||!componentSourceValid(matches[0],c.ownerId,month)||!componentAmountValid(matches[0]);}))return null;
- const labels:Record<string,string>={base:'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrutoria'};
+ const labels:Record<string,string>={base:'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrução'};
  const lines:SalaryLine[]=keys.map(key=>d.components.find(item=>item.key===key)!).map(item=>({iso:month,label:labels[item.key],currency:'BRL',value:Number(item.amountMinor)/100,amountMinor:item.amountMinor,source:item.sourceId}));
  if(!Number.isSafeInteger(c.dsr.amountMinor)||c.dsr.amountMinor<0)return null;
  lines.push({iso:month,label:'DSR',currency:'BRL',value:c.dsr.amountMinor/100,amountMinor:c.dsr.amountMinor,source:'Composição canônica da competência'});
@@ -41,13 +76,13 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
 /** Observations have their own amounts: never recover unproven instructor pay
  * from row.total or turn an empty category into zero. Detail by flight remains
  * in the existing statement; payment composition follows canonical rubrics. */
-function observedProjection(s:PayrollSalary|undefined,month:string){
- const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrutoria'};
- if(!d)return null;
+function observedProjection(s:PayrollSalary|undefined,month:string,missingDays:number){
+ const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrução'};
+ if(!s||!d)return null;
  const current=d.current&&d.isCurrent()&&Boolean(c?.ownerId)&&c?.competence===month;
  const lines:SalaryLine[]=Object.keys(labels).map(key=>{const parts=d.observedParts.filter(part=>part.key===key),sources=d.components.filter(part=>part.key===key);const amount=parts.length===1?parts[0].amountMinor:null;
   const valid=current&&sources.length===1&&componentSourceValid(sources[0],c.ownerId,month)&&Number.isSafeInteger(amount)&&Number(amount)>=0&&amount!==null;
-  return {iso:month,label:labels[key],currency:'BRL',value:valid?Number(amount)/100:null,amountMinor:valid?amount:null,partial:true,pendingReason:valid?'Parcela observada; inventário integral ainda não comprovado.':'Rubrica sem valor observado comprovado nesta conta e competência.',source:current?sources[0]?.sourceId||'Origem pendente':'Contexto financeiro alterado'};
+  return {iso:month,label:labels[key],currency:'BRL',value:valid?Number(amount)/100:null,amountMinor:valid?amount:null,partial:true,...(current?lineStatus(s,key,month,valid,missingDays):{pendingReason:'Os dados desta conta mudaram. Abra a tela de novo.'}),source:current?sources[0]?.sourceId||'Origem pendente':'Contexto financeiro alterado'};
  });
  return {owner:current?c.ownerId:null,lines};
 }
@@ -92,28 +127,39 @@ export function payrollOperationalCoverage(month:string, publishedDays:readonly 
   return {complete:Boolean(bounds)&&!missing.length,missing};
 }
 
-export function composePayrollPayment(cycle:Cycle,snapshots:PayrollSnapshot[]):PayrollCandidate {
+function fixedLines(month:string,pay:PersonalFixedPay|null|undefined,defaultLabel='Salário-base'):SalaryLine[] {
+ const line=(label:string,known:boolean,value:number|undefined,missing:string,action:PaymentLine['action']):SalaryLine=>{
+  const amountMinor=known&&value!==undefined&&Number.isSafeInteger(Math.round(value*100))?Math.round(value*100):null;
+  return {iso:month,label,currency:'BRL',value:known?value!:null,amountMinor,pendingReason:known?undefined:missing,action,source:pay?.source||'Valor ainda não informado nesta conta.'};
+ };
+ return [line(pay?.baseLabel||defaultLabel,pay?.baseConfigured===true,pay?.basePay,baseMissing,pay?.baseLabel?undefined:{kind:'base'}),
+  line('Adicionais fixos informados',pay?.fixedAdditionsConfigured===true,pay?.fixedAdditions,additionsMissing,{kind:'additions'})];
+}
+/** `personalFixed` is the account's own fixed pay for a month with no roster yet. */
+export function composePayrollPayment(cycle:Cycle,snapshots:PayrollSnapshot[],personalFixed?:PersonalFixedPay|null):PayrollCandidate {
   const month=cycle.operationalVariableMonth, operational=snapshots.find(item=>item.month===month);
-  const variable=operational?.salary, fixed=snapshots.find(item=>item.month===cycle.fixedMonth)?.salary;
+  const variable=operational?.salary, fixed=snapshots.find(item=>item.month===cycle.fixedMonth)?.salary,fixedPay=fixed?.config||personalFixed;
   const coverage=payrollOperationalCoverage(month,operational?.publishedDays||[]);
   const rowReady=(row:PayrollSalary['rows'][number])=>Boolean(variable?.configured&&!variable.config.requiresManualFunction&&row.timeKnown&&row.distanceKnown&&Number.isFinite(row.total)&&row.total>=0);
   const ready=Boolean(coverage.complete&&variable?.configured&&!variable.config.requiresManualFunction&&variable.rows.every(rowReady)&&!variable.reserveAssessment.pendingCount&&!variable.standbyAssessment.pendingCount);
   const lines:PaymentLine[]=[
-    {iso:cycle.fixedMonth,label:fixed?.config.baseLabel||'Salário-base',currency:'BRL',value:fixed?.config.baseConfigured?fixed.config.basePay:null,pendingReason:fixed?.config.baseConfigured?undefined:'Valor pessoal dos fixos desta competência não informado; piso ACT não é salário individual.',source:fixed?.config.source||'Referência dos fixos ausente'},
-    {iso:cycle.fixedMonth,label:'Adicionais fixos informados',currency:'BRL',value:fixed?.config.fixedAdditionsConfigured?fixed.config.fixedAdditions:null,pendingReason:fixed?.config.fixedAdditionsConfigured?undefined:'Adicionais pessoais não informados para esta competência. Ausência não equivale a zero.',source:fixed?.config.source||'Referência dos fixos ausente'},
+    ...fixedLines(cycle.fixedMonth,fixedPay),
     ...(variable?.rows.map(row=>({iso:row.iso,label:`${row.flight} · ${row.route}`,currency:'BRL',value:rowReady(row)?row.total:null,pendingReason:!row.distanceKnown?'KM da rota não disponível no cálculo salarial. Coordenadas geográficas não comprovam quilometragem remuneratória.':!row.timeKnown?'Horários publicados ou fuso não comprovados para calcular esta parcela.':'Função ou tarifa salarial pendente.',source:row.source}))||[]),
     ...(['reserve','standby'] as const).map(key=>activityLine(variable,key,month,coverage.complete)),
   ];
   const opProjection=canonicalProjection(variable,month),fixedParts=fixedProjection(fixed,cycle.fixedMonth);
  const canonical=opProjection&&fixedParts&&opProjection.owner===fixedParts.owner?[...fixedParts.lines,...opProjection.lines.slice(2)]:null;
- const opObserved=observedProjection(variable,month),fixedObserved=observedProjection(fixed,cycle.fixedMonth);
- const observedLines=opObserved||fixedObserved?[...(fixedObserved?.lines.slice(0,2)||lines.slice(0,2)),...(opObserved?.lines.slice(2)||lines.slice(2))]:null;
+ const opObserved=observedProjection(variable,month,coverage.missing.length),fixedObserved=observedProjection(fixed,cycle.fixedMonth,0);
+ const observedLines:PaymentLine[]|null=opObserved||fixedObserved?[...(fixedObserved?.lines.slice(0,2)||lines.slice(0,2)),...(opObserved?.lines.slice(2)||lines.slice(2))]:null;
+ // The base line asks for the salary. When the payroll month already has one,
+ // only the operational month lacks it, so the chief line asks instead.
+ if(observedLines&&observedLines[0].value!==null)for(const line of observedLines)if(line.action?.kind==='chief'&&line.valueLabel===chiefNeedsBase)line.action={...line.action,askBase:true};
  const composedLines=opObserved?.owner&&fixedObserved?.owner&&opObserved.owner!==fixedObserved.owner?lines.map(line=>({...line,value:null,pendingReason:'Contas de origem divergentes.'})):canonical||observedLines||lines;
  const calculationTotals=canonical||opObserved||fixedObserved?knownCanonicalTotals(composedLines):knownPaymentTotals(composedLines);
  const issues=[
     ...(canonical&&!calculationTotals?['Soma salarial fora do limite seguro de centavos.']:[]),
     ...(!coverage.complete?[`${month}: ${coverage.missing.length} dia(s) sem programação publicada. Importe ou confira a escala completa.`]:[]),
-    ...(!fixed?.config.baseConfigured?['Confira os fixos da folha '+cycle.fixedMonth+'; eles não foram repetidos do mês operacional.']:[]),
+    ...(!fixedPay?.baseConfigured?['Confira os fixos da folha '+cycle.fixedMonth+'; eles não foram repetidos do mês operacional.']:[]),
     ...(!canonical?[inventoryPending]:[]),
     ...(!variable?['Importe a escala operacional de '+month+'.']:!ready?['As variáveis do ciclo estão incompletas. Os fixos conhecidos continuam na composição.']:[]),
   ];
@@ -127,14 +173,13 @@ export function composeOperationalPayrollEstimate(snapshot:PayrollSnapshot):Next
  const tariffReady=s.configured&&!s.config.requiresManualFunction;
  const rowReady=(row:PayrollSalary['rows'][number])=>tariffReady&&row.timeKnown&&row.distanceKnown&&Number.isFinite(row.total)&&row.total>=0;
  const lines:PaymentLine[]=[
-  {iso:month,label:s.config.baseLabel||'Salário-base da competência',currency:'BRL',value:s.config.baseConfigured?s.config.basePay:null,pendingReason:s.config.baseConfigured?undefined:'Valor pessoal dos fixos desta competência não informado; piso ACT não é salário individual.',source:s.config.source},
-  {iso:month,label:'Adicionais fixos informados',currency:'BRL',value:s.config.fixedAdditionsConfigured?s.config.fixedAdditions:null,pendingReason:s.config.fixedAdditionsConfigured?undefined:'Adicionais pessoais não informados para esta competência. Ausência não equivale a zero.',source:s.config.source},
+  ...fixedLines(month,s.config,'Salário-base da competência'),
   ...s.rows.map(row=>({iso:row.iso,label:`${row.flight} · ${row.route}`,currency:'BRL',value:rowReady(row)?row.total:null,pendingReason:!row.distanceKnown?'KM da rota não disponível no cálculo salarial. Coordenadas geográficas não comprovam quilometragem remuneratória.':!row.timeKnown?'Horários publicados ou fuso não comprovados para calcular esta parcela.':'Função ou tarifa salarial pendente.',source:row.source})),
   ...(['reserve','standby'] as const).map(key=>activityLine(s,key,month,coverage.complete)),
  ];
  const projection=canonicalProjection(s,month);
  const complete=Boolean(projection)&&coverage.complete&&tariffReady&&s.config.baseConfigured&&Number.isFinite(lines.reduce((sum,line)=>sum+(line.value??NaN),0))&&lines.every(line=>line.value!==null&&Number.isFinite(line.value)&&line.value>=0)&&!s.reserveAssessment.pendingCount&&!s.standbyAssessment.pendingCount;
- const displayLines=projection?.lines||observedProjection(s,month)?.lines||lines;
+ const displayLines=projection?.lines||observedProjection(s,month,coverage.missing.length)?.lines||lines;
  const known=projection||s.dsr?knownCanonicalTotals(displayLines):knownPaymentTotals(displayLines);
  // Give the salary card a specific blocker before general inventory or credit details.
  const issues=[

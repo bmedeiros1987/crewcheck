@@ -59,7 +59,7 @@ try{
  const overflowed=project(overflow);assert.equal(overflowed.calculationTotals,null,'safe individual components cannot overflow the aggregate cent boundary');assert.equal(overflowed.totals,null);assert(overflowed.lines.filter(line=>line.value!==null).length>=3,'component observations survive an unavailable aggregate');
  const unprovedInstructor={...full,rows:[{...flight,total:9999}],dsr:{...dsr,inventoryComplete:false,observedParts:dsr.observedParts.map(p=>p.key==='instructor'?{...p,amountMinor:null}:p)}};
  assert.deepEqual(project(unprovedInstructor).calculationTotals,{BRL:3120},'global/raw instructor row total cannot enter canonical observed subtotal');
- assert.equal(project(unprovedInstructor).lines.find(line=>line.label==='Instrutoria').value,null);
+ assert.equal(project(unprovedInstructor).lines.find(line=>line.label==='Instrução').value,null);
  const fixedMonth='2026-12',fixedSource={...source,competence:fixedMonth,effectiveFrom:fixedMonth+'-01',effectiveTo:fixedMonth+'-31'};
  const fixedComponents=components.map(c=>({...c,...fixedSource,amountMinor:['base','fixedAdditions'].includes(c.key)?c.amountMinor:null,status:['base','fixedAdditions'].includes(c.key)?'estimated':'unavailable'}));
  const fixedDsr={...dsr,inventoryComplete:false,components:fixedComponents,composition:{...composition,competence:fixedMonth,state:'partial',grossMinor:null},observedParts:fixedComponents.map(({key,amountMinor})=>({key,amountMinor}))};
@@ -78,5 +78,26 @@ try{
  assert.equal(nextPayrollPayment([conflict],new Date('2027-01-01T12:00:00Z')).calculationTotals,null,'another account never supplies fixed components');
  const sameMonthCycle={operationalVariableMonth:month,fixedMonth:month,expectedCreditMonth:'2026-12'};
  assert.deepEqual(nextPayrollPayment([composePayrollPayment(sameMonthCycle,[{month,salary:full,publishedDays:published}])],new Date('2026-12-01T12:00:00Z')).totals,{BRL:3156.36},'reviewed cycle consumes same composition, no legacy omission');
+ // Each empty line says what is missing: work absent from the roster, evidence, or the user's answer.
+ const leg={...flight,chiefKey:'2026-11-01|SYN1|BSB→CNF',chiefMarkable:true,chiefEligible:false};
+ const status=(over={},parts={},days=published)=>{
+  const observedParts=components.map(({key})=>({key,amountMinor:parts[key]??null}));
+  const value={...salary,rows:[leg],...over,config:{...salary.config,baseConfigured:false,...over.config},dsr:{...dsr,inventoryComplete:false,observedParts}};
+  return Object.fromEntries(composePayrollPayment(differentCycle,[{month,salary:value,publishedDays:days}],over.personal).lines.map(line=>[line.label,line]));
+ };
+ const unmarked=status();
+ assert.equal(unmarked.Reserva.valueLabel,'Sem ocorrência');assert.equal(unmarked.Reserva.value,null,'no reserve is not a certified zero');
+ assert.equal(status({},{},published.slice(1)).Reserva.valueLabel,'Nada até agora');assert.match(status({},{},published.slice(1)).Reserva.pendingReason,/Falta 1 dia da escala/);
+ assert.match(status({standbyAssessment:{pendingCount:2}}).Sobreaviso.pendingReason,/^2 sobreavisos sem horário/);
+ assert.equal(unmarked.Chefe.valueLabel,'Falta marcar');assert.deepEqual({...unmarked.Chefe.action},{kind:'chief',month,markable:true});
+ assert.equal(unmarked['Salário-base'].action.kind,'base');assert.equal(unmarked['Salário-base'].value,null,'the ACT floor never becomes the salary');
+ const marked={rows:[{...leg,chiefEligible:true}]},noBase=status(marked);
+ assert.equal(noBase.Chefe.valueLabel,'Falta o salário-base');assert.equal(noBase.Chefe.action.askBase,undefined,'the base line already asks');
+ const personal={basePay:3000,baseConfigured:true,fixedAdditions:0,fixedAdditionsConfigured:false,source:'SYNTHETIC'};
+ const nextMonth=status({...marked,personal});
+ assert.equal(nextMonth['Salário-base'].value,3000,'a salary already given needs no roster of the payroll month');assert.equal(nextMonth.Chefe.action.askBase,true);
+ const paid=composePayrollPayment(differentCycle,[{month,salary:{...salary,rows:marked.rows,dsr:{...dsr,inventoryComplete:false,observedParts:components.map(({key})=>({key,amountMinor:{production:10000,chief:5000}[key]??null}))}},publishedDays:published}],personal);
+ assert.deepEqual(paid.calculationTotals,{BRL:3150});assert.match(paid.lines.find(line=>line.label==='Chefe').pendingReason,/^Estimativa de 1 voo como chefe/);
+ assert.equal(nextPayrollPayment([paid],new Date('2027-01-01T12:00:00Z')).totals,null,'the estimate stays partial');
  console.log('PASS payroll coverage: empty/one-day/partial/duplicate/wrong-month/leap/full; known fixed and flight portions remain separate from complete forecast; no fabricated zero or duplicate supplements.');
 }finally{rmSync(dir,{recursive:true,force:true});}

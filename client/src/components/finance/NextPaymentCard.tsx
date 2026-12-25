@@ -6,6 +6,7 @@ import { Calculator, ArrowDownLeft, FileText, ChevronRight, GitCompareArrows } f
 import type { NextPayment } from '@/lib/nextFinancialPayment';
 import type { FinancialRange } from '@/lib/financialHistoryPeriods';
 import { FinancialPrivacyToggle, useFinancialPrivacy } from './FinancialPrivacy';
+import PayrollLineAction,{canChangeAnswer} from './PayrollLineAction';
 import './payment-preview.css';
 import './financial-summary-clarity.css';
 import { useFinancialScreen } from './FinancialScreen';
@@ -19,7 +20,9 @@ export default function NextPaymentCard({ payment, statementPayment, requestRang
   const currencies=[...new Set(lines.map(line=>line.currency))];
 
   useEffect(()=>{const needed=sourceRange||payment.range;if(needed)requestRange(needed);},[sourceRange?.start,sourceRange?.end,payment.range?.start,payment.range?.end]);
-  const dateLabel=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):value;
+  const dateLabel=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)?value.split('-').reverse().join('/'):/^\d{4}-\d{2}$/.test(value)?value.slice(5)+'/'+value.slice(0,4):value;
+  // Internal calculation ids are not a source the crew member can check.
+  const sourceLabel=(source:string)=>source.startsWith('salary-estimate:')?'Estimativa feita com a escala e os valores desta conta. Confira no holerite.':source;
   const money=(value:number,currency:string)=>privacy.amount(new Intl.NumberFormat('pt-BR',{style:'currency',currency}).format(value));
   const signed=(value:number,currency:string)=>privacy.amount(new Intl.NumberFormat('pt-BR',{style:'currency',currency,signDisplay:'always'}).format(value));
   function open(selector:string){
@@ -68,7 +71,7 @@ export default function NextPaymentCard({ payment, statementPayment, requestRang
     </nav>
     {screen==='payment'&&<section className="cc-next-payment-lines" aria-label="Composição do pagamento">
       <header><h3>{payment.estimationBasis==='operational_month'?'Composição estimada da competência':'Extrato previsto do próximo ciclo'}</h3><span>{lines.length} itens · recebimento não confirmado</span></header>
-      {lines.map((line,index)=><details className="cc-bank-transaction" data-money-direction={privacy.hidden||line.value===null?undefined:line.value<0?'outflow':'income'} data-financial-transaction-date={line.iso} key={`${line.iso}:${line.label}:${index}`}><summary><span><strong>{line.label}</strong><small>{dateLabel(line.iso)} · {payment.kind==='allowance'?'referência da previsão':'competência/origem'}</small>{line.value!==null&&Number.isFinite(line.value)&&line.partial&&<small>Subtotal parcial conhecido</small>}{line.pendingReason&&(line.value===null||line.partial)&&<small>{line.pendingReason}</small>}{payment.kind==='allowance'&&<small>{line.currency==='BRL'?(payment.expectedPaymentDates?.BRL?`Pagamento previsto: ${dateLabel(payment.expectedPaymentDates.BRL)}`:'Pagamento BRL: calendário/ciclo a conferir'):line.expectedPaymentDate?`Pagamento previsto no dia do voo: ${dateLabel(line.expectedPaymentDate)}`:'Pagamento no dia do voo vinculado; vínculo/data não comprovados neste item.'}</small>}</span><b>{line.value===null||!Number.isFinite(line.value)?'Não informado':signed(line.value,line.currency)}</b></summary><p>{privacy.text(line.source)}</p></details>)}
+      {lines.map((line,index)=>{const known=line.value!==null&&Number.isFinite(line.value),action=line.action&&<PayrollLineAction action={line.action} known={known} hidden={privacy.hidden} openFlights={()=>navigate('statement')}/>;return <div className="cc-payment-line" key={`${line.iso}:${line.label}:${index}`}><details className="cc-bank-transaction" data-money-direction={privacy.hidden||line.value===null?undefined:line.value<0?'outflow':'income'} data-financial-transaction-date={line.iso}><summary><span><strong>{line.label}</strong><small>{dateLabel(line.iso)}{payment.kind==='allowance'&&' · referência da previsão'}</small>{payment.kind==='allowance'&&known&&line.partial&&<small>Subtotal parcial conhecido</small>}{line.pendingReason&&(line.value===null||line.partial)&&<small>{line.pendingReason}</small>}{known&&line.action&&canChangeAnswer(line.action)&&<small>Toque para alterar.</small>}{payment.kind==='allowance'&&<small>{line.currency==='BRL'?(payment.expectedPaymentDates?.BRL?`Pagamento previsto: ${dateLabel(payment.expectedPaymentDates.BRL)}`:'Pagamento BRL: calendário/ciclo a conferir'):line.expectedPaymentDate?`Pagamento previsto no dia do voo: ${dateLabel(line.expectedPaymentDate)}`:'Pagamento no dia do voo vinculado; vínculo/data não comprovados neste item.'}</small>}</span><b>{known?signed(line.value!,line.currency):line.valueLabel||'Não informado'}</b></summary><p>{privacy.text(sourceLabel(line.source))}</p>{known&&action}</details>{!known&&action}</div>;})}
       {!lines.length&&<p>Sem lançamentos disponíveis. Nenhum valor foi presumido.</p>}
     </section>}
     {screen==='charts'&&<section className="cc-bank-details" aria-label="Detalhes em gráficos">
