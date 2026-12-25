@@ -152,7 +152,8 @@ try {
   // The import flow reports the real state and never promises a retry that does not exist.
   const home = fs.readFileSync(path.join(root, 'client/src/pages/Home.tsx'), 'utf8');
   assert.doesNotMatch(home, /tentada novamente/);
-  assert.equal(home.split('showPendingRosterNotice(() => loadRoster().roster)').length, 4, 'ao abrir, ao importar e ao salvar');
+  assert.equal(home.split('announcePendingAccountRosters()').length, 3, 'ao importar e ao salvar');
+  assert.match(home, /<RosterAccountPendingNotice roster=\{bundle\.roster\}\/>/);
 
   console.log('PASS unconfirmed roster upload: remembered, sent on request, active month kept, newer version kept, lost answer, deletion and account isolation');
 } finally {

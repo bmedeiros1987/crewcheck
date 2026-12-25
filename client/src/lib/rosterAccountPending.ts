@@ -35,3 +35,11 @@ export function markPendingAccountRoster(item: PendingAccountRoster, key = pendi
     localStorage.setItem(key, JSON.stringify([...rest, item].slice(-72)));
   } catch {}
 }
+
+export const PENDING_ACCOUNT_ROSTERS_EVENT = 'crewcheck:roster-account-pending';
+
+/** Call once an upload settles, never while it is in flight. Returns whether anything is still pending. */
+export function announcePendingAccountRosters(): boolean {
+  window.dispatchEvent(new CustomEvent(PENDING_ACCOUNT_ROSTERS_EVENT));
+  return readPendingAccountRosters().length > 0;
+}

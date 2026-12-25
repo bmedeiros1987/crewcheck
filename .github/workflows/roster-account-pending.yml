@@ -6,6 +6,7 @@ on:
       - 'client/src/lib/databaseClient.ts'
       - 'client/src/lib/offlineSync.ts'
       - 'client/src/lib/rosterAccountPending*.ts'
+      - 'client/src/components/roster/RosterAccountPendingNotice.tsx'
       - 'client/src/pages/Home.tsx'
       - 'scripts/v139/apply.mjs'
       - 'scripts/v14338/**'

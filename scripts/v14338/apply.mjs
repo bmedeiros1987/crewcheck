@@ -147,7 +147,7 @@ update('client/src/pages/Home.tsx', (source) => {
     `      Promise.allSettled([
         saveRosterAnalysis({ roster, compliance: newCompliance, gym: newGym, sourceFileName: file.name } as any),
         syncPlatformRoster(roster, newCompliance, file.name),
-      ]).then(() => { showPendingRosterNotice(() => loadRoster().roster); });`,
+      ]).then(() => { announcePendingAccountRosters(); });`,
     'histórico automático em toda importação',
   );
   return next;
