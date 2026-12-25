@@ -20,9 +20,10 @@ import { peekPendingNavigationContext as peekAlertRosterContext } from '@/lib/na
 import { isGroundAlertIgnored, GROUND_DISPOSITION_EVENT } from '@/lib/groundAlertDispositions';
 import { gateNoticeRosterEvent, readGateNoticeFromLocation, type GateNoticeTarget } from '@/lib/gateNoticeTarget';
 import { alertRosterOwned } from '@/lib/alertRosterOwnership';
+import { phoneNoticeDue, recordPhoneNotice } from '@/lib/alertPhoneNotice';
 import { AlertCenter } from '@/components/alerts/AlertCenter';
 import { alertAccount, alertDigest, alertIsReviewed, complianceAlertIdentity, ALERT_REVIEW_EVENT } from '@/lib/alertReviewStore';
-import { alertText } from '@/lib/alertExperienceText';
+import { alertLocale, alertText } from '@/lib/alertExperienceText';
 import { reconcileCrewCheckPulse } from '@/components/pulse/pulseRuntime';
 import { radarFailurePayload, radarAvailabilityLabel } from '@/lib/radarAvailability';
 import { gateQueryDay, gateQuerySuppressed, originFlightDate, radarResultDecision, publishedGateDate, radarSourceEpoch } from '../../../shared/gate-query-day.mjs';
@@ -6049,13 +6050,16 @@ export default function Home() {
     if (!alertAccount()) return;
     for (const alert of alerts) {
       const identity = complianceAlertIdentity(alert, bundle.roster);
-      publishCrewCheckNotice({
+      const cause = alertLocale() === 'pt-BR' ? alert.explain : null;
+      const phone = phoneNoticeDue(alert, identity, bundle.roster);
+      const delivered = publishCrewCheckNotice({
         id: `compliance:${identity.occurrence}:${identity.version}`,
         dedupeKey: `compliance:${identity.occurrence}:${identity.version}`,
         review: identity, scope: 'compliance', category: 'compliance', tone: 'atencao', priority: 'alta',
-        pulseCooldownMs: 6 * 60 * 60_000, compactTitle: alertText().review, title: `${alertText().review}${alert.date ? ' · ' + alert.date : ''}`, detail: alertText().reviewHint,
-        systemNotification: 'never', action: { label: alertText().review, view: 'alerts', alert: identity },
+        pulseCooldownMs: 6 * 60 * 60_000, compactTitle: alertText().review, title: cause ? cause.headline : `${alertText().review}${alert.date ? ' · ' + alert.date : ''}`, detail: cause ? cause.fact : alertText().reviewHint,
+        systemNotification: phone ? 'always' : 'never', action: { label: alertText().review, view: 'alerts', alert: identity },
       });
+      if (delivered.notification) recordPhoneNotice(identity);
     }
   }, [compliance, bundle.roster, alertExperienceRevision]);
 
