@@ -1,5 +1,20 @@
 [
  {
+  "id": "2026-12-25-feriados",
+  "date": "25/12/2026",
+  "title": "Feriados no calendário e no Salário",
+  "items": [
+   "Domingos e feriados nacionais destacados na escala.",
+   "Salário: voos em feriado nacional entram na tarifa de domingo e feriado.",
+   "Configurações: mostra o nome que você confirmou no perfil."
+  ],
+  "technical": [
+   "Reúne #969 e #1110.",
+   "Feriados da cidade ou do estado ainda não são reconhecidos sozinhos.",
+   "Sem consultas pagas novas."
+  ]
+ },
+ {
   "id": "2026-12-25-radar-despertar",
   "date": "25/12/2026",
   "title": "Radar, hora de acordar e Salário",
