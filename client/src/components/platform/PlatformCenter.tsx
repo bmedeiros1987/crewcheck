@@ -370,7 +370,7 @@ function ConnectionsPanel() {
   const [busy, setBusy] = useState('');
   async function load() { try { setConnections((await listConnections()).connections || []); } catch {} }
   useEffect(() => { load(); }, []);
-  async function connect() { setBusy('connect'); try { await requestConnection(publicId); setPublicId(''); await load(); toast.success('Solicitação enviada. O outro usuário precisa aceitar.'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Não consegui enviar.'); } finally { setBusy(''); } }
+  async function connect() { setBusy('connect'); try { const result = await requestConnection(publicId); setPublicId(''); await load(); toast.success(result.message || 'Convite enviado. Falta o colega aceitar.'); } catch (err) { toast.error(err instanceof Error ? err.message : 'Não consegui enviar.'); } finally { setBusy(''); } }
   async function answer(id: string, accepted: boolean) { try { await answerConnection(id, accepted); await load(); toast.success(accepted ? 'Conexão aceita.' : 'Solicitação recusada.'); } catch { toast.error('Não consegui responder.'); } }
   async function compare(id: string) { setBusy('compare'); try { setComparison(await compareRoster(id)); } catch (err) { toast.error(err instanceof Error ? err.message : 'Não consegui comparar.'); } finally { setBusy(''); } }
   async function openChat(id: string) { setChatId(id); try { setChatState(await loadChat(id)); } catch (err) { toast.error(err instanceof Error ? err.message : 'Não consegui abrir o chat.'); } }
