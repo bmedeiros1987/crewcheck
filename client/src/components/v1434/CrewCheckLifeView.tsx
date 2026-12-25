@@ -1,5 +1,6 @@
 import LifeConciergePanel from '@/components/v14313/LifeConciergePanel';
-import {clearLifeConciergeData,ingestHealthSummary,ingestManualSummary,saveLifeGoals} from '@/lib/lifeConcierge';
+import {companionLink,linkCompanion,unlinkCompanion} from '@/lib/lifeCompanionLink';
+import {clearLifeConciergeData,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,saveLifeGoals} from '@/lib/lifeConcierge';
 import {readLifeAccountJson,writeLifeAccountJson,removeLifeAccountValue} from '@/lib/lifeAccountStorage';
 import {withLifeAccountBoundary} from '@/components/life/LifeAccountBoundary';
 import {captureAuthSession} from '@/lib/authClient';
@@ -150,6 +151,9 @@ function integrationLabel(status: NativeHealthStatus): string {
   return 'Aguardando app Android';
 }
 
+const COMPANION_SUMMARY_KEY = 'crewcheck:life:companion-summary:v1';
+const COMPANION_FRESH_MS = 6 * 60 * 60 * 1000;
+
 const accountScopeNotice = <p className="cc-life-sync-note" role="note" data-life-account-scope>
   <strong>Este resumo usa apenas registros desta conta.</strong>{' '}
   <span>Registros antigos sem vínculo, se houver, ficam preservados no aparelho.</span>
@@ -166,6 +170,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
   const [manual, setManual] = useState<ManualSummary>(() => readStored(KEYS.manual, DEFAULT_MANUAL));
   const [nativeStatus, setNativeStatus] = useState<NativeHealthStatus>({});
   const [nativeSummary, setNativeSummary] = useState<NativeHealthSummary>(() => readStored(KEYS.nativeSummary, {}));
+  const [companionLinkState, setCompanionLinkState] = useState(companionLink);
   const [companionSummary, setCompanionSummary] = useState<NativeHealthSummary>({});
   const [companionStatus, setCompanionStatus] = useState<{
     installed?: boolean;
@@ -225,16 +230,26 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
       try {
         const statusRaw = native?.lifeCompanionStatus?.();
         const status = typeof statusRaw === 'string' ? JSON.parse(statusRaw) : (statusRaw || {});
+        const link = companionLink();
+        setCompanionLinkState(link);
+        // Device-wide summaries have no account: only the account that claimed this device reads them.
+        if (!consent.active || link !== 'this') {
+          setCompanionStatus({...status,state:'unverified_account'});
+          setCompanionSummary({});
+          return;
+        }
         setCompanionStatus(status);
-        setCompanionStatus({...status,state:'unverified_account'});
-        // Device-wide cached summaries have no account/request provenance. Do not read or adopt them.
+        const summaryRaw = native?.readLifeCompanionSummary?.();
+        const summary = typeof summaryRaw === 'string' ? JSON.parse(summaryRaw || '{}') : (summaryRaw || {});
+        if (!lifeSession.isCurrent() || summary?.automatic !== true) return;
+        const normalized = { ...summary, ok: true, source: 'samsung_health' };
+        setCompanionSummary(normalized);
+        const age = Date.now() - Number(normalized.generatedAtEpochMs);
+        if (age >= 0 && age <= COMPANION_FRESH_MS) ingestCompanionSummary(normalized);
       } catch {}
     };
-    const onCompanion = (_event: Event) => {
-      if (!lifeSession.isCurrent()) return;
-      // A broadcast without a request-scoped account capability cannot supply personal history.
-      setCompanionStatus(current=>({...current,state:'unverified_account'}));
-    };
+    // The broadcast only says that something changed. Its content is never adopted.
+    const onCompanion = (_event: Event) => readCompanion();
     readCompanion();
     window.addEventListener('crewcheck:life-companion-summary', onCompanion);
     window.addEventListener('focus', readCompanion);
@@ -242,7 +257,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
       window.removeEventListener('crewcheck:life-companion-summary', onCompanion);
       window.removeEventListener('focus', readCompanion);
     };
-  }, []);
+  }, [consent.active, companionLinkState]);
 
   const companionAgeMs = companionSummary.generatedAtEpochMs
     ? Date.now() - Number(companionSummary.generatedAtEpochMs)
@@ -251,7 +266,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     companionSummary.automatic
       && companionStatus.state === 'connected'
       && companionAgeMs >= 0
-      && companionAgeMs <= 6 * 60 * 60 * 1000
+      && companionAgeMs <= COMPANION_FRESH_MS
   );
   const effectiveSummary = companionFresh ? companionSummary : nativeSummary;
   const automaticSamsung = companionFresh;
@@ -267,7 +282,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
       && companionAgeMs >= 0
   );
   const companionStateLabel = companionStatus.state === 'unverified_account'
-    ? 'Resumo automático sem vínculo confirmado com esta conta'
+    ? (companionLinkState === 'other' ? 'Samsung Health ligado a outra conta neste aparelho' : companionStatus.installed ? 'Samsung Health ainda não ligado a esta conta' : 'Companion não instalado')
     : automaticSamsung
     ? 'Samsung Health conectado · automático'
     : companionMigrationRequired
@@ -304,7 +319,26 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
       '_blank',
       'noopener,noreferrer',
     );
-    toast.info('Instalar o Companion não ativa a sincronização nesta versão do CrewCheck.');
+    toast.info('Depois de instalar o Companion, volte aqui e ligue o Samsung Health a esta conta.');
+  }
+
+  function useSamsungInThisAccount() {
+    if (!lifeSession.isCurrent()) return;
+    if (companionLinkState === 'other'
+      && !window.confirm('O Samsung Health deste aparelho está ligado a outra conta do CrewCheck. Passar para esta conta? A outra conta para de receber os resumos.')) return;
+    if (!lifeSession.isCurrent()) return;
+    if (!linkCompanion()) { toast.error('Não foi possível ligar o Samsung Health a esta conta. Tente novamente.'); return; }
+    setCompanionLinkState('this');
+    toast.success('Samsung Health ligado a esta conta.');
+  }
+
+  function stopSamsungInThisAccount() {
+    if (!lifeSession.isCurrent()) return;
+    if (!unlinkCompanion()) { toast.error('Não foi possível desligar o Samsung Health. Tente novamente.'); return; }
+    removeLifeAccountValue(COMPANION_SUMMARY_KEY);
+    setCompanionSummary({});
+    setCompanionLinkState('none');
+    toast.success('Samsung Health desligado desta conta.');
   }
 
   function migrateCompanionToOfficialPlay() {
@@ -501,6 +535,8 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     if (!lifeSession.isCurrent()) return;
     const removed = Object.values(KEYS).map(key=>removeLifeAccountValue(key)).every(Boolean);
     const routineRemoved = clearLifeConciergeData();
+    unlinkCompanion();
+    setCompanionLinkState(companionLink());
     setConsent({ active: false, acceptedAt: '', policyVersion: '1.0' });
     setProfile(DEFAULT_PROFILE);
     setManual(DEFAULT_MANUAL);
@@ -565,18 +601,22 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
 
     <section className="cc-life-block cc-life-integrations">
       <header><div><small>INTEGRAÇÕES</small><h2>Conecte somente o que quiser</h2></div><ShieldCheck/></header>
-      <p className="cc-life-sync-note" role="status" data-life-native-hold>Sincronização automática indisponível nesta versão.</p>
+      <p className="cc-life-sync-note" role="status" data-life-native-hold>Health Connect e Apple Health ainda não sincronizam nesta versão.</p>
       <div className="cc-life-integration-grid">
         <article>
-          <Smartphone/><div><h3>CrewLife Companion Samsung</h3><p>Resumos automáticos aguardam confirmação segura da conta. Instalar ou atualizar o Companion não libera a sincronização aqui.</p><small>{companionStateLabel}</small></div>
-          <button disabled={companionMigrationRequired} className={automaticSamsung ? '' : 'primary'} onClick={() => {
-            if (!companionStatus.installed) {
-              openCompanionStore();
-              return;
-            }
-            const ok = (window as any).AndroidCrewCheckNative?.openLifeCompanion?.();
-            if (!ok) toast.info('O Companion não abriu. A sincronização continua indisponível nesta versão.');
-          }}>{companionMigrationRequired ? 'Integração indisponível' : companionStatus.installed ? 'Abrir Companion' : 'Ver app na Play Store'}</button>
+          <Smartphone/><div><h3>CrewLife Companion Samsung</h3><p>Traz sono, passos, atividade e Energy Score do Samsung Health deste aparelho, só para a conta que você escolher.</p><small>{companionStateLabel}</small>{companionDiagnosticDetail && <p>{companionDiagnosticDetail}</p>}</div>
+          <div>
+            {companionStatus.installed && !companionMigrationRequired && companionLinkState !== 'this' && <button className="primary" onClick={useSamsungInThisAccount}>{companionLinkState === 'other' ? 'Passar para esta conta' : 'Usar nesta conta'}</button>}
+            <button disabled={companionMigrationRequired} className={companionStatus.installed ? '' : 'primary'} onClick={() => {
+              if (!companionStatus.installed) {
+                openCompanionStore();
+                return;
+              }
+              const ok = (window as any).AndroidCrewCheckNative?.openLifeCompanion?.();
+              if (!ok) toast.info('O Companion não abriu. Abra o app CrewLife Companion no celular.');
+            }}>{companionMigrationRequired ? 'Integração indisponível' : companionStatus.installed ? 'Abrir Companion' : 'Ver app na Play Store'}</button>
+            {companionLinkState === 'this' && <button onClick={stopSamsungInThisAccount}>Desligar desta conta</button>}
+          </div>
         </article>
         {nativeHealthEnabled && <article>
           <Smartphone/><div><h3>Health Connect</h3><p>A leitura automática aguarda vínculo seguro com esta conta.</p><small>Indisponível nesta versão</small></div>
