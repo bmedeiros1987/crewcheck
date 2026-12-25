@@ -1,5 +1,19 @@
 [
  {
+  "id": "2026-12-25-km-noturno",
+  "date": "25/12/2026",
+  "title": "Previsão de salário mais próxima do real",
+  "items": [
+   "KM noturno agora conta das 18h às 6h, como a empresa paga.",
+   "Voo que vira para domingo ou feriado é dividido no minuto certo.",
+   "Voos para Sinop, Juazeiro do Norte, Campina Grande e outros destinos agora entram na previsão."
+  ],
+  "technical": [
+   "Tarifa majorada dividida por minuto às 06:00, 18:00 e meia-noite; antes era 22:00–05:00 e pelo dia da partida.",
+   "Coordenadas de 66 aeroportos da América do Sul e do Caribe acrescentadas; a distância segue geográfica."
+  ]
+ },
+ {
   "id": "2026-12-25-ferias-13",
   "date": "25/12/2026",
   "title": "Férias, 13º e PPR em recibos separados",

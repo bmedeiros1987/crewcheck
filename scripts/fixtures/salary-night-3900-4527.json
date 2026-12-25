@@ -31,9 +31,9 @@
     "LA9012": 500,
     "LA9013": 600
   },
-  "expectedCorrectedGross": 3900,
+  "expectedCorrectedGross": 3957,
   "expectedCorrectedProduction": [
-    100,
+    157,
     400,
     300,
     400,

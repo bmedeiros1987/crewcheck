@@ -114,6 +114,9 @@ on:
       - 'client/src/lib/databaseClient.ts'
       - 'client/src/lib/positionedPayrollExtraction.ts'
       - 'client/src/lib/vacationReceiptExtraction.ts'
+      - 'client/src/lib/salaryKmClock.ts'
+      - 'client/src/lib/airportDistancePoints.ts'
+      - 'scripts/regression-salary-km-clock.mjs'
       - 'scripts/fixtures/synthetic-tabular-payroll.mjs'
       - 'scripts/fixtures/synthetic-vacation-receipt.mjs'
       - 'scripts/regression-payroll-tabular-pdf-browser.mjs'
@@ -163,6 +166,7 @@ jobs:
           node scripts/regression-private-payroll-extraction.mjs
           node scripts/regression-private-payroll-review.mjs
       - run: node scripts/regression-salary-operational-clock.mjs
+      - run: node scripts/regression-salary-km-clock.mjs
       - run: node scripts/regression-static-module-mime.mjs
       - run: node scripts/regression-operated-flight-hours.mjs
       - run: node scripts/regression-p0-623-regulatory-history-carry-in.mjs
