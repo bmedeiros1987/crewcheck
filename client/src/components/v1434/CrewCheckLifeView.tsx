@@ -336,6 +336,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     if (!lifeSession.isCurrent()) return;
     if (!unlinkCompanion()) { toast.error('Não foi possível desligar o Samsung Health. Tente novamente.'); return; }
     removeLifeAccountValue(COMPANION_SUMMARY_KEY);
+    setCompanionSummary({});
     setCompanionLinkState('none');
     toast.success('Samsung Health desligado desta conta.');
   }
