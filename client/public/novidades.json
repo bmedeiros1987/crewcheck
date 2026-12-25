@@ -1,5 +1,18 @@
 [
  {
+  "id": "2026-12-25-voo-repetido",
+  "date": "25/12/2026",
+  "title": "Salário sem voo contado em dobro",
+  "items": [
+   "Salário: um voo que aparece em dois dias da escala agora soma os KM uma vez só.",
+   "Concierge: mostra quando a escala no Telegram está antiga."
+  ],
+  "technical": [
+   "A projeção do salário passou a usar a conferência de retorno entre saídas de mesmo número (parte de #1414).",
+   "Reúne #1397 (testes de aviso de portão) e a parte do app da #1415."
+  ]
+ },
+ {
   "id": "2026-12-25-concierge",
   "date": "25/12/2026",
   "title": "Concierge mais prático no Telegram",

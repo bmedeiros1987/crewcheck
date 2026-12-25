@@ -71,6 +71,7 @@ jobs:
           node scripts/regression-asaas-webhook-inbox.mjs
           node scripts/regression-asaas-webhook-http.mjs
           node --test scripts/tests/asaas-check.test.mjs
+          node --test scripts/tests/crewcierge-roster-preview.test.mjs
           node scripts/regression-asaas-webhook-mysql.mjs
           node scripts/regression-escala-contact-mysql.mjs
           node scripts/regression-platform-entitlement.mjs
@@ -152,7 +153,9 @@ jobs:
       - name: Verify built Notifications navigation with synthetic accounts
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
-        run: node scripts/regression-whatsapp-link-navigation-browser.cjs
+        run: |
+          node scripts/regression-whatsapp-link-navigation-browser.cjs
+          node --test scripts/regression-crewcierge-web-preview.mjs
       - name: Verify spoken wakeup choice does not revive across editor/session/source changes
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
@@ -319,6 +322,8 @@ jobs:
         # Use the shipping build, including pinned public OCR assets, before the
         # existing no-egress build/start smoke. Never relax the smoke's network guard.
         run: npm run build 2>&1 | tee "$RUNNER_TEMP/vite-build.log"
+      - name: Validate that a repeated flight is paid once
+        run: node scripts/regression-salary-repeated-flight.mjs
       - name: Validate SOS after source preparation
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Smoke configured Render build and start without credentials or egress
