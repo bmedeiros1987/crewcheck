@@ -22,7 +22,8 @@ const pageText = {
   regulamentacao: 'Regulamentação · consulte os horários publicados e o fundamento da leitura disponível.',
   more: 'Mais · escolha uma consulta.', weather: 'Meteorologia · escolha o relatório.', wellness: 'Bem-estar · escolha uma consulta.',
 };
-const commands = new Set(['hoje', 'escala', 'amanha', 'proximo', 'saida', 'hospitais', 'farmacias', 'academias', 'rotina', 'informar_hotel', 'adicionar_quarto', 'historico_pernoites', 'configuracoes']);
+const confirmedDepartureAction = action => /^saida_confirmar_[a-f0-9]{10}$/.test(action || '');
+const commands = new Set(['hoje', 'escala', 'amanha', 'proximo', 'saida', 'saida_localizacao', 'hospitais', 'farmacias', 'academias', 'rotina', 'informar_hotel', 'adicionar_quarto', 'historico_pernoites', 'configuracoes']);
 const parameters = { radar: 'Digite o voo, por exemplo LA1234.', portao: 'Digite o voo, por exemplo LA1234.', metar: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', taf: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', atis: 'Digite o código ICAO do aeroporto, por exemplo SBGR.' };
 const recoverableActions = new Set(['status', 'status_refresh', 'refresh', 'reset', 'conformidade', 'diarias', 'financeiro', 'finance_details', 'financeiro_details']);
 const recoverable = action => typeof action === 'string' && (Object.hasOwn(pages, action) || recoverableActions.has(action) || commands.has(action) || Object.hasOwn(parameters, action));
@@ -416,7 +417,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     } else if (action === 'metar' || action === 'taf') {
       await deps.send(profile.chatId, reply, { ...guarded, reply_markup: deps.weatherKeyboard(arg, action) });
     } else {
-      await send(profile.chatId, reply, action === 'historico_pernoites' || action === 'informar_hotel' || action === 'adicionar_quarto' ? 'hoteis' : action === 'saida' ? 'transporte' : ['hospitais', 'farmacias', 'academias', 'rotina'].includes(action) ? 'wellness' : action === 'atis' ? 'weather' : 'programacao', profile);
+      await send(profile.chatId, reply, action === 'historico_pernoites' || action === 'informar_hotel' || action === 'adicionar_quarto' ? 'hoteis' : (action === 'saida' || action === 'saida_localizacao' || confirmedDepartureAction(action)) ? 'transporte' : ['hospitais', 'farmacias', 'academias', 'rotina'].includes(action) ? 'wellness' : action === 'atis' ? 'weather' : 'programacao', profile);
     }
     if (action === 'atis' && await stillOwner(profile)) await deps.voice(profile.chatId, reply, '', snapshot);
   }
@@ -510,7 +511,7 @@ export function createTelegramMenu(deps, now = Date.now) {
         flows.set(chat, flow);
         await ask(profile, flow, `${parameters[action]}\nOu toque em Cancelar.`);
       } else if (action === 'emergencia') await deps.emergency(query);
-      else if (commands.has(action)) await execute(action, profile);
+      else if (commands.has(action) || confirmedDepartureAction(action)) await execute(action, profile);
       return true;
     } finally { busy.delete(key); }
   }

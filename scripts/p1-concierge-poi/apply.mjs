@@ -9,6 +9,9 @@ if (!source.includes(scopedAppCall)) {
   if (!source.includes(appCall)) throw new Error('[concierge-poi] app reply origin call missing');
   source = source.replace(appCall, scopedAppCall);
 }
+if (!source.includes("from './server/concierge/telegram-place-links.mjs'")) {
+  source = "import { telegramPlaceReply, telegramPlaceMessage } from './server/concierge/telegram-place-links.mjs';\n" + source;
+}
 if (!source.includes("from './server/concierge/pharmacy-reference.mjs'")) {
   source = "import { pharmacyReferenceReply } from './server/concierge/pharmacy-reference.mjs';\n" + source;
 }
@@ -32,7 +35,7 @@ if (!source.includes('const poi = await pharmacyReferenceReply')) {
     lookup: query => conciergeSearchPlaces(query, '', null, 4),
     nearby: (point, kind) => conciergeSearchNearbyHealthPlacesAtReference([kind === 'hospital' ? 'hospital' : 'pharmacy'], point, 20),
   });
-  if (poi.handled) return profile.channel === 'app' && poi.placeResults ? { reply: poi.reply, placeResults: poi.placeResults } : conciergeHumanizeReplyV14408(poi.reply, text);`);
+  if (poi.handled) return profile.channel === 'app' && poi.placeResults ? { reply: poi.reply, placeResults: poi.placeResults } : profile.channel === 'telegram' && poi.placeResults ? telegramPlaceReply(poi.placeResults, value => conciergeHumanizeReplyV14408(value, text)) : conciergeHumanizeReplyV14408(poi.reply, text);`);
 }
 if (!source.includes('async function conciergeSearchNearbyHealthPlacesAtReference(')) {
   // Reuse the same restricted Nearby query, without disguising a hotel as GPS.
@@ -64,6 +67,19 @@ const structuredResponse = "ok: true, reply: typeof reply === 'string' ? reply :
 if (!source.includes(structuredResponse)) {
   if (!appResponse.test(source)) throw new Error('[concierge-poi] app response boundary missing');
   source = source.replace(appResponse, structuredResponse);
+}
+// An already materialized source may still have the old reply adapter.
+const previousPlaceReply = "if (poi.handled) return profile.channel === 'app' && poi.placeResults ? { reply: poi.reply, placeResults: poi.placeResults } : conciergeHumanizeReplyV14408(poi.reply, text);";
+const currentPlaceReply = "if (poi.handled) return profile.channel === 'app' && poi.placeResults ? { reply: poi.reply, placeResults: poi.placeResults } : profile.channel === 'telegram' && poi.placeResults ? telegramPlaceReply(poi.placeResults, value => conciergeHumanizeReplyV14408(value, text)) : conciergeHumanizeReplyV14408(poi.reply, text);";
+if (!source.includes(currentPlaceReply)) {
+  if (!source.includes(previousPlaceReply)) throw new Error('[concierge-poi] place reply boundary missing');
+  source = source.replace(previousPlaceReply, currentPlaceReply);
+}
+const voiceBoundary = '    const humanAudioSent = await sendHumanTelegramVoiceReply(chatId, reply, transcript, snapshot);';
+const linkedVoice = '    if (telegramPlaceMessage(reply)) { await sendTelegramMessage(chatId, reply, { reply_markup: conciergeReplyKeyboard(normalizeConciergeButtonText(transcript)) }); return true; }';
+if (!source.includes(linkedVoice)) {
+  if (!source.includes(voiceBoundary)) throw new Error('[concierge-poi] voice delivery boundary missing');
+  source = source.replace(voiceBoundary, linkedVoice + '\n' + voiceBoundary);
 }
 fs.writeFileSync(path, source);
 console.log('[concierge-poi] scoped hotel search reference; GPS and health query restrictions preserved');

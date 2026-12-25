@@ -13,6 +13,9 @@ on:
       - 'scripts/regression-concierge-clock-format.mjs'
       - 'scripts/tests/concierge-activity-kind.test.mjs'
       - 'scripts/tests/concierge-departure-text.test.mjs'
+      - 'scripts/tests/telegram-departure-confirmation.test.mjs'
+      - 'scripts/telegram-departure/**'
+      - 'server/concierge/telegram-departure.mjs'
       - 'scripts/v14335/departure-reply.snippet'
       - 'server/concierge/journey-programs.mjs'
       - '.github/workflows/concierge-clock-format.yml'
@@ -28,6 +31,9 @@ on:
       - 'scripts/regression-concierge-clock-format.mjs'
       - 'scripts/tests/concierge-activity-kind.test.mjs'
       - 'scripts/tests/concierge-departure-text.test.mjs'
+      - 'scripts/tests/telegram-departure-confirmation.test.mjs'
+      - 'scripts/telegram-departure/**'
+      - 'server/concierge/telegram-departure.mjs'
       - 'scripts/v14335/departure-reply.snippet'
       - 'server/concierge/journey-programs.mjs'
       - '.github/workflows/concierge-clock-format.yml'
@@ -59,6 +65,8 @@ jobs:
         run: node scripts/tests/concierge-activity-kind.test.mjs
       - name: Validate synthetic departure dates and context before preparation
         run: node scripts/tests/concierge-departure-text.test.mjs
+      - name: Validate explicit location confirmation without network
+        run: node scripts/tests/telegram-departure-confirmation.test.mjs
       - name: Prepare canonical CrewCheck sources
         run: node scripts/v139/apply.mjs
       - name: Validate prepared clocks and voice round trips
@@ -68,6 +76,8 @@ jobs:
         run: node scripts/tests/concierge-activity-kind.test.mjs --materialized
       - name: Validate actual prepared departure text without network
         run: node scripts/tests/concierge-departure-text.test.mjs --materialized
+      - name: Validate actual Telegram departure confirmation and private menu
+        run: node scripts/tests/telegram-departure-confirmation.test.mjs --materialized
       - name: Preserve exact activity-label sources
         if: always()
         run: |

@@ -1,3 +1,4 @@
+import { telegramPlaceMessage } from '../server/concierge/telegram-place-links.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -18,7 +19,7 @@ const runtime = source.match(/const crewcheckMenu = createTelegramMenu\([\s\S]*?
 let profile = { ...baseProfile }, snapshot = makeSnapshot();
 const sent = [], answers = []; let messageId = 100, snapshotHook = null, profileHook = null;
 const context = vm.createContext({
-  crypto, Buffer, createTelegramMenu, createTelegramMenuTransport, buildDutyFacts,
+  crypto, Buffer, createTelegramMenu, createTelegramMenuTransport, buildDutyFacts, telegramPlaceMessage,
   telegramProfileForChatAsync: async () => { if (profileHook) profileHook(); return { ...profile }; },
   conciergeLoadSnapshot: async () => { const copy = structuredClone(snapshot); if (snapshotHook) { const hook = snapshotHook; snapshotHook = null; hook(); } return copy; },
   answerTelegramCallback: async (id, text) => answers.push({id, text}),
