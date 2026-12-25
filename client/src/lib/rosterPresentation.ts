@@ -155,6 +155,8 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
     if (['estimated', 'absent', 'unknown'].includes(published.dutyReportSource || day.dutyReportSource)) start = '—';
     if (['estimated', 'absent', 'unknown'].includes(published.dutyDebriefSource || day.dutyDebriefSource)) end = '—';
   }
+  const restWindow = mode === 'rest' ? published.publishedRestWindow || day.publishedRestWindow : null;
+  if (restWindow) { start = sourceClock(restWindow.start); end = restWindow.end ? sourceClock(restWindow.end) : '—'; }
   if (isJourneyRestScheduleActivity(event)) {
     const proven = Number.isFinite(event.canonical?.restMinutes) && event.canonical!.restMinutes > 0;
     start = proven ? instantClock(event.canonical?.startDateTime, zone) || '—' : '—';

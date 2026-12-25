@@ -62,6 +62,8 @@ export interface FlightLeg {
 
 export interface RosterDay {
   freeDayStartEvidence?: import('./freeDayStartEvidence').PublishedFreeDayStartEvidence;
+  /** Horários impressos ao lado de folga ou férias. Só para mostrar; nunca contam como jornada. */
+  publishedRestWindow?: import('./freeDayStartEvidence').PublishedRestWindow;
   date: string; // DD/MM/YYYY
   dayOfWeek: string;
   dayNumber?: number;
