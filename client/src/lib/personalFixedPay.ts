@@ -2,9 +2,27 @@ import {confirmedRateValueAt} from './financialStatementLearning';
 import {readFinancialSetting} from './financialSettingStore';
 import {readMonthlyFinancialSettings} from './financialMonthlySettings';
 import {applyMonthlySalaryInputs} from './monthlySalaryInputs';
+import {resolveCrewFunction} from './actRules';
+import {salaryFloorReference,type FinancialCrewRole} from './financialReferenceCatalog';
 
 export const BASE_PAY_SETTING='crewcheck_salary_base_brl',FIXED_ADDITIONS_SETTING='crewcheck_salary_fixed_additions_brl';
-export type PersonalFixedPay={basePay:number;baseConfigured:boolean;fixedAdditions:number;fixedAdditionsConfigured?:boolean;baseLabel?:string;source:string};
+export type PersonalFixedPay={basePay:number;baseConfigured:boolean;fixedAdditions:number;fixedAdditionsConfigured?:boolean;baseLabel?:string;baseFromAct?:boolean;source:string};
+
+/** ACT 2.3.2 has one salary per function. An unknown function or another
+ * company has none: nothing is presumed from the roster's default category. */
+export function actSalaryRole(roster:{airline?:string;rank?:string},pilotFunction=''):FinancialCrewRole|null{
+ if(!['LA','TAM','LATAM'].includes(String(roster.airline||'').trim().toUpperCase()))return null;
+ if(/^Comandante/.test(pilotFunction))return 'captain';
+ if(/^Copiloto/.test(pilotFunction))return 'copilot';
+ const crew=resolveCrewFunction(roster.rank);
+ return !pilotFunction&&crew.role==='cabin'&&crew.confidence==='alta'?'cabin':null;
+}
+/** Base plus compensação orgânica after the 90-day probation, which the app
+ * cannot see: the screen says so and the user's own amount always wins. */
+export function actBasePay(role:FinancialCrewRole|null|undefined,month:string):number|null{
+ const reference=role&&salaryFloorReference({company:'TAM',role,stage:'regular',month});
+ return reference?reference.amountMinor/100:null;
+}
 
 /** Same reading as the salary engine: one comma as the decimal mark. */
 function savedNumber(key:string):number|null{
@@ -13,10 +31,10 @@ function savedNumber(key:string):number|null{
 }
 /** The account's own fixed pay for a month, in the engine's precedence. It needs
  * no roster, so the next payroll month keeps a salary the user already gave. */
-export function personalFixedPay(month:string):PersonalFixedPay{
- const manual=savedNumber(BASE_PAY_SETTING),base=manual??confirmedRateValueAt('salary.base',month+'-01'),additions=savedNumber(FIXED_ADDITIONS_SETTING);
- return applyMonthlySalaryInputs({basePay:base??0,baseConfigured:base!==null,fixedAdditions:additions??0,fixedAdditionsConfigured:additions!==null,
-  inssDeduction:0,irrfDeduction:0,otherDeductions:0,configured:false,source:manual!==null?'Valor informado por você nesta conta.':'Demonstrativo conferido nesta conta.'},month,readMonthlyFinancialSettings(month));
+export function personalFixedPay(month:string,role?:FinancialCrewRole|null):PersonalFixedPay{
+ const manual=savedNumber(BASE_PAY_SETTING),own=manual??confirmedRateValueAt('salary.base',month+'-01'),base=own??actBasePay(role,month),additions=savedNumber(FIXED_ADDITIONS_SETTING);
+ return applyMonthlySalaryInputs({basePay:base??0,baseConfigured:base!==null,baseFromAct:own===null&&base!==null,fixedAdditions:additions??0,fixedAdditionsConfigured:additions!==null,
+  inssDeduction:0,irrfDeduction:0,otherDeductions:0,configured:false,source:manual!==null?'Valor informado por você nesta conta.':own===null?'ACT LATAM 2025-2027, cláusula 2.3.2.':'Demonstrativo conferido nesta conta.'},month,readMonthlyFinancialSettings(month));
 }
 /** "3.500,50", "3500,50", "3500.50" and "R$ 3.500" to reais; anything else is refused. */
 export function parseReais(text:string):number|null{

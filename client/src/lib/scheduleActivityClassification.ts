@@ -149,7 +149,28 @@ const ONLINE_CODES = new Set([
   'WEB',
   'WEB4',
   'WEB5',
+  // Cursos que o glossário (rosterCodes.ts) descreve como EAD ou online: o PDF costuma trazer só a sigla.
+  // scripts/regression-online-training-departure.mjs mantém as duas listas iguais.
+  'APE',
+  'CBF',
+  'CODC-JJ',
+  'CODC_JJ',
+  'CPER',
+  'CSO',
+  'EMER',
+  'LGPD',
+  'PROA-JJ',
+  'PROA_JJ',
+  'PSOO',
+  'RSOB-JJ',
+  'RSOB_JJ',
+  'SEGI-JJ',
+  'SEGI_JJ',
+  'SGSO',
 ]);
+
+/** Cursos e avaliações que o mesmo glossário descreve como presenciais. */
+const IN_PERSON_CODES = new Set(['C32F', 'MAR', 'MCK', 'PERIOPR', 'PID', 'PSO', 'REVA']);
 
 function normalize(value: unknown): string {
   return String(value ?? '')
@@ -481,6 +502,8 @@ function isActivated(activity: ScheduleActivityLike): boolean {
 }
 
 function isRemoteActivity(activity: ScheduleActivityLike): boolean {
+  // Dia com parte presencial exige deslocamento, mesmo que outra parte seja online.
+  if (hasCode(activity, IN_PERSON_CODES) || /\bPRESENCIAL\b/.test(activityText(activity))) return false;
   if (hasCode(activity, ONLINE_CODES)) return true;
   return /\b(?:EAD|ONLINE|E-LEARNING|FOXSYSTEM|REMOTO)\b/.test(activityText(activity));
 }

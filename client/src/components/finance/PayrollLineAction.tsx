@@ -11,17 +11,18 @@ const FIELDS={
 } as const;
 
 function AmountForm({kind}:{kind:keyof typeof FIELDS}){
- const field=FIELDS[kind],id=useId(),[value,setValue]=useState(()=>readFinancialSetting(field.key).replace('.',',')),[error,setError]=useState('');
+ const field=FIELDS[kind],id=useId(),[value,setValue]=useState(()=>readFinancialSetting(field.key).replace('.',',')),[error,setError]=useState(''),saved=readFinancialSetting(field.key)!=='';
  const save=(event:FormEvent)=>{
   event.preventDefault();
-  const amount=parseReais(value);
-  if(amount===null||amount<field.minimum){setError('Digite só o valor, como 3.500,00.');return;}
+  // Clearing a saved amount gives the calculation back to the ACT or the payslip.
+  const amount=value.trim()===''&&saved?'':parseReais(value);
+  if(amount===null||amount!==''&&amount<field.minimum){setError('Digite só o valor, como 3.500,00.');return;}
   setError(writeFinancialSetting(field.key,String(amount))?'':'Não foi possível salvar nesta conta.');
  };
  return <form className="cc-payroll-line-action" onSubmit={save}>
   <label htmlFor={id}>{field.label}</label>
   <div><input id={id} inputMode="decimal" autoComplete="off" value={value} aria-invalid={Boolean(error)} aria-describedby={id+'-hint'} onChange={event=>setValue(event.target.value)}/><button type="submit">Salvar</button></div>
-  <small id={id+'-hint'} role={error?'alert':undefined}>{error||'Fica salvo só nesta conta, neste aparelho, e vale para todos os meses.'}</small>
+  <small id={id+'-hint'} role={error?'alert':undefined}>{error||'Fica salvo só nesta conta, neste aparelho, e vale para todos os meses.'}{!error&&saved&&kind==='base'&&' Deixe em branco para voltar ao valor da ACT ou do holerite.'}</small>
  </form>;
 }
 
@@ -35,7 +36,7 @@ function ChiefMonth({month,markable,openFlights}:{month:string;markable:boolean;
 }
 
 /** A known amount is editable here only when it was typed by the user. */
-export const canChangeAnswer=(action:PaymentLineAction)=>action.kind==='chief'||action.kind==='instruction'||readFinancialSetting(FIELDS[action.kind].key)!=='';
+export const canChangeAnswer=(action:PaymentLineAction)=>action.kind==='chief'||action.kind==='instruction'||action.suggested===true||readFinancialSetting(FIELDS[action.kind].key)!=='';
 
 /** What only the crew member can answer, asked on the line that needs it. */
 export default function PayrollLineAction({action,known,hidden,openFlights}:{action:PaymentLineAction;known:boolean;hidden:boolean;openFlights:()=>void}){

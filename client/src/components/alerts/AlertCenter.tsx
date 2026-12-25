@@ -10,8 +10,10 @@ import { AlertDateEvidence, AlertDateSummary, alertRosterVersion } from './Alert
 import { formatCivilDate, parseCivilDate } from '../../lib/alertDateRanges';
 import { alertRosterOwned } from '../../lib/alertRosterOwnership';
 import { NightMonitorPanel } from './NightMonitorPanel';
+import { ComplianceChecklist } from './ComplianceChecklist';
+import type { ComplianceCheck } from '../../lib/complianceChecks';
 
-export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysis = [] }: { alerts: any[]; roster: CrewRoster; onImport(): void; onChoose(): void; pendingAnalysis?: any[] }) {
+export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysis = [], checks = [] }: { alerts: any[]; roster: CrewRoster; onImport(): void; onChoose(): void; pendingAnalysis?: any[]; checks?: readonly ComplianceCheck[] }) {
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState('');
   const [target, setTarget] = useState(() => consumePendingNavigationContext('alerts'));
@@ -63,6 +65,7 @@ export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysi
     {legacyPending.length > 0 && <article className="cc-alert-card" role="status"><p>{copy.legacyGroundNotice}</p><div className="cc-alert-actions"><button type="button" onClick={() => groundAction(() => applyLegacyGroundAlerts(alerts, roster, owner))}>{copy.applyLegacyGround}</button></div></article>}
     {items.filter(item => !isGroundAlertIgnored(item.identity)).map(renderItem)}
     {ignoredItems.length > 0 && <section className="cc-alert-card cc-ground-ignored"><details open={ignoredItems.some(item => item === currentTarget) || undefined}><summary>{copy.ignoredGround} ({ignoredItems.length})</summary>{ignoredItems.map(renderItem)}</details><div className="cc-alert-actions"><button type="button" onClick={() => groundAction(() => restoreGroundAlerts(roster, owner))}>{copy.restoreGround}</button></div></section>}
+    {ready && roster.days?.length > 0 && <ComplianceChecklist checks={checks}/>}
     {status && <p role="status">{status}</p>}
     {history.length > 0 && <details className="cc-alert-history"><summary>{copy.history} ({history.length})</summary>{history.slice().reverse().map(row => <article key={row.occurrence + row.version}><strong>{row.title}</strong><p>{historyDay(row.date)}{row.date ? ' · ' : ''}{row.state === 'dismissed' ? copy.dismissed : copy.reviewed}</p><time dateTime={row.at}>{alertHistoryDate(row.at)}</time></article>)}</details>}
   </section>;

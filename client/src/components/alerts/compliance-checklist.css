@@ -1,0 +1,16 @@
+.cc-checks{display:grid;gap:14px;min-width:0;padding:18px;border:1px solid var(--cc-border);border-radius:18px;background:var(--cc-surface);color:var(--cc-text);overflow-wrap:anywhere}
+.cc-checks h2{margin:0;font-size:1.05em;line-height:1.4}
+.cc-checks h3{margin:0 0 4px;font-size:.88em;font-weight:650;color:var(--cc-text-muted)}
+.cc-checks p{margin:4px 0 0;font-size:.9em;line-height:1.45;color:var(--cc-text-muted)}
+.cc-checks ul{list-style:none;margin:0;padding:0}
+.cc-checks li{padding:10px 0;border-top:1px solid var(--cc-border)}
+.cc-checks li>div{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
+.cc-checks li strong{font-weight:600}
+.cc-checks li>div>span{font-size:.85em;color:var(--cc-text-muted)}
+.cc-checks li[data-check-state=above]>div>span,.cc-checks li[data-check-state=near]>div>span{font-weight:700;color:var(--cc-text)}
+.cc-checks li small{display:block;margin-top:4px;font-size:.78em;color:var(--cc-text-muted)}
+.cc-checks summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:650}
+.cc-checks summary::after{content:'+';margin-inline-start:auto}
+.cc-checks details[open]>summary::after{content:'−'}
+.cc-checks summary::-webkit-details-marker{display:none}
+.cc-checks summary:focus-visible{outline:3px solid var(--cc-accent);outline-offset:3px}

@@ -30,7 +30,7 @@ export function estimateSalary(snapshots:readonly PayrollSnapshot[],month:string
  const flights=salary.rows.length,production=observed('production');
  // Voos na escala sem nenhuma parcela calculável não viram "zero de produção".
  if(flights&&production===null)return null;
- const configured=(name:string)=>snapshots.find(item=>item.month===name&&item.salary.config.baseConfigured&&item.salary.dsr?.isCurrent()&&item.presetScope?.allowsFixedMonth(name)===true);
+ const configured=(name:string)=>snapshots.find(item=>item.month===name&&item.salary.config.baseConfigured&&!item.salary.config.baseFromAct&&item.salary.dsr?.isCurrent()&&item.presetScope?.allowsFixedMonth(name)===true);
  const own=configured(fixedMonth),other=own||configured(month)||[...snapshots].sort((a,b)=>b.month.localeCompare(a.month)).find(item=>item.month<=fixedMonth&&configured(item.month));
  const floor=salaryFloorReference({company:'TAM',role:'cabin',stage:'regular',month:fixedMonth});
  const baseMinor=other?toMinor(other.salary.config.basePay):floor?.amountMinor;
@@ -41,7 +41,7 @@ export function estimateSalary(snapshots:readonly PayrollSnapshot[],month:string
  const dsrMinor=estimateCabinDsrMinor((production||0)+reserve+standby,regime);
  if(!validMinor(additionsMinor)||dsrMinor===null)return null;
  const lines=[
-  {key:'base',label:other?'Salário-base':'Salário-base (piso da CCT)',amountMinor:baseMinor},
+  {key:'base',label:other?'Salário-base':'Salário-base (ACT)',amountMinor:baseMinor},
   {key:'fixedAdditions',label:'Adicionais fixos',amountMinor:additionsMinor},
   {key:'production',label:'Voos',amountMinor:production||0},
   {key:'reserve',label:'Reserva',amountMinor:reserve},
@@ -57,7 +57,7 @@ export function estimateSalary(snapshots:readonly PayrollSnapshot[],month:string
  return {month,fixedMonth,grossMinor,fixedMinor,variableMinor,dsrMinor,lines,regime,
   baseSource:own?'informed':other?'other_month':'act_floor',
   notes:[
-   ...(!other?['Usei o piso da CCT como salário-base. Informe o seu para ficar exato.']:!own?['Salário-base repetido do último mês informado.']:[]),
+   ...(!other?['Usei o salário-base da ACT. Se o seu for diferente, informe.']:!own?['Salário-base repetido do último mês informado.']:[]),
    ...(missing?[`Faltam ${missing} dia(s) da escala deste mês.`]:[]),
    ...(skipped?[`${skipped} voo(s) sem distância ou horário ficaram fora.`]:[]),
    ...(pending?[`${pending} reserva(s) ou sobreaviso(s) sem horário ficaram fora.`]:[]),
