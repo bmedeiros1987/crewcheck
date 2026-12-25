@@ -6,19 +6,24 @@ import type { RosterDay } from './pdfParser';
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** Same published BRT 00:00–06:00 window; no device-local date setters. */
-function touchesNight(start: number, end: number): boolean {
-  const civil = new Date(start - 3 * HOUR);
-  civil.setUTCHours(0, 0, 0, 0);
-  for (let day = civil.getTime(); day < end - 3 * HOUR; day += DAY) {
-    const from = day + 3 * HOUR;
-    if (start < from + 6 * HOUR && end > from) return true;
+/** Civil nights (UTC-midnight keys of the BRT date) worked in 00:00–06:00 BRT; no device-local date setters. */
+export function nightTouches(start: number, end: number): { day: number; at: number }[] {
+  const touches: { day: number; at: number }[] = [];
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return touches;
+  for (let day = civilDay(start); day + 3 * HOUR < end; day += DAY) {
+    if (start < day + 9 * HOUR) touches.push({ day, at: Math.max(start, day + 3 * HOUR) });
   }
-  return false;
+  return touches;
 }
+
+const civilDay = (instant: number) => Math.floor((instant - 3 * HOUR) / DAY) * DAY;
+const publishedDay = (date: string) => { const [day, month, year] = date.split('/').map(Number); return Date.UTC(year, month - 1, day); };
 
 /** Counts ordered published journeys, including non-night journeys as breaks.
  * Availability still blocks a free-time reset, but is not a worked journey.
+ * Nights in a row are adjacent civil nights: one night without night work in
+ * between, with or without a published duty, ends the streak. The law and the
+ * ACT do not define this; it is the product rule.
  * Classification and the reset threshold are supplied by the existing engine.
  */
 export function publishedNightJourneySequence(
@@ -49,16 +54,18 @@ export function publishedNightJourneySequence(
     const operational = first.kind === 'flight' || (!availability && isOperational(first.publishedDay));
     // Preserve flight-interval eligibility; this change does not add APZ/cut to it.
     const timingKnown = first.kind === 'flight' || (endpoints.start !== null && endpoints.end !== null);
-    const night = operational && (first.kind === 'flight'
-      ? group.some(e => touchesNight(Date.parse(e.startDateTime), Date.parse(e.endDateTime)))
-      : isNightDuty(first.publishedDay));
-    return { journeyId: first.journeyId, date: first.date, start, end, night, operational, availability, measured, timingKnown, startProven: endpoints.start, endProven: endpoints.end,
+    const touched = group.flatMap(e => nightTouches(Date.parse(e.startDateTime), Date.parse(e.endDateTime))).map(touch => touch.day);
+    const night = operational && (first.kind === 'flight' ? touched.length > 0 : isNightDuty(first.publishedDay));
+    const nights = touched.length ? touched : [civilDay(start)];
+    return { firstNight: Math.min(...nights), lastNight: Math.max(...nights), journeyId: first.journeyId, date: first.date, start, end, night, operational, availability, measured, timingKnown, startProven: endpoints.start, endProven: endpoints.end,
       latestStart: endpoints.start ?? flightBounds?.latestStart ?? null,
       minimumEnd: endpoints.end ?? flightBounds?.earliestEnd ?? (availability ? endpoints.start : null) };
   }).filter(j => (j.operational || j.availability) && Number.isFinite(j.start) && Number.isFinite(j.end) && j.end > j.start)
     .sort((a, b) => a.start - b.start || a.journeyId.localeCompare(b.journeyId));
 
   let current = 0, maxPossibleConsecutive = 0, busyEnd: number | null = null;
+  /** Last civil night the current streak worked, or may have worked when a duty has no proven times. */
+  let lastNight: number | null = null;
   let confirmedCurrent = 0, maxConsecutive = 0, minimumBusyEnd: number | null = null;
   const uncertainEnds: string[] = [];
   const blockingEnds = new Map<string, boolean>();
@@ -97,6 +104,9 @@ export function publishedNightJourneySequence(
       // may itself touch the night window. Neither continuity nor night work
       // is proven. Keep the upper hypothesis and break only the lower streak.
       confirmedCurrent = 0; confirmedSequence.length = 0;
+      const day = publishedDay(journey.date);
+      if (lastNight !== null && day - lastNight > DAY) { current = 0; sequence.length = 0; }
+      lastNight = Math.max(lastNight ?? 0, day + DAY);
       current += 1; sequence.push(journey);
       if (current > maxPossibleConsecutive) { maxPossibleConsecutive = current; possibleLongest = [...sequence]; }
       continue;
@@ -115,6 +125,11 @@ export function publishedNightJourneySequence(
       }
       continue;
     }
+    if (lastNight !== null && journey.firstNight - lastNight > DAY) {
+      current = 0; sequence.length = 0;
+      confirmedCurrent = 0; confirmedSequence.length = 0;
+    }
+    lastNight = current ? Math.max(lastNight ?? 0, journey.lastNight) : journey.lastNight;
     current += 1; sequence.push(journey);
     if (current > maxPossibleConsecutive) { maxPossibleConsecutive = current; possibleLongest = [...sequence]; }
     if (!confirmedCurrent) confirmedRuns.push([]);

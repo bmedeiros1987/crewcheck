@@ -1,12 +1,12 @@
 import type { CanonicalRosterEvent } from './canonicalRoster';
-import type { publishedNightJourneySequence } from './publishedNightJourneys';
+import { nightTouches, type publishedNightJourneySequence } from './publishedNightJourneys';
 
 /**
  * Madrugadas monitoradas na tela de Alertas. Lei 13.475/2017, art. 42, e ACT 3.3.14: no máximo 2
  * consecutivas e 4 no total em 168h contadas da apresentação; 48h livres reiniciam a contagem.
  * Usa a mesma sequência publicada do motor: nenhuma regra de jornada é recalculada aqui.
  */
-const HOUR = 3_600_000, DAY = 24 * HOUR, BRT = 3 * HOUR;
+const HOUR = 3_600_000;
 const WINDOW = 168 * HOUR;
 
 export type NightLimits = { maxConsecutive: number; maxIn168h: number; resetAfterFreeHours: number };
@@ -35,6 +35,10 @@ export type NightMonitor = {
   unplaced: NightJourney[];
   maxConsecutive: number;
   maxConsecutivePossible: number;
+  /** Sequência que decide o resultado: a maior acima do limite ou, sem nenhuma, a maior da escala. */
+  streak: NightJourney[];
+  /** Resultado único da regra de seguidas, usado pelo painel e pelo alerta. */
+  streakLevel: NightLevel;
   /** Janela de 168h com mais madrugadas; null quando não há nenhuma. */
   busiest: NightWindow | null;
   windows: NightWindow[];
@@ -45,19 +49,30 @@ export type NightMonitor = {
 
 const civil = (day: number) => new Date(day).toISOString().slice(0, 10).split('-').reverse().join('/');
 
-function nightTouches(start: number, end: number): { day: number; at: number }[] {
-  const touches: { day: number; at: number }[] = [];
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return touches;
-  for (let day = Math.floor((start - BRT) / DAY) * DAY; day + BRT < end; day += DAY) {
-    if (start < day + BRT + 6 * HOUR) touches.push({ day, at: Math.max(start, day + BRT) });
-  }
-  return touches;
+/** Aeroportos da mesma cidade servem à mesma base contratual. */
+const baseCity = (code?: string | null) => {
+  const airport = String(code || '').trim().toUpperCase();
+  return /^(?:SAO|GRU|CGH)\b/.test(airport) ? 'SAO' : /^(?:RIO|GIG|SDU)\b/.test(airport) ? 'RIO' : airport.slice(0, 3);
+};
+
+/**
+ * ACT 3.3.14, § 1º: a terceira seguida é permitida como tripulante extra a serviço, no voo de retorno à
+ * base contratual que encerra a jornada. A escala mostra só extra (PS) em todas as etapas e o destino
+ * final na base; "a serviço" e a base contratual não vêm comprovados, por isso o resultado é "confira".
+ */
+function looksLikeExtraReturn(group: readonly CanonicalRosterEvent[], base?: string | null): boolean {
+  const flights = group.filter(event => event.kind === 'flight').sort((a, b) => Date.parse(a.startDateTime) - Date.parse(b.startDateTime));
+  const home = baseCity(base);
+  return home !== '' && flights.length > 0 && flights.length === group.length
+    && flights.every(event => String(event.leg?.workType || '').trim().toUpperCase() === 'PS')
+    && baseCity(flights[flights.length - 1].leg?.destination) === home;
 }
 
 export function buildNightMonitor(
   sequence: ReturnType<typeof publishedNightJourneySequence>,
   events: readonly CanonicalRosterEvent[],
   limits: NightLimits,
+  base?: string | null,
 ): NightMonitor {
   const byJourney = new Map<string, CanonicalRosterEvent[]>();
   for (const event of events) {
@@ -89,7 +104,15 @@ export function buildNightMonitor(
   });
   const runs = sequence.confirmedRuns.map(run => run.flatMap(item => nights.get(item.journeyId) || [])).filter(run => run.length);
   const placed = new Set(runs.flat().map(item => item.journeyId));
+  const longest = (list: NightJourney[][]) => list.reduce<NightJourney[]>((best, run) => run.length > best.length ? run : best, []);
+  const beyond = runs.filter(run => run.length > limits.maxConsecutive);
+  const exceeded = beyond.filter(run => run.length > limits.maxConsecutive + 1
+    || !looksLikeExtraReturn(byJourney.get(run[run.length - 1].journeyId) || [], base));
+  const streakLevel: NightLevel = exceeded.length ? 'over'
+    : sequence.maxPossibleConsecutive > Math.max(limits.maxConsecutive, sequence.maxConsecutive) ? 'pending'
+      : beyond.length ? 'extra' : sequence.maxConsecutive === limits.maxConsecutive ? 'limit' : 'ok';
   return {
+    streak: longest(exceeded.length ? exceeded : runs), streakLevel,
     limits, journeys, windows, programs, runs,
     unplaced: journeys.filter(item => !placed.has(item.journeyId)),
     maxConsecutive: sequence.maxConsecutive,
@@ -114,10 +137,8 @@ export function fullWindowAhead(monitor: NightMonitor, now: number): (NightWindo
   return null;
 }
 
-export type NightLevel = 'over' | 'limit' | 'pending' | 'ok';
-export const consecutiveLevel = (monitor: NightMonitor): NightLevel => monitor.maxConsecutive > monitor.limits.maxConsecutive ? 'over'
-  : monitor.maxConsecutivePossible > monitor.limits.maxConsecutive ? 'pending'
-    : monitor.maxConsecutive === monitor.limits.maxConsecutive ? 'limit' : 'ok';
+/** extra: terceira seguida que parece ser a exceção do extra no retorno à base; a pessoa confere. */
+export type NightLevel = 'over' | 'extra' | 'limit' | 'pending' | 'ok';
 export const windowLevel = (monitor: NightMonitor): NightLevel => {
   const count = monitor.busiest?.nights.length || 0;
   return count > monitor.limits.maxIn168h ? 'over' : count === monitor.limits.maxIn168h ? 'limit' : 'ok';
