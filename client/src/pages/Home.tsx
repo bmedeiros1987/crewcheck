@@ -42,7 +42,7 @@ import { activatePublishedRoster, beginOwnedPlannedImport, loadOwnedPlannedRoste
 import { payableReserveHours } from '@/lib/financialReserveCredits';
 import { premiumKmFraction } from '@/lib/salaryKmClock';
 import { airportDistancePoint } from '@/lib/airportDistancePoints';
-import { CHIEF_LEGS_SETTING, CHIEF_PROFILE_SETTING, chiefLegKey, estimateChiefGratification, parseChiefChoices, resolveChiefLeg, withChiefChoice, type ChiefChoices } from '@/lib/chiefGratification';
+import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, chiefKeyMonth, chiefLegKey, estimateChiefGratification, parseChiefChoices, parseChiefMonths, resolveChiefLeg, withChiefChoice, withChiefMonth, type ChiefChoices } from '@/lib/chiefGratification';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
 import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
@@ -3881,7 +3881,7 @@ type ActCompensationConfig = {
   /** Cabin only, when the account has no manual amount per leg. */
   chiefEstimated?: boolean;
   chiefChoices?: ChiefChoices;
-  chiefProfile?: boolean;
+  chiefMonths?: readonly string[];
   instructorPerSector: number;
   nightHourMetric: number;
   basePay: number;
@@ -4044,7 +4044,7 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     reserveHourMetric,
     standbyHourMetric,
     chiefPerSector,
-    ...(cabin && { chiefChoices: parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), chiefProfile: storage.get(CHIEF_PROFILE_SETTING, '0') === '1', chiefEstimated: readOptionalNumberSetting('crewcheck_act_chief_sector_brl') === null }),
+    ...(cabin && { chiefChoices: parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), chiefMonths: parseChiefMonths(storage.get(CHIEF_MONTHS_SETTING, '')), chiefEstimated: readOptionalNumberSetting('crewcheck_act_chief_sector_brl') === null }),
     instructorPerSector,
     nightHourMetric: 0,
     basePay,
@@ -4464,14 +4464,14 @@ function isSpecialSalaryDate(iso: string): boolean {
   return classifyBrazilCalendarDate(iso, configured).special;
 }
 
-/** The profile pre-marks regular flights; "all" answers only for the flights on screen. */
+/** The profile pre-marks regular flights of one month; "all" answers only for the flights on screen. */
 function ChiefProfileBar({ rows }: { rows: readonly FlightEarningRow[] }) {
   const legs = rows.filter(row => row.chiefKey && (row.chiefMarkable || row.chiefEligible));
   if (!legs.length) return null;
-  const profile = storage.get(CHIEF_PROFILE_SETTING, '0') === '1', all = legs.every(row => row.chiefEligible);
+  const raw = storage.get(CHIEF_MONTHS_SETTING, ''), chosen = parseChiefMonths(raw), months = [...new Set(legs.map(row => chiefKeyMonth(row.chiefKey!)))].sort(), all = legs.every(row => row.chiefEligible);
   const save = (key: string, value: string) => { if (!storage.set(key, value)) toast.error('Não foi possível salvar.'); };
   return <div className="cc-chief-bar">
-    <button type="button" className="cc-chief-toggle" aria-pressed={profile} onClick={() => save(CHIEF_PROFILE_SETTING, profile ? '0' : '1')}><Star size={16} aria-hidden="true"/> Sou chefe de cabine</button>
+    {months.map(month => <button type="button" key={month} className="cc-chief-toggle" aria-pressed={chosen.includes(month)} onClick={() => save(CHIEF_MONTHS_SETTING, withChiefMonth(raw, month, !chosen.includes(month)))}><Star size={16} aria-hidden="true"/> Sou chefe em {month.slice(5)}/{month.slice(0, 4)}</button>)}
     <button type="button" className="cc-chief-toggle" onClick={() => save(CHIEF_LEGS_SETTING, withChiefChoice(storage.get(CHIEF_LEGS_SETTING, ''), legs.map(row => row.chiefKey!), !all))}>{all ? 'Desmarcar todos' : 'Marcar todos'}</button>
   </div>;
 }
@@ -4502,7 +4502,7 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
     const production = timeKnown ? dayProduction + nightProduction : NaN;
     const chiefKey = cfg.chiefChoices && chiefLegKey({ iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', flight: safe(event.flightNumber, 'Voo'), route: safe(event.origin, '—') + '→' + safe(event.destination, '—') });
     const chiefMarkable = !payRule.extra && !/CANCEL/i.test([event.status, event.title, (event.day as any)?.type, (event.day as any)?.pairingCode].join(' '));
-    const chiefEligible = resolveChiefLeg({ choice: chiefKey ? cfg.chiefChoices?.[chiefKey] : undefined, profile: Boolean(cfg.chiefProfile), markable: chiefMarkable, listedFirst: userIsFirstCcm(event, roster) });
+    const chiefEligible = resolveChiefLeg({ choice: chiefKey ? cfg.chiefChoices?.[chiefKey] : undefined, profile: Boolean(chiefKey && cfg.chiefMonths?.includes(chiefKeyMonth(chiefKey))), markable: chiefMarkable, listedFirst: userIsFirstCcm(event, roster) });
     const chief = chiefEligible ? cfg.chiefPerSector : 0;
     const instructorPay = instructor ? cfg.instructorPerSector : 0;
     const workType = flightWorkType(event) || 'OP';
