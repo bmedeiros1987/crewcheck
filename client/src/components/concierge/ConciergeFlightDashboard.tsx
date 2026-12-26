@@ -1,5 +1,5 @@
 import {useMemo, useState, type ReactNode} from 'react';
-import {ArrowUpRight, CalendarDays, Clock3, CloudSun, DoorOpen, HeartPulse, Hotel, MapPin, Plane, Search, Send, ShieldCheck, Wallet, RefreshCw} from 'lucide-react';
+import {ArrowUpRight, CalendarDays, Clock3, CloudSun, DoorOpen, HeartPulse, Hotel, MapPin, Plane, Search, Send, ShieldCheck, Wallet, RefreshCw, Radar} from 'lucide-react';
 import {buildCanonicalRosterEvents} from '@/lib/canonicalRoster';
 import type {CrewRoster} from '@/lib/pdfParser';
 import {conciergeFlightChoices, publicFlightSearchUrl} from '../../../../shared/concierge-flight-query.mjs';
@@ -10,7 +10,7 @@ type Props = {roster: CrewRoster|null; linked?: boolean; rosterStatus: string; r
   onAsk: (value: string)=>void; onRefresh: ()=>void; answerSlot: ReactNode; asking: boolean};
 const actions = [
   ['/hoje','Hoje',CalendarDays], ['/amanha','Amanhã',CalendarDays],
-  ['/proximo','Próxima',Plane], ['/escala','Minha escala',CalendarDays],
+  ['/proximo','Próxima',Plane], ['/radar','Radar',Radar], ['/escala','Minha escala',CalendarDays],
   ['/saida','Saída inteligente',MapPin], ['/hoteis','Pernoite',Hotel],
   ['/metar','Meteorologia',CloudSun], ['/conformidade','Regulamentação',ShieldCheck],
   ['/diarias','Diárias',Wallet], ['/rotina','Rotina',Clock3],

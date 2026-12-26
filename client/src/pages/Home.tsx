@@ -5503,7 +5503,27 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
       setStatus({ ok: false, linked: false, message: 'Concierge aguardando conexão.' });
     }
   }
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    const clear = () => {
+      askRequest.current += 1; refreshRequest.current += 1; syncRequest.current += 1;
+      setStatus(null); setTelegramDiagnostic(null); setQuestion('/proximo'); setAnswer(''); setBusy('');
+    };
+    const changed = () => { clear(); void refresh(); };
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key === null || ['crewcheck_auth_user', 'crewcheck_auth_token'].includes(event.key)) changed();
+    };
+    window.addEventListener('crewcheck:auth-will-change', clear);
+    window.addEventListener('crewcheck:auth-expired', clear);
+    window.addEventListener('crewcheck:auth-changed', changed);
+    window.addEventListener('storage', storageChanged);
+    void refresh();
+    return () => {
+      window.removeEventListener('crewcheck:auth-will-change', clear);
+      window.removeEventListener('crewcheck:auth-expired', clear);
+      window.removeEventListener('crewcheck:auth-changed', changed);
+      window.removeEventListener('storage', storageChanged);
+    };
+  }, []);
 
   async function syncCurrent() {
     const requestedBundle = bundle, session = captureAuthSession(), request = ++syncRequest.current;
@@ -5584,15 +5604,15 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
   }
 
   return <><Brand back/><section className="cz-panel-head"><div className="cc-concierge-heading"><h1>Concierge</h1><EscalaContactButton/></div><p>Encontre os vínculos de canais, o briefing e as consultas disponíveis. Confira o status e a fonte de cada recurso.</p></section>
-    <ConciergeFlightDashboard roster={status?.hasRoster && status.roster?.roster?.days?.length ? status.roster.roster as unknown as CrewRoster : null}
+    <div data-concierge-preview="true"><ConciergeFlightDashboard roster={status?.hasRoster && status.roster?.roster?.days?.length ? status.roster.roster as unknown as CrewRoster : null}
       linked={status?.linked} rosterStatus={rosterPreview.value} rosterDetail={rosterPreview.detail} busy={Boolean(busy)}
       onAsk={value=>void ask(value)} onRefresh={()=>void refresh()} asking={busy==='ask'}
       answerSlot={<div className="cc-ops-answer-slot">{answer && <article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Wifi/></span><div className="cz-roster-copy"><h3>Resposta do Concierge</h3><p style={{ whiteSpace: 'pre-wrap' }}>{answer}</p></div></div></article>}</div>} />
     <section className="cz-toolbox">
-      <h2>Converse com o CrewCierge</h2>
+      <h2>Teste a conversa</h2>
       <label><span>Pergunte ao Concierge</span><textarea className="cz-update-textarea" style={{ minHeight: 90 }} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ex.: qual o portão do LA3730?"/></label>
       <div className="cz-tool-actions"><button onClick={() => ask()} disabled={Boolean(busy) || !question.trim()}><Send/> {busy === 'ask' ? 'Consultando...' : 'Consultar'}</button></div>
-    </section>
+    </section></div>
     <ConciergeChannels/>
     <ConciergeFinancialPreview openFinance={(mode) => setView(mode === 'salary' ? 'salary' : 'perdiem')}/>
     <section className="cz-finance-grid">
