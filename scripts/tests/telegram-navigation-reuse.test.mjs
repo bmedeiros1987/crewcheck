@@ -1,3 +1,4 @@
+import { telegramPlaceMessage } from '../../server/concierge/telegram-place-links.mjs';
 import '../test-telegram-status-panel.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -64,7 +65,7 @@ function fixture({publicProfile='linked'}={}) {
     const fn = name => { const match = source.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n}`)); assert(match, name); return match[0]; };
     const runtime = source.match(/const crewcheckMenu = createTelegramMenu\([\s\S]*?\n}\);/)[0];
     assert(runtime.includes('...createTelegramMenuTransport('));
-    context = vm.createContext({ createTelegramMenu: deps => createTelegramMenu(deps, () => time), createTelegramMenuTransport, telegramApiUrl: apiUrl, fetch,
+    context = vm.createContext({ createTelegramMenu: deps => createTelegramMenu(deps, () => time), createTelegramMenuTransport, telegramApiUrl: apiUrl, fetch, telegramPlaceMessage,
       telegramProfileForChatAsync: async () => profile(), conciergeLoadSnapshot: snapshot, buildTelegramConciergeReply: reply,
       answerTelegramCallback: answer, conciergeWeatherKeyboard: producerContext.conciergeWeatherKeyboard, conciergeSettingsKeyboard: {},
       handleTelegramWeatherCallback:async()=>false, handleTelegramCallCallback:async()=>false,

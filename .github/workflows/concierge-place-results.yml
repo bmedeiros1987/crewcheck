@@ -5,6 +5,8 @@ on:
     paths:
       - 'server/concierge/pharmacy-reference.mjs'
       - 'server/concierge/place-results.mjs'
+      - 'server/concierge/telegram-place-links.mjs'
+      - 'scripts/regression-telegram-place-links.mjs'
       - 'scripts/p1-concierge-poi/**'
       - 'scripts/regression-concierge-pharmacy-reference.mjs'
       - 'scripts/regression-concierge-place-results.mjs'
@@ -45,10 +47,12 @@ jobs:
       - run: node scripts/regression-v14-3-66-telegram-health-routing.mjs
       - run: node scripts/regression-concierge-pharmacy-reference.mjs
       - run: node scripts/regression-concierge-place-results.mjs --prepared
+      - run: node scripts/regression-telegram-place-links.mjs
       - name: Repeat scoped materialization safely
         run: |
           sha256sum server.mjs server/v139/index.mjs client/src/pages/Home.tsx > "$RUNNER_TEMP/concierge-place-prepared.sha"
           node scripts/p1-concierge-poi/apply.mjs
+          node scripts/p1-concierge-poi/telegram-transport.mjs
           sha256sum -c "$RUNNER_TEMP/concierge-place-prepared.sha"
       - run: npx tsc --noEmit
       - run: npx vite build
