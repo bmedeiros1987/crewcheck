@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import mysql from 'mysql2/promise';
-import { changeTelegramBriefingConsent, runTelegramBriefingCycle } from '../server/concierge/telegram-briefing.mjs';
+import { changeTelegramBriefingConsent, runTelegramBriefingCycle, handleTelegramBriefingConsent } from '../server/concierge/telegram-briefing.mjs';
 import { dispatchClaimedJob } from '../server/notification-job-safety.mjs';
 // Same network-disabled disposable socket/database pattern as notification QA.
 // Never use DATABASE_URL, production credentials, TCP or a provider.
@@ -35,6 +35,23 @@ try{
  for(const key of ['link-email:'+email,'link-chat:'+chatId])await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',[key,JSON.stringify(link)]);
  const roster={year:2026,month:10,base:'GRU',rank:'CCM',rawText:'',days:[{date:'06/10/2026',dayNumber:6,month:10,year:2026,dayOfWeek:'',type:'VOO',pairingCode:'SYNTHETIC',dutyReport:'05:30',dutyDebrief:'10:00',isNextDay:false,continuityInferred:false,base:'GRU',rawText:'',legs:[{id:'synthetic-leg',flightNumber:'LA1234',origin:'GRU',destination:'BSB',departureTime:'06:30',arrivalTime:'08:30',workType:'OP'}]}]};
  await db.query('INSERT INTO crewcheck_platform_rosters VALUES(?,?,?,?,?,1,?,?)',['synthetic-roster',email,'2026-10',JSON.stringify(roster),'a'.repeat(64),new Date(NOW-60000),new Date(NOW-86400000)]);
+ async function bindingRead(expected,linked){
+  const [before]=await db.query('SELECT state_key,payload FROM crewcheck_telegram_state ORDER BY state_key');
+  let response;await handleTelegramBriefingConsent({method:'GET'},{},{pathname:'/api/notifications/operational-briefing'},{...options,identify:async()=>identity,reply:(_res,status,body)=>{response={status,body};}});
+  assert.equal(response.status,200);assert.equal(response.body.telegramBindingStatus,expected);assert.equal(response.body.telegramLinked,linked);
+  assert.equal(response.body.consent.enabled,false);assert.equal(response.body.previewAvailable,true);
+  assert(!JSON.stringify(response.body).includes('synthetic-only'));
+  assert.deepEqual((await db.query('SELECT state_key,payload FROM crewcheck_telegram_state ORDER BY state_key'))[0],before);
+  assert.equal((await jobs()).length,0);assert.equal(sends,0);
+ }
+ await bindingRead('verified',true);
+ await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',['link-chat:'+chatId]);
+ await bindingRead('inconsistent',false);await assert.rejects(grant());
+ await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['link-chat:'+chatId,JSON.stringify(link)]);
+ await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',['link-email:'+email]);
+ await bindingRead('not_confirmed',false);await assert.rejects(grant());
+ await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['link-email:'+email,JSON.stringify(link)]);
+ await bindingRead('verified',true);passed.push('read-only reciprocal binding status: verified, missing forward, missing reverse; consent rejects invalid');
  const grants=await Promise.allSettled([grant(),grant()]);assert.equal(grants.filter(x=>x.status==='fulfilled').length,1);passed.push('real SQL consent CAS');
  await Promise.all(Array.from({length:8},plan));assert.equal((await jobs()).length,1);passed.push('eight concurrent planners one durable job');
  let job=(await jobs())[0];await claim(job);clock=Date.parse('2026-10-06T07:00:00Z');
