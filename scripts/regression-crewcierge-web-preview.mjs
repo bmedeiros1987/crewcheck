@@ -128,11 +128,11 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
     rosterAfter.set(command, await kpis.innerText());
   }
   rosterMode = 'offline';
-  await button('Atualizar status').click();
+  await preview.getByRole('button', { name: 'Atualizar status', exact: true }).click();
   await kpis.getByText('Concierge aguardando conexão.', { exact: true }).waitFor();
   const unavailableLabel = await kpis.innerText();
   rosterMode = 'empty';
-  await button('Atualizar status').click();
+  await preview.getByRole('button', { name: 'Atualizar status', exact: true }).click();
   await kpis.getByText('Verificando bot', { exact: true }).waitFor();
   await kpis.getByText('Aguardando', { exact: true }).waitFor();
   assert.doesNotMatch(await kpis.innerText(), /14\/02/);
