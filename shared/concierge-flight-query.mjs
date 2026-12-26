@@ -25,3 +25,13 @@ export function publicFlightSearchUrl(value) {
   if (!/^[A-Z0-9]{2,3}\d{2,5}$/.test(flight) || !/[A-Z]/.test(flight)) return '';
   return 'https://www.google.com/search?q=' + encodeURIComponent(flight + ' status do voo portão');
 }
+
+// The rendered button denotes an occurrence, not just a reusable flight number.
+// Re-resolve the same occurrence on click; a midnight transition or new
+// schedule must never turn a stale click into authorization for a different leg.
+export function matchDisplayedConciergeFlight(displayed, current) {
+  if (!displayed || !Array.isArray(current) || !displayed.unique) return null;
+  const fields = ['eventId','flight','origin','destination','departureDate','publishedDate','scheduledDepartureUtc'];
+  const match = current.filter(item => item.unique && fields.every(key => typeof displayed[key] === 'string' && displayed[key] && item[key] === displayed[key]));
+  return match.length === 1 ? match[0] : null;
+}

@@ -4,3 +4,4 @@ export type ConciergeFlightChoice = {
 };
 export function conciergeFlightChoices(roster: unknown, events: readonly unknown[], now?: number): ConciergeFlightChoice[];
 export function publicFlightSearchUrl(value: unknown): string;
+export function matchDisplayedConciergeFlight(displayed: ConciergeFlightChoice, current: readonly ConciergeFlightChoice[]): ConciergeFlightChoice | null;
