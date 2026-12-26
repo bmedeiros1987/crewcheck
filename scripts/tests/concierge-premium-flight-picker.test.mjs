@@ -63,3 +63,19 @@ test('changed roster and relink invalidate previously selected flight buttons',a
  root=h.latest();h.relink();await h.press(root,'✈️ LA1234 · BSB→JPA');assert.equal(h.calls.length,0);
  assert.equal(await h.menu.text({...h.message('/portao'),chat:{id:-1,type:'group'}}),false);
 });
+
+test('same roster at origin midnight rejects old same-number occurrence and selects only new leg',async()=>{
+ const {matchDisplayedConciergeFlight}=await import('../../shared/concierge-flight-query.mjs');
+ const late=leg('LA1234','BSB','JPA','23:55','00:30','8');
+ const next=leg('LA1234','BSB','GRU','00:20','01:45','12');
+ const r={days:[{date:'2032-12-20',legs:[late]},{date:'2032-12-21',legs:[next]}]};
+ const e=[makeEvent('late','2032-12-20',late,'2032-12-21T02:55:00.000Z'),makeEvent('next','2032-12-21',next,'2032-12-21T03:20:00.000Z')];
+ const today=conciergeFlightChoices(r,e,Date.parse('2032-12-21T02:50:00.000Z'));
+ const tomorrow=conciergeFlightChoices(r,e,Date.parse('2032-12-21T03:05:00.000Z'));
+ assert.equal(today.length,1);assert.equal(tomorrow.length,1);
+ assert.equal(today[0].destination,'JPA');assert.equal(tomorrow[0].destination,'GRU');
+ assert.equal(matchDisplayedConciergeFlight(today[0],tomorrow),null);
+ assert.deepEqual(matchDisplayedConciergeFlight(tomorrow[0],tomorrow),tomorrow[0]);
+ assert.equal(matchDisplayedConciergeFlight({...tomorrow[0],scheduledDepartureUtc:'2032-12-21T03:30:00.000Z'},tomorrow),null);
+ assert.equal(matchDisplayedConciergeFlight({...tomorrow[0],unique:false},tomorrow),null);
+});
