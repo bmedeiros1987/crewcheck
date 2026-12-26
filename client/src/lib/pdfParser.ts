@@ -419,6 +419,17 @@ function parseTransposedColumnGroup(group: { items: VisualItem[]; text: string }
     day.flyingHours = 0;
     return day;
   }
+  // Ausência publicada (NS, DM e equivalentes): o dia fica na escala, sem horário de jornada.
+  const absence = items.map(item => item.str.trim().toUpperCase()).find(value => /^(?:NS[JPS]?|DM|SICK(?:_CVD)?|SICA|IJ)$/.test(value));
+  if (absence && DATE_TOKEN_RE.test(text)) {
+    const day = createRosterDay(currentDate.day, currentDate.month, currentDate.year, base);
+    day.rawText = text;
+    day.type = 'OTHER';
+    day.pairingCode = absence;
+    day.dutyHours = 0;
+    day.flyingHours = 0;
+    return day;
+  }
   return null;
 }
 
