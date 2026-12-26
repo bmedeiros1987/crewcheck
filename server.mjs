@@ -588,7 +588,7 @@ function handleRadarHealth(req, res) {
     // Admin only, since the last restart: configured flag and call outcomes, never keys or flights.
     ...(radarHealthAdmin(req) ? { attemptDiagnostics: radarAttemptDiagnostics.snapshot(), providers: configured.map(({ key, available }) => {
       const state = radarHealth.get(key) || {};
-      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), lastProviderErrorKind: state.lastProviderErrorKind ?? null, cooldownUntil: iso(state.cooldownUntil) };
+      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), ...(state.lastProviderErrorKind ? { lastProviderErrorKind: state.lastProviderErrorKind, cooldownUntil: iso(state.cooldownUntil) } : {}) };
     }) } : {}),
   });
 }
