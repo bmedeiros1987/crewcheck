@@ -1,0 +1,27 @@
+import { findPublishedGateLeg, gateQueryDay, originFlightDate, radarFlightId } from './gate-query-day.mjs';
+const gateHint = value => { const text = typeof value === 'string' ? value.trim().toUpperCase() : ''; return /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/.test(text) ? text : ''; };
+// Build only exact, currently admissible published occurrences. The chooser
+// never calls a provider or implies that a roster hint is a live gate.
+export function conciergeFlightChoices(roster, events, now = Date.now()) {
+  if (!roster || !Array.isArray(events) || !Number.isFinite(+now)) return [];
+  const choices = new Map();
+  for (const e of events) {
+    if (e.kind !== 'flight') continue;
+    const flight = String(e.flightNumber || '').replace(/\s/g, '').toUpperCase();
+    if (!/^(LA|JJ|G3|AD|AZU|LAN|TAM)\d{2,5}$/.test(flight)) continue;
+    const date = originFlightDate(+now, e.origin);
+    const binding = findPublishedGateLeg(roster, { flight, origin:e.origin, destination:e.destination,
+      departureDate:date, scheduledDepartureUtc:e.startDateTime, eventId:e.id }, events);
+    if (!binding || !gateQueryDay(binding.identity, +now).allowed) continue;
+    choices.set(binding.identity.eventId, { ...binding.identity, gate: gateHint(binding.leg.gate) });
+  }
+  const list = [...choices.values()].sort((a,b)=>a.scheduledDepartureUtc.localeCompare(b.scheduledDepartureUtc));
+  // The existing number-only producer refuses ambiguous occurrences; do not
+  // present a choice as directly queryable when its number is ambiguous.
+  return list.map(item => ({ ...item, unique:list.filter(x=>radarFlightId(x.flight)===radarFlightId(item.flight)).length===1 })).slice(0, 8);
+}
+export function publicFlightSearchUrl(value) {
+  const flight = String(value || '').replace(/\s/g, '').toUpperCase();
+  if (!/^[A-Z0-9]{2,3}\d{2,5}$/.test(flight) || !/[A-Z]/.test(flight)) return '';
+  return 'https://www.google.com/search?q=' + encodeURIComponent(flight + ' status do voo portão');
+}
