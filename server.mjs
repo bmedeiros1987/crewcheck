@@ -141,6 +141,44 @@ async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = ''
       if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : error?.name === 'SyntaxError' ? 'invalid-json' : 'transport'); noteProviderError(radarProvider); }
       return null;
     });
+    // The following two providers document JSON errors (even on HTTP 200).
+    // Retain only fixed categories, never error messages, request bodies or headers.
+    // Longer backoff cannot be cancelled by an already in-flight success.
+    if (radarProvider === 'aviationstack' || radarProvider === 'airlabs') {
+      const code = payload?.error?.code;
+      let kind = null;
+      let waitMs = 30_000;
+      if (radarProvider === 'aviationstack') {
+        switch (code) {
+          case 'rate_limit_reached': kind = 'rate-limit'; waitMs = 60_000; break;
+          case 'daily_usage_limit_reached': kind = 'daily-quota'; waitMs = 6 * 3_600_000; break;
+          case 'usage_limit_reached': kind = 'monthly-quota'; waitMs = 24 * 3_600_000; break;
+        }
+      } else {
+        switch (code) {
+          case 'minute_limit_exceeded': kind = 'rate-limit'; waitMs = 60_000; break;
+          case 'hour_limit_exceeded': kind = 'hourly-quota'; waitMs = 3_600_000; break;
+          case 'month_limit_exceeded': kind = 'monthly-quota'; waitMs = 24 * 3_600_000; break;
+          case 'unknown_api_key': case 'expired_api_key': kind = 'access-error'; waitMs = 3_600_000; break;
+          case 'not_found': kind = 'no-data'; break;
+          case 'wrong_params': case 'unknown_method': kind = 'request-error'; break;
+          case 'internal_error': kind = 'upstream-error'; break;
+        }
+      }
+      if (response.status === 429 && kind !== 'rate-limit' && !kind?.includes('quota')) { kind = 'limit-unknown'; waitMs = 5 * 60_000; }
+      if (!kind && (response.status === 401 || response.status === 403)) { kind = 'access-error'; waitMs = 3_600_000; }
+      if (!kind && payload?.error) kind = 'application-error';
+      if (!kind && !response.ok) kind = 'http-error';
+      if (kind) {
+        // Retry-After only lengthens suppression and is never returned or logged.
+        const retry = response.headers?.get?.('retry-after');
+        if (typeof retry === 'string' && (response.status === 429 || kind.includes('quota') || kind === 'rate-limit')) {
+          const delay = /^\d{1,10}$/.test(retry.trim()) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+          if (Number.isFinite(delay) && delay > 0) waitMs = Math.max(waitMs, Math.min(delay, 24 * 3_600_000));
+        }
+        markProvider(radarProvider, false, response.status, kind, waitMs);
+      }
+    }
     return { response, payload, report };
   } finally {
     clearTimeout(timer);
@@ -153,13 +191,19 @@ function providerAvailable(name, keys) {
   if (!state) return true;
   const now = Date.now();
   // An already in-flight success cannot cancel the fixed failure cooldown.
-  if (state.lastFail && now - state.lastFail < 30_000) return false;
+  if ((state.lastFail && now - state.lastFail < 30_000) || (state.cooldownUntil && now < state.cooldownUntil)) return false;
   return true;
 }
-function markProvider(name, ok, httpStatus) {
+function markProvider(name, ok, httpStatus, kind, waitMs) {
   const state = radarHealth.get(name) || {};
   if (ok) state.lastOk = Date.now();
-  else state.lastFail = Date.now();
+  else {
+    state.lastFail = Date.now();
+    if (kind && Number.isFinite(waitMs)) {
+      state.lastProviderErrorKind = kind;
+      state.cooldownUntil = Math.max(state.cooldownUntil || 0, state.lastFail + waitMs);
+    }
+  }
   if (Number.isInteger(httpStatus)) state.lastHttpStatus = httpStatus;
   radarHealth.set(name, state);
 }
@@ -252,7 +296,7 @@ async function providerAviationstack(ctx, timeoutMs) {
   const started = Date.now();
   const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(key)}&flight_iata=${encodeURIComponent(ctx.iata)}`;
   const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'aviationstack', ctx?.gateQueryEvidence);
-  if (!response.ok) {
+  if (!response.ok || payload?.error) {
     markProvider('aviationstack', false, response.status);
     return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   }
@@ -291,6 +335,7 @@ async function providerAirLabs(ctx, timeoutMs) {
     return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   }
   const row = payload?.response || payload;
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   markProvider('airlabs', true);
   // Only the explicitly UTC-named field can omit its zone suffix. Never
   // reinterpret dep_time (origin-local), estimated or actual clocks as UTC.
@@ -543,7 +588,7 @@ function handleRadarHealth(req, res) {
     // Admin only, since the last restart: configured flag and call outcomes, never keys or flights.
     ...(radarHealthAdmin(req) ? { attemptDiagnostics: radarAttemptDiagnostics.snapshot(), providers: configured.map(({ key, available }) => {
       const state = radarHealth.get(key) || {};
-      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError) };
+      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), lastProviderErrorKind: state.lastProviderErrorKind ?? null, cooldownUntil: iso(state.cooldownUntil) };
     }) } : {}),
   });
 }
