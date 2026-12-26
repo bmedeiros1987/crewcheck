@@ -8,6 +8,7 @@ import { selectAeroDataBoxOccurrence } from './server/aerodatabox-occurrence.mjs
 import { selectAviationstackOccurrence } from './server/aviationstack-occurrence.mjs';
 import { radarOperationalConflicts, radarFieldEvidenceGaps, verifiedRadarFields, radarEvidenceGapLabel, RADAR_FIELD_FRESH_MS, retainAgreeingRadarGateProof } from './shared/radar-field-evidence.mjs';
 import { gateQueryDay, findPublishedGateOccurrence, findPublishedGateLeg, publishedGateDate, gateQuerySuppressed, originFlightDate, radarResultDecision } from './shared/gate-query-day.mjs';
+import { parseManualFlightQuery, matchManualFlightQuery } from './shared/concierge-flight-query.mjs';
 import {verifiedMysqlTls} from './server/mysql-verified-tls.mjs';
 import {assertNotProtectedReleaseKey} from './server/release-journal/namespace.mjs';
 import { defaultCiriumRadarOptions, ciriumRadarInjectionEnabled, ciriumRadarRegistration, ciriumRadarIdentity, runCiriumRadarInjection, ciriumRadarProjection } from './server/cirium-radar-injection.mjs';
@@ -2569,7 +2570,10 @@ function conciergeApplyRadar(snapshot, flightInfo, radar) {
 async function conciergeRadarReply(text, profile, snapshot) {
   if (!snapshot || !conciergeAccessMatches(profile,snapshot)) return gateQuerySuppressed({reason:'account-unverified'}).message;
   const roster = snapshot?.roster;
-  const requested = conciergeExtractFlight(text);
+  const gateCommand = /^(?:\/port[aã]o(?:@\w+)?|port[aã]o)\s+([\s\S]+)$/i.exec(String(text).trim());
+  const manualQuery = gateCommand ? parseManualFlightQuery(gateCommand[1]) : null;
+  if (gateCommand && !manualQuery) return 'Portão não confirmado aqui. Informe o voo, origem e data completa.';
+  const requested = manualQuery?.flight || conciergeExtractFlight(text);
   const next = conciergeNextProgram(roster);
   const firstFlight = requested ? conciergeFindFlight(roster, requested) : (next?.legs?.length ? { record: next, leg: next.legs[0] } : conciergeFindFlight(roster));
   const flight = requested || firstFlight?.leg?.flightNumber || '';
@@ -2585,6 +2589,10 @@ async function conciergeRadarReply(text, profile, snapshot) {
   }
   if (bindings.size !== 1) return gateQuerySuppressed({reason:'occurrence-unverified'}).message;
   let info = [...bindings.values()][0];
+  // The web/Telegram request may include a contextual origin/date. Validate
+  // again in the actual producer before any provider or budget admission.
+  if (manualQuery && !matchManualFlightQuery(manualQuery,[{...info.identity,unique:true}]))
+    return 'Portão não confirmado aqui para a origem e data solicitadas. Confira a ocorrência na escala ou no aeroporto.';
   queryContext.gateQueryEvidence = info.identity;
   // Same paid routing as the HTTP radar: with Cirium Flex on, the Concierge goes through the
   // Flex budget, cache and ledger, with account/occurrence re-admission around each paid call,

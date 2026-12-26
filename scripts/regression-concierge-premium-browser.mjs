@@ -27,6 +27,12 @@ try{
  await page.getByRole('button',{name:/LA1234/}).click();assert.deepEqual(await page.evaluate(()=>window.calls),['/portao LA1234']);
  await page.getByLabel('Outro voo').fill('AA1234');await page.getByRole('button',{name:'Consultar voo'}).click();assert.match(await page.getByRole('link',{name:'Abrir consulta pública'}).getAttribute('href'),/AA1234/);assert.deepEqual(await page.evaluate(()=>window.calls),['/portao LA1234']);
  await page.getByLabel('Outro voo').fill('LA2345');await page.getByRole('button',{name:'Consultar voo'}).click();assert.deepEqual(await page.evaluate(()=>window.calls),['/portao LA1234','/portao LA2345']);
+ // User-supplied origin/date cannot be silently discarded into a same-number lookup.
+ await page.getByLabel('Outro voo').fill('LA1234 JPA 27/12');await page.getByRole('button',{name:'Consultar voo'}).click();
+ assert.match(decodeURIComponent(await page.getByRole('link',{name:'Abrir consulta pública'}).getAttribute('href')),/LA1234 JPA 27\/12/);
+ assert.deepEqual(await page.evaluate(()=>window.calls),['/portao LA1234','/portao LA2345']);
+ await page.getByLabel('Outro voo').fill('LA1234 BSB 20/12/2032');await page.getByRole('button',{name:'Consultar voo'}).click();
+ assert.deepEqual(await page.evaluate(()=>window.calls),['/portao LA1234','/portao LA2345','/portao LA1234 BSB 20/12/2032']);
  await page.getByLabel('Outro voo').fill('not flight');assert(await page.getByRole('button',{name:'Consultar voo'}).isDisabled());
  await page.getByRole('button',{name:'Atualizar status'}).click();assert.equal((await page.evaluate(()=>window.calls)).at(-1),'refresh');
  // Keep the *same roster object and mounted component*. Before React can tick,
