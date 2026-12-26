@@ -30,7 +30,7 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   const { chromium } = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import.meta.url)('playwright');
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
   t.after(() => browser.close());
-  const context = await browser.newContext({ offline: true, serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ offline: true, locale: 'pt-BR', serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
   let rosterMode = 'old';
   const rosterAfter = new Map();
   const pending = [];
@@ -78,6 +78,8 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
     // Exercise the remote UI path even on builds with a local conversation mode.
     // Chromium is still offline. Only matched routes above have fixture responses.
     Object.defineProperty(navigator, 'onLine', { get: () => true });
+    // This fixture asserts Portuguese labels; avoid the default CI locale translating Rotina.
+    localStorage.setItem('crewcheck_language', 'pt');
     localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'synthetic-web', role: 'user', name: 'SYNTHETIC' }));
     localStorage.setItem('crewcheck_auth_token', 'synthetic-only');
     localStorage.setItem('crewcheck_intro_seen_v1278', '1');
@@ -91,6 +93,8 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   const preview = page.locator('[data-concierge-preview=true]');
   await preview.waitFor();
   if (await button('Fechar tutorial').count()) await button('Fechar tutorial').click();
+  const shortcut = name => preview.locator('.cc-ops-grid').getByRole('button', { name, exact: true });
+  assert.equal(await page.locator('html').getAttribute('lang'), 'pt-BR');
   const kpis = page.locator('.cz-finance-grid').filter({ hasText: 'Escala no bot' });
   await kpis.getByText(/14\/02\/(?:20)?01/).waitFor();
   console.log('Snapshot from 2001:', (await kpis.innerText()).replaceAll('\n', ' · '));
@@ -98,7 +102,7 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   await capture(kpis, 'old-roster.png');
   const question = preview.getByRole('textbox', { name: 'Pergunte ao Concierge' });
   for (const [label, command, answer] of cases) {
-    if (label) await button(label).click();
+    if (label) await shortcut(label).click();
     else {
       await question.fill(command);
       await button('Consultar').click();
@@ -135,7 +139,7 @@ test('CrewCierge web preview submits commands, replaces answers and navigates ba
   const isWeather = request => request.url().endsWith('/api/telegram/concierge/ask')
     && request.method() === 'POST' && request.postDataJSON().text === '/metar';
   const started = page.waitForRequest(isWeather);
-  await button('Meteorologia').click();
+  await shortcut('Meteorologia').click();
   await started;
   await button('Consultando...').waitFor();
   await page.locator('button[data-header-navigation="back"]').click();
