@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import mysql from 'mysql2/promise';
-import { changeTelegramBriefingConsent, runTelegramBriefingCycle, handleTelegramBriefingConsent } from '../server/concierge/telegram-briefing.mjs';
+import { changeTelegramBriefingConsent, runTelegramBriefingCycle, handleTelegramBriefingConsent, repairTelegramBriefingBinding } from '../server/concierge/telegram-briefing.mjs';
 import { dispatchClaimedJob } from '../server/notification-job-safety.mjs';
 // Same network-disabled disposable socket/database pattern as notification QA.
 // Never use DATABASE_URL, production credentials, TCP or a provider.
@@ -47,7 +47,12 @@ try{
  await bindingRead('verified',true);
  await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',['link-chat:'+chatId]);
  await bindingRead('inconsistent',false);await assert.rejects(grant());
- await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['link-chat:'+chatId,JSON.stringify(link)]);
+ // Another account pointing at the same chat makes the missing reverse ambiguous: real JSON query, no write.
+ await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['link-email:other@example.invalid',JSON.stringify({...link,email:'other@example.invalid'})]);
+ await assert.rejects(repairTelegramBriefingBinding(db,identity,options));
+ await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',['link-email:other@example.invalid']);
+ assert.deepEqual((await Promise.all([repairTelegramBriefingBinding(db,identity,options),repairTelegramBriefingBinding(db,identity,options)])).map(x=>x.status).sort(),['binding_repaired','binding_verified']);
+ await bindingRead('verified',true);passed.push('explicit reciprocal repair is transactional, idempotent and refuses ambiguous chats');
  await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',['link-email:'+email]);
  await bindingRead('not_confirmed',false);await assert.rejects(grant());
  await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['link-email:'+email,JSON.stringify(link)]);
