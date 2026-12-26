@@ -105,5 +105,19 @@ if (source.includes('leadingCrewVisualRecords')) {
   assert(Array.isArray(crewScope.rows), 'visual crew reader must receive the bounded rows');
   assert(!crewScope.rows.some(row => row.page === 4), 'post-legend visual crew rows must be excluded');
 }
+// A legenda pode vir acima da palavra LEGEND, uma sigla por coluna: nada disso é programação do dia 31.
+{
+  const dates=Array.from({length:31},(_,i)=>`${String(i+1).padStart(2,'0')}-Dec-2026`),pages=[dates.slice(0,16),dates.slice(16)];
+  const legendRows=pages.flatMap((list,n)=>{
+    const p=n+1;
+    return [horizontalRow(p,40,list),horizontalRow(p,212,list.map((_,i)=>n===0&&i===2?'HSB':'DO')),
+      ...(n===0?[{page:p,key:594,text:'BSB 10:00',items:[item('BSB 10:00',120,594,p)]},{page:p,key:664,text:'BSB 22:00',items:[item('BSB 22:00',120,664,p)]}]:[])];
+  });
+  legendRows.push({page:2,key:52,text:'ASB HSBE HSB DO',items:['ASB','HSBE','HSB','DO'].map((code,i)=>item(code,540+i*30,52,2))});
+  legendRows.push({page:2,key:30,text:'LEGEND',items:[item('LEGEND',515,30,2)]});
+  const parsed=parseCrewRosterReportRows(legendRows,['Roster Report 01-Dec-2026 to 31-Dec-2026',...legendRows.map(row=>row.text)].join('\n'));
+  assert.deepEqual(parsed.days.filter(day=>day.date==='31/12/2026').map(day=>day.pairingCode),['DO'],'legend codes are not duties of the last day');
+  assert.equal(parsed.days.find(day=>day.date==='03/12/2026')?.pairingCode,'HSB','a dated standby stays');
+}
 console.log('PASS regression-p0-580-real-vc-legend-boundary');
 fs.rmSync(outDir, { recursive: true, force: true });

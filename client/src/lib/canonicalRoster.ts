@@ -547,12 +547,30 @@ export function repairDurationAsRelease(day: RosterDay): RosterDay {
   return { ...day, dutyDebrief, dutyDebriefSource: 'estimated', dutyHours: report ? Math.round(forward(report, dutyDebrief) / 60 * 100) / 100 : day.dutyHours };
 }
 
+const LEGEND_CODE = /^(?:ASB|RES|HSBE?|DO[FPR]?|DOPR|DR|VC|OFF|MT|CRM[A-Z]*|EMER|CBF)$/;
+/**
+ * Escalas salvas antes da correção do leitor guardaram as siglas da legenda do PDF como
+ * atividades do último dia. Elas não têm data nem horário no texto de origem e dividem o
+ * dia com uma linha que tem a data publicada. Uma sigla isolada nunca é descartada.
+ */
+export function withoutLegendLeftovers(days: RosterDay[]): RosterDay[] {
+  const raw = (day: RosterDay) => String(day.rawText || '');
+  const leftover = (day: RosterDay) => Boolean(raw(day).trim()) && !/\d/.test(raw(day)) && !day.legs?.length
+    && !day.dutyReport && !day.dutyDebrief && LEGEND_CODE.test(String(day.pairingCode || day.type || '').toUpperCase());
+  const codes = new Map<string, Set<string>>(), dated = new Set<string>();
+  for (const day of days) {
+    if (/\b\d{2}-[A-Za-z]{3}-\d{4}\b/.test(raw(day))) dated.add(day.date);
+    else if (leftover(day)) codes.set(day.date, (codes.get(day.date) || new Set()).add(String(day.pairingCode || day.type)));
+  }
+  return days.filter(day => !(leftover(day) && dated.has(day.date) && (codes.get(day.date)?.size || 0) > 1));
+}
+
 export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
   const byActivity = new Map<string, RosterDay>();
   const defaultMonth = roster.month || new Date().getMonth() + 1;
   const defaultYear = roster.year || new Date().getFullYear();
 
-  for (const sourceDay of Array.isArray(roster.days) ? roster.days : []) {
+  for (const sourceDay of withoutLegendLeftovers(Array.isArray(roster.days) ? roster.days : [])) {
     const parsed = parseRosterDate(sourceDay.date, sourceDay.month || defaultMonth, sourceDay.year || defaultYear);
     const date = formatDate(parsed.day, parsed.month, parsed.year);
     const publishedClockEvidence = (sourceDay as any).publishedClockEvidence || {
