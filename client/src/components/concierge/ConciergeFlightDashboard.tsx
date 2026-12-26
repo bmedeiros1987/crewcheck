@@ -2,8 +2,8 @@ import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import {ArrowUpRight, CalendarDays, Clock3, CloudSun, DoorOpen, HeartPulse, Hotel, MapPin, Plane, Search, Send, ShieldCheck, Wallet, RefreshCw, Radar} from 'lucide-react';
 import {buildCanonicalRosterEvents} from '@/lib/canonicalRoster';
 import type {CrewRoster} from '@/lib/pdfParser';
-import {conciergeFlightChoices, matchDisplayedConciergeFlight, publicFlightSearchUrl, type ConciergeFlightChoice} from '../../../../shared/concierge-flight-query.mjs';
-import {originFlightDate, radarFlightId} from '../../../../shared/gate-query-day.mjs';
+import {conciergeFlightChoices, matchDisplayedConciergeFlight, parseManualFlightQuery, matchManualFlightQuery, type ConciergeFlightChoice} from '../../../../shared/concierge-flight-query.mjs';
+import {originFlightDate} from '../../../../shared/gate-query-day.mjs';
 import './concierge-flight-dashboard.css';
 
 type Props = {roster: CrewRoster|null; linked?: boolean; rosterStatus: string; rosterDetail: string; busy: boolean;
@@ -60,12 +60,11 @@ export function ConciergeFlightDashboard({roster,linked,rosterStatus,rosterDetai
   const lookup = (value: string) => {
     if(busy)return;
     setPublicLink('');setNotice('');
-    const flight = value.trim().replace(/\s/g,'').toUpperCase();
-    const url = publicFlightSearchUrl(flight);
-    if(!url) return;
-    const match = freshChoices().find(x=>x.unique && radarFlightId(x.flight)===radarFlightId(flight));
-    if (match) onAsk('/portao '+match.flight);
-    else setPublicLink(url);
+    const query = parseManualFlightQuery(value);
+    if(!query) return;
+    const match = matchManualFlightQuery(query,freshChoices());
+    if (match) onAsk('/portao '+[match.flight,query.origin,query.dateText].filter(Boolean).join(' '));
+    else setPublicLink(query.url);
   };
   return <section className="cc-ops-dashboard" aria-label="Central de operações CrewCierge">
     <header className="cc-ops-hero"><div><span className="cc-ops-eyebrow"><Plane size={15}/> CREWCIERGE · OPERAÇÕES</span><h2>Seu dia de voo,<br/>em um só lugar.</h2><p>Programação, portões e os serviços que você mais usa.</p></div>
@@ -81,10 +80,10 @@ export function ConciergeFlightDashboard({roster,linked,rosterStatus,rosterDetai
       {notice&&<p className="cc-ops-empty" role="status" aria-live="polite">{notice}</p>}
       {!choices.length && <p className="cc-ops-empty">Nenhum voo de hoje com ocorrência confirmada. Atualize o status ou consulte outro voo.</p>}
       <form className="cc-ops-search" onSubmit={e=>{e.preventDefault();lookup(manual);}}>
-        <label htmlFor="cc-ops-flight">Outro voo</label><div><input id="cc-ops-flight" value={manual} onChange={e=>{setManual(e.target.value.toUpperCase());setPublicLink('');setNotice('');}} placeholder="Ex.: LA1234" maxLength={12} autoComplete="off" />
-          <button type="submit" aria-label="Consultar voo" disabled={busy||!publicFlightSearchUrl(manual)}><Search size={18}/>Consultar</button></div>
+        <label htmlFor="cc-ops-flight">Outro voo</label><div><input id="cc-ops-flight" value={manual} onChange={e=>{setManual(e.target.value.toUpperCase());setPublicLink('');setNotice('');}} placeholder="LA1234 JPA DD/MM/AAAA" maxLength={40} autoComplete="off" />
+          <button type="submit" aria-label="Consultar voo" disabled={busy||!parseManualFlightQuery(manual)}><Search size={18}/>Consultar</button></div>
       </form>
-      {publicLink&&<div className="cc-ops-public" role="status">Fora da ocorrência confirmada na escala. Sem consulta automática nem uso da franquia. <a href={publicLink} target="_blank" rel="noopener noreferrer">Abrir consulta pública <ArrowUpRight size={14}/></a></div>}
+      {publicLink&&<div className="cc-ops-public" role="status">Portão não confirmado aqui. Fora da ocorrência confirmada na escala; sem consulta automática nem uso da franquia. <a href={publicLink} target="_blank" rel="noopener noreferrer">Abrir consulta pública <ArrowUpRight size={14}/></a></div>}
     </div>
     <div className="cc-ops-section"><div className="cc-ops-heading"><span><h3>Atalhos inteligentes</h3><p>Escolha uma consulta. Nenhuma é executada automaticamente.</p></span></div>
       <div className="cc-ops-grid">{actions.map(([command,label,Icon])=><button type="button" key={command} disabled={busy} onClick={()=>{setPublicLink('');setNotice('');onAsk(command);}}><Icon size={19}/><span>{label}</span><ArrowUpRight size={14}/></button>)}</div>

@@ -79,3 +79,34 @@ test('same roster at origin midnight rejects old same-number occurrence and sele
  assert.equal(matchDisplayedConciergeFlight({...tomorrow[0],scheduledDepartureUtc:'2032-12-21T03:30:00.000Z'},tomorrow),null);
  assert.equal(matchDisplayedConciergeFlight({...tomorrow[0],unique:false},tomorrow),null);
 });
+
+test('manual context is strict and never silently aliases an occurrence',async()=>{
+ const {parseManualFlightQuery,matchManualFlightQuery}=await import('../../shared/concierge-flight-query.mjs');
+ const q=parseManualFlightQuery('LA 1234 JPA 27/12');
+ assert.deepEqual(parseManualFlightQuery('do voo LA 1234 JPA 27/12'),q);
+ assert.equal(q.flight,'LA1234');assert.equal(q.origin,'JPA');assert.equal(q.dateText,'27/12');
+ assert.match(decodeURIComponent(q.url),/LA1234 JPA 27\/12/);
+ assert.equal(matchManualFlightQuery(q,choices()),null);
+ assert.equal(matchManualFlightQuery(parseManualFlightQuery('LA1234 JPA 2032-12-20'),choices()),null);
+ assert.equal(matchManualFlightQuery(parseManualFlightQuery('LA1234 BSB 2032-12-21'),choices()),null);
+ assert.equal(matchManualFlightQuery(parseManualFlightQuery('LA1234 BSB 20/12'),choices()),null);
+ assert.equal(matchManualFlightQuery(parseManualFlightQuery('LA1234 BSB 20/12/2032'),choices())?.eventId,'a');
+ assert.equal(matchManualFlightQuery(parseManualFlightQuery('LA1234'),choices())?.eventId,'a');
+ for(const x of ['LA1234 JPA 31/02','LA1234 BSB 2026-02-29','LA1234 JPA amanhã','LA1234 BSB 20/12/2032 abc','LA1234 JPA &x=1','123456','LA1234\nJPA']) assert.equal(parseManualFlightQuery(x),null,x);
+});
+test('Telegram contextual flow preserves date and origin in fallback, rejects other occurrence and forwards exact context',async()=>{
+ const h=fixture();
+ await h.menu.text(h.message('/portao'));await h.press(h.latest(),'🔎 Digitar outro voo');
+ await h.menu.text(h.message('LA1234 JPA 27/12'));
+ assert.match(h.latest().text,/LA1234 · JPA · 27\/12/);
+ assert.match(h.latest().text,/Portão não confirmado aqui/);assert.match(h.latest().text,/Informe o ano/);
+ assert.match(decodeURIComponent(h.latest().reply_markup.inline_keyboard[0][0].url),/LA1234 JPA 27\/12/);
+ assert.deepEqual(h.calls,[]);
+ for(const request of ['/portao LA1234 JPA 20/12/2032','/portao LA1234 BSB 21/12/2032','/portao LA1234 BSB 20/12','/portao LA1234 BSB 31/02/2032']){
+   assert.equal(await h.menu.text(h.message(request)),true);assert.deepEqual(h.calls,[]);
+ }
+ await h.menu.text(h.message('/portao LA1234 BSB 20/12/2032'));
+ assert.deepEqual(h.calls,['/portao LA1234 BSB 20/12/2032']);
+ await h.menu.text(h.message('portão do voo LA1234 BSB 20/12/2032'));
+ assert.deepEqual(h.calls,['/portao LA1234 BSB 20/12/2032','/portao LA1234 BSB 20/12/2032']);
+});

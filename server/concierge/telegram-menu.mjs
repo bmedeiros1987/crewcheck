@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { replyToRestQuestion, restFaq } from './rest-questions.mjs';
-import { radarFlightId } from '../../shared/gate-query-day.mjs';
-import { conciergeFlightChoices, publicFlightSearchUrl } from '../../shared/concierge-flight-query.mjs';
+import { conciergeFlightChoices, publicFlightSearchUrl, parseManualFlightQuery, matchManualFlightQuery } from '../../shared/concierge-flight-query.mjs';
 
 const pages = {
   // Two-column Telegram dashboard: operational choices first, settings last.
@@ -27,7 +26,7 @@ const pageText = {
   more: 'Mais · escolha uma consulta.', weather: 'Meteorologia · escolha o relatório.', wellness: 'Bem-estar · escolha uma consulta.',
 };
 const commands = new Set(['hoje', 'escala', 'amanha', 'proximo', 'saida', 'hospitais', 'farmacias', 'academias', 'rotina', 'informar_hotel', 'adicionar_quarto', 'historico_pernoites', 'configuracoes']);
-const parameters = { radar: 'Digite o voo, por exemplo LA1234.', gate_manual: 'Digite o voo, por exemplo LA1234 ou G31234.', metar: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', taf: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', atis: 'Digite o código ICAO do aeroporto, por exemplo SBGR.' };
+const parameters = { radar: 'Digite o voo, por exemplo LA1234.', gate_manual: 'Digite o voo, por exemplo LA1234. Se quiser, inclua origem e data: LA1234 JPA 27/12 (inclua o ano para consultar pela escala).', metar: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', taf: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', atis: 'Digite o código ICAO do aeroporto, por exemplo SBGR.' };
 const recoverableActions = new Set(['status', 'status_refresh', 'refresh', 'reset', 'conformidade', 'diarias', 'financeiro', 'finance_details', 'financeiro_details']);
 const recoverable = action => typeof action === 'string' && (Object.hasOwn(pages, action) || recoverableActions.has(action) || commands.has(action) || (Object.hasOwn(parameters, action) && action !== 'gate_manual'));
 const TTL = 15 * 60_000;
@@ -443,7 +442,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     const text = ['🚪 CrewCierge · Portões','VOOS DA ESCALA · HOJE',
       choices.length ? 'Escolha um voo para consultar. Os dados da escala podem mudar.' : 'Nenhum voo de hoje com ocorrência confirmada na cópia disponível.',
       ...choices.map(x=>x.flight+' · '+x.origin+' → '+x.destination+(x.gate?' · Portão na escala '+x.gate:'')),
-      '', 'Outro voo? Digite o número. Fora da escala, abra a consulta pública, sem consumir a franquia.'].join('\n');
+      '', 'Outro voo? Digite o número e, se souber, a origem e a data. Fora da escala, a consulta pública é uma alternativa sem consumir a franquia.'].join('\n');
     return { text, choices, revision, snapshot:owned ? snapshot : null };
   }
   async function openGate(profile, query = null, ticket = null) {
@@ -460,15 +459,18 @@ export function createTelegramMenu(deps, now = Date.now) {
     const panel = await gatePanel(profile);
     if (!panel) return;
     if (expected && expected.revision !== panel.revision) return openGate(profile);
-    const choice = panel.choices.find(x => radarFlightId(x.flight) === radarFlightId(flight) && x.unique);
+    const query = parseManualFlightQuery(flight);
+    if (!query) return;
+    const choice = matchManualFlightQuery(query, panel.choices);
     if (choice && panel.snapshot) {
-      const reply = await deps.reply('/portao ' + choice.flight, profile, panel.snapshot);
+      const reply = await deps.reply('/portao ' + [choice.flight,query.origin,query.dateText].filter(Boolean).join(' '), profile, panel.snapshot);
       if (await stillOwner(profile)) await send(profile.chatId, reply, 'portao', profile);
       return;
     }
-    const url = publicFlightSearchUrl(flight);
-    if (!url || !await stillOwner(profile)) return;
-    await deps.send(profile.chatId, '🔎 '+String(flight).replace(/\s/g,'').toUpperCase()+' · Consulta pública\nNão há uma ocorrência única confirmada para consultar no Radar da sua escala hoje. Confira data, rota e portão com a companhia ou aeroporto.', {
+    const url = query.url;
+    if (!await stillOwner(profile)) return;
+    const hint = query.dateText && !query.departureDate ? ' Informe o ano para identificar a data completa.' : (!query.origin || !query.dateText) ? ' Se souber, informe a origem e a data completa.' : '';
+    await deps.send(profile.chatId, '🔎 '+query.label+' · Consulta pública\nPortão não confirmado aqui. Não há uma ocorrência única confirmada para consultar no Radar da sua escala hoje.'+hint+' Confira com a companhia ou aeroporto.', {
       [navigationGuard]:{owner:owner(profile)}, reply_markup:{inline_keyboard:[
         [{text:'🌐 Consultar voo',url}], ...menuTemplate('portao').inline_keyboard,
       ]},
@@ -647,12 +649,13 @@ export function createTelegramMenu(deps, now = Date.now) {
       await openStatus(profile);
       return true;
     }
-    const gateRequest = /^(?:\/port[aã]o(?:@\w+)?|port[aã]o)(?:\s+([A-Za-z0-9]{2,3}\s?\d{2,5}))?$/i.exec(factText.replace(/^🚪\s*/u,''));
+    const gateRequest = /^(?:\/port[aã]o(?:@\w+)?|port[aã]o)(?:\s+(.+))?$/i.exec(factText.replace(/^🚪\s*/u,''));
     if (gateRequest) {
       const profile = await identity(message);
       if (!profile) return false;
       await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
-      if (gateRequest[1]) await lookupGate(profile, gateRequest[1]);
+      if (gateRequest[1] && parseManualFlightQuery(gateRequest[1])) await lookupGate(profile, gateRequest[1]);
+      else if (gateRequest[1]) await send(profile.chatId, parameters.gate_manual, 'portao', profile);
       else await openGate(profile);
       return true;
     }
@@ -707,7 +710,7 @@ export function createTelegramMenu(deps, now = Date.now) {
       return true;
     }
     if (!followsPrompt) return true;
-    const valid = flow.action === 'gate_manual' ? Boolean(publicFlightSearchUrl(value)) : flow.action === 'radar' ? /^(LA|JJ|G3|AD|AZU|LAN|TAM)\s?\d{2,5}$/.test(value) : /^[A-Z]{4}$/.test(value);
+    const valid = flow.action === 'gate_manual' ? Boolean(parseManualFlightQuery(value)) : flow.action === 'radar' ? /^(LA|JJ|G3|AD|AZU|LAN|TAM)\s?\d{2,5}$/.test(value) : /^[A-Z]{4}$/.test(value);
     if (!valid) {
       const retired = retirePrompt(prompt);
       await ask(profile, flow, `${parameters[flow.action]}\nPara sair, escreva Cancelar.`, retired);
