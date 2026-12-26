@@ -33,6 +33,7 @@ import {NotificationCenter,openNotificationSettings} from '@/components/notifica
 import {OperationalBriefing} from '@/components/notifications/OperationalBriefing';
 import {AdminAsaasCheck} from '@/components/admin/AdminAsaasCheck';
 import {ConciergeChannels} from '@/components/concierge/ConciergeChannels';
+import {ConciergeFlightDashboard} from '@/components/concierge/ConciergeFlightDashboard';
 import { conciergeRosterPreview, reduceConciergeStatus } from '@/components/concierge/rosterPreview';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {useFreeDayPostponementReview,type FreeDayPostponementEvaluation} from '@/lib/useFreeDayPostponementReview';
@@ -5480,18 +5481,12 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
   useEffect(() => { syncMounted.current = true; return () => { syncMounted.current = false; }; }, []);
   const [busy, setBusy] = useState('');
   const hasLocalRoster = Array.isArray(bundle.roster?.days) && bundle.roster.days.length > 0;
-  const commands = [
-    ['/proximo', 'Próxima programação'],
-    ['/hoje', 'Programação de hoje'],
-    ['/radar', 'Radar do próximo voo'],
-    ['/saida', 'Planejador de Saída'],
-    ['/metar', 'METAR da origem'],
-    ['/hoteis', 'Hotéis e pernoites'],
-    ['/academias', 'Academias próximas'],
-    ['/rotina', 'Rotina sugerida'],
-  ];
+  const askRequest = useRef(0), refreshRequest = useRef(0);
+
 
   async function refresh(canPresent: () => boolean = () => true) {
+    const session = captureAuthSession(), request = ++refreshRequest.current;
+    const current = () => syncMounted.current && request === refreshRequest.current && session.isCurrent() && canPresent();
     try {
       const identity = telegramConciergeIdentity();
       const params = new URLSearchParams(identity);
@@ -5500,11 +5495,11 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
         fetchTelegramConciergeRoster(),
         admin ? fetch('/api/telegram/diagnostic', { cache: 'no-store' }).then((response) => response.json()).catch(() => null) : Promise.resolve(null),
       ]);
-      if (!canPresent()) return;
+      if (!current()) return;
       setStatus({ ...(linkResponse || {}), roster: rosterPayload?.snapshot || null, hasRoster: Boolean(rosterPayload?.snapshot?.roster || linkResponse?.hasRoster), rosterMessage: rosterPayload?.message || '' });
       setTelegramDiagnostic(diagnosticPayload);
     } catch {
-      if (!canPresent()) return;
+      if (!current()) return;
       setStatus({ ok: false, linked: false, message: 'Concierge aguardando conexão.' });
     }
   }
@@ -5547,17 +5542,20 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
   async function ask(value = question) {
     const text = value.trim();
     if (!text) return;
+    const session = captureAuthSession(), request = ++askRequest.current;
+    const current = () => syncMounted.current && request === askRequest.current && session.isCurrent();
     setQuestion(text);
     setAnswer('');
     setBusy('ask');
     try {
       const payload = await askTelegramConcierge(text);
+      if (!current()) return;
       setAnswer(String(payload.reply || 'Sem resposta.'));
       setStatus((current: any) => ({ ...(current || {}), linked: payload.linked, hasRoster: payload.hasRoster }));
     } catch (error) {
-      setAnswer(error instanceof Error ? error.message : 'O Concierge não respondeu agora.');
+      if (current()) setAnswer(error instanceof Error ? error.message : 'O Concierge não respondeu agora.');
     } finally {
-      setBusy('');
+      if (syncMounted.current && request === askRequest.current) setBusy('');
     }
   }
   async function linkTelegram() {
@@ -5586,6 +5584,15 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
   }
 
   return <><Brand back/><section className="cz-panel-head"><div className="cc-concierge-heading"><h1>Concierge</h1><EscalaContactButton/></div><p>Encontre os vínculos de canais, o briefing e as consultas disponíveis. Confira o status e a fonte de cada recurso.</p></section>
+    <ConciergeFlightDashboard roster={status?.hasRoster && status.roster?.roster?.days?.length ? status.roster.roster as unknown as CrewRoster : null}
+      linked={status?.linked} rosterStatus={rosterPreview.value} rosterDetail={rosterPreview.detail} busy={Boolean(busy)}
+      onAsk={value=>void ask(value)} onRefresh={()=>void refresh()} asking={busy==='ask'}
+      answerSlot={<div className="cc-ops-answer-slot">{answer && <article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Wifi/></span><div className="cz-roster-copy"><h3>Resposta do Concierge</h3><p style={{ whiteSpace: 'pre-wrap' }}>{answer}</p></div></div></article>}</div>} />
+    <section className="cz-toolbox">
+      <h2>Converse com o CrewCierge</h2>
+      <label><span>Pergunte ao Concierge</span><textarea className="cz-update-textarea" style={{ minHeight: 90 }} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ex.: qual o portão do LA3730?"/></label>
+      <div className="cz-tool-actions"><button onClick={() => ask()} disabled={Boolean(busy) || !question.trim()}><Send/> {busy === 'ask' ? 'Consultando...' : 'Consultar'}</button></div>
+    </section>
     <ConciergeChannels/>
     <ConciergeFinancialPreview openFinance={(mode) => setView(mode === 'salary' ? 'salary' : 'perdiem')}/>
     <section className="cz-finance-grid">
@@ -5617,14 +5624,6 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
       <div className="cz-tool-actions"><button className="primary" onClick={repairWebhook} disabled={Boolean(busy)}><RotateCcw/> {busy === 'webhook' ? 'Revinculando…' : 'Revincular webhook e menu'}</button><button onClick={() => refresh()} disabled={Boolean(busy)}><Radar/> Consultar novamente</button></div>
       {!telegramDiagnostic?.tokenConfigured && <p className="cz-mini-status">Gere um token novo no @BotFather e salve apenas em TELEGRAM_BOT_TOKEN no Render. Nunca cole o token no site, no GitHub ou em mensagens.</p>}
     </section>}
-    <section className="cz-toolbox">
-      <h2>Prévia dos comandos</h2>
-      <p>Teste aqui a mesma resposta operacional que o bot usa. No Telegram, também funciona com perguntas naturais e mensagem de voz.</p>
-      <div className="cz-tool-actions">{commands.map(([command, label]) => <button key={command} onClick={() => ask(command)} disabled={Boolean(busy)}><Send/> {label}</button>)}</div>
-      <label><span>Pergunte ao Concierge</span><textarea className="cz-update-textarea" style={{ minHeight: 90 }} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ex.: qual o portão do LA3730?"/></label>
-      <div className="cz-tool-actions"><button onClick={() => ask()} disabled={Boolean(busy) || !question.trim()}><Send/> {busy === 'ask' ? 'Consultando...' : 'Consultar'}</button></div>
-      {answer && <article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Wifi/></span><div className="cz-roster-copy"><h3>Resposta do Concierge</h3><p style={{ whiteSpace: 'pre-wrap' }}>{answer}</p></div></div></article>}
-    </section>
     <section className="cz-stack-list"><article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><ShieldCheck/></span><div className="cz-roster-copy"><h3>Privacidade operacional</h3><p>O texto bruto do PDF não fica no snapshot do Concierge. Senhas, MFA, cookies e credenciais do iFlight não são solicitados nem armazenados.</p></div></div><div className="cz-routine-strip"><span>PDF AIMS</span><span>Crew Roster</span><span>Texto → texto</span><span>Áudio → áudio</span><span>Localização sob demanda</span></div></article></section>
   </>;
 }
