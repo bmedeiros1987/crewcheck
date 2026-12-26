@@ -14,7 +14,7 @@ const eventKey = jobKey => 'briefing-event:' + hash(jobKey);
 const iso = value => new Date(value).toISOString();
 const terminal = new Set(['sent','failed','expired','uncertain','cancelled','partial','dispatching']);
 const parse = row => row ? parseJsonColumn(row.payload, null) : null;
-const deny = () => Object.assign(new Error('Briefing context unavailable'), { code: 'BRIEFING_CONTEXT_UNAVAILABLE' });
+const deny = (bindingStatus = undefined) => Object.assign(new Error('Briefing context unavailable'), { code: 'BRIEFING_CONTEXT_UNAVAILABLE', bindingStatus });
 async function transaction(db, run) {
   const c = await db.getConnection();
   try { await c.beginTransaction(); const result = await run(c); await c.commit(); return result; }
@@ -34,12 +34,13 @@ async function currentContext(c, email, owner, clock) {
   const [profiles] = await c.query('SELECT p.public_id,a.must_change_password FROM crewcheck_platform_profiles p JOIN crewcheck_platform_accounts a ON a.email=p.email WHERE p.email=? FOR UPDATE', [email]);
   if (profiles.length !== 1 || profiles[0].public_id !== owner || ![false,0,'0'].includes(profiles[0].must_change_password)) throw deny();
   const byEmail = await readState(c, `link-email:${email}`);
-  const chatId = byEmail?.chatId;
-  if (typeof chatId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(chatId)) throw deny();
+  if (!byEmail) throw deny('not_confirmed');
+  const chatId = byEmail.chatId;
+  if (typeof chatId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(chatId)) throw deny('inconsistent');
   const byChat = await readState(c, `link-chat:${chatId}`);
   const linkedAt = Date.parse(byEmail.linkedAt);
   if (emailKey(byEmail.email) !== email || emailKey(byChat?.email) !== email || byChat.chatId !== chatId ||
-    !byEmail.code || byChat.code !== byEmail.code || byChat.linkedAt !== byEmail.linkedAt || !Number.isFinite(linkedAt) || linkedAt > clock()) throw deny();
+    !byEmail.code || byChat.code !== byEmail.code || byChat.linkedAt !== byEmail.linkedAt || !Number.isFinite(linkedAt) || linkedAt > clock()) throw deny('inconsistent');
   return { email, owner, chatId, bindingRevision: hash([chatId, byEmail.linkedAt, byEmail.code]) };
 }
 function preferences(input) {
@@ -192,14 +193,21 @@ export async function handleTelegramBriefingConsent(req, res, url, { enabled = T
         if (profiles.length !== 1 || profiles[0].public_id !== who.owner || ![false,0,'0'].includes(profiles[0].must_change_password)) throw deny();
         const saved = await readState(c, consentKey(who.email, who.owner));
         if (saved && (saved.version !== 1 || saved.email !== who.email || saved.owner !== who.owner || !Number.isSafeInteger(saved.revision))) throw deny();
-        let linked = false, active = false;
-        try { const context = await currentContext(c, who.email, who.owner, clock); linked = true; active = Boolean(validConsent(saved, context, clock())); } catch {}
+        let linked = false, active = false, telegramBindingStatus = 'unavailable';
+        try {
+          const context = await currentContext(c, who.email, who.owner, clock);
+          linked = true; telegramBindingStatus = 'verified'; active = Boolean(validConsent(saved, context, clock()));
+        } catch (error) {
+          // Only bounded status labels for the authenticated account. No chat ID, link code,
+          // reverse owner or raw storage error; never grant from legacy cache or repair on GET.
+          if (error?.code === 'BRIEFING_CONTEXT_UNAVAILABLE' && ['not_confirmed','inconsistent'].includes(error.bindingStatus)) telegramBindingStatus = error.bindingStatus;
+        }
         const preview = await readOperationalBriefingPreview({ ok: true, email: who.email, publicId: who.owner, db: c }, { now: clock, lockSource: true });
         const trigger = preview.status === 200 && saved?.preferences
           ? briefingTriggerAt({ preview: { duty: preview.body.briefing.duty }, preferences: saved.preferences }).scheduledAt : null;
         return { status: 200, body: { ...preview.body, ok: true, previewAvailable: preview.status === 200,
           consent: { enabled: active, recorded: saved?.enabled === true, revision: saved?.revision || 0, preferences: saved?.preferences || null },
-          telegramLinked: linked, scheduledAt: Number.isFinite(trigger) ? iso(trigger) : null,
+          telegramLinked: linked, telegramBindingStatus, scheduledAt: Number.isFinite(trigger) ? iso(trigger) : null,
           deliveryConfirmed: false } };
       });
       reply(res, result.status, result.body);

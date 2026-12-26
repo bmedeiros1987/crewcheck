@@ -161,6 +161,35 @@ test('reader and revoke remain available without Telegram link or active roster'
  await handleTelegramBriefingConsent({method:'POST',headers:{origin:'https://crewcheck.online'}},{},{pathname:'/api/notifications/operational-briefing'},{...options,read:async()=>({enabled:false,expectedRevision:output.body.consent.revision})});
  assert.equal(output.status,200);assert.equal(output.body.status,'consent_revoked');assert.equal(output.body.revision,2);
 });
+test('briefing link diagnosis is read-only, account scoped and fail closed',async()=>{
+ const cases=[
+  ['verified',()=>{},true],
+  ['not_confirmed',f=>f.records.delete('link-email:'+EMAIL),false],
+  ['inconsistent',f=>f.records.delete('link-chat:'+CHAT),false],
+  ['inconsistent',f=>{f.records.get('link-chat:'+CHAT).email='other@example.invalid';},false],
+  ['inconsistent',f=>{f.records.get('link-chat:'+CHAT).code='other-code';},false],
+  ['inconsistent',f=>{f.records.get('link-email:'+EMAIL).linkedAt='2100-01-01T00:00:00Z';},false],
+  ['inconsistent',f=>{f.records.get('link-email:'+EMAIL).chatId='invalid';},false],
+ ];
+ for(const [expected,mutate,linked] of cases){
+  const f=fixture();mutate(f);const before=copy([...f.records]);let output;
+  await handleTelegramBriefingConsent({method:'GET',headers:{}},{},{pathname:'/api/notifications/operational-briefing'},{...f.options,identify:async()=>f.identity,reply:(_r,status,body)=>{output={status,body};}});
+  assert.equal(output.status,200);assert.equal(output.body.telegramBindingStatus,expected);
+  assert.equal(output.body.telegramLinked,linked);assert.equal(output.body.previewAvailable,true);
+  assert.equal(output.body.consent.enabled,false);assert.equal(output.body.scheduledAt,null);
+  assert.deepEqual([...f.records],before);assert.equal(f.jobs.length,0);assert.equal(f.sent.length,0);
+  assert(!JSON.stringify(output.body).includes('synthetic-only'));assert(!JSON.stringify(output.body).includes('other@example.invalid'));
+  if(!linked)await assert.rejects(()=>f.grant());
+ }
+});
+test('briefing link DB read failure is unavailable, never treated as missing or eligible',async()=>{
+ const f=fixture(),base=f.db.getConnection;f.db.getConnection=async()=>{
+  const c=await base();return {...c,query:(sql,args)=>{if(args?.[0]==='link-email:'+EMAIL)throw Error('synthetic storage error');return c.query(sql,args);}};
+ };let output;
+ await handleTelegramBriefingConsent({method:'GET',headers:{}},{},{pathname:'/api/notifications/operational-briefing'},{...f.options,identify:async()=>f.identity,reply:(_r,status,body)=>{output={status,body};}});
+ assert.equal(output.status,200);assert.equal(output.body.telegramBindingStatus,'unavailable');assert.equal(output.body.telegramLinked,false);
+ assert.equal(output.body.consent.enabled,false);assert(!JSON.stringify(output.body).includes('synthetic storage error'));assert.equal(f.jobs.length,0);assert.equal(f.records.size,2);
+});
 test('reader rejects changed account owner even when client identity still matches old owner',async()=>{
  const f=fixture();f.owner='CC-DIFFERENT';let status;
  await handleTelegramBriefingConsent({method:'GET'},{},{pathname:'/api/notifications/operational-briefing'},{...f.options,identify:async()=>f.identity,reply:(_r,value)=>{status=value;}});assert.equal(status,409);
