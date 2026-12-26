@@ -119,5 +119,15 @@ if (source.includes('leadingCrewVisualRecords')) {
   assert.deepEqual(parsed.days.filter(day=>day.date==='31/12/2026').map(day=>day.pairingCode),['DO'],'legend codes are not duties of the last day');
   assert.equal(parsed.days.find(day=>day.date==='03/12/2026')?.pairingCode,'HSB','a dated standby stays');
 }
+// NS, DM e equivalentes continuam na escala lida por colunas: com a sigla e sem horário de jornada.
+for(const code of ['NS','NSJ','DM','SICK','IJ']){
+  const dates=Array.from({length:31},(_,i)=>`${String(i+1).padStart(2,'0')}-Dec-2026`);
+  const absenceRows=[dates.slice(0,16),dates.slice(16)].flatMap((list,n)=>[horizontalRow(n+1,40,list),horizontalRow(n+1,212,list.map((_,i)=>n===0&&i===2?code:'DO'))]);
+  absenceRows.push({page:1,key:594,text:'BSB 00:00',items:[item('BSB 00:00',120,594,1)]},{page:1,key:664,text:'BSB 23:59',items:[item('BSB 23:59',120,664,1)]});
+  const parsed=parseCrewRosterReportRows(absenceRows,['Roster Report 01-Dec-2026 to 31-Dec-2026',...absenceRows.map(row=>row.text)].join('\n'));
+  const found=parsed.days.filter(day=>day.date==='03/12/2026');
+  assert.deepEqual(found.map(day=>[day.pairingCode,day.dutyReport,day.dutyDebrief]),[[code,null,null]],code+' stays as a day without duty');
+  assert.equal(new Set(parsed.days.map(day=>day.date)).size,31,'no day disappears');
+}
 console.log('PASS regression-p0-580-real-vc-legend-boundary');
 fs.rmSync(outDir, { recursive: true, force: true });
