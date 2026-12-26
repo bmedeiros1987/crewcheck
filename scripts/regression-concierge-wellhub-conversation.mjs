@@ -292,7 +292,7 @@ test('preserving gym text also preserves location and prevents negated/third-par
 
 test('prepared full handler preserves explicit flight/station and weather kind through normalizer, semantics and actual producers', { skip: !materialized }, async () => {
   const cases = [
-    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'],
+    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'], ['portão do voo LA1234', 'radar', 'LA1234'],
     ['/metar SBGR raw', 'weather', 'SBGR', 'metar'], ['/taf SBGR raw', 'weather', 'SBGR', 'taf'],
     ['/atis SBGR', 'atis', 'SBGR'], ['radar do voo LA1234', 'radar', 'LA1234'], ['ATIS de SBGR', 'atis', 'SBGR'],
     ['/metar KJFK raw', 'weather', 'KJFK', 'metar'], ['/taf SCEL raw', 'weather', 'SCEL', 'taf'],

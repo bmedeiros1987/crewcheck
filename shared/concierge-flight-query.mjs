@@ -40,7 +40,7 @@ export function matchDisplayedConciergeFlight(displayed, current) {
 // airport/date and then authorize the current same-number occurrence.
 export function parseManualFlightQuery(value) {
   if (typeof value !== 'string' || value.length > 40) return null;
-  const m = /^([A-Z0-9]{2,3})[ \t]?(\d{2,5})(?:[ \t]+([A-Z]{3}))?(?:[ \t]+(\d{2}\/\d{2}(?:\/\d{4})?|\d{4}-\d{2}-\d{2}))?$/i.exec(value.trim());
+  const m = /^(?:(?:do |de )?voo[ \t]+)?([A-Z0-9]{2,3})[ \t]?(\d{2,5})(?:[ \t]+([A-Z]{3}))?(?:[ \t]+(\d{2}\/\d{2}(?:\/\d{4})?|\d{4}-\d{2}-\d{2}))?$/i.exec(value.trim());
   if (!m) return null;
   const flight = (m[1] + m[2]).toUpperCase();
   if (!publicFlightSearchUrl(flight)) return null;

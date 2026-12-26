@@ -83,6 +83,7 @@ test('same roster at origin midnight rejects old same-number occurrence and sele
 test('manual context is strict and never silently aliases an occurrence',async()=>{
  const {parseManualFlightQuery,matchManualFlightQuery}=await import('../../shared/concierge-flight-query.mjs');
  const q=parseManualFlightQuery('LA 1234 JPA 27/12');
+ assert.deepEqual(parseManualFlightQuery('do voo LA 1234 JPA 27/12'),q);
  assert.equal(q.flight,'LA1234');assert.equal(q.origin,'JPA');assert.equal(q.dateText,'27/12');
  assert.match(decodeURIComponent(q.url),/LA1234 JPA 27\/12/);
  assert.equal(matchManualFlightQuery(q,choices()),null);
@@ -106,4 +107,6 @@ test('Telegram contextual flow preserves date and origin in fallback, rejects ot
  }
  await h.menu.text(h.message('/portao LA1234 BSB 20/12/2032'));
  assert.deepEqual(h.calls,['/portao LA1234 BSB 20/12/2032']);
+ await h.menu.text(h.message('portão do voo LA1234 BSB 20/12/2032'));
+ assert.deepEqual(h.calls,['/portao LA1234 BSB 20/12/2032','/portao LA1234 BSB 20/12/2032']);
 });
