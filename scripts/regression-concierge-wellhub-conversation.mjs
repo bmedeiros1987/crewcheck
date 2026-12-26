@@ -17,6 +17,7 @@ import {
 import { stayMenuReply } from '../server/concierge/stay-menu.mjs';
 import { replyToRestQuestion } from '../server/concierge/rest-questions.mjs';
 import * as radarEvidence from '../shared/radar-field-evidence.mjs';
+import { parseManualFlightQuery, matchManualFlightQuery } from '../shared/concierge-flight-query.mjs';
 import { ciriumRadarInjectionEnabled } from '../server/cirium-radar-injection.mjs';
 import { ciriumFlexRadarOptions } from '../server/radar-paid-sources.mjs';
 import * as wellhub from '../server/v14407/wellhub.mjs';
@@ -90,6 +91,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
     replyToRestQuestion,
     restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly,
     ...radarEvidence,
+    parseManualFlightQuery, matchManualFlightQuery,
     crewcheckMenu: createTelegramMenu({}),
     requestedWeatherAirport,
     normalizeConciergeNaturalTextV14338, interpretConciergeNaturalTextV14338, buildConciergeContextV14338, isConciergeContextFreshV14338,
