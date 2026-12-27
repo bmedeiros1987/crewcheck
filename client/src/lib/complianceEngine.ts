@@ -1908,6 +1908,14 @@ function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sorte
   });
 }
 
+/** Dias publicados em sequência até a véspera do dia 1º: sem eles, o começo do mês não está coberto. */
+function publishedDaysBefore(days: readonly RosterDay[], year: number, month: number): number {
+  const published = new Set(days.filter(day => !isEmptyCalendarDay(day)).map(day => day.date));
+  let count = 0;
+  while (published.has(formatDate(new Date(year, month - 1, -count)))) count++;
+  return count;
+}
+
 /** Folga que começa antes do fim da jornada ou do repouso, pelos horários impressos na mesma escala. */
 function addDayOffStartAlerts(alerts: ComplianceAlert[], review: DayOffStartReview, legalReference: string): void {
   for (const { date, start, last, standby, restMinutes, insideMinutes, earlyMinutes } of review.early) {
@@ -2530,7 +2538,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     metrics: { ...metrics, maxFlightHoursRolling28Days: rollingRolePending ? null : metrics.maxFlightHoursRolling28Days,
       maxFlightHoursRolling365Days: annualRolePending ? null : metrics.maxFlightHoursRolling365Days,
       flightHoursRolling365Complete: !annualRolePending && metrics.flightHoursRolling365Complete },
-    publishedDays: new Set(activeMonthDays.map(day => day.date)).size,
+    publishedDays: new Set(activeMonthDays.map(day => day.date)).size, previousDays: publishedDaysBefore(sortedDays, Number(roster.year), Number(roster.month)),
     flightDuties: activeMonthDays.filter(day => day.type === 'VOO').length,
     standbys: availabilityCoverage(sortedDays.filter(isStandby)), reserves: availabilityCoverage(sortedDays.filter(isReserve)), dayOffStarts,
   });
