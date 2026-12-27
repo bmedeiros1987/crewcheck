@@ -3,7 +3,7 @@ import {readFinancialSetting} from './financialSettingStore';
 import {readMonthlyFinancialSettings} from './financialMonthlySettings';
 import {applyMonthlySalaryInputs} from './monthlySalaryInputs';
 import {readStoredProfileFunction,resolveCrewFunction} from './actRules';
-import {savedCrewFleet} from './crewProfile';
+import {currentCrewFleet} from './crewProfile';
 import {captainEquipmentPayMinor,salaryFloorReference,type FinancialCrewRole} from './financialReferenceCatalog';
 
 export const BASE_PAY_SETTING='crewcheck_salary_base_brl',FIXED_ADDITIONS_SETTING='crewcheck_salary_fixed_additions_brl';
@@ -32,9 +32,9 @@ export function actFixedRole(scope?:'cabin'|'pilot'|null):FinancialCrewRole|null
  return key==='pilot_commander'?'captain':key==='pilot_first_officer'?'copilot':null;
 }
 export const EQUIPMENT_PAY_LABEL='Gratificação de equipamento (ACT)';
-/** Only for a captain who said the aircraft: nothing is presumed from the roster. */
+/** Only for a captain whose aircraft was answered or is printed in the roster. */
 export function actEquipmentPay(role:FinancialCrewRole|null|undefined,month:string):number|null{
- const fleet=savedCrewFleet()||(/embraer/i.test(readStoredProfileFunction())?'embraer':null);
+ const fleet=currentCrewFleet(readStoredProfileFunction());
  const minor=role==='captain'&&fleet?captainEquipmentPayMinor(fleet,month):null;
  return minor===null?null:minor/100;
 }

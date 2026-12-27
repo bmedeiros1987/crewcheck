@@ -5,7 +5,7 @@ import {loadClientModules} from './lib/ts-module-harness.mjs';
 // domestic and international legs is forecast in reais and in the foreign currency, one total each.
 const data=new Map(),old={localStorage:globalThis.localStorage,window:globalThis.window};
 globalThis.localStorage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,String(v)),removeItem:k=>data.delete(k)};globalThis.window=new EventTarget();
-const names=['crewProfile','cabinFunction','actRules','personalFixedPay','financialReferenceCatalog','payrollProjectionPeriods','financialActApplicability','sharedAllowanceResolution','latamAllowanceCatalog','financialStatementLearning','financialAmounts','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialRules','financialForecastPeriods'];
+const names=['rosterCrewEvidence','crewProfile','cabinFunction','actRules','personalFixedPay','financialReferenceCatalog','payrollProjectionPeriods','financialActApplicability','sharedAllowanceResolution','latamAllowanceCatalog','financialStatementLearning','financialAmounts','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialRules','financialForecastPeriods'];
 const m=loadClientModules({files:names.map(n=>'client/src/lib/'+n+'.ts')});
 try{
  const libs=Object.assign({},...names.map(n=>m.load(n)));
@@ -26,7 +26,7 @@ try{
  choose('ccm','wide');assert.match(legal().actName,/Comissários/);assert.equal(legal().flightLimit28Days,100);assert.equal(libs.isCabinChief(),true);
  choose('cms','a320');assert.equal(legal().flightLimit28Days,90);assert.equal(libs.isCabinChief(),false);
 
- // ACT 2.7 equipment pay: captains only, by aircraft, with both yearly adjustments; never presumed from the roster.
+ // ACT 2.7 equipment pay: captains only, by aircraft, with both yearly adjustments, answered or printed in the roster.
  assert.equal(libs.captainEquipmentPayMinor('embraer','2025-12'),167270);
  choose('captain','wide');assert.equal(libs.actEquipmentPay('captain','2026-12'),7150.84);assert.equal(libs.personalFixedPay('2026-12','captain').additionsLabel,libs.EQUIPMENT_PAY_LABEL);
  assert.equal(libs.actEquipmentPay('copilot','2026-12'),null);assert.equal(libs.actEquipmentPay('captain','2028-01'),null);choose('captain','');assert.equal(libs.actEquipmentPay('captain','2026-12'),null);
@@ -48,6 +48,6 @@ try{
   assert.deepEqual(Object.keys(result.totalsByCurrency).sort(),['BRL','EUR'],'two currencies, two totals');assert.equal(result.monthly,null,'no sum in reais without a quote');
   assert(result.rows.every(row=>row.rateVersion.includes(':'+agreement)),role+' uses its own agreement');
  }
- const setting=fs.readFileSync('client/src/components/preferences/CabinFunctionSetting.tsx','utf8');for(const text of ['Comandante','Copiloto','Embraer','Wide body','Pela escala'])assert(setting.includes(text));
+ const setting=fs.readFileSync('client/src/components/preferences/CabinFunctionSetting.tsx','utf8');for(const text of ['Comandante','Copiloto','Embraer','Wide body','Veio da sua escala','Usar a escala'])assert(setting.includes(text));
  console.log('PASS crew function and aircraft: agreement, rates, limits, captain equipment pay, and mixed trip in BRL and EUR');
 }finally{m.cleanup();Object.assign(globalThis,old);}

@@ -66,6 +66,7 @@ on:
       - 'client/src/components/roster/duty-role-toggle.css'
       - 'scripts/regression-duty-role*'
       - 'scripts/regression-crew-function*'
+      - 'scripts/regression-roster-crew-evidence.mjs'
       - 'client/src/lib/crewProfile.ts'
       - 'client/src/lib/cabinFunction.ts'
       - 'client/src/components/preferences/CabinFunctionSetting.tsx'
@@ -184,6 +185,7 @@ jobs:
           node scripts/regression-duty-role-toggle.mjs
           node scripts/regression-duty-role-browser.cjs
           node scripts/regression-crew-function-fleet.mjs
+          node scripts/regression-roster-crew-evidence.mjs
           node scripts/regression-crew-function-browser.cjs
           node scripts/regression-absence-impact.mjs
           node scripts/regression-absence-impact-browser.cjs

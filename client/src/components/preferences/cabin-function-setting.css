@@ -4,3 +4,4 @@
 .cc-crew-chips label { display:flex; align-items:center; gap:8px; min-width:0; min-height:48px; padding:0 8px; overflow-wrap:normal; border:1px solid color-mix(in srgb,currentColor 22%,transparent); border-radius:14px; font-size:.94em; cursor:pointer; }
 .cc-crew-chips label:has(input:checked) { border-color:#0b65c2; background:color-mix(in srgb,#0b65c2 12%,transparent); }
 .cz-app .cc-crew-chips input[type=radio] { flex:none; width:18px; height:18px; min-height:18px; margin:0; accent-color:#0b65c2; }
+.cz-app .cc-crew-from-roster { justify-self:start; min-height:44px; padding:0 14px; border:1px solid color-mix(in srgb,#0b65c2 45%,transparent); border-radius:14px; background:transparent; color:inherit; font:inherit; font-size:.9em; cursor:pointer; }

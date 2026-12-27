@@ -52,6 +52,7 @@ import { isAbsenceDay, rosterWithExecutedDays } from '@/lib/absenceImpact';
 import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
 import { isCabinChief } from '@/lib/cabinFunction';
 import { readStoredProfileFunction } from '@/lib/actRules';
+import { rememberRosterCrewProfile } from '@/lib/crewProfile';
 import CabinFunctionSetting from '@/components/preferences/CabinFunctionSetting';
 import type { HomeFlightRole } from '@/components/roster/DutyRoleToggle';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
@@ -5990,6 +5991,7 @@ export default function Home() {
     window.addEventListener('crewcheck:financial-config-changed', sync);
     return () => window.removeEventListener('crewcheck:financial-config-changed', sync);
   }, []);
+  useEffect(() => { if (bundle.roster.days?.length) rememberRosterCrewProfile(bundle.roster); }, [bundle.roster]);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawerState] = useState(false);
   const menuScrollRef = useRef(0);
