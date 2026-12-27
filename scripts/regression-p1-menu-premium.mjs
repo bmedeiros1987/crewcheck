@@ -51,7 +51,7 @@ const EXPECTED_VIEWS = [
   'cockpit', 'roster', 'compare',
   'departure', 'wakeup', 'presentation', 'weather', 'mycar',
   'radar', 'alerts', 'regulation', 'load', 'emergency',
-  'import', 'iflight', 'bids', 'map', 'database',
+  'import', 'iflight', 'bids', 'map', 'recap', 'database',
   'perdiem', 'salary', 'currency', 'crew',
   'routine', 'life', 'hotels', 'gyms', 'concierge', 'community',
   'crewlocker', 'crewlock', 'calendar', 'exports',
