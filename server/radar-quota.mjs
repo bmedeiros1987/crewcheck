@@ -46,10 +46,19 @@ function spend(days, at, limits, early) {
 /** Counts each call before it leaves. Without a database the same limits apply per process. */
 export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = process.env }) {
   const STATE_KEY = radarQuotaKey(provider);
-  let local = {};
-  const reserveLocal = early => { const result = spend(local, now(), radarQuotaLimits(provider, env), early); local = result.days; return result; };
+  let known = {}, unsaved = {}; // Last saved count; calls made while the database was away.
+  const add = (days, extra) => {
+    const sum = { ...days };
+    for (const [day, count] of Object.entries(extra)) sum[day] = (sum[day] || 0) + count;
+    return sum;
+  };
+  const reserveLocal = early => {
+    const at = now(), result = spend(add(known, unsaved), at, radarQuotaLimits(provider, env), early);
+    if (result.ok) unsaved = add(unsaved, { [brtDay(at)]: 1 });
+    return result;
+  };
   return Object.freeze({ async reserve(early = false) {
-    let connection;
+    let connection, recovered = {};
     try {
       const resolved = typeof pool === 'function' ? await pool() : pool;
       if (!resolved?.getConnection) return reserveLocal(early);
@@ -61,13 +70,16 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
       const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [STATE_KEY]);
       const raw = rows?.[0]?.payload, state = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (state?.kind !== STATE_KIND || !validDays(state.days)) throw new Error('radar quota unreadable');
-      const result = spend(state.days, now(), radarQuotaLimits(provider, env), early);
-      if (result.ok) await connection.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',
+      recovered = unsaved; unsaved = {}; // Claimed here, so parallel reads never add it twice.
+      const late = Object.keys(recovered).length > 0;
+      const result = spend(add(state.days, recovered), now(), radarQuotaLimits(provider, env), early);
+      if (result.ok || late) await connection.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',
         [JSON.stringify({ kind: STATE_KIND, days: result.days }), STATE_KEY]);
       await connection.commit();
-      local = result.days;
+      known = result.days;
       return result;
     } catch {
+      unsaved = add(unsaved, recovered);
       try { await connection?.rollback(); } catch {}
       return reserveLocal(early);
     } finally {

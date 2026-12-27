@@ -87,6 +87,15 @@ function fakePool({ broken = false } = {}) {
   assert.equal((await early.reserve(false)).ok, true);
   const offline = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool({ broken: true }), now: () => now, env: { AIRLABS_DAILY_LIMIT: '2' } });
   assert.deepEqual([(await offline.reserve()).ok, (await offline.reserve()).ok, (await offline.reserve()).ok], [true, true, false], 'database outage keeps a limit');
+  // Calls made during an outage are added to the saved count when the database returns.
+  const flaky = fakePool(), env = { AIRLABS_DAILY_LIMIT: '3' }; let down = false;
+  const recovering = createRadarQuotaLedger({ provider: 'airlabs', pool: () => { if (down) throw new Error('offline'); return flaky; }, now: () => now, env });
+  const outcomes = [];
+  for (const state of [false, true, false, false]) { down = state; outcomes.push((await recovering.reserve()).ok); }
+  assert.deepEqual(outcomes, [true, true, true, false], 'an outage does not forget calls');
+  down = true; assert.equal((await recovering.reserve()).ok, false, 'a new outage keeps the known count');
+  const restarted = createRadarQuotaLedger({ provider: 'airlabs', pool: flaky, now: () => now, env });
+  assert.equal((await restarted.reserve()).ok, false, 'the recovered count was saved');
   assert.deepEqual(radarQuotaLimits('airlabs', { AIRLABS_DAILY_LIMIT: 'x', AIRLABS_MONTHLY_LIMIT: '500' }), { monthly: 500, daily: 60 });
 }
 // The limit message replaces the call, never a gate.
