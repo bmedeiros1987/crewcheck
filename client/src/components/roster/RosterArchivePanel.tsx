@@ -26,6 +26,7 @@ function dayLabel(day: RosterDay): string {
 
 function syncLabel(sync: ArchiveSync): string {
   if (!sync.account) return 'Cópia na conta indisponível agora. As escalas estão salvas neste dispositivo.';
+  if (sync.missing) return `${plural(sync.missing, 'escala da conta ainda não chegou', 'escalas da conta ainda não chegaram')} a este dispositivo. Abra de novo para tentar outra vez.`;
   return sync.pending ? `${plural(sync.pending, 'escala ainda está', 'escalas ainda estão')} só neste dispositivo.` : 'Salvas na sua conta. Aparecem em todos os seus dispositivos.';
 }
 

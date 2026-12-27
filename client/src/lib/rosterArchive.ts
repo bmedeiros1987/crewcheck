@@ -165,8 +165,8 @@ export async function archiveRosterFiles(files: File[], parse: ParseRoster, onPr
 
 const ROUTE = '/api/platform/roster-archive';
 const SYNC_INTERVAL = 5 * 60_000;
-/** `account` false: the account copy is unavailable. `pending`: files still only on this device. */
-export type ArchiveSync = { account: boolean; pending: number };
+/** `account` false: the account copy is unavailable. `pending`: files still only on this device. `missing`: files in the account that did not arrive here. */
+export type ArchiveSync = { account: boolean; pending: number; missing: number };
 type AccountItem = Omit<ArchivedRoster, 'owner' | 'roster'>;
 
 function toBase64(bytes: ArrayBuffer): string {
@@ -180,9 +180,9 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
   const local = await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll());
   let remote: { items: AccountItem[]; removed: string[] };
   try { remote = await authFetch<{ ok: boolean; items: AccountItem[]; removed: string[] }>(ROUTE, { cache: 'no-store' }); }
-  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced).length }; }
+  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced).length, missing: 0 }; }
   assertCurrent(session);
-  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length };
+  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length, missing: 0 };
   const inAccount = new Set(remote.items.map((item) => item.sha256)), removed = new Set(remote.removed);
   let pending = 0;
   for (const item of local) {
@@ -197,17 +197,19 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
     if (!item.synced) await withStore(session, 'readwrite', (store) => store.put({ ...item, synced: true }));
   }
   const here = new Set(local.map((item) => item.sha256));
-  const missing = remote.items.filter((item) => !here.has(item.sha256));
+  const queue = remote.items.filter((item) => !here.has(item.sha256));
+  let missing = queue.length;
   await Promise.all(Array.from({ length: 4 }, async () => {
-    for (let next = missing.pop(); next; next = missing.pop()) {
+    for (let next = queue.pop(); next; next = queue.pop()) {
       let received: { item: AccountItem & { roster: CrewRoster | null; pdf: string } };
       try { received = await authFetch(`${ROUTE}/${next.sha256}`, { cache: 'no-store' }); } catch { assertCurrent(session); continue; }
       const { sha256, fileName, size, year, month, archivedAt, roster } = received.item, pdf = fromBase64(received.item.pdf);
       if (sha256 !== next.sha256 || await sha256Hex(pdf) !== sha256) continue;
       await withStore(session, 'readwrite', (store) => store.put({ sha256, owner: session.owner, fileName, size, year, month, archivedAt, roster, pdf, synced: true }));
+      missing -= 1;
     }
   }));
-  return { account: true, pending };
+  return { account: true, pending, missing };
 }
 
 let running: { session: Session; result: Promise<ArchiveSync> } | null = null;
@@ -217,7 +219,7 @@ let lastSync: { session: Session; at: number } | null = null;
 export function syncRosterArchive(): Promise<ArchiveSync> {
   const session = requireSession();
   if (running?.session.isCurrent()) return running.result;
-  const started = { session, result: syncSession(session).then((result) => { if (result.account) lastSync = { session, at: Date.now() }; return result; })
+  const started = { session, result: syncSession(session).then((result) => { if (result.account && !result.missing) lastSync = { session, at: Date.now() }; return result; })
     .finally(() => { if (running === started) running = null; }) };
   running = started;
   return started.result;

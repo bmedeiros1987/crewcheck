@@ -44,7 +44,7 @@ let browser;
 try {
   browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
   // Stand-in for /api/platform/roster-archive; the real one is covered by regression-roster-archive-mysql.mjs.
-  const account = { online: false, files: new Map(), removed: new Set() };
+  const account = { online: false, files: new Map(), removed: new Set(), failReads: 0 };
   const accountRoute = (route, request, pathname) => {
     if (!account.online || request.headers().authorization !== 'Bearer synthetic-a') return route.fulfill({ status: 503, json: { ok: false, code: 'ARCHIVE_UNAVAILABLE' } });
     const sha256 = pathname.split('/')[4];
@@ -55,6 +55,7 @@ try {
       return route.fulfill({ status: 201, json: { ok: true, added: true, sha256: key } });
     }
     if (request.method() === 'DELETE') { account.files.delete(sha256); account.removed.add(sha256); return route.fulfill({ json: { ok: true } }); }
+    if (sha256 && account.failReads-- > 0) return route.fulfill({ status: 503, json: { ok: false } });
     if (sha256) return route.fulfill({ json: { ok: true, item: account.files.get(sha256) } });
     return route.fulfill({ json: { ok: true, items: [...account.files.values()].map(({ pdf: _pdf, roster: _roster, ...item }) => item), removed: [...account.removed] } });
   };
@@ -164,7 +165,12 @@ try {
   assert.equal(account.files.size, 4);
   const second = await openDevice(), secondRows = second.locator('.cc-roster-archive ul > li');
   await second.clock.setFixedTime(new Date('2032-11-10T09:00:00Z'));
+  account.failReads = 1;
   await second.goto(`${origin}/app`);
+  await openHistory(second);
+  await syncText(second, '1 escala da conta ainda não chegou');
+  await second.waitForFunction(() => document.querySelectorAll('.cc-roster-archive ul > li').length === 3);
+  await second.reload();
   await openHistory(second);
   await syncText(second, 'Salvas na sua conta');
   assert.deepEqual(await secondRows.locator('summary').allInnerTexts(), await rows.locator('summary').allInnerTexts());
