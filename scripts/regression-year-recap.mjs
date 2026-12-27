@@ -109,8 +109,8 @@ try {
 
   // A month that lost money and a month that gained are not netted; a month without an estimate is named.
   const change = (period, variable, allowances = []) => ({ period, changes: 2, days: 1, daysOffLost: 1, variable, allowances });
-  const changes = [change('2031-03', -100, [{ currency: 'BRL', value: -20 }, { currency: 'USD', value: -5 }]), change('2031-01', 50), change('2031-02', null), change('2030-12', -999)];
-  assert.deepEqual(recapChanges(changes, '2031'), { changes: 6, days: 3, daysOffLost: 3, months: ['2031-01', '2031-02', '2031-03'], lost: [{ currency: 'BRL', value: 120 }, { currency: 'USD', value: 5 }], gained: [{ currency: 'BRL', value: 50 }], unknown: ['2031-02'] });
+  const changes = [change('2031-03', -100, [{ currency: 'BRL', value: -20 }, { currency: 'USD', value: -5 }]), change('2031-01', 50), change('2031-02', null), change('2031-05', -10, null), change('2030-12', -999)];
+  assert.deepEqual(recapChanges(changes, '2031'), { changes: 8, days: 4, daysOffLost: 4, months: ['2031-01', '2031-02', '2031-03', '2031-05'], lost: [{ currency: 'BRL', value: 130 }, { currency: 'USD', value: 5 }], gained: [{ currency: 'BRL', value: 50 }], unknownPay: ['2031-02'], unknownAllowances: ['2031-05'] });
   assert.equal(recapChanges(changes, '2031-04'), null);
 
   const text = yearRecapText(recap);

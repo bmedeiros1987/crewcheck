@@ -74,7 +74,7 @@ function ChangesCard({ changes }: { changes: RosterChanges }) {
   const privacy = useFinancialPrivacy();
   const money = (items: MoneyDelta[]) => items.map(({ currency, value }) => privacy.amount(new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(value))).join(' · ');
   const months = (periods: string[]) => periods.map((value) => monthName(Number(value.slice(5))).toLowerCase()).join(', ');
-  const none = !changes.lost.length && !changes.gained.length && !changes.unknown.length;
+  const none = !changes.lost.length && !changes.gained.length && !changes.unknownPay.length && !changes.unknownAllowances.length;
   return <>
     <h2>Publicada x executada</h2>
     <dl>
@@ -86,7 +86,7 @@ function ChangesCard({ changes }: { changes: RosterChanges }) {
       {none && <div><dt>Diferença estimada</dt><dd>Nenhuma</dd></div>}
     </dl>
     {changes.lost.length + changes.gained.length > 0 && <FinancialPrivacyToggle/>}
-    <p className="cc-recap-note">Compara {months(changes.months)}.{changes.unknown.length > 0 && ` Falta dado para calcular o valor de ${months(changes.unknown)}.`} A empresa pode pagar parte da diferença: confira no holerite.</p>
+    <p className="cc-recap-note">Compara {months(changes.months)}.{changes.unknownPay.length > 0 && ` Falta dado para a parte variável de ${months(changes.unknownPay)}.`}{changes.unknownAllowances.length > 0 && ` Falta dado para as diárias de ${months(changes.unknownAllowances)}.`} A empresa pode pagar parte da diferença: confira no holerite.</p>
   </>;
 }
 

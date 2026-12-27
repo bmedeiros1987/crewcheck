@@ -135,18 +135,17 @@ function absencesOf(days: readonly RosterDay[], inPeriod: (iso: string) => boole
 export type MoneyDelta = { currency: string; value: number };
 /** One month of the executed roster against the published one. A null amount could not be estimated. */
 export type MonthChange = { period: string; changes: number; days: number; daysOffLost: number; variable: number | null; allowances: MoneyDelta[] | null };
-export type RosterChanges = Omit<MonthChange, 'period' | 'variable' | 'allowances'> & { months: string[]; lost: MoneyDelta[]; gained: MoneyDelta[]; unknown: string[] };
+export type RosterChanges = Omit<MonthChange, 'period' | 'variable' | 'allowances'> & { months: string[]; lost: MoneyDelta[]; gained: MoneyDelta[]; unknownPay: string[]; unknownAllowances: string[] };
 
-/** Months lost and months gained are added apart, so a good month never hides a bad one. Currencies are never mixed. */
+/** What is known counts; what could not be estimated is named by month. Months lost and months gained are added apart, so a good month never hides a bad one. Currencies are never mixed. */
 export function recapChanges(changes: readonly MonthChange[], period: string): RosterChanges | null {
   const months = changes.filter((item) => item.period.startsWith(period)).sort((a, b) => a.period.localeCompare(b.period));
   if (!months.length) return null;
   const sum = (key: 'changes' | 'days' | 'daysOffLost') => months.reduce((total, item) => total + item[key], 0);
   const lost = new Map<string, number>(), gained = new Map<string, number>();
-  const known = months.filter((item) => item.variable !== null && item.allowances !== null);
-  for (const item of known) {
-    const byCurrency = new Map<string, number>([['BRL', item.variable!]]);
-    for (const { currency, value } of item.allowances!) byCurrency.set(currency, (byCurrency.get(currency) || 0) + value);
+  for (const item of months) {
+    const byCurrency = new Map<string, number>([['BRL', item.variable || 0]]);
+    for (const { currency, value } of item.allowances || []) byCurrency.set(currency, (byCurrency.get(currency) || 0) + value);
     for (const [currency, value] of byCurrency) {
       if (Math.abs(value) < 0.005) continue;
       const side = value < 0 ? lost : gained;
@@ -154,7 +153,7 @@ export function recapChanges(changes: readonly MonthChange[], period: string): R
     }
   }
   const list = (side: Map<string, number>) => [...side].map(([currency, value]) => ({ currency, value }));
-  return { changes: sum('changes'), days: sum('days'), daysOffLost: sum('daysOffLost'), months: months.map((item) => item.period), lost: list(lost), gained: list(gained), unknown: months.filter((item) => !known.includes(item)).map((item) => item.period) };
+  return { changes: sum('changes'), days: sum('days'), daysOffLost: sum('daysOffLost'), months: months.map((item) => item.period), lost: list(lost), gained: list(gained), unknownPay: months.filter((item) => item.variable === null).map((item) => item.period), unknownAllowances: months.filter((item) => item.allowances === null).map((item) => item.period) };
 }
 
 /** `now` is the wall clock in Brasília as YYYY-MM-DDTHH:MM: flights still ahead are never counted. */

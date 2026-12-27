@@ -15,7 +15,7 @@ fs.mkdirSync(out, { recursive: true });
 
 const pad = (value) => String(value).padStart(2, '0');
 const stations = ['REC', 'FOR', 'POA', 'REC', 'MAO', 'SSA', 'REC', 'FOR'];
-function roster(month, year = 2031) {
+function roster(month, year = 2026) {
   const days = [];
   for (let block = 0; block < 6; block += 1) {
     const station = stations[(block + month) % stations.length], first = 1 + block * 5;
@@ -27,13 +27,13 @@ function roster(month, year = 2031) {
   return { crewName: 'SYNTHETIC OWNER', crewId: '99999999', base: 'BSB', rank: 'CC', month, year, days, rawText: '' };
 }
 const active = roster(12);
-const summary = { id: 'synthetic-active', createdAt: '2031-11-25T10:00:00Z', crewName: active.crewName, crewId: active.crewId, base: 'BSB', rank: 'CC', year: 2031, month: 12, checksum: 'synthetic', isActive: true, alertsCount: 0, criticalAlertsCount: 0 };
+const summary = { id: 'synthetic-active', createdAt: '2026-11-25T10:00:00Z', crewName: active.crewName, crewId: active.crewId, base: 'BSB', rank: 'CC', year: 2026, month: 12, checksum: 'synthetic', isActive: true, alertsCount: 0, criticalAlertsCount: 0 };
 // December as first published: one more duty, on the 3rd, than what was executed.
 const published = structuredClone(active);
-published.days[2] = { ...published.days[0], date: '03/12/2031' };
+published.days[2] = { ...published.days[0], date: '03/12/2026' };
 // One published day off became medical leave in the executed roster.
 active.days[8] = { ...active.days[8], type: 'OTHER', pairingCode: 'DM' };
-const archive = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((month) => ({ sha256: `synthetic-${pad(month)}`, owner: 'synthetic-a', fileName: `synthetic-${pad(month)}.pdf`, size: 1, archivedAt: '2031-12-01T00:00:00Z', year: 2031, month, roster: roster(month), pdf: new ArrayBuffer(0) }));
+const archive = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((month) => ({ sha256: `synthetic-${pad(month)}`, owner: 'synthetic-a', fileName: `synthetic-${pad(month)}.pdf`, size: 1, archivedAt: '2026-12-01T00:00:00Z', year: 2026, month, roster: roster(month), pdf: new ArrayBuffer(0) }));
 archive.push({ ...archive[0], sha256: 'synthetic-colleague', month: 11, roster: { ...roster(11), crewId: '11111111', crewName: 'SOMEONE ELSE' } });
 
 const types = { '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' };
@@ -72,17 +72,16 @@ try {
     localStorage.setItem('crewcheck_demo_mode_seen', '1');
     sessionStorage.setItem('crewcheck_roster', JSON.stringify(data));
     localStorage.setItem('crewcheck_planned_roster_snapshot_v2:SYNTHETIC-A', JSON.stringify(planned));
-    // Synthetic rates: the money of this test is not anyone's pay.
-    for (const [key, value] of Object.entries({ crewcheck_profile_rank: 'Comissário', crewcheck_act_day_km_metric_brl: '0.1', crewcheck_act_night_km_metric_brl: '0.2', crewcheck_act_reserve_hour_brl: '10', crewcheck_act_standby_hour_brl: '5' })) localStorage.setItem(key, value);
+    localStorage.setItem('crewcheck_profile_rank', 'Comissário');
     const stay = (eventId, stayDate, airport, hotelName, room) => ({ eventId, signature: eventId, draft: { stayDate, airport, hotelName, room } });
-    localStorage.setItem('crewcheck_stay_editor_v2:SYNTHETIC-A', JSON.stringify({ version: 2, accountId: 'SYNTHETIC-A', stays: { a: stay('a', '2031-12-01', '', 'Synthetic Inn', '512'), b: stay('b', '2031-12-06', '', 'Synthetic Inn', '8') } }));
-    localStorage.setItem('crewcheck:life:account:v2:synthetic-a:crewcheck:life:gym-visits:v1', JSON.stringify([{ date: '2031-12-02', gym: 'Synthetic Gym' }, { date: '2031-11-02', gym: 'Synthetic Gym' }]));
-  }, { data: active, planned: { version: 2, owner: 'SYNTHETIC-A', period: { year: 2031, month: 12 }, roster: published, source: 'synthetic.pdf', capturedAt: '2031-11-25T10:00:00Z', fingerprint: rosterFingerprint(published) } });
+    localStorage.setItem('crewcheck_stay_editor_v2:SYNTHETIC-A', JSON.stringify({ version: 2, accountId: 'SYNTHETIC-A', stays: { a: stay('a', '2026-12-01', '', 'Synthetic Inn', '512'), b: stay('b', '2026-12-06', '', 'Synthetic Inn', '8') } }));
+    localStorage.setItem('crewcheck:life:account:v2:synthetic-a:crewcheck:life:gym-visits:v1', JSON.stringify([{ date: '2026-12-02', gym: 'Synthetic Gym' }, { date: '2026-11-02', gym: 'Synthetic Gym' }]));
+  }, { data: active, planned: { version: 2, owner: 'SYNTHETIC-A', period: { year: 2026, month: 12 }, roster: published, source: 'synthetic.pdf', capturedAt: '2026-11-25T10:00:00Z', fingerprint: rosterFingerprint(published) } });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.clock.setFixedTime(new Date('2031-12-20T12:00:00Z'));
+  await page.clock.setFixedTime(new Date('2026-12-20T12:00:00Z'));
   await page.goto(`${origin}/app?view=recap`);
   await page.locator('.cz-app').waitFor();
   const open = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'recap' })));
@@ -143,16 +142,16 @@ try {
 
   // The month view: same cards for December alone.
   await page.getByRole('button', { name: 'Mês', exact: true }).click();
-  await page.getByRole('heading', { name: 'Meu dezembro de 2031' }).waitFor();
+  await page.getByRole('heading', { name: 'Meu dezembro de 2026' }).waitFor();
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '12');
   assert.match(await flat('gyms'), /Synthetic Gym 1 treino/);
   assert.equal(await page.locator('[data-card=months]').count(), 0);
   await page.screenshot({ path: path.join(out, 'SYNTHETIC-month.png') });
-  await page.getByLabel('Escolher o mês').selectOption('2031-10');
-  await page.getByRole('heading', { name: 'Meu outubro de 2031' }).waitFor();
+  await page.getByLabel('Escolher o mês').selectOption('2026-10');
+  await page.getByRole('heading', { name: 'Meu outubro de 2026' }).waitFor();
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '18');
   await page.getByRole('button', { name: 'Ano', exact: true }).click();
-  await page.getByRole('heading', { name: 'Meu 2031' }).waitFor();
+  await page.getByRole('heading', { name: 'Meu 2026' }).waitFor();
 
   // Nothing leaves until asked, and never before Telegram is connected.
   posts.length = 0;
@@ -172,7 +171,7 @@ try {
   assert.equal(Buffer.from(email.body.attachment.contentBase64, 'base64').subarray(0, 5).toString(), '%PDF-');
   assert.doesNotMatch(JSON.stringify([telegram.body.text, email.body.message, email.body.html]), /COLLEAGUE|Quarto|Licença|Perdeu/);
   const [download] = await Promise.all([page.waitForEvent('download'), send.getByRole('button', { name: 'PDF' }).click()]);
-  assert.equal(download.suggestedFilename(), 'CrewCheck_Retrospectiva_2031.pdf');
+  assert.equal(download.suggestedFilename(), 'CrewCheck_Retrospectiva_2026.pdf');
   await download.saveAs(path.join(out, 'SYNTHETIC-recap.pdf'));
 
   assert.equal(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), stored, 'the active roster is untouched');
