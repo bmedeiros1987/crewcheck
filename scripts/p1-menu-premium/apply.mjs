@@ -70,7 +70,7 @@ const OVERRIDES = {
   iflight: ['Push iFlight', 'Importação assistida pelo iFlight', 'Plane'],
   bids: ['BIDS / PBS', 'Preferências da próxima escala', 'CalendarPlus'],
   map: ['Mapa do mês', 'Rotas publicadas', 'MapIcon'],
-  recap: ['Retrospectiva do ano', 'Pernoites, cidades e voos em ranking', 'Trophy'],
+  recap: ['Retrospectiva', 'Seu mês ou ano em ranking', 'Trophy'],
   database: ['Histórico', 'Escalas salvas', 'History'],
 
   perdiem: ['Diárias', 'Previsão semanal e mensal', 'Banknote'],
@@ -151,7 +151,7 @@ function boundedSlice(source, open, closeToken, context) {
 let home = read(HOME);
 // Register the account notification destination before canonical grouping.
 if(home.includes("from '@/components/notifications/NotificationCenter'")&&!home.includes("['notifications','Notificações'"))home=home.replace("['settings','Configurações','Perfil e preferências',Settings]", "['notifications','Notificações','O que, por onde e quando',Bell], ['settings','Configurações','Perfil e preferências',Settings]");
-if (!home.includes("['recap',")) home = home.replace("['map','Mapa do mês','Rotas publicadas',MapIcon],", "$& ['recap','Retrospectiva do ano','Pernoites, cidades e voos em ranking',Trophy],");
+if (!home.includes("['recap',")) home = home.replace("['map','Mapa do mês','Rotas publicadas',MapIcon],", "$& ['recap','Retrospectiva','Seu mês ou ano em ranking',Trophy],");
 if (home.includes(MARKER)) {
   console.log('[p1-menu-premium] Menu já normalizado; nada a fazer.');
 } else {

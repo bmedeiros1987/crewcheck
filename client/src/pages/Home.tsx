@@ -144,6 +144,7 @@ import { airportCity } from '@/lib/airports';
 import { MonthMapActions, MonthMapCities } from '@/components/roster/MonthMapPanel';
 import { monthMapPaths } from '@/lib/monthMapPaths';
 import { YearRecap } from '@/components/roster/YearRecap';
+import type { MonthChange } from '@/lib/yearRecap';
 import { buildCanonicalRosterEvents, normalizeRosterDays, selectNextRosterEvent, rosterCounters, type CanonicalRosterEvent } from '@/lib/canonicalRoster';
 import { isOperationalCanonicalEvent } from '@/lib/canonicalRoster';
 import { isSmartDepartureEligible, publishedPresentationOf } from '@/lib/scheduleActivityClassification';
@@ -178,7 +179,7 @@ import { financialRowsInRange, financialWeeks, financialRange, financialDayCover
 import { rosterDisplayIso, rosterStrictInstant, rosterInstantIso, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { confirmedPerDiemReferencesAt, confirmedPayrollDsrContext, financialRateOwner, confirmedRateAt, confirmedRateValueAt, reviewedPayrollCycleForOperationalMonth, financialRateSession } from '@/lib/financialStatementLearning';
 import { perDiemSlotAmount } from '@/lib/financialAmounts';
-import { compareRosters, rosterFingerprint, sameRosterPeriod, type ComparableRosterEvent, type RosterChange } from '@/lib/rosterComparison';
+import { comparableRosterEvents, compareRosters, rosterFingerprint, sameRosterPeriod, type ComparableRosterEvent, type RosterChange } from '@/lib/rosterComparison';
 import { allowanceIntervalState, rosterOperationalIso, rosterOperationalDateAt, rosterPresentationBeforeDeparture, taxiPresentationOccurrence, classifyAllowanceWindows, freeDayPostponementIndemnity } from '@/lib/compensationPolicy';
 import { observedAllowancePeriods, rowsInObservedCycle, summarizeForecastRows, summarizeNativeForecastRows, nativeForecastDelta, forecastSummaryValue, aggregateAllowanceEvidence, allowancePendingInRange } from '@/lib/financialForecastPeriods';
 import { classifyBrazilCalendarDate } from '@/lib/brazilNationalHolidays';
@@ -2863,6 +2864,16 @@ function estimateAbsence(planned: CrewRoster, executed: CrewRoster, dates: reado
   return { variable, allowances, fixedDay: config.baseConfigured ? (config.basePay + config.fixedAdditions) / 30 : null };
 }
 
+/** The recap's version of the comparison below. A day one of the rosters does not bring is missing data, not a change. */
+function recapMonthChange(planned: CrewRoster, executed: CrewRoster): MonthChange {
+  const datesOf = (roster: CrewRoster) => new Set(comparableRosterEvents(roster).map(event => event.date));
+  const before = datesOf(planned), after = datesOf(executed), both = (iso: string) => before.has(iso) && after.has(iso);
+  const { changes, summary } = compareRosters(planned, executed), counted = changes.filter(change => both(change.date));
+  const dates = [...new Set(counted.map(change => change.date))], shown = new Set([...before].filter(both).map(iso => `${iso.slice(8)}/${iso.slice(5, 7)}`));
+  const { variable, allowances } = dates.length ? estimateAbsence(planned, executed, dates) : { variable: 0, allowances: [] };
+  return { period: `${planned.year}-${pad2(planned.month)}`, changes: counted.length, days: dates.length, daysOffLost: summary.lostDaysOff.filter(label => shown.has(label)).length, variable, allowances };
+}
+
 function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload: () => void }) {
   const privacy = useFinancialPrivacy();
   const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
@@ -3124,7 +3135,7 @@ function yearRecapMap(airports: Array<{ code: string; count: number }>, pairs: A
   return <div className="cz-month-map-card cz-google-month-card"><div className="cz-google-map-preview cz-world-map">{staticMapUrl ? <img className="cz-static-map-img" src={staticMapUrl} alt="Mapa das cidades do ano" loading="lazy"/> : embedUrl ? <iframe title="Mapa do ano pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><Globe2/><strong>Mapa aguardando configuração.</strong></div>}</div></div>;
 }
 function YearRecapView({ roster, setView }: { roster: CrewRoster; setView: (view: ZeroView) => void }) {
-  return <><Brand back/><section className="cz-panel-head"><h1>Retrospectiva do ano</h1></section><YearRecap roster={roster} pointOf={airportPoint} renderMap={yearRecapMap} onAddRosters={() => setView('database')}/></>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Retrospectiva</h1></section><YearRecap roster={roster} pointOf={airportPoint} renderMap={yearRecapMap} compareMonth={recapMonthChange} onAddRosters={() => setView('database')}/></>;
 }
 
 function CarView({ event }: { event: ZeroLeg }) {

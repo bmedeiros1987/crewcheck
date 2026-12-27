@@ -6,7 +6,7 @@ export const MENU_SEARCH_TARGETS = [
   {id:'share-visitor',view:'community',label:'Convidar visitante',path:'Pessoas e visitantes › Visitantes',terms:'adicionar convidar visitantes visitante familiar esposa marido pessoas compartilhar escala'},
   {id:'home-personalization',view:'cockpit',label:'Início e atalhos',path:'Menu › Personalização',terms:'home tela inicial escala pura atalhos combinar favoritos fixar reordenar'},
   {id:'compliance-score',view:'load',label:'Conformidade da escala',path:'Carga de trabalho › Score de conformidade',terms:'relatórios indicadores conformidade score intensidade'},
-  {id:'year-recap',view:'recap',label:'Retrospectiva do ano',path:'Escala e planejamento',terms:'resumo ano ranking pernoites cidades voos frequentes mapa colegas recordes'},
+  {id:'year-recap',view:'recap',label:'Retrospectiva',path:'Escala e planejamento',terms:'resumo ano mes mensal ranking hoteis quartos academias faltas licenca alteracoes pernoites cidades voos frequentes mapa colegas recordes'},
   {id:'chief-duty',view:'cockpit',label:'Marcar jornada como Chefe',path:'FlightDeck › Sua escala',terms:'chefe cabine voei de função adicional gratificação voo'},
   {id:'cabin-function',view:'settings',label:'Minha função: CCM ou CMS',path:'Configurações › Minha função',terms:'função perfil chefe cabine auxiliar comissário ccm cms'},
   {id:'theme',view:'settings',label:'Tema claro ou escuro',path:'Configurações › Aparência',terms:'tema claro escuro cores aparência modo premium'},
