@@ -1040,6 +1040,20 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String saveDownload(final String fileName, final String mimeType, final String base64) {
+            return CrewCheckDownloads.save(MainActivity.this, fileName, mimeType, base64);
+        }
+
+        @JavascriptInterface
+        public boolean openDownload(final String uri) {
+            runOnUiThread(() -> {
+                try { CrewCheckDownloads.open(MainActivity.this, uri); }
+                catch (Exception ex) { Toast.makeText(MainActivity.this, "Nenhum app encontrado para abrir este arquivo.", Toast.LENGTH_LONG).show(); }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
         public boolean openGoogleDrivePdfPicker() {
             runOnUiThread(() -> openNativePdfPicker(true));
             return true;

@@ -24,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from './server/weather/critical-observation.mjs';
 import './server/telegram-fast-ack.mjs';
+import { createDownloadRelay } from './server/download-relay.mjs';
 import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
@@ -4440,6 +4441,13 @@ function serveStatic(req, res, url) {
   });
 }
 configureRadarPaidSources({ pool: conciergeDbPool });
+const handleDownloadRelay = createDownloadRelay({
+  identify: (req) => {
+    const identity = cc1371Verify(cc1371RequestToken(req));
+    if (identity) return String(identity.email || identity.sub || 'conta').toLowerCase();
+    return cc1371AuthRequired() ? '' : String(req.socket?.remoteAddress || 'local');
+  },
+});
 http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const incomingHost = String(req.headers.host || '').split(':')[0].toLowerCase();
@@ -4447,6 +4455,7 @@ http.createServer(async (req, res) => {
     res.writeHead(308, { location: `https://crewcheck.online${url.pathname}${url.search}`, 'cache-control': 'public, max-age=3600' });
     return res.end();
   }
+  if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay(req, res, url)) return;
   if (await handleV139Route(req, res, url)) return;
   if (['/crewcheck-repair','/repair','/safe-start','/emergency'].includes(url.pathname) || /^\/__crewcheck_boot_rescue_\d+\.html$/.test(url.pathname)) return handleCrewCheckStaticShell(req, res);
 
