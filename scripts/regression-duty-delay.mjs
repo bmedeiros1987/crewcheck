@@ -68,6 +68,7 @@ try{
  // The notice: only with a calculated margin, provisional until confirmed, one per band.
  assert.deepEqual([null,60,59,29,14,-1].map(m.marginBand),['','','60','30','15','over']);
  const notice=m.marginNotice(tight);assert.equal(notice.title,'Margem de 5 min até o limite (provisória)');assert.match(notice.detail,/Corte dos motores até 16:30, horário de Brasília\. Às 07:40, QA1234.*não autorização/);
+ const loose=m.marginNotice({...stated,presentationUnverified:true});assert.match(loose.title,/\(provisório\)$/);assert.match(loose.detail,/Confira a apresentação \d\d:\d\d, lida na importação/);assert.doesNotMatch(m.marginNotice(stated).detail,/lida na importação/);
  assert.equal(m.marginNotice(duty(waiting,{composition:'relief'})),null);assert.match(m.marginNotice(stated).title,/passa 5 min do limite/);
  // Saved per account; damaged data is ignored.
  const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>void store.set(k,v)};

@@ -10,6 +10,7 @@ import {publishedDutyEndpoints} from './canonicalDutyMeasurement';
 export const REGULATION_AUTOMATIC_REFERENCE_VERSION='existing-compliance-B1-PS-conditional-2026-11-09.1';
 const clock=(v:unknown):v is string=>typeof v==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
 const civilDate=(v:unknown)=>typeof v==='string'&&/^\d{2}\/\d{2}\/\d{4}$/.test(v)?`${v.slice(6)}-${v.slice(3,5)}-${v.slice(0,2)}`:'';
+const minuteOf=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
 const integer=(v:string,max:number)=>/^\d+$/.test(v)&&Number(v)<=max?Number(v):null;
 const civil=(stamp:number)=>new Date(stamp-180*60_000).toISOString().slice(0,16);
 export type AutomaticRegulationForm={presentation:string;offset:string;composition:string;acclimatization:string;postFlight:string;tasks:string;taxi:string;delay:string;operation:string;plannedEnd:string;timingChange:string;equipment:string[];workTypes:string[]};
@@ -25,6 +26,11 @@ export function regulationAutomaticContext(day:(RosterDay&{regulationJourney?:Ca
  const aircraft=regulationAircraftEvidence(legs);
  const publicationReport=scoped&&day?.dutyReportSource==='published'&&clock(day.dutyReport)?day.dutyReport:'';
  const date=civilDate(day?.date);
+ // An imported report whose origin was not recorded still feeds the conditional reference, labelled
+ // unverified, like the clock already on the card. A copied departure or an implausible lead never does.
+ const reported=scoped&&clock(day?.dutyReport)?day!.dutyReport!:'',lead=reported&&clock(legs[0]?.departureTime)?(minuteOf(legs[0].departureTime)-minuteOf(reported)+1440)%1440:0;
+ const unverifiedReport=!publicationReport&&day?.dutyReportSource!=='published'&&lead>0&&lead<=180?reported:'';
+ const report=publicationReport||unverifiedReport;
  const airports=legs.flatMap(leg=>[leg.origin,leg.destination]);
  const geography=airports.map(code=>code?resolvePerDiemRule(code,code,{}).kind:'pending');
  const operation=geography.length&&geography.every(kind=>kind!=='pending')?(geography.includes('international')?'international':'domestic'):'';
@@ -34,8 +40,8 @@ export function regulationAutomaticContext(day:(RosterDay&{regulationJourney?:Ca
  const last=journey.at(-1),scheduledArrival=last&&clock(last.leg?.arrivalTime)?Date.parse(last.endDateTime):NaN;
  const publishedEnd=typeof end==='number'&&Number.isFinite(end)?civil(end):'';
  const plannedEnd=publishedEnd||(Number.isFinite(scheduledArrival)&&postFlight?civil(scheduledArrival+Number(postFlight)*60_000):'');
- const form:AutomaticRegulationForm={presentation:publicationReport&&date?date+'T'+publicationReport:'',offset:'-03:00',composition:automaticCompositionDefault(legs),acclimatization:'acclimatized',postFlight,tasks:'0',taxi:'',delay:'0',operation,plannedEnd,timingChange:'flight-delay',equipment:legs.map(leg=>leg.aircraftType||''),workTypes:legs.map(leg=>leg.workType||'')};
- return {scoped,journey,legs,aircraft,publicationReport,form,plannedEndSource:publishedEnd?'published_release':plannedEnd?'scheduled_arrival_plus_scenario_postflight':'missing',scheduledArrival:Number.isFinite(scheduledArrival)?scheduledArrival:null};
+ const form:AutomaticRegulationForm={presentation:report&&date?date+'T'+report:'',offset:'-03:00',composition:automaticCompositionDefault(legs),acclimatization:'acclimatized',postFlight,tasks:'0',taxi:'',delay:'0',operation,plannedEnd,timingChange:'flight-delay',equipment:legs.map(leg=>leg.aircraftType||''),workTypes:legs.map(leg=>leg.workType||'')};
+ return {scoped,journey,legs,aircraft,publicationReport,unverifiedReport,form,plannedEndSource:publishedEnd?'published_release':plannedEnd?'scheduled_arrival_plus_scenario_postflight':'missing',scheduledArrival:Number.isFinite(scheduledArrival)?scheduledArrival:null};
 }
 
 // One existing engine produces the numeric reference. This function does not
@@ -56,7 +62,7 @@ export function regulationAutomaticAssessment(context:ReturnType<typeof regulati
  if(hasPositioning&&form.composition!=='simple')missing.push('Composição simples a definir para comparar a referência B.1 com PS');
  if(hasPositioning)conditions.push('Comparação B.1 com PS: etapas incluídas conforme confirmação operacional LATAM; operador e regime não comprovados neste cenário');
  const editedPresentation=form.presentation!==context.form.presentation;
- const sourceDay={...(context.journey[0]?.publishedDay||{}),date:`${date.slice(8,10)}/${date.slice(5,7)}/${date.slice(0,4)}`,type:'VOO',dutyReport:report,dutyReportSource:editedPresentation?'unknown':'published',legs} as RosterDay;
+ const sourceDay={...(context.journey[0]?.publishedDay||{}),date:`${date.slice(8,10)}/${date.slice(5,7)}/${date.slice(0,4)}`,type:'VOO',dutyReport:report,dutyReportSource:editedPresentation||!context.publicationReport?'unknown':'published',legs} as RosterDay;
  const reference=!missing.length?getScheduledDutyLimitReference(sourceDay,profile):null;
  if(!reference&&!missing.length)missing.push('Referência do motor indisponível para a apresentação');
  if(form.composition&&form.composition!=='simple')conditions.push('A composição informada exige regra própria; B.1 simples é apenas comparação');
@@ -81,6 +87,6 @@ export function regulationAutomaticAssessment(context:ReturnType<typeof regulati
  const iso=(value:number|null)=>value===null?null:new Date(value).toISOString();
  const margin=normalEnd!==null&&projected!==null&&tasks!==null?(normalEnd-projected)/60_000:null;
  return {version:REGULATION_AUTOMATIC_REFERENCE_VERSION,reference,referenceDutyEnd:iso(referenceEnd),normalDutyEnd:iso(normalEnd),lastPositioning:classifications.at(-1)==='PS',engineStopLimit:iso(cut),projectedDutyEnd:iso(projected),marginMinutes:margin,missing,conditions,aircraft,
-  evidence:{positioningSectors:hasPositioning?'LATAM_user_operational_confirmation_scenario_only':'not_applicable',regulatoryApplicability:'not_assessed',presentation:editedPresentation?'user_scenario':context.publicationReport?'published':'missing',publicationClock:form.offset===context.form.offset?'BRT_convention_not_document_confirmation':'user_scenario',composition:form.composition===context.form.composition&&automaticCompositionDefault(legs)==='simple'?'NB_scenario_default':form.composition?'user_scenario':'simple_comparison_hypothesis',acclimatization:form.acclimatization===context.form.acclimatization?'scenario_default':'user_scenario',tasks:form.tasks===context.form.tasks?'zero_scenario_default':'user_scenario',postFlight:form.postFlight===context.form.postFlight?'existing_scenario_parameter':'user_scenario'},
+  evidence:{positioningSectors:hasPositioning?'LATAM_user_operational_confirmation_scenario_only':'not_applicable',regulatoryApplicability:'not_assessed',presentation:editedPresentation?'user_scenario':context.publicationReport?'published':context.unverifiedReport?'imported_unverified':'missing',publicationClock:form.offset===context.form.offset?'BRT_convention_not_document_confirmation':'user_scenario',composition:form.composition===context.form.composition&&automaticCompositionDefault(legs)==='simple'?'NB_scenario_default':form.composition?'user_scenario':'simple_comparison_hypothesis',acclimatization:form.acclimatization===context.form.acclimatization?'scenario_default':'user_scenario',tasks:form.tasks===context.form.tasks?'zero_scenario_default':'user_scenario',postFlight:form.postFlight===context.form.postFlight?'existing_scenario_parameter':'user_scenario'},
   state:normalEnd===null?'unavailable':'conditional',authorization:'not_assessed',operationalCompliance:'not_assessed'};
 }

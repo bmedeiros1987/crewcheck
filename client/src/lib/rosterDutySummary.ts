@@ -38,6 +38,8 @@ export type RosterDutySummary = {
   /** Identity of the journey as published; a changed leg makes a new key. */
   choiceKey: string;
   presentation: string;
+  /** The import kept the clock but not its origin: the limit stays provisional. */
+  presentationUnverified: boolean;
   dutyEnd: string;
   dutyEndPublished: boolean;
   postFlightMinutes: number | null;
@@ -114,6 +116,7 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     journeyId: event.canonical.journeyId,
     choiceKey,
     presentation: context.form.presentation,
+    presentationUnverified: Boolean(context.unverifiedReport),
     dutyEnd: civil(assessment.projectedDutyEnd) || context.form.plannedEnd,
     dutyEndPublished: context.plannedEndSource === 'published_release',
     postFlightMinutes: context.form.postFlight ? Number(context.form.postFlight) : null,
