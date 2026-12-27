@@ -71,11 +71,11 @@ try {
     localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
     localStorage.setItem('crewcheck_demo_mode_seen', '1');
     sessionStorage.setItem('crewcheck_roster', JSON.stringify(data));
-    localStorage.setItem('crewcheck_planned_roster_snapshot_v2:synthetic-a', JSON.stringify(planned));
+    localStorage.setItem('crewcheck_planned_roster_snapshot_v2:SYNTHETIC-A', JSON.stringify(planned));
     const stay = (eventId, stayDate, airport, hotelName, room) => ({ eventId, signature: eventId, draft: { stayDate, airport, hotelName, room } });
     localStorage.setItem('crewcheck_stay_editor_v2:SYNTHETIC-A', JSON.stringify({ version: 2, accountId: 'SYNTHETIC-A', stays: { a: stay('a', '2031-12-01', '', 'Synthetic Inn', '512'), b: stay('b', '2031-12-06', '', 'Synthetic Inn', '8') } }));
     localStorage.setItem('crewcheck:life:account:v2:synthetic-a:crewcheck:life:gym-visits:v1', JSON.stringify([{ date: '2031-12-02', gym: 'Synthetic Gym' }, { date: '2031-11-02', gym: 'Synthetic Gym' }]));
-  }, { data: active, planned: { version: 2, owner: 'synthetic-a', period: { year: 2031, month: 12 }, roster: published, source: 'synthetic.pdf', capturedAt: '2031-11-25T10:00:00Z', fingerprint: rosterFingerprint(published) } });
+  }, { data: active, planned: { version: 2, owner: 'SYNTHETIC-A', period: { year: 2031, month: 12 }, roster: published, source: 'synthetic.pdf', capturedAt: '2031-11-25T10:00:00Z', fingerprint: rosterFingerprint(published) } });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const errors = [];
