@@ -59,8 +59,65 @@ for(const order of [[0,1],[1,0]]){
  for(const index of order){now++;releases[index]({status:index?429:200,ok:!index,json:async()=>({})});await requests[index];}
  assert.equal(state('airlabs').counts.networkAttempts,2);assert.equal(state('airlabs').counts.httpResponses,2);assert.equal(state('airlabs').counts.httpErrorResponses,1);
  assert.equal(scope.providerAvailable('airlabs',['AIRLABS_API_KEY']),false,'both concurrent completion orders preserve failure cooldown');
- now+=30_000;assert.equal(scope.providerAvailable('airlabs',['AIRLABS_API_KEY']),true);
+ now+=30_000;assert.equal(scope.providerAvailable('airlabs',['AIRLABS_API_KEY']),false,'unknown 429 is not a reason to retry every 30s');
+ now+=270_000;assert.equal(scope.providerAvailable('airlabs',['AIRLABS_API_KEY']),true);
 }
+
+
+// Provider application error codes are explicit and sanitized. All calls below use
+// the production jsonFetch/health/cooldown boundary, with synthetic responses only.
+for (const [provider,status,code,kind,delay] of [
+ ['aviationstack',429,'rate_limit_reached','rate-limit',60_000],
+ ['aviationstack',429,'daily_usage_limit_reached','daily-quota',6*3_600_000],
+ ['aviationstack',429,'usage_limit_reached','monthly-quota',24*3_600_000],
+ ['aviationstack',429,'UNRECOGNIZED_PRIVATE_VALUE','limit-unknown',5*60_000],
+ ['airlabs',200,'minute_limit_exceeded','rate-limit',60_000],
+ ['airlabs',200,'hour_limit_exceeded','hourly-quota',3_600_000],
+ ['airlabs',200,'month_limit_exceeded','monthly-quota',24*3_600_000],
+ ['airlabs',200,'unknown_api_key','access-error',3_600_000],
+ ['airlabs',200,'not_found','no-data',30_000],
+ ['airlabs',429,'not_found','limit-unknown',5*60_000],
+ ['airlabs',200,'UNRECOGNIZED_PRIVATE_VALUE','application-error',30_000],
+ ['airlabs',401,null,'access-error',3_600_000],
+ ['airlabs',503,null,'http-error',30_000],
+]) {
+ reset();const key=provider==='airlabs'?'AIRLABS_API_KEY':'AVIATIONSTACK_API_KEY';scope.process.env[key]='SYNTHETIC_SECRET';
+ scope.fetch=async()=>({status,ok:status===200,json:async()=>code?{error:{code,message:'SYNTHETIC_SECRET'}}:{}});
+ await scope.jsonFetch('https://synthetic.invalid',{},100,provider);
+ const observation=scope.radarHealth.get(provider);
+ assert.equal(observation.lastProviderErrorKind,kind);
+ assert.equal(observation.cooldownUntil,now+delay);
+ assert.equal(scope.providerAvailable(provider,[key]),false);
+ scope.markProvider(provider,true,200); // Success from an already in-flight request.
+ assert.equal(scope.providerAvailable(provider,[key]),false);
+ now+=delay-1;assert.equal(scope.providerAvailable(provider,[key]),false);
+ now++;assert.equal(scope.providerAvailable(provider,[key]),true);
+ assert.doesNotMatch(JSON.stringify(observation),/SYNTHETIC_SECRET|UNRECOGNIZED_PRIVATE_VALUE|synthetic\.invalid/);
+ admin=true;scope.configuredProviders=()=>[{key:provider,available:true}];scope.handleRadarHealth({},{});
+ assert.equal(health.body.providers[0].lastProviderErrorKind,kind);
+ assert.doesNotMatch(JSON.stringify(health.body),/SYNTHETIC_SECRET|UNRECOGNIZED_PRIVATE_VALUE/);
+ admin=false;scope.handleRadarHealth({},{});assert.equal(health.body.providers,undefined,'public remains aggregate-only');
+}
+for (const [retry,delay] of [['1200',1_200_000],['9999999999',24*3_600_000],['garbage',60_000],['1',60_000]]) {
+ reset();scope.fetch=async()=>({status:429,ok:false,headers:{get:()=>retry},json:async()=>({error:{code:'minute_limit_exceeded'}})});
+ await scope.jsonFetch('https://synthetic.invalid',{},100,'airlabs');
+ assert.equal(scope.radarHealth.get('airlabs').cooldownUntil,now+delay);
+}
+reset();scope.fetch=async()=>({status:200,ok:true,json:async()=>({error:{code:'not_found',message:'SYNTHETIC_SECRET'}})});
+ result=await call();assert.equal(result.ok,false);assert.equal(state('airlabs').counts.unavailableResults,1);
+ assert.equal(state('airlabs').counts.matchedWithGateResults,0);
+ assert.equal(scope.radarHealth.get('airlabs').lastProviderErrorKind,'no-data');
+ reset();scope.fetch=async()=>({status:200,ok:true,json:async()=>null});
+ result=await call();assert.equal(result.ok,false);assert.equal(state('airlabs').counts.matchedWithGateResults,0);
+reset();scope.process.env.AVIATIONSTACK_API_KEY='SYNTHETIC_SECRET';scope.envAny=keys=>keys.includes('AVIATIONSTACK_API_KEY')?'SYNTHETIC_SECRET':'';
+scope.selectAviationstackOccurrence=()=>{throw Error('error payload cannot become occurrence evidence');};
+vm.runInContext(extract('providerAviationstack'),scope);
+scope.fetch=async()=>({status:200,ok:true,json:async()=>({error:{code:'rate_limit_reached'},data:[{departure:{gate:'QA99'}}]})});
+result=await scope.providerAviationstack({...scope.buildFlightContext('LA8138'),gateQueryEvidence:identity},100);
+assert.equal(result.ok,false);assert.equal(state('aviationstack').counts.unavailableResults,1);
+assert.equal(state('aviationstack').counts.matchedWithGateResults,0);
+assert.equal(scope.radarHealth.get('aviationstack').lastProviderErrorKind,'rate-limit');
+
 
 reset();mode='http';scope.process.env.CREWCHECK_FLIGHT_STATUS_URL='https://synthetic.invalid/{flight}';scope.envAny=keys=>keys.includes('CREWCHECK_FLIGHT_STATUS_URL')?'https://synthetic.invalid/{flight}':'';
 vm.runInContext(extract('providerCustom'),scope);
