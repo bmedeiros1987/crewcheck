@@ -4,11 +4,11 @@ import fs from 'node:fs';import path from 'node:path';import {build} from 'esbui
 const dir=fs.mkdtempSync(path.join(process.cwd(),'.duty-delay-'));
 try{
  const out=path.join(dir,'fixture.cjs');
- await build({stdin:{contents:`export * from './client/src/lib/dutyDelay';export {delayFromDeparture} from './client/src/lib/dutyChoices';export {marginBand,marginNotice} from './client/src/lib/useDutyMarginPulse';export {rosterDutySummary,delayReason} from './client/src/lib/rosterDutySummary';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';`,resolveDir:process.cwd(),loader:'tsx'},outfile:out,bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{'@':path.resolve('client/src'),'@shared':path.resolve('shared')},loader:{'.css':'empty','.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env':'{}'},logLevel:'error'});
+ await build({stdin:{contents:`export * from './client/src/lib/dutyDelay';export {delayFromDeparture} from './client/src/lib/dutyChoices';export {marginBand,marginNotice,currentMarginNotice,marginNoticeIdentity,readMarginLedger,saveMarginLedger} from './client/src/lib/useDutyMarginPulse';export {rosterDutySummary,delayReason} from './client/src/lib/rosterDutySummary';export {buildCanonicalRosterEvents} from './client/src/lib/canonicalRoster';`,resolveDir:process.cwd(),loader:'tsx'},outfile:out,bundle:true,platform:'node',format:'cjs',jsx:'automatic',alias:{'@':path.resolve('client/src'),'@shared':path.resolve('shared')},loader:{'.css':'empty','.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env':'{}'},logLevel:'error'});
  const m=createRequire(import.meta.url)(out);
  // Departure 07:00 in Brasília.
  const leg={startDateTime:'2026-10-21T10:00:00.000Z',origin:'BSB'},at=t=>Date.parse(`2026-10-21T${t}:00Z`);
- const read=(status,updated,departure,extra={})=>({...(status.length===1?{statusCode:status}:{status}),updatedAt:at(updated),operationalDeparture:departure,...extra});
+ const read=(status,updated,departure,extra={})=>({provider:'cirium-flex',...(status.length===1?{statusCode:status}:{status}),updatedAt:at(updated),operationalDeparture:departure,...extra});
  const pick=d=>d&&[d.minutes,d.kind];
  for(const zone of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
   process.env.TZ=zone;
@@ -61,18 +61,36 @@ try{
  const base=m.rosterDutySummary(events,events[0]),key=base.choiceKey,duty=(delay,choice={})=>m.rosterDutySummary(events,events[0],null,{[key]:choice},delay?{[key]:delay}:{});
  assert.equal(base.marginMinutes,45);assert.equal(m.delayReason(base),'');
  const tight=duty(waiting);assert.deepEqual([tight.marginMinutes,tight.limitEnd,tight.engineStopLimit],[5,base.limitEnd,base.engineStopLimit]);
- assert.equal(m.delayReason(tight),'Às 07:40, QA1234 ainda constava como não decolado: atraso deduzido de 40 min.');
+ assert.equal(m.delayReason(tight,at('10:41')),'Às 07:40, QA1234 ainda constava como não decolado: atraso deduzido de 40 min.');
  assert.equal(duty(waiting,{delay:'20'}).delayMinutes,40);const stated=duty(waiting,{delay:'50'});assert.equal(stated.marginMinutes,-5);assert.equal(stated.delayEvidence,null);assert.match(m.delayReason(stated),/informado por você/);
  // An unreadable instant never breaks the home card.
  const broken=events.map(e=>({...e,canonical:{...e.canonical,startDateTime:'unknown'}}));assert.deepEqual(m.rosterDutySummary(broken,broken[0])?.legs??[],[]);
  // The notice: only with a calculated margin, provisional until confirmed, one per band.
  assert.deepEqual([null,60,59,29,14,-1].map(m.marginBand),['','','60','30','15','over']);
- const notice=m.marginNotice(tight);assert.equal(notice.title,'Margem de 5 min até o limite (provisória)');assert.match(notice.detail,/Corte dos motores até 16:30, horário de Brasília\. Às 07:40, QA1234.*não autorização/);
+ const notice=m.marginNotice(tight,at('10:41'));assert.equal(notice.title,'Margem de 5 min até o limite (provisória)');assert.match(notice.detail,/Corte dos motores até 16:30, horário de Brasília\. Às 07:40, QA1234.*não autorização/);
  const loose=m.marginNotice({...stated,presentationUnverified:true});assert.match(loose.title,/\(provisório\)$/);assert.match(loose.detail,/Confira a apresentação \d\d:\d\d, lida na importação/);assert.doesNotMatch(m.marginNotice(stated).detail,/lida na importação/);
  assert.equal(m.marginNotice(duty(waiting,{composition:'relief'})),null);assert.match(m.marginNotice(stated).title,/passa 5 min do limite/);
+ // Source: only an allowed one moves the forecast. OAG, an unnamed source or a status taken from either is refused.
+ for(const extra of [{provider:'oag'},{provider:undefined},{provider:'unknown'},{provenance:{fields:{status:{provider:'oag'}}}},{provider:'oag',provenance:{fields:{status:{provider:'cirium-flex'}}}}])
+  for(const s of [read('Programado','10:40',undefined,extra),read('Em voo','10:55','2026-10-21T10:50:00Z',{actualDepartureUtc:'2026-10-21T10:50:00Z',...extra})]){assert.equal(m.legDelay(leg,0,s,s.updatedAt),null,JSON.stringify(extra));assert.deepEqual(m.journeyDelay(legs,only(0,s),s.updatedAt,waiting),waiting);}
+ assert.equal(waiting.source,'cirium-flex');assert.equal(m.legDelay(leg,0,read('Programado','10:40',undefined,{provider:'flightaware',provenance:{fields:{status:{provider:'cirium-flex'}}}}),at('10:42')).source,'cirium-flex');
+ // Freshness: 30 min, except an effective departure. An unnamed saved reading is expired. Expiry never gives margin back.
+ assert.deepEqual([m.delayExpired(waiting,at('11:10')),m.delayExpired(waiting,at('11:11')),m.delayExpired(fixed,at('15:00')),m.delayExpired({...waiting,source:undefined},at('10:41')),m.delayExpired(null)],[false,true,false,true,false]);
+ assert.equal(duty(waiting).marginMinutes,5);assert.match(m.delayReason(tight,at('11:11')),/^Leitura vencida: às 07:40, QA1234 indicava 40 min de atraso\. A previsão mantém/);
+ const confirmed=duty(waiting,{composition:'simple',acclimatization:'acclimatized'});assert.doesNotMatch(m.marginNotice(confirmed,at('10:41')).title,/provis/);assert.match(m.marginNotice(confirmed,at('11:11')).title,/provisória/);
+ // Notices: an expired reading keeps one already raised and never starts another; the published margin still warns.
+ const id=band=>m.marginNoticeIdentity(key,band).id,current=(d,ledger,clock,planned=base)=>m.currentMarginNotice(d,()=>planned,ledger,at(clock));
+ assert.equal(current(tight,{},'10:41').band,'15');
+ const old=current(tight,{},'12:00');assert.deepEqual([old.band,old.id],['60',id('60')]);assert.match(old.title,/Margem de 45 min/);assert.match(old.detail,/Leitura vencida/);
+ assert.deepEqual([current(tight,{[id('15')]:1},'12:00').band,current(tight,{},'12:00',{...base,marginMinutes:90}),current({...base,marginMinutes:90},{},'12:00')],['15',null,null]);
+ assert.equal(current(duty(fixed),{},'15:00').band,'30');
+ const book=new Map(),shelf={getItem:k=>book.get(k)??null,setItem:(k,v)=>void book.set(k,v)};
+ m.saveMarginLedger(shelf,'a','x',2);m.saveMarginLedger(shelf,'a','x',1);assert.deepEqual([m.readMarginLedger(shelf,'a'),m.readMarginLedger(shelf,'b')],[{x:2},{}]);
+ book.set('crewcheck_duty_margin_notices_v1:a','{bad');assert.deepEqual(m.readMarginLedger(shelf,'a'),{});
  // Saved per account; damaged data is ignored.
  const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>void store.set(k,v)};
  assert.equal(m.saveDutyDelay(storage,'a',key,waiting),true);assert.deepEqual(m.readDutyDelays(storage,'a'),{[key]:waiting});m.saveDutyDelay(storage,'a',key,fixed);assert.deepEqual(m.readDutyDelays(storage,'a'),{[key]:fixed});assert.deepEqual(m.readDutyDelays(storage,'b'),{});assert.equal(m.saveDutyDelay(storage,null,key,waiting),false);
  store.set('crewcheck_duty_delays_v1:a','{"x":{"leg":0,"minutes":-4,"kind":"waiting","at":1},"y":null}');assert.deepEqual(m.readDutyDelays(storage,'a'),{});
- console.log('PASS duty delay: status, clocks, inheritance, margin and notice');
+ store.set('crewcheck_duty_delays_v1:a',JSON.stringify({x:{...waiting,source:'oag'}}));assert.deepEqual(m.readDutyDelays(storage,'a'),{},'a saved OAG reading is dropped');
+ console.log('PASS duty delay: source, freshness, status, clocks, inheritance, margin and one notice per band');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

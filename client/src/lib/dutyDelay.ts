@@ -4,14 +4,29 @@ import { airportTimeZone } from '../../../shared/airport-timezones.mjs';
  * It moves the forecast only; the regulation limit never depends on it. */
 export type FlightStatusSnapshot = {
   statusCode?: string; status?: string; cancelled?: boolean; operationalDeparture?: string; actualDepartureUtc?: string; updatedAt?: number;
-  provenance?: { fields?: { status?: { receivedAt?: unknown } } } | null;
+  provider?: string; provenance?: { fields?: { status?: { provider?: unknown; receivedAt?: unknown } } } | null;
 };
-export type DutyDelay = { leg: number; minutes: number; kind: 'departed' | 'waiting' | 'estimated'; at: number; /** The source named an effective departure time. */ proven?: true };
+export type DutyDelay = { leg: number; minutes: number; kind: 'departed' | 'waiting' | 'estimated'; at: number; /** The source named an effective departure time. */ proven?: true; /** Who declared the status; absent in readings saved before it was kept. */ source?: string };
 type Leg = { startDateTime: string; origin?: string };
 
 export const DUTY_DELAY_EVENT = 'crewcheck:duty-delay';
 const MAX_AGE_MS = 30 * 60_000; // same limit the radar uses to accept a source reading
 const MAX_DELAY = 1440;
+/** Sources whose status may move the duty forecast. OAG is out: its data is under a
+ * restricted evaluation licence. An unnamed source is refused as well. */
+const DELAY_SOURCES: ReadonlySet<unknown> = new Set(['cirium-sky', 'cirium-flex', 'flightaware', 'aviationstack', 'airlabs', 'aerodatabox', 'custom']);
+
+/** The status can come from another source than the merged reading: both must be allowed. */
+function delaySource(snapshot: FlightStatusSnapshot): string | null {
+  const field = snapshot.provenance?.fields?.status?.provider, named = [snapshot.provider, field].filter(item => item !== undefined && item !== null);
+  return named.length && named.every(item => DELAY_SOURCES.has(item)) ? String(field ?? snapshot.provider) : null;
+}
+/** An old reading stays in the forecast, because dropping it would add margin without
+ * evidence, but it is shown as expired and raises no new notice. An effective departure
+ * is a fact and does not expire. */
+export function delayExpired(delay: DutyDelay | null | undefined, now = Date.now()): boolean {
+  return Boolean(delay && (!delay.source || !delay.proven && now - delay.at > MAX_AGE_MS));
+}
 
 /** Sources declare a code (Cirium Sky) or a label (Cirium Flex, FlightAware). Anything else is unknown. */
 function flightState(snapshot: FlightStatusSnapshot): 'ground' | 'gone' | null {
@@ -35,7 +50,8 @@ function departureInstant(value: unknown, leg: Leg, scheduled: number): number {
 
 /** Only a declared, recent status counts. Silence after the departure time is not a delay. */
 export function legDelay(leg: Leg, index: number, snapshot: FlightStatusSnapshot | null | undefined, now: number): DutyDelay | null {
-  if (!snapshot) return null;
+  const source = snapshot && delaySource(snapshot);
+  if (!snapshot || !source) return null;
   // A status kept from another source is as old as its own receipt, not as the merged reading.
   const own = Date.parse(String(snapshot.provenance?.fields?.status?.receivedAt ?? '')), reading = Number(snapshot.updatedAt);
   const at = Number.isFinite(own) ? Math.min(own, reading) : reading, scheduled = Date.parse(leg.startDateTime), state = flightState(snapshot);
@@ -44,13 +60,13 @@ export function legDelay(leg: Leg, index: number, snapshot: FlightStatusSnapshot
   const late = (value: number) => Math.min(MAX_DELAY, Math.max(0, Math.floor((value - scheduled) / 60_000)));
   if (state === 'gone' && /(?:Z|[+-]\d{2}:\d{2})$/.test(String(snapshot.actualDepartureUtc || ''))) {
     const actual = Date.parse(snapshot.actualDepartureUtc!);
-    if (actual <= reading && Math.abs(actual - scheduled) <= MAX_DELAY * 60_000) return { leg: index, minutes: late(actual), kind: 'departed', at, proven: true };
+    if (actual <= reading && Math.abs(actual - scheduled) <= MAX_DELAY * 60_000) return { leg: index, minutes: late(actual), kind: 'departed', at, proven: true, source };
   }
-  if (state === 'gone') return Number.isFinite(departure) && departure <= reading ? { leg: index, minutes: late(departure), kind: 'departed', at } : null;
+  if (state === 'gone') return Number.isFinite(departure) && departure <= reading ? { leg: index, minutes: late(departure), kind: 'departed', at, source } : null;
   const estimated = Number.isFinite(departure) ? late(departure) : 0;
   // Overdue is measured at the reading, the last moment the source said "not departed".
   const overdue = late(at);
-  return overdue > estimated ? { leg: index, minutes: overdue, kind: 'waiting', at } : { leg: index, minutes: estimated, kind: 'estimated', at };
+  return overdue > estimated ? { leg: index, minutes: overdue, kind: 'waiting', at, source } : { leg: index, minutes: estimated, kind: 'estimated', at, source };
 }
 /** Only an effective departure time may lower a known delay, on the same flight or
  * on the next one. Conflicting readings without it can raise the delay, never give
@@ -74,7 +90,7 @@ export function readDutyDelays(storage: Pick<Storage, 'getItem'>, accountId?: st
   try {
     const saved = JSON.parse(storage.getItem(key) || '{}');
     return Object.fromEntries(Object.entries((saved || {}) as Record<string, any>).filter(([, item]) => Number.isInteger(item?.leg) && Number.isInteger(item?.minutes)
-      && item.minutes >= 0 && item.minutes <= MAX_DELAY && Number.isFinite(item?.at) && [undefined, true].includes(item?.proven) && ['departed', 'waiting', 'estimated'].includes(item?.kind))) as Record<string, DutyDelay>;
+      && item.minutes >= 0 && item.minutes <= MAX_DELAY && Number.isFinite(item?.at) && [undefined, true].includes(item?.proven) && (item?.source === undefined || DELAY_SOURCES.has(item.source)) && ['departed', 'waiting', 'estimated'].includes(item?.kind))) as Record<string, DutyDelay>;
   } catch { return {}; }
 }
 export function saveDutyDelay(storage: Pick<Storage, 'getItem' | 'setItem'>, accountId: string | null | undefined, journey: string, delay: DutyDelay): boolean {

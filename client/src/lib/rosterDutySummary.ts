@@ -3,7 +3,7 @@ import { automaticCompositionDefault, regulationAutomaticAssessment, regulationA
 import type { LegalProfileSummary } from './actRules';
 import { nightLimitForJourney } from './complianceEngine';
 import type { NightDutyLimit } from './nightMonitor';
-import type { DutyDelay } from './dutyDelay';
+import { delayExpired, type DutyDelay } from './dutyDelay';
 import { resolvePerDiemRule } from './financialRules';
 
 export type FlightScope = 'domestic' | 'regional' | 'international';
@@ -177,11 +177,12 @@ export function nightLimitReason(duty: Pick<RosterDutySummary, 'nightLimit' | 'd
 }
 
 /** One sentence on the applied delay, with the time of the reading. */
-export function delayReason(duty: Pick<RosterDutySummary, 'delayMinutes' | 'delayEvidence' | 'legs'>): string {
+export function delayReason(duty: Pick<RosterDutySummary, 'delayMinutes' | 'delayEvidence' | 'legs'>, now = Date.now()): string {
   if (!duty.delayMinutes) return '';
   const evidence = duty.delayEvidence;
   if (!evidence) return `Atraso de ${duty.delayMinutes} min informado por você.`;
   const flight = duty.legs[evidence.leg]?.flight || 'Voo', read = civil(new Date(evidence.at).toISOString()).slice(11);
+  if (delayExpired(evidence, now)) return `Leitura vencida: às ${read}, ${flight} indicava ${duty.delayMinutes} min de atraso. A previsão mantém esse atraso até uma nova leitura.`;
   const state = evidence.kind === 'departed' ? 'saiu' : evidence.kind === 'waiting' ? 'ainda constava como não decolado' : 'está previsto';
   return evidence.kind === 'waiting' ? `Às ${read}, ${flight} ${state}: atraso deduzido de ${duty.delayMinutes} min.` : `${flight} ${state} com ${duty.delayMinutes} min de atraso (status do voo às ${read}).`;
 }
