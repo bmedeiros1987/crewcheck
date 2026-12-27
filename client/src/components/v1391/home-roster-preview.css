@@ -89,3 +89,7 @@ html body #root .cz-app[data-version] .cc-home-roster-journey .cc-home-roster-le
 html body #root .cz-app[data-version] .cc-home-roster-journey :is(input,select) { width:100%; max-width:10rem; min-height:44px; padding:6px 12px; border:1px solid var(--cc-review-border,#294258); border-radius:10px; background:var(--cc-review-subtle,#172537); color:var(--cc-review-text,#edf4fb); font-size:max(16px,calc(1rem * var(--cc-text-scale,1))); }
 .cc-home-roster-departure { display:flex; flex-wrap:wrap; gap:6px; }
 html body #root .cz-app[data-version] .cc-home-roster-departure select { max-width:100%; }
+/* Night limit: the reason stays folded so the card shows only the two times. */
+.cc-home-roster-why>summary { display:flex; align-items:center; min-height:44px; cursor:pointer; text-decoration:underline; }
+.cc-home-roster-why>p+p { margin-top:6px!important; }
+html body #root .cz-app[data-version] .cc-home-roster-why :is(summary,p) { font-size:calc(.85rem * var(--cc-text-scale,1))!important; }

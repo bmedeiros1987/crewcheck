@@ -6,12 +6,12 @@ import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embe
 import { minimumRestMinutes } from '../../../shared/minimumRest.mjs';
 import { civilClock, civilDate, hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
 import { reviewDayOffStarts, type DayOffStartReview } from './dayOffStart';
-import { buildNightMonitor, type NightMonitor } from './nightMonitor';
+import { buildNightMonitor, looksLikeExtraReturn, type NightDutyLimit, type NightMonitor } from './nightMonitor';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
 import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type LegalProfileSummary } from './actRules';
 import { getRosterCodeDefinition } from './rosterCodes';
-import { buildCanonicalRosterEvents } from './canonicalRoster';
+import { buildCanonicalRosterEvents, type CanonicalRosterEvent } from './canonicalRoster';
 import { measureCanonicalDuty } from './canonicalDutyMeasurement';
 import {
   // Importado sob alias de propósito: no estado preparado, o passo v14.3.95
@@ -165,6 +165,26 @@ export function analyzeNightMonitor(roster: CrewRoster): NightMonitor & { legalR
   const events = buildCanonicalRosterEvents(roster);
   const sequence = publishedNightJourneySequence(events, isActiveDuty, nightOps.resetAfterFreeHours, hasMadrugadaDuty);
   return { ...buildNightMonitor(sequence, events, nightOps, roster.base), legalReference: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}` };
+}
+
+/**
+ * Passar da meia-noite nesta jornada seria uma madrugada acima do limite? Reconta a escala, com os mesmos
+ * critérios do painel, como se a jornada chegasse a 00:00 do dia seguinte à apresentação.
+ */
+export function nightLimitForJourney(events: readonly CanonicalRosterEvent[], journeyId: string, nextMidnight: number, profile?: LegalProfileSummary | null): NightDutyLimit | null {
+  const flights = events.filter(event => event.journeyId === journeyId && event.kind === 'flight');
+  const last = flights.reduce<CanonicalRosterEvent | null>((latest, event) => !latest || Date.parse(event.endDateTime) > Date.parse(latest.endDateTime) ? event : latest, null);
+  if (!last || !Number.isFinite(Date.parse(last.endDateTime))) return null;
+  const { nightOps } = getActRulesForProfile(profile || { role: 'cabin' } as LegalProfileSummary);
+  const reach = new Date(Math.max(Date.parse(last.endDateTime), nextMidnight + 60_000)).toISOString();
+  const base = last.publishedDay.base;
+  const supposed = events.map(event => event === last ? { ...event, endDateTime: reach } : event);
+  const monitor = buildNightMonitor(publishedNightJourneySequence(supposed, isActiveDuty, nightOps.resetAfterFreeHours, hasMadrugadaDuty), supposed, nightOps, base);
+  const position = (nights: { journeyId: string }[]) => nights.findIndex(night => night.journeyId === journeyId) + 1;
+  const inRow = Math.max(0, ...monitor.runs.map(position)), inWindow = Math.max(0, ...monitor.windows.map(window => position(window.nights)));
+  const allowedExtra = inRow === nightOps.maxConsecutive + 1 && looksLikeExtraReturn(flights, base);
+  const streak = inRow > nightOps.maxConsecutive && !allowedExtra ? inRow : null, window = inWindow > nightOps.maxIn168h ? inWindow : null;
+  return streak || window ? { streak, window, operating: flights.some(event => String(event.leg?.workType || '').toUpperCase() !== 'PS') } : null;
 }
 
 export interface GymRecommendation {

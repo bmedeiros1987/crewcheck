@@ -1,6 +1,8 @@
 import { regulationProgramDay } from '@shared/regulationScenarioPrefill.mjs';
 import { automaticCompositionDefault, regulationAutomaticAssessment, regulationAutomaticContext, type AutomaticRegulationForm } from './regulationAutomaticScenario';
 import type { LegalProfileSummary } from './actRules';
+import { nightLimitForJourney } from './complianceEngine';
+import type { NightDutyLimit } from './nightMonitor';
 import type { DutyDelay } from './dutyDelay';
 import { resolvePerDiemRule } from './financialRules';
 
@@ -43,7 +45,12 @@ export type RosterDutySummary = {
   dutyEnd: string;
   dutyEndPublished: boolean;
   postFlightMinutes: number | null;
+  /** The limit that comes first: duty time or, when set in nightLimit, 23:59. */
   limitEnd: string;
+  /** Duty-time limit alone; empty when it was not calculated. */
+  dutyTimeLimit: string;
+  /** Set when working past midnight would exceed a night limit before the duty-time limit. */
+  nightLimit: NightDutyLimit | null;
   engineStopLimit: string;
   flightScope: FlightScope | null;
   marginMinutes: number | null;
@@ -63,6 +70,20 @@ export type RosterDutySummary = {
 };
 
 const civil = (iso: string | null) => iso ? new Date(Date.parse(iso) - 180 * 60_000).toISOString().slice(0, 16) : '';
+
+const shift = (stamp: string, minutes: number) => new Date(Date.parse(`${stamp}Z`) + minutes * 60_000).toISOString().slice(0, 16);
+/** Without a duty-time limit, the longest simple-crew duty tells whether midnight is within reach. */
+const REACH_MINUTES = 13 * 60;
+
+/** Night work starts at 00:00, so a duty that may not enter it ends by 23:59 of the report day. */
+function nightCap(events: readonly any[], journeyId: string, start: string, dutyTimeLimit: string, profile?: LegalProfileSummary | null): { end: string; limit: NightDutyLimit } | null {
+  if (!start) return null;
+  const end = `${start.slice(0, 10)}T23:59`;
+  if ((dutyTimeLimit || shift(start, REACH_MINUTES)) <= end) return null;
+  const canonical = [...new Map(events.filter(item => item?.canonical?.id && item.canonical.journeyId).map(item => [item.canonical.id, item.canonical])).values()];
+  const limit = nightLimitForJourney(canonical, journeyId, Date.parse(`${end}:00-03:00`) + 60_000, profile);
+  return limit && { end, limit };
+}
 
 type Context = ReturnType<typeof regulationAutomaticContext>;
 
@@ -112,18 +133,23 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
   if (!context.scoped) return null;
   const { choiceKey, choice, scope, form, delayEvidence, legs } = dutyScenario(context, event.canonical.journeyId, choices, delays);
   const { assessment, toConfirm, unsupported, limited } = gatedDutyAssessment(context, form, profile);
+  const dutyEnd = civil(assessment.projectedDutyEnd) || context.form.plannedEnd, dutyTimeLimit = limited ? civil(assessment.normalDutyEnd) : '';
+  const night = nightCap(events, event.canonical.journeyId, context.form.presentation || legs[0]?.departure || '', dutyTimeLimit, profile);
+  const cut = night && context.legs.at(-1)?.workType?.toUpperCase() === 'OP' && context.form.postFlight ? shift(night.end, -Number(context.form.postFlight)) : '';
   return {
     journeyId: event.canonical.journeyId,
     choiceKey,
     presentation: context.form.presentation,
     presentationUnverified: Boolean(context.unverifiedReport),
-    dutyEnd: civil(assessment.projectedDutyEnd) || context.form.plannedEnd,
+    dutyEnd,
     dutyEndPublished: context.plannedEndSource === 'published_release',
     postFlightMinutes: context.form.postFlight ? Number(context.form.postFlight) : null,
-    limitEnd: limited ? civil(assessment.normalDutyEnd) : '',
-    engineStopLimit: limited ? civil(assessment.engineStopLimit) : '',
+    limitEnd: night ? night.end : dutyTimeLimit,
+    dutyTimeLimit,
+    nightLimit: night?.limit || null,
+    engineStopLimit: night ? cut : limited ? civil(assessment.engineStopLimit) : '',
     flightScope: scope,
-    marginMinutes: assessment.marginMinutes === null ? null : Math.floor(assessment.marginMinutes),
+    marginMinutes: night ? dutyEnd ? (Date.parse(`${night.end}Z`) - Date.parse(`${dutyEnd}Z`)) / 60_000 : null : assessment.marginMinutes === null ? null : Math.floor(assessment.marginMinutes),
     toConfirm,
     unsupported,
     confirmed: Boolean(choice.composition && choice.acclimatization),
@@ -134,6 +160,19 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     composition: form.composition,
     acclimatization: form.acclimatization === 'unknown' ? '' : form.acclimatization,
   };
+}
+
+/** Why the duty ends at 23:59, for the folded details of the card. */
+export function nightLimitReason(duty: Pick<RosterDutySummary, 'nightLimit' | 'dutyTimeLimit'>): string[] {
+  const night = duty.nightLimit;
+  if (!night) return [];
+  const facts = [night.streak && `a ${night.streak}ª madrugada seguida (máximo 2)`, night.window && `a ${night.window}ª em 168 h (máximo 4)`].filter(Boolean).join(' e ');
+  const extra = night.window ? 'Voltar à base como extra também não é permitido: a exceção vale só para a 3ª seguida.'
+    : night.streak! > 3 ? 'Voltar à base como extra também não é permitido: a exceção vale só para a 3ª.'
+      : night.operating ? 'Voltar à base como extra também não é permitido, porque há etapa como tripulante nesta jornada.'
+        : 'A exceção é voltar à base contratual como extra a serviço, encerrando a jornada.';
+  return [`Passar da meia-noite seria ${facts}.`, extra,
+    `Não é o limite de duração da jornada${duty.dutyTimeLimit ? `, que iria até ${duty.dutyTimeLimit.slice(11)}` : ''}.`];
 }
 
 /** One sentence on the applied delay, with the time of the reading. */

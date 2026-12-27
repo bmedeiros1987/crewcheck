@@ -16,11 +16,11 @@ export function marginBand(minutes: number | null): string {
 export function marginNotice(duty: RosterDutySummary) {
   const band = marginBand(duty.marginMinutes);
   if (!band) return null;
-  const margin = duty.marginMinutes!, over = margin < 0, sure = duty.confirmed && !duty.presentationUnverified, provisional = sure ? '' : ' (provisória)';
+  const margin = duty.marginMinutes!, over = margin < 0, sure = Boolean(duty.nightLimit) || duty.confirmed && !duty.presentationUnverified, limit = duty.nightLimit ? 'limite de madrugadas' : 'limite', provisional = sure ? '' : ' (provisória)';
   return {
     band,
-    title: over ? `Jornada prevista passa ${-margin} min do limite${sure ? '' : ' (provisório)'}` : `Margem de ${margin} min até o limite${provisional}`,
-    detail: [duty.engineStopLimit && `Corte dos motores até ${duty.engineStopLimit.slice(11)}, horário de Brasília.`, delayReason(duty), duty.presentationUnverified && `Confira a apresentação ${duty.presentation.slice(11)}, lida na importação.`, 'Referência calculada, não autorização.'].filter(Boolean).join(' '),
+    title: over ? `Jornada prevista passa ${-margin} min do ${limit}${sure ? '' : ' (provisório)'}` : `Margem de ${margin} min até o ${limit}${provisional}`,
+    detail: [duty.engineStopLimit && `Corte dos motores até ${duty.engineStopLimit.slice(11)}, horário de Brasília.`, delayReason(duty), duty.presentationUnverified && !duty.nightLimit && `Confira a apresentação ${duty.presentation.slice(11)}, lida na importação.`, 'Referência calculada, não autorização.'].filter(Boolean).join(' '),
   };
 }
 
