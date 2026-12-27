@@ -11,7 +11,8 @@ const js=bundled.outputFiles.find(f=>f.path.endsWith('.js')).text,css=bundled.ou
 const html=version=>`<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main><label>Rascunho<input id="draft"></label><p id="operation">Importação sintética em curso</p><div id="notice"></div></main><script src="/assets/app-${version}.js"></script>`;
 assert.notEqual(stampServiceWorkerBuild(raw,html('a')).buildId,stampServiceWorkerBuild(raw,html('b')).buildId,'same public version + new bundle must change worker bytes');
 assert.throws(()=>stampServiceWorkerBuild(raw,'<p>announcement only</p>'),'announcement without served entry is not downloadable');
-let stage='a',missing=false,servedMismatch=false,htmlTamper=false;
+let stage='a',missing=false,servedMismatch=false,htmlTamper=false,rootMode='ok';
+const probes=[];
 const server=http.createServer((req,res)=>{res.setHeader('cache-control','no-store');if(req.url==='/sw.js'){res.setHeader('content-type','text/javascript');res.end(stampServiceWorkerBuild(raw,html(stage),['/assets/pdf-dynamic.js','/assets/pdf.worker.mjs']).source);}
  else if(req.url==='/crewcheck-gate-receiver-offline.js'){res.setHeader('content-type','text/javascript');res.end(fs.readFileSync('client/public/crewcheck-gate-receiver-offline.js','utf8'));}
  else if(req.url==='/crewcheck-push-offline.js'){res.setHeader('content-type','text/javascript');res.end(push);}
@@ -19,7 +20,14 @@ const server=http.createServer((req,res)=>{res.setHeader('cache-control','no-sto
  else if(req.url?.startsWith('/assets/')){res.setHeader('content-type','text/javascript');res.end(js+`;window.fixtureVersion=${JSON.stringify(req.url.match(/app-(\w+)\.js/)?.[1])};`);}
  else if(req.url==='/manifest.json'){res.setHeader('content-type','application/json');res.end('{"name":"fixture","display":"standalone"}');}
  else if(req.url?.startsWith('/icons/')){res.setHeader('content-type','image/png');res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3WQAAAAASUVORK5CYII=','base64'));}
- else{res.setHeader('content-type','text/html');res.end(html(servedMismatch?'a':stage)+(htmlTamper?'<!-- replaced HTML with same entry -->':''));}});
+ else{
+   if(req.url==='/'){
+     probes.push({cookie:req.headers.cookie,cache:req.headers['cache-control']});
+     if(rootMode==='redirect'){res.writeHead(302,{location:'/elsewhere'});res.end();return;}
+     if(rootMode==='private')res.setHeader('cache-control','private, no-store');
+     if(rootMode==='error')res.statusCode=503;
+   }
+   res.setHeader('content-type',rootMode==='text'?'text/plain':'text/html');res.end(html(servedMismatch?'a':stage)+(htmlTamper?'<!-- replaced HTML with same entry -->':''));}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;let browser;
 let checks=2;const check=(value,label)=>{checks++;assert(value,label);};
 try{
@@ -33,6 +41,30 @@ try{
  stage='c';missing=false;servedMismatch=true;await update();await first.waitForTimeout(300);check(await first.getByRole('complementary').count()===0,'worker build mismatching served index creates no offer');
  stage='cc';servedMismatch=false;htmlTamper=true;await update();await first.waitForTimeout(300);check(await first.getByRole('complementary').count()===0,'same entry but different HTML blocks readiness');
  stage='d';htmlTamper=false;await update();const notice=first.getByRole('complementary',{name:'Atualização do CrewCheck'});await notice.waitFor();await second.getByRole('complementary').waitFor();
+ // Publication can change after install, without a replacement worker being available yet.
+ const publication=()=>first.evaluate(async()=>{
+   const waiting=(await navigator.serviceWorker.ready).waiting;
+   return new Promise(resolve=>{const channel=new MessageChannel();channel.port1.onmessage=e=>resolve(e.data);
+     waiting.postMessage({type:'CREWCHECK_UPDATE_INFO'},[channel.port2]);});
+ });
+ htmlTamper=true;check((await publication()).ready===false,'served HTML changed after download blocks the old cached offer');
+ htmlTamper=false;
+ for(const mode of ['redirect','private','error','text']){
+   rootMode=mode;check((await publication()).ready===false,mode+' cannot prove live publication');
+ }
+ rootMode='ok';
+ await context.addCookies([{name:'synthetic',value:'fixture',url:origin}]);probes.length=0;
+ const live=await publication();check(live.ready&&live.served,'verified public HTML plus complete download required');
+ check(probes.length>0&&probes.every(v=>!v.cookie&&/no-cache|no-store/.test(v.cache)),'public recheck omits credentials and bypasses browser cache');
+ await context.clearCookies();
+ // Roll back the served HTML between offering and the explicit tap.
+ servedMismatch=true;await notice.getByRole('button',{name:'Atualizar agora'}).click();
+ await first.waitForFunction(()=>!document.querySelector('.cc-pwa-update-notice')||document.querySelector('.cc-pwa-update-notice').textContent.includes('não foi confirmada'),null,{timeout:5000});
+ check(await first.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting)),'rolled back worker must stay waiting');
+ check(await first.locator('#draft').inputValue()==='unsaved A','refused activation keeps draft');
+ servedMismatch=false;await first.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await notice.getByRole('button',{name:'Atualizar agora'}).waitFor({timeout:5000});
+ check(await notice.count()===1,'one offer on return, no duplicate card');
  const probe=await context.newPage();await probe.goto(origin);await probe.close();
  const oldCacheName=stampServiceWorkerBuild(raw,html('a'),['/assets/pdf-dynamic.js','/assets/pdf.worker.mjs']).source.match(/const CACHE_NAME = '([^']+)'/)[1];
  const oldHtml=await first.evaluate(async name=>{const cache=await caches.open(name);return(await cache.match('/index.html')).text();},oldCacheName);check(oldHtml.includes('/assets/app-a.js'),'old controller never replaces its cached HTML with another build');
