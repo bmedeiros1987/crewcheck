@@ -8,6 +8,8 @@ on:
       - 'server.mjs'
       - 'server/radar-attempt-diagnostics.mjs'
       - 'server/radar-quota.mjs'
+      - 'server/oag-radar.mjs'
+      - 'scripts/regression-oag-reserve-key.mjs'
       - 'scripts/regression-radar-quota.mjs'
       - 'scripts/regression-radar-attempt-diagnostics.mjs'
       - 'scripts/regression-admin-radar-diagnostics.mjs'
@@ -89,6 +91,9 @@ jobs:
           TZ=America/Sao_Paulo node scripts/regression-radar-attempt-diagnostics.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-provider-cooldown.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-attempt-diagnostics.mjs
+          TZ=UTC node scripts/regression-oag-reserve-key.mjs
+          TZ=America/Sao_Paulo node scripts/regression-oag-reserve-key.mjs
+          TZ=Pacific/Auckland node scripts/regression-oag-reserve-key.mjs
           TZ=UTC node scripts/regression-radar-quota.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-quota.mjs
           TZ=UTC node scripts/regression-radar-provider-provenance.mjs

@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { createOagQuotaLedger, createOagRadarSource, oagFlightQuery, oagStatusPolicy, normalizeOagStatus } from '../server/oag-radar.mjs';
+import { verifiedRadarFields } from '../shared/radar-field-evidence.mjs';
+
+let now = Date.parse('2032-10-14T20:00:00Z');
+const identity = { flight:'LA100', origin:'JPA', destination:'CGH', departureDate:'2032-10-14', scheduledDepartureUtc:'2032-10-14T20:35:00.000Z' };
+const env = { OAG_RADAR_STATUS_ENABLED:'true', OAG_RADAR_DAILY_LIMIT:'2', OAG_RADAR_MONTHLY_LIMIT:'20',
+  OAG_FLIGHT_INFO_PRIMARY_KEY:'SYNTHETIC_PRIMARY', OAG_FLIGHT_INFO_SECONDARY_KEY:'SYNTHETIC_RESERVE' };
+const row = { carrier:{iata:'LA'}, flightNumber:100, serviceSuffix:'',
+  departure:{airport:{iata:'JPA'},date:{local:'2032-10-14',utc:'2032-10-14'},time:{local:'17:35',utc:'20:35'}},
+  arrival:{airport:{iata:'CGH'},time:{local:'19:45'}}, aircraftType:{iata:'320'},
+  statusDetails:[{state:'Scheduled',updatedAt:'2032-10-14T19:55:00Z',departure:{gate:'7',actualTerminal:'1'},arrival:{gate:'33'},equipment:{aircraftRegistrationNumber:'PR-XYZ'}}] };
+const data = { data:[row], paging:{totalPages:1} };
+const q = oagFlightQuery(identity, now);
+assert.equal(q.url.hostname,'api.oag.com'); assert.equal(q.url.searchParams.get('Content'),'Status');
+assert.equal(q.url.searchParams.get('DepartureDateTime'),identity.departureDate);
+assert.equal(q.url.searchParams.get('CarrierCode'),'LA'); assert.equal(q.url.searchParams.get('FlightNumber'),'100');
+assert.equal(q.url.searchParams.get('DepartureAirport'),'JPA'); assert.equal(q.url.searchParams.get('ArrivalAirport'),'CGH');
+assert.equal(oagFlightQuery(identity, now-3*3600000),null);
+assert.equal(oagStatusPolicy({...env,OAG_RADAR_STATUS_ENABLED:'false'}),null);
+assert.equal(oagStatusPolicy({...env,OAG_RADAR_DAILY_LIMIT:undefined}),null);
+assert.equal(oagStatusPolicy({...env,OAG_RADAR_DAILY_LIMIT:'31',OAG_RADAR_MONTHLY_LIMIT:'950'}),null);
+assert.equal(oagStatusPolicy({...env,OAG_RADAR_DAILY_LIMIT:'30',OAG_RADAR_MONTHLY_LIMIT:'951'}),null);
+assert.equal(oagStatusPolicy({...env,OAG_FLIGHT_INFO_SECONDARY_KEY:env.OAG_FLIGHT_INFO_PRIMARY_KEY}).keys.length,1);
+let result=normalizeOagStatus(data,identity,now);
+assert.equal(result.gate,'7'); assert.equal(result.sourceStatusUpdatedAt,'2032-10-14T19:55:00.000Z');
+assert.equal(result.gateUpdate,undefined); assert.equal(verifiedRadarFields(result,identity,now).gate,'');
+for(const bad of [
+  {...data,data:[row,row]}, {...data,paging:{next:'https://example.invalid'}},
+  {...data,data:[{...row,flightNumber:4546}]},
+  {...data,data:[{...row,departure:{...row.departure,time:{local:'17:35'}}}]},
+  {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],updatedAt:'2032-10-14T19:00:00Z'}]}]},
+  {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],updatedAt:'2032-10-14T20:10:00Z'}]}]},
+  {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],irregularOperationType:'Diversion'}]}]},
+]) assert.equal(normalizeOagStatus(bad,identity,now).ok,false);
+assert.equal(normalizeOagStatus({data:[{...row,statusDetails:[{...row.statusDetails[0],departure:{}}]}]},identity,now).gate,'');
+
+const allow = async () => true;
+const mockResponse = (status, body=data) => ({status,ok:status===200,json:async()=>structuredClone(body)});
+function setup(sequence, opts={}) {
+  const keys=[]; let reservations=0;
+  const source = createOagRadarSource({env:opts.env??env,now:()=>now,
+    ledger:{reserve:async()=>{reservations++;return opts.budget!==false;}},
+    fetchImpl:async(url,options)=>{assert.equal(url.hostname,'api.oag.com');keys.push(options.headers['Subscription-Key']);let next=sequence.shift();
+      if (next==='offline') throw new Error('synthetic'); if(next==='late'){now+=3000;return mockResponse(401);} return next; }
+  });
+  return { source,keys,reservations:()=>reservations };
+}
+let s=setup([mockResponse(200)]);
+assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');
+assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');
+assert.equal(s.keys.length,1); assert.equal(s.reservations(),1);
+s=setup([mockResponse(401),mockResponse(200)]);
+assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');
+assert.deepEqual(s.keys,['SYNTHETIC_PRIMARY','SYNTHETIC_RESERVE']); assert.equal(s.reservations(),2);
+assert.equal((await s.source.run(identity,{admit:allow})).gate,'7'); assert.equal(s.keys.length,2);
+for(const status of [400,403,404,429]){
+  s=setup([mockResponse(status),mockResponse(200)]);
+  assert.equal((await s.source.run(identity,{admit:allow})).ok,false); assert.equal(s.keys.length,1);
+}
+s=setup([mockResponse(200,{data:[]}),mockResponse(200)]); assert.equal((await s.source.run(identity,{admit:allow})).ok,false); assert.equal(s.keys.length,1);
+s=setup(['offline',mockResponse(200)]); assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');assert.equal(s.keys.length,2);
+s=setup([mockResponse(200)],{budget:false});assert.equal((await s.source.run(identity,{admit:allow})).ok,false);assert.equal(s.keys.length,0);
+s=setup([mockResponse(200)],{env:{...env,OAG_RADAR_STATUS_ENABLED:'false'}});assert.equal(await s.source.run(identity,{admit:allow}),null);assert.equal(s.keys.length,0);
+s=setup([mockResponse(200)]);assert.equal(await s.source.run(identity,{admit:async()=>false}),null);assert.equal(s.keys.length,0);
+s=setup(['late',mockResponse(200)]);assert.equal(await s.source.run(identity,{admit:allow}),null);assert.equal(s.keys.length,1);
+now -= 3000;
+s=setup([mockResponse(200)]); const concurrent=await Promise.all(Array.from({length:15},()=>s.source.run(identity,{admit:allow})));
+assert.equal(concurrent.filter(x=>x?.gate==='7').length,15);assert.equal(s.keys.length,1);
+assert.equal(JSON.stringify(concurrent).includes('SYNTHETIC_'),false);
+assert.equal(await createOagQuotaLedger({pool:()=>{throw Error('offline')}}).reserve({daily:2,monthly:20}),false);
+let saved;
+const pool = {getConnection:async()=>({query:async(sql,params)=>{
+  if(sql.startsWith('INSERT'))saved??=params[1];
+  if(sql.startsWith('SELECT'))return [[{payload:saved}]];
+  if(sql.startsWith('UPDATE'))saved=params[0]; return [[]];
+},beginTransaction:async()=>{},rollback:async()=>{},commit:async()=>{},release:()=>{}})};
+assert.equal(await createOagQuotaLedger({pool,now:()=>now}).reserve({daily:2,monthly:20}),true);
+assert.equal(await createOagQuotaLedger({pool,now:()=>now}).reserve({daily:2,monthly:20}),true);
+assert.equal(await createOagQuotaLedger({pool,now:()=>now}).reserve({daily:2,monthly:20}),false,'recreated ledger shares stored count');
+console.log('PASS OAG synthetic: exact occurrence; no gate proof; fallback; no retry on not-found, 403 or 429; shared cache, deadline, quota, fail-closed and restart');
