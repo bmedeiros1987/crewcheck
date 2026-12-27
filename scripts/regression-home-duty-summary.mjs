@@ -19,7 +19,7 @@ try{
   assert.equal(s.marginMinutes,engine.marginMinutes,'same number as Regulamentação');
   const html=text(m.render(events));
   assert.match(html,/Apresentação\|06:00\|Fim previsto da jornada\|16:15\|Publicado na escala/);
-  assert.match(html,/Limite de regulamentação \(calculado\)\|Corte dos motores até\|16:30\|Margem provisória de 45 min\|Lastro baixo\|Confirmar\|Horário de Brasília \(UTC−3\)\|Limite da jornada: 17:00/);assert.match(html,/Voo doméstico · pós-voo de 30 min/);assert.match(html,/Referência, não autorização/);
+  assert.match(html,/Limite de regulamentação\|Corte dos motores até\|16:30\|Margem provisória de 45 min\|Lastro baixo\|Confirmar\|Limite da jornada: 17:00\|Como foi calculado\|Voo doméstico/);assert.match(html,/Voo doméstico · pós-voo de 30 min/);assert.match(html,/Referência, não autorização/);
   assert.match(html,/Decolagem\|07:00\|Pouso previsto\|09:00/);assert.doesNotMatch(html,/\|(?:Início|Fim)\|/);
   assert.equal(JSON.stringify(events),before,'source unchanged');
   // Release absent: an estimate, and labelled as one.
@@ -27,7 +27,7 @@ try{
   // Origin/destination select the 45 min international reference; Mercosul has no rule of its own.
   for(const [destination,label] of [['EZE','Voo internacional · América do Sul e Caribe'],['MIA','Voo internacional']]){
    const abroad=text(m.render(ui({...day,dutyDebrief:null,dutyDebriefSource:'absent',legs:[{...leg,destination}]})));
-   assert.ok(abroad.includes(`|${label} · pós-voo de 45 min|`),abroad);assert.match(abroad,/09:45\|Estimado: pouso \+ 45 min/);if(destination==='EZE')assert.match(abroad,/Corte dos motores até\|16:15[\s\S]*Limite da jornada: 17:00/);else assert.match(abroad,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: aclimatação/);
+   assert.ok(abroad.includes(`|${label} · pós-voo de 45 min|`),abroad);assert.match(abroad,/09:45\|Estimado: pouso \+ 45 min/);if(destination==='EZE')assert.match(abroad,/Corte dos motores até\|16:15[\s\S]*Limite da jornada: 17:00/);else assert.match(abroad,/Margem a confirmar\|Confirmar\|Falta: aclimatação/);
   }
   assert.equal(m.flightScope(['BSB','EZE','MIA']),'international');assert.equal(m.flightScope(['BSB','ZZZ']),null);
   assert.match(text(m.render(ui({...day,legs:[{...leg,destination:'ZZZ'}]}))),/Tipo de voo não identificado/);
@@ -36,8 +36,8 @@ try{
   assert.equal(two.length,2);assert.equal(twoHtml.match(/Limite de regulamentação/g).length,1);assert.ok(twoHtml.indexOf('Apresentação')<twoHtml.indexOf('QA1234'));
   // Over the reference stays visible; unknown data never becomes a number.
   assert.match(text(m.render(ui({...day,dutyDebrief:'17:10'}))),/Passa 10 min do limite \(provisório\)\|Acima do limite/);assert.match(text(m.render(ui({...day,dutyDebrief:'16:00'}))),/Margem provisória de 1h00\|Lastro confortável/);
-  const ps=ui({...day,legs:[{...leg,workType:'PS'}]});assert.equal(m.rosterDutySummary(ps,ps[0]).marginMinutes,null);assert.match(text(m.render(ps)),/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: composição da tripulação/);
-  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});const wideHtml=text(m.render(wide));assert.match(wideHtml,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: composição da tripulação/);assert.doesNotMatch(wideHtml,/Margem de|Lastro|Limite da jornada: |Corte dos motores/,'no number without proven premises');
+  const ps=ui({...day,legs:[{...leg,workType:'PS'}]});assert.equal(m.rosterDutySummary(ps,ps[0]).marginMinutes,null);assert.match(text(m.render(ps)),/Margem a confirmar\|Confirmar\|Falta: composição da tripulação/);
+  const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});const wideHtml=text(m.render(wide));assert.match(wideHtml,/Margem a confirmar\|Confirmar\|Falta: composição da tripulação/);assert.doesNotMatch(wideHtml,/Margem de|Lastro|Limite da jornada: |Corte dos motores/,'no number without proven premises');
   assert.match(text(m.render(ui({...day,legs:[{...leg,aircraftType:''}]}))),/Margem a confirmar/);
   assert.match(text(m.render(ui({...day,dutyReport:null,dutyReportSource:'absent',legs:[{...leg,presentationTime:undefined}]}))),/Falta: apresentação publicada/);
   const ask=(list,choice)=>m.rosterDutySummary(list,list[0],null,{[m.rosterDutySummary(list,list[0]).choiceKey]:choice});
