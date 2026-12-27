@@ -24,7 +24,7 @@ function reset(){
  diagnostics=createRadarAttemptDiagnostics({now:()=>now});
  scope=vm.createContext({...policy,...evidence,...injection,runCiriumFlightAwareSequence:o=>runCiriumFlightAwareSequence({...o,now:()=>now}),sequentialRadarProjection,
   // Quota guard passes through here; regression-radar-quota.mjs covers it.
-  radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null},
+  AIRLABS_KEYS:[{provider:'airlabs',env:'AIRLABS_API_KEY'}],radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,runKeys:async(_identity,[{call,ready}])=>ready()?call():null,usage:()=>null},
   radarAttemptDiagnostics:diagnostics,radarHealth:new Map(),URL,AbortController,setTimeout,clearTimeout,
   Date:class extends Date{static now(){return now;}},process:{env:{AIRLABS_API_KEY:'SYNTHETIC_SECRET',FLIGHTAWARE_AEROAPI_KEY:'SYNTHETIC_SECRET',RADAR_FLIGHTAWARE_FALLBACK_ENABLED:'true',CIRIUM_FLEX_RADAR_ENABLED:'true',CREWCHECK_RADAR_TIMEOUT_MS:'800'}},
   envAny:keys=>keys.some(k=>['AIRLABS_API_KEY','FLIGHTAWARE_AEROAPI_KEY'].includes(k))?'SYNTHETIC_SECRET':'',

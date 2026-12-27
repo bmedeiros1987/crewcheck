@@ -34,6 +34,7 @@ export const reviewedRadarAirportTimeZones = Object.freeze({
   ASU: Object.freeze({ zone: 'America/Asuncion', icao: 'SGAS', region: 'PY-11' }),
   BCN: Object.freeze({ zone: 'Europe/Madrid', icao: 'LEBL', region: 'ES-CT' }),
   BOG: Object.freeze({ zone: 'America/Bogota', icao: 'SKBO', region: 'CO-DC' }),
+  BPS: Object.freeze({ zone: 'America/Bahia', icao: 'SBPS', region: 'BR-BA' }),
   BRU: Object.freeze({ zone: 'Europe/Brussels', icao: 'EBBR', region: 'BE-VBR' }),
   BVB: Object.freeze({ zone: 'America/Boa_Vista', icao: 'SBBV', region: 'BR-RR' }),
   CDG: Object.freeze({ zone: 'Europe/Paris', icao: 'LFPG', region: 'FR-IDF' }),
