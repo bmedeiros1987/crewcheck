@@ -1,10 +1,10 @@
-/** Sends the year recap to the crew member: their own Telegram, their own e-mail, or a PDF. */
+/** Sends the recap of a year or a month to the crew member: their own Telegram, their own e-mail, or a PDF. */
 import { authFetch, getStoredUser } from './authClient';
 import { requestBlobDownload } from './blobDownload';
 import { CREWCHECK_BRAND, addCrewCheckPdfLogo, crewCheckLogoDataUrl } from './brand';
-import { countLabel, hoursLabel, sharedRankings, yearRecapText, type YearRecap } from './yearRecap';
+import { countLabel, hoursLabel, recapTitle, sharedRankings, yearRecapText, type YearRecap } from './yearRecap';
 
-const fileName = (recap: YearRecap) => `CrewCheck_Retrospectiva_${recap.year}.pdf`;
+const fileName = (recap: YearRecap) => `CrewCheck_Retrospectiva_${recap.period}.pdf`;
 /** The standard PDF fonts have no arrows. */
 const plain = (value: string) => value.replace(/\s*[⇄→]\s*/g, ' - ');
 
@@ -16,7 +16,7 @@ export async function yearRecapPdf(recap: YearRecap): Promise<Blob> {
   ([[154, 77, 255], [236, 44, 134], [39, 195, 232]] as const).forEach(([r, g, b], index) => { doc.setFillColor(r, g, b); doc.rect(index * width / 3, 0, width / 3, 2.4, 'F'); });
   addCrewCheckPdfLogo(doc, logo, 14, 10, 20);
   doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(19);
-  doc.text(`Meu ${recap.year} no ${CREWCHECK_BRAND.name}`, 40, 20);
+  doc.text(`${recapTitle(recap)} no ${CREWCHECK_BRAND.name}`, 40, 20);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   const { totals } = recap;
   doc.text(`${countLabel(totals.flights, ['voo', 'voos'])} · ${hoursLabel(totals.hours)} de voo · ${countLabel(totals.stays, ['pernoite', 'pernoites'])} · ${countLabel(totals.cities, ['cidade', 'cidades'])}`, 40, 28);
@@ -65,7 +65,7 @@ export async function sendYearRecapByEmail(recap: YearRecap): Promise<string> {
   await authFetch('/api/email/share', {
     method: 'POST',
     body: JSON.stringify({
-      to, subject: `Meu ${recap.year} no CrewCheck`, message,
+      to, subject: `${recapTitle(recap)} no CrewCheck`, message,
       html: `<!doctype html><html lang="pt-BR"><body style="margin:0;padding:24px 12px;background:#F4F3FB;color:#071D33;font-family:Inter,Arial,sans-serif"><div style="max-width:560px;margin:0 auto;padding:24px;background:#FFFFFF;border-top:5px solid #EC2C86;border-radius:16px;font-size:15px;line-height:1.6;white-space:pre-line">${escapeHtml(message)}</div></body></html>`,
       attachment: { fileName: fileName(recap), mimeType: 'application/pdf', contentBase64: btoa(binary) },
     }),

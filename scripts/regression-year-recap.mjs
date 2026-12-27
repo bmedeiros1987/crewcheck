@@ -5,7 +5,7 @@ import { loadClientModules } from './lib/ts-module-harness.mjs';
 const modules = loadClientModules({ files: ['client/src/lib/airports.ts', 'client/src/lib/archivedMonths.ts', 'client/src/lib/yearRecap.ts'], stubs: { pdfParser: '' }, prefix: 'year-recap-' });
 try {
   const { archivedRosterByMonth, isUtcCopyOf } = modules.load('archivedMonths');
-  const { buildYearRecap, recapDays, recapYears, yearRecapText } = modules.load('yearRecap');
+  const { buildYearRecap, recapDays, recapChanges, recapOpening, recapPeriods, yearRecapText } = modules.load('yearRecap');
   const leg = (flightNumber, origin, destination, departureTime, arrivalTime, extra = {}) => ({ flightNumber, origin, destination, departureTime, arrivalTime, workType: 'OP', aircraftType: 'A320', ...extra });
   const day = (date, legs, extra = {}) => ({ date, type: legs.length ? 'VOO' : 'DO', pairingCode: '', base: 'BSB', legs, dutyReport: null, dutyDebrief: null, dutyHours: legs.length ? 6 : 0, flyingHours: null, isNextDay: false, hotel: null, ...extra });
   const roster = (month, days, year = 2031) => ({ crewName: 'SYNTHETIC', crewId: '1', base: 'BSB', rank: '', month, year, days, rawText: '' });
@@ -45,7 +45,7 @@ try {
 
   const days = recapDays([], months);
   const point = (code) => ({ BSB: { code, lat: -15, lon: -47 }, GRU: { code, lat: -23, lon: -46 }, REC: { code, lat: -8, lon: -34 } })[code] || null;
-  const recap = buildYearRecap(days, { year: 2031, now: '2032-01-05T10:00', base: 'BSB', pointOf: point });
+  const recap = buildYearRecap(days, { period: '2031', now: '2032-01-05T10:00', base: 'BSB', pointOf: point });
   const items = (id) => recap.rankings.find((ranking) => ranking.id === id)?.items.map((item) => [item.label, item.count]);
   assert.equal(recap.totals.flights, 6, 'extra flights are not flown');
   assert.equal(recap.totals.extras, 1);
@@ -61,22 +61,65 @@ try {
   assert.ok(recap.totals.km > 0);
 
   // Same city, two airports: Congonhas is home for a Guarulhos base.
-  const saoPaulo = buildYearRecap([day('01/04/2031', [leg('LA1', 'GRU', 'CGH', '08:00', '09:00')], { base: 'GRU' }), day('02/04/2031', [leg('LA2', 'CGH', 'BSB', '08:00', '09:00')], { base: 'GRU' })], { year: 2031, now: '2032-01-01T00:00' });
+  const saoPaulo = buildYearRecap([day('01/04/2031', [leg('LA1', 'GRU', 'CGH', '08:00', '09:00')], { base: 'GRU' }), day('02/04/2031', [leg('LA2', 'CGH', 'BSB', '08:00', '09:00')], { base: 'GRU' })], { period: '2031', now: '2032-01-01T00:00' });
   assert.equal(saoPaulo.totals.stays, 0);
   assert.equal(saoPaulo.totals.cities, 1);
 
   // A running year stops at the current minute.
-  const running = buildYearRecap(days, { year: 2031, now: '2031-03-05T12:00', base: 'BSB' });
+  const running = buildYearRecap(days, { period: '2031', now: '2031-03-05T12:00', base: 'BSB' });
   assert.equal(running.totals.flights, 4);
   assert.equal(running.totals.extras, 0);
   assert.equal(running.until, '2031-03-05');
   assert.deepEqual(running.missingMonths, [1, 2]);
-  assert.deepEqual(recapYears(days, '2031-02-01T12:00'), []);
-  assert.deepEqual(recapYears(days, '2032-02-01T12:00'), [2031]);
+  assert.deepEqual(recapPeriods(days, '2031-02-01T12:00').years, []);
+  assert.deepEqual(recapPeriods(days, '2032-02-01T12:00').years, ['2031']);
   // New Year: days off and a flight still ahead do not hide last year's recap.
   const newYear = [...days, day('01/01/2032', []), day('02/01/2032', [leg('LA1', 'BSB', 'GRU', '08:00', '10:00')])];
-  assert.deepEqual(recapYears(newYear, '2032-01-02T09:00'), [2031]);
-  assert.deepEqual(recapYears(newYear, '2032-01-02T10:00'), [2032, 2031]);
+  assert.deepEqual(recapPeriods(newYear, '2032-01-02T09:00').years, ['2031']);
+  assert.deepEqual(recapPeriods(newYear, '2032-01-02T10:00').years, ['2032', '2031']);
+
+  // One month on its own: no other month's flights, no month ranking, no "missing months".
+  const twoMonths = [...days, day('02/04/2031', [leg('LA8', 'BSB', 'CNF', '08:00', '09:00')])];
+  assert.deepEqual(recapPeriods(twoMonths, '2031-04-10T12:00').months, ['2031-04', '2031-03']);
+  const april = buildYearRecap(twoMonths, { period: '2031-04', now: '2031-04-10T12:00', base: 'BSB' });
+  assert.equal(april.totals.flights, 1);
+  assert.equal(april.title, 'Abril de 2031');
+  assert.deepEqual([april.until, april.complete, april.missingMonths], ['2031-04-10', false, []]);
+  assert.equal(april.rankings.some((ranking) => ranking.id === 'months'), false);
+  const inMarch = buildYearRecap(twoMonths, { period: '2031-03', now: '2031-04-10T12:00', base: 'BSB' });
+  assert.deepEqual([inMarch.totals.flights, inMarch.until, inMarch.complete], [6, '2031-03-31', true]);
+  assert.match(yearRecapText(inMarch), /^✈️ Meu março de 2031 no CrewCheck\n\n6 voos/);
+
+  // One recap at a time: the year at the turn of the year, the month the rest of the time, and the period that just ended first.
+  const offered = { years: ['2032', '2031'], months: ['2032-02', '2032-01', '2031-12'] };
+  assert.deepEqual(recapOpening({ years: ['2031'], months: ['2031-12', '2031-11'] }, '2031-12-20T10:00'), { monthly: false, year: '2031', month: '2031-12' });
+  assert.deepEqual(recapOpening({ years: ['2032', '2031'], months: ['2032-01', '2031-12'] }, '2032-01-05T10:00'), { monthly: false, year: '2031', month: '2031-12' });
+  assert.deepEqual(recapOpening(offered, '2032-02-03T10:00'), { monthly: true, year: '2032', month: '2032-01' });
+  assert.deepEqual(recapOpening(offered, '2032-02-20T10:00'), { monthly: true, year: '2032', month: '2032-02' });
+  assert.equal(recapOpening({ years: ['2032'], months: ['2032-02'] }, '2032-02-03T10:00').month, '2032-02');
+
+  // Hotels and rooms count only on a stay the roster confirms, once each; gyms once per day.
+  const saved = [
+    { date: '2031-03-01', airport: 'REC', hotel: 'Synthetic Inn', room: '512' },
+    { date: '2031-03-01', airport: 'REC', hotel: 'Synthetic Inn', room: '512' },
+    { date: '2031-03-10', airport: 'REC', hotel: 'Synthetic Inn', room: '7' },
+    { date: '2031-03-20', airport: 'REC', hotel: 'Never There', room: '1' },
+  ];
+  const gyms = [{ date: '2031-03-01', gym: 'Gym A' }, { date: '2031-03-01', gym: 'gym a' }, { date: '2031-03-02', gym: 'Gym A' }, { date: '2031-04-02', gym: 'Gym B' }];
+  const sick = [...days, ...['20', '21', '25'].map((date) => day(`${date}/03/2031`, [], { type: 'OTHER', pairingCode: 'DM' })), day('27/03/2031', [], { type: 'OTHER', pairingCode: 'NS' }), day('28/03/2031', [], { type: 'OTHER', pairingCode: 'NS' })];
+  const places = buildYearRecap(sick, { period: '2031-03', now: '2031-04-10T12:00', base: 'BSB', stays: saved, gyms, absenceAnswers: { '2031-03-28': 'justified' } });
+  const listed = (id) => places.rankings.find((ranking) => ranking.id === id)?.items.map((item) => [item.label, item.detail, item.count]);
+  assert.deepEqual(listed('hotels'), [['Synthetic Inn', 'Recife', 2]]);
+  assert.deepEqual(listed('rooms'), [['Quarto 512', 'Synthetic Inn', 1], ['Quarto 7', 'Synthetic Inn', 1]]);
+  assert.deepEqual(listed('gyms'), [['Gym A', undefined, 2]]);
+  assert.deepEqual(places.absences.map((item) => [item.reason, item.days, item.times]), [['medical', 3, 2], ['missed', 1, 1], ['justified', 1, 1]]);
+  assert.doesNotMatch(yearRecapText(places), /Quarto|Licença|Falta/, 'rooms and absences never leave the app');
+
+  // A month that lost money and a month that gained are not netted; a month without an estimate is named.
+  const change = (period, variable, allowances = []) => ({ period, changes: 2, days: 1, daysOffLost: 1, variable, allowances });
+  const changes = [change('2031-03', -100, [{ currency: 'BRL', value: -20 }, { currency: 'USD', value: -5 }]), change('2031-01', 50), change('2031-02', null), change('2031-05', -10, null), change('2030-12', -999)];
+  assert.deepEqual(recapChanges(changes, '2031'), { changes: 8, days: 4, daysOffLost: 4, months: ['2031-01', '2031-02', '2031-03', '2031-05'], lost: [{ currency: 'BRL', value: 130 }, { currency: 'USD', value: 5 }], gained: [{ currency: 'BRL', value: 50 }], unknownPay: ['2031-02'], unknownAllowances: ['2031-05'] });
+  assert.equal(recapChanges(changes, '2031-04'), null);
 
   const text = yearRecapText(recap);
   assert.match(text, /Onde mais pernoitei\n1\. Recife: 2 pernoites/);
@@ -84,4 +127,4 @@ try {
   assert.doesNotMatch(text, /COLLEAGUE/i, 'names of colleagues never leave the app');
   assert.ok(text.length < 4096, 'fits one Telegram message');
 } finally { modules.cleanup(); }
-console.log('PASS year recap: one roster per month, no double count, extras apart, stays, running year, shared text without colleagues');
+console.log('PASS year recap: one roster per month, no double count, extras apart, stays, running year, single months, hotels, rooms, gyms, absences, roster changes, shared text without private data');
