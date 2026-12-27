@@ -4,7 +4,7 @@ import fs from 'node:fs';import path from 'node:path';import {createRequire} fro
 const dir=fs.mkdtempSync(path.join(process.cwd(),'.duty-role-'));
 try{
  const out=path.join(dir,'fixture.cjs');
- await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {DutyRoleToggle} from './client/src/components/roster/DutyRoleToggle';export * from './client/src/lib/chiefGratification';export {searchMenuTargets} from './client/src/lib/menuNestedSearch';export const render=(legs,roleOf)=>renderToStaticMarkup(React.createElement(DutyRoleToggle,{legs,roleOf}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',outfile:out,jsx:'automatic',alias:{'@':path.resolve('client/src')},loader:{'.css':'empty'},logLevel:'silent'});
+ await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {DutyRoleToggle} from './client/src/components/roster/DutyRoleToggle';export * from './client/src/lib/chiefGratification';export {resolveCabinFunction} from './client/src/lib/cabinFunction';export {searchMenuTargets} from './client/src/lib/menuNestedSearch';export const render=(legs,roleOf)=>renderToStaticMarkup(React.createElement(DutyRoleToggle,{legs,roleOf}));`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'cjs',outfile:out,jsx:'automatic',alias:{'@':path.resolve('client/src')},loader:{'.css':'empty'},logLevel:'silent'});
  const m=createRequire(import.meta.url)(out);
  const leg=(flightNumber,extra={})=>({id:flightNumber,flightNumber,origin:'BSB',destination:'GRU',...extra});
  const role=(event,choices={},months=[],facts={})=>({...m.flightRole(event,{iso:'2032-02-03',extra:false,listedFirst:false,...facts},choices,months),instructing:false});
@@ -21,6 +21,10 @@ try{
  assert.equal(show({},{extra:true}),'','nothing to mark on extra flights');
  assert.doesNotMatch(some,/Chefia/);
  assert.equal(m.searchMenuTargets('voei de chefe',['cockpit'])[0].id,'chief-duty');
+ // CCM: every regular flight counts, exceptions win, extra and cancelled stay out. The profile answer beats the registration.
+ const ccm=(event,choices={},facts={})=>m.flightRole(event,{iso:'2032-02-03',extra:false,listedFirst:false,...facts},choices,[],true);
+ assert.equal(ccm(leg('QA1')).chiefEligible,true);assert.equal(ccm(leg('QA1'),{[key]:false}).chiefEligible,false);assert.equal(ccm(leg('QA1'),{},{extra:true}).chiefEligible,false);assert.equal(ccm(leg('QA1',{status:'Cancelado'})).chiefEligible,false);assert.equal(ccm(leg('QA1'),null).chiefEligible,false,'not cabin');
+ assert.equal(m.resolveCabinFunction('','Chefe de cabine'),'ccm');assert.equal(m.resolveCabinFunction('','Comissário(a) de voo'),'cms');assert.equal(m.resolveCabinFunction('',''),'cms');assert.equal(m.resolveCabinFunction('cms','Chefe de cabine'),'cms');assert.equal(m.resolveCabinFunction('ccm',''),'ccm');
  // One rule, two readers.
  const home=fs.readFileSync('client/src/pages/Home.tsx','utf8');
  assert.equal((home.match(/= flightRole\(event, /g)||[]).length,2);assert.doesNotMatch(home,/resolveChiefLeg/);

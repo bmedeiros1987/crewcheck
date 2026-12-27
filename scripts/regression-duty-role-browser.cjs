@@ -59,6 +59,18 @@ function seed({theme,roster}){
   await page.locator('.cc-home-roster-days button').nth(2).click();await main.waitFor();await main.click();await pressed('true');
   assert.equal(await role.getByRole('button').count(),1,'a single flight needs no list');
   await page.locator('.cc-home-roster-days button').nth(0).click();await pressed('false');
+  // CCM in the profile: every flight counts, and the button marks the exception.
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'settings'})));
+  const profile=page.locator('.cc-cabin-function');await profile.waitFor();assert.equal(await profile.getByRole('radio',{name:/CMS/}).isChecked(),true);
+  await profile.getByRole('radio',{name:/CCM/}).click();assert.equal(await profile.getByRole('radio',{name:/CCM/}).isChecked(),true);
+  await profile.screenshot({path:path.join(out,`perfil-${width}-${theme}.png`)});
+  await page.goto(origin+'/app');const not=role.getByRole('button',{name:/^Não voei de chefe/}).first();await not.waitFor();assert.equal(await main.count(),0);
+  // The duty of day 8 was answered above: undo it so only the profile speaks.
+  await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.endsWith(':crewcheck_act_chief_legs'))localStorage.removeItem(key);});
+  await page.goto(origin+'/app');await not.waitFor();await pressed('false');await shot('ccm');
+  const chiefs=async count=>{await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'salary'})));await page.getByRole('button',{name:'Detalhes do pagamento',exact:true}).click();await page.waitForFunction(text=>(document.querySelector('.cc-next-payment-lines')?.innerText||'').includes(text),`Estimativa de ${count} voo${count===1?'':'s'} como chefe`);};
+  await chiefs(3);await page.locator('.cc-payment-line').filter({hasText:'Chefe'}).first().locator('summary').click();assert.equal(await page.getByRole('button',{name:/Sou chefe em/}).count(),0,'no month switch for CCM');
+  await page.goto(origin+'/app');await not.click();await pressed('true');await shot('ccm-excecao');await chiefs(1);
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('PASS chief from the duty card: one tap, exception per flight, kept after reload, same answer in the forecast');

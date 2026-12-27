@@ -2,10 +2,10 @@
  {
   "id": "2026-12-27-chefe-na-jornada",
   "date": "27/12/2026",
-  "title": "Chefe em um toque, na própria jornada",
+  "title": "Função no perfil e chefe em um toque",
   "items": [
-   "No FlightDeck, toque em Chefe nesta jornada, logo abaixo dos horários. A previsão do salário já considera.",
-   "Se foi chefe em só um dos voos, toque no número do voo para tirar ou incluir.",
+   "Em Configurações, diga se você é CCM ou CMS. Para CCM, todos os voos já contam como chefe na previsão do salário.",
+   "No FlightDeck, logo abaixo dos horários da jornada, CMS marca quando foi chefe e CCM marca quando não foi. Dá para escolher só um dos voos.",
    "Na busca do Menu, chefe também leva até lá."
   ],
   "technical": [

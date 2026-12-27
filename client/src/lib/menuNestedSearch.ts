@@ -6,6 +6,7 @@ export const MENU_SEARCH_TARGETS = [
   {id:'share-visitor',view:'community',label:'Convidar visitante',path:'Pessoas e visitantes › Visitantes',terms:'adicionar convidar visitantes visitante familiar esposa marido pessoas compartilhar escala'},
   {id:'home-personalization',view:'cockpit',label:'Início e atalhos',path:'Menu › Personalização',terms:'home tela inicial escala pura atalhos combinar favoritos fixar reordenar'},
   {id:'chief-duty',view:'cockpit',label:'Marcar jornada como Chefe',path:'FlightDeck › Sua escala',terms:'chefe cabine voei de função adicional gratificação voo'},
+  {id:'cabin-function',view:'settings',label:'Minha função: CCM ou CMS',path:'Configurações › Minha função',terms:'função perfil chefe cabine auxiliar comissário ccm cms'},
   {id:'theme',view:'settings',label:'Tema claro ou escuro',path:'Configurações › Aparência',terms:'tema claro escuro cores aparência modo premium'},
   {id:'location',view:'settings',label:'Acesso à localização',path:'Configurações › Localização',terms:'gps localização permissões mapa acesso'},
   {id:'pulse',view:'notifications',label:'CrewCheck Pulse',path:'Menu › Notificações',terms:'pulse banner aviso alertas notificações'},
