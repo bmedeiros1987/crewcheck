@@ -369,6 +369,10 @@ async function requestAirLabs(ctx, timeoutMs, key, health) {
     const tryNext = !['not_found', 'wrong_params', 'unknown_method'].includes(payload?.error?.code);
     return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.', ...(tryNext ? { tryNext } : {}) });
   }
+  // jsonFetch returns null when a successful HTTP response cannot be read or
+  // parsed (including a body timeout). That is a transport failure, not a
+  // definitive "flight not found"; let the next key use only remaining time.
+  if (payload == null) return report({ ok: false, configured: true, tryNext: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   const row = payload?.response || payload;
   if (!row || typeof row !== 'object' || Array.isArray(row)) return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   markProvider(health, true);

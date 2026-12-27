@@ -134,7 +134,7 @@ function fakePool({ broken = false } = {}) {
     const used = [], timeouts = [], health = new Map();
     const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env }), radarHealth: health, process: { env }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
       radarAttemptDiagnostics: { transport() {}, result() {} }, radarResultDecision: () => ({}), Date: class extends Date { static now() { return now; } },
-      fetch: async url => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => body }; } });
+      fetch: async (url,opts) => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => { if(body==='invalid-json')throw new SyntaxError('bad JSON'); if(body==='body-timeout')return await new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>{now+=400;reject(new Error('aborted body'));},{once:true})); return body; } }; } });
     vm.runInContext(code, scope);
     return { used, timeouts, health, read: (extra = {}, timeout = 100) => scope.providerAirLabs({ ...ctx, ...extra }, timeout) };
   };
@@ -163,6 +163,14 @@ function fakePool({ broken = false } = {}) {
   const deadline = now + 800;
   assert.equal((await run.read({radarDeadline:deadline},800)).gate,'12');
   assert.deepEqual(run.used,['k1','k2']); assert.deepEqual(run.timeouts,[400,400]); assert(now<deadline);
+  // Headers can succeed and the body fail; one spare may use the remaining clock.
+  run=server(two,{k1:'invalid-json',k2:row});
+  assert.equal((await run.read({},800)).gate,'12'); assert.deepEqual(run.used,['k1','k2']);
+  run=server(two,{k1:'body-timeout',k2:()=>{now+=300;return row;}});
+  assert.equal((await run.read({radarDeadline:now+800},800)).gate,'12'); assert.deepEqual(run.used,['k1','k2']); assert.deepEqual(run.timeouts,[400,400]);
+  for(const code of ['wrong_params','unknown_method','not_found']){
+    run=server(two,{k1:failure(code),k2:row});assert.equal((await run.read()).ok,false);assert.deepEqual(run.used,['k1']);
+  }
   // No spare network attempt after the race has settled or the deadline has elapsed.
   let active=true;
   run=server(two,{k1:()=>{active=false;return 'offline';},k2:row});
