@@ -1,0 +1,8 @@
+.cc-duty-role, .cc-duty-role>div { display:grid; gap:6px; min-width:0; }
+html body #root .cz-app[data-version] .cc-home-roster .cc-duty-role-main { display:flex; align-items:center; gap:10px; width:100%; padding:8px 12px!important; text-align:left; }
+.cc-duty-role-main>span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.cc-duty-role-main svg { flex:none; width:20px; height:20px; }
+.cc-duty-role-main:not([aria-pressed="false"]) svg { fill:currentColor; }
+html body #root .cz-app[data-version] .cc-home-roster .cc-duty-role button:not([aria-pressed="false"]) { border:2px solid #3b9bed!important; font-weight:700; }
+.cc-duty-role-legs { display:flex; flex-wrap:wrap; gap:6px; }
+html body #root .cz-app[data-version] .cc-home-roster .cc-duty-role-legs button { padding:6px 12px!important; font-size:calc(.85rem * var(--cc-text-scale,1))!important; }

@@ -49,6 +49,17 @@ export function resolveChiefLeg(leg: { choice?: boolean; profile: boolean; marka
   return leg.choice ?? (leg.markable && (leg.profile || leg.listedFirst));
 }
 
+type RoleEvent = { flightNumber?: string; origin?: string; destination?: string; status?: string; title?: string; day?: unknown };
+/** One reading of a flight's role, shared by the salary forecast and the duty card on FlightDeck. */
+export function flightRole(event: RoleEvent, facts: { iso: string; extra: boolean; listedFirst: boolean }, choices?: ChiefChoices | null, months?: readonly string[]) {
+  const text = (value: unknown, fallback: string) => String(value ?? '').trim() || fallback;
+  const day = event.day as { type?: string; pairingCode?: string } | undefined;
+  const legKey = chiefLegKey({ iso: facts.iso, flight: text(event.flightNumber, 'Voo'), route: text(event.origin, '—') + '→' + text(event.destination, '—') });
+  const chiefMarkable = !facts.extra && !/CANCEL/i.test([event.status, event.title, day?.type, day?.pairingCode].join(' '));
+  const chiefEligible = resolveChiefLeg({ choice: choices?.[legKey], profile: Boolean(choices && months?.includes(chiefKeyMonth(legKey))), markable: chiefMarkable, listedFirst: facts.listedFirst });
+  return { legKey, chiefMarkable, chiefEligible };
+}
+
 /** One amount per leg: the duty share enters once, on the first chief leg of each duty. */
 export function estimateChiefGratification(legs: ReadonlyArray<{ duty: string; chief: boolean; production: number }>, monthlyBase: number | null): number[] | null {
   if (monthlyBase === null || !Number.isFinite(monthlyBase) || monthlyBase <= 0) return null;

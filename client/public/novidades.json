@@ -1,5 +1,18 @@
 [
  {
+  "id": "2026-12-27-chefe-na-jornada",
+  "date": "27/12/2026",
+  "title": "Chefe em um toque, na própria jornada",
+  "items": [
+   "No FlightDeck, toque em Chefe nesta jornada, logo abaixo dos horários. A previsão do salário já considera.",
+   "Se foi chefe em só um dos voos, toque no número do voo para tirar ou incluir.",
+   "Na busca do Menu, chefe também leva até lá."
+  ],
+  "technical": [
+   "DutyRoleToggle grava as mesmas respostas do Extrato; flightRole é a regra única para o cartão e para calculateSalary."
+  ]
+ },
+ {
   "id": "2026-12-25-chefe-mes",
   "date": "25/12/2026",
   "title": "Voou como chefe no mês? Marque tudo de uma vez",

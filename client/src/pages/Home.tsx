@@ -46,10 +46,11 @@ import { payableReserveHours } from '@/lib/financialReserveCredits';
 import { premiumKmFraction } from '@/lib/salaryKmClock';
 import { airportDistancePoint } from '@/lib/airportDistancePoints';
 import { actBasePay, actSalaryRole } from '@/lib/personalFixedPay';
-import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, chiefKeyMonth, chiefLegKey, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, resolveChiefLeg, type ChiefChoices } from '@/lib/chiefGratification';
+import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, flightRole, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, type ChiefChoices } from '@/lib/chiefGratification';
 import { AbsenceImpact, type AbsenceEstimate } from '@/components/finance/AbsenceImpact';
 import { isAbsenceDay, rosterWithExecutedDays } from '@/lib/absenceImpact';
 import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
+import type { HomeFlightRole } from '@/components/roster/DutyRoleToggle';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
 import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
 import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
@@ -4099,6 +4100,12 @@ function userIsFirstCcm(event: ZeroLeg, roster: CrewRoster): boolean {
   if (!tokens.length) return false;
   return tokens.some((token) => first.includes(token));
 }
+/** The role shown on the duty card. It must match the salary forecast, so both read flightRole. */
+function homeFlightRole(event: ZeroLeg): HomeFlightRole {
+  const facts = { iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', extra: financialFlightRule(event).extra, listedFirst: userIsFirstCcm(event, { crewName: '' } as CrewRoster) };
+  const role = flightRole(event, facts, parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), parseChiefMonths(storage.get(CHIEF_MONTHS_SETTING, '')));
+  return { ...role, instructing: parseChiefChoices(storage.get(INSTRUCTION_LEGS_SETTING, ''))[role.legKey] === true };
+}
 function flightDistanceKmFromEvent(event: ZeroLeg): number {
   const from = airportPoint(event.origin) || airportDistancePoint(event.origin);
   const to = airportPoint(event.destination) || airportDistancePoint(event.destination);
@@ -4504,10 +4511,8 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'f
     const dayProduction = dayKm === 0 ? 0 : dayKm * dayRateApplied;
     const nightProduction = nightKm === 0 ? 0 : nightKm * nightRateApplied;
     const production = timeKnown ? dayProduction + nightProduction : NaN;
-    const legKey = chiefLegKey({ iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', flight: safe(event.flightNumber, 'Voo'), route: safe(event.origin, '—') + '→' + safe(event.destination, '—') });
+    const { legKey, chiefMarkable, chiefEligible } = flightRole(event, { iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', extra: payRule.extra, listedFirst: userIsFirstCcm(event, roster) }, cfg.chiefChoices, cfg.chiefMonths);
     const chiefKey = cfg.chiefChoices && legKey;
-    const chiefMarkable = !payRule.extra && !/CANCEL/i.test([event.status, event.title, (event.day as any)?.type, (event.day as any)?.pairingCode].join(' '));
-    const chiefEligible = resolveChiefLeg({ choice: chiefKey ? cfg.chiefChoices?.[chiefKey] : undefined, profile: Boolean(chiefKey && cfg.chiefMonths?.includes(chiefKeyMonth(chiefKey))), markable: chiefMarkable, listedFirst: userIsFirstCcm(event, roster) });
     const chief = chiefEligible ? cfg.chiefPerSector : 0;
     const instructing = instructor && cfg.instructionChoices?.[legKey] === true;
     const instructorPay = instructing ? cfg.instructorPerSector : 0;
