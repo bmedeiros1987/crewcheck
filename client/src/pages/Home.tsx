@@ -45,12 +45,14 @@ import { activatePublishedRoster, beginOwnedPlannedImport, loadOwnedPlannedRoste
 import { payableReserveHours } from '@/lib/financialReserveCredits';
 import { premiumKmFraction } from '@/lib/salaryKmClock';
 import { airportDistancePoint } from '@/lib/airportDistancePoints';
-import { actBasePay, actSalaryRole } from '@/lib/personalFixedPay';
+import { EQUIPMENT_PAY_LABEL, actBasePay, actEquipmentPay, actSalaryRole } from '@/lib/personalFixedPay';
 import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, flightRole, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, type ChiefChoices } from '@/lib/chiefGratification';
 import { AbsenceImpact, type AbsenceEstimate } from '@/components/finance/AbsenceImpact';
 import { isAbsenceDay, rosterWithExecutedDays } from '@/lib/absenceImpact';
 import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
 import { isCabinChief } from '@/lib/cabinFunction';
+import { readStoredProfileFunction } from '@/lib/actRules';
+import { rememberRosterCrewProfile } from '@/lib/crewProfile';
 import CabinFunctionSetting from '@/components/preferences/CabinFunctionSetting';
 import type { HomeFlightRole } from '@/components/roster/DutyRoleToggle';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
@@ -195,7 +197,7 @@ import { buildCrewCheckWatchSnapshot } from '@/lib/watchContext';
 import {savedStayEditorEvent} from '@/lib/stayEditorStore';
 import {stayEditorKey} from '@shared/stay-editor-store.mjs';
 import {setOperationalRadarContext,beginOperationalRadarRead,retainOperationalRadarResponse,originalOperationalRadarSnapshot,readOperationalRadarAdmission} from '@/lib/operationalRadarAdmission';
-import { retainLatestGateEvidence, nextGateUpdateWatermark, type GateSourceUpdate, type GateUpdateWatermark, canonicalFlightId, RADAR_GATE_STALE_MS, MANUAL_GATE_EVENT, manualGateIdentity, flightOperationalDate, gateChangeAlertAllowed, manualGateAccountKey, resolveNextFlightGate, radarSnapshotStorageKey, readCachedRadarForFlight, readManualGate, selectNextFlight } from '@/lib/nextFlightGate';
+import { retainLatestGateEvidence, nextGateUpdateWatermark, type GateSourceUpdate, type GateUpdateWatermark, providerLabel, canonicalFlightId, RADAR_GATE_STALE_MS, MANUAL_GATE_EVENT, manualGateIdentity, flightOperationalDate, gateChangeAlertAllowed, manualGateAccountKey, resolveNextFlightGate, radarSnapshotStorageKey, readCachedRadarForFlight, readManualGate, selectNextFlight } from '@/lib/nextFlightGate';
 import { applyNextFlightToWatchSnapshot } from '@/lib/nextFlightWatch';
 import { manualGateNoticeIdentity, manualGateNoticeScope, claimManualGateNotice } from '@/lib/manualGateNotices';
 import { ManualGateEditor } from '@/components/nextflight/ManualGateEditor';
@@ -1770,6 +1772,11 @@ function KpiCard({ icon: Icon, title, value, detail, tone = '' }: { icon: any; t
   return <article className={`cz-kpi ${tone}`}><span><Icon size={24}/></span><div><small>{title}</small><strong><MoneyText value={value}/></strong><p>{detail}</p></div></article>;
 }
 type RadarSnapshot = {
+  provider?: string;
+  radarRouting?: string;
+  sourceStatusUpdatedAt?: string;
+  cached?: boolean;
+  sourceTrail?: Array<{provider?:string; outcome?:string; cached?:boolean; networkAttempted?:boolean; receivedAt?:number|string}>;
   gateUpdate?: GateSourceUpdate | null;
   gateUpdateWatermark?: GateUpdateWatermark | null;
   gateEvidenceReceivedAt?: number;
@@ -3767,8 +3774,9 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
               onClick={() => setGateInfoOpenFor(gateInfoOpen ? null : contextKey)}
               style={{display:'inline-grid',placeItems:'center',minWidth:44,minHeight:44,padding:0,border:0,background:'transparent',color:'var(--crew-muted)',fontSize:'1.1rem',cursor:'pointer'}}><span aria-hidden="true">ⓘ</span></button>}
           </div>
+          {reportedGate && verified?.radarRouting === 'oag-airlabs-v1' && <small>Fonte: {gateInfo.reportedProvider} · não confirmado{gateInfo.reportedCached === true ? ' · cache' : ''}</small>}
           {visibleGate && gateInfoOpen && <p style={{marginBlock:'4px 8px'}}>
-            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}, sem confirmação operacional. ` : ''}
+            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}${gateInfo.reportedCached === true ? ' (cache)' : ''}, sem confirmação operacional. ` : ''}
             O portão pode mudar. Confira no painel do aeroporto.
           </p>}
           {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
@@ -3791,6 +3799,10 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         {event.status && <p>Planejamento da escala: {event.status}</p>}
         {gateInfo.plannedGate && <p>Portão na escala: {gateInfo.plannedGate} · não é confirmação em tempo real</p>}
         <p>{queryDetail}</p>
+        {verified?.radarRouting === 'oag-airlabs-v1' && <div>
+          {verified.provider && <p>Fonte da resposta: {providerLabel(verified.provider)}{verified.cached === true ? ' · cache' : ''}{verified.sourceReceivedAt ? ' · recebido às '+new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(verified.sourceReceivedAt)+' (Brasília)' : ''}</p>}
+          {verified.sourceTrail?.filter(x=>x.provider==='oag'||x.provider==='airlabs').map((x,i)=><p key={i}>{providerLabel(x.provider)}: {x.outcome==='reported-gate'?'portão informado, a confirmar':x.outcome==='no-gate'?'sem portão útil':x.outcome==='terminal-state'?'operação irregular ou cancelada':'sem resposta útil'}{x.cached===true?' · cache':x.networkAttempted===true?' · consultada nesta solicitação':''}</p>)}
+        </div>}
         {verified?.latencyMs && <p>Tempo de resposta: {latency}</p>}
         <div className="cz-tool-actions">
           <button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button>
@@ -3928,6 +3940,7 @@ type ActCompensationConfig = {
   baseFromAct?: boolean;
   baseLabel?: string;
   fixedAdditionsConfigured: boolean;
+  additionsLabel?: string;
   fixedAdditions: number;
   inssDeduction: number;
   irrfDeduction: number;
@@ -4066,7 +4079,9 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const ownBase = readOptionalNumberSetting('crewcheck_salary_base_brl') ?? learnedBase;
   const actBase = ownBase === null && !act.requiresManualFunction ? actBasePay(actSalaryRole(roster, cabin ? '' : act.functionLabel), effectiveDate.slice(0, 7)) : null;
   const basePay = ownBase ?? actBase ?? 0;
-  const fixedAdditions = readNumberSetting('crewcheck_salary_fixed_additions_brl', 0);
+  const ownAdditions = readOptionalNumberSetting('crewcheck_salary_fixed_additions_brl');
+  const equipmentPay = ownAdditions === null && !cabin && !act.requiresManualFunction ? actEquipmentPay(actSalaryRole(roster, act.functionLabel), effectiveDate.slice(0, 7)) : null;
+  const fixedAdditions = ownAdditions ?? equipmentPay ?? 0;
   const inssDeduction = readNumberSetting('crewcheck_salary_inss_brl', 0);
   const irrfDeduction = readNumberSetting('crewcheck_salary_irrf_brl', 0);
   const otherDeductions = readNumberSetting('crewcheck_salary_other_deductions_brl', 0);
@@ -4097,7 +4112,8 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     basePay,
     baseConfigured: ownBase !== null || actBase !== null,
     baseFromAct: actBase !== null,
-    fixedAdditionsConfigured: readOptionalNumberSetting('crewcheck_salary_fixed_additions_brl') !== null,
+    fixedAdditionsConfigured: ownAdditions !== null || equipmentPay !== null,
+    ...(equipmentPay !== null && { additionsLabel: EQUIPMENT_PAY_LABEL }),
     fixedAdditions,
     inssDeduction,
     irrfDeduction,
@@ -4715,6 +4731,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
       {rangeLabel && !controls && <p>{rangeLabel}</p>}
       <p>Estimativa por moeda · sem confirmação de pagamento.</p>
       {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'estimativa') && <p data-tariff-estimate>Café nacional estimado em 25% da refeição. Confira com o demonstrativo da LATAM.</p>}
+      {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'mínimo do ACT') && <p data-international-estimate>Diária internacional pelo mínimo do ACT, na moeda do país. Confira com o demonstrativo.</p>}
       {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'reajuste não confirmado') && <p data-taxi-unconfirmed>Táxi no último valor conhecido; reajuste não confirmado.</p>}
     </section>
     </FinancialScreen>
@@ -6000,6 +6017,19 @@ export default function Home() {
   currencyPreviousView.current=view;
   const [bundle, setBundle] = useState<BundleState>(loadRoster());
   const freeDayEvaluation=useFreeDayPostponementReview(bundle.roster,bundle.source);
+  useEffect(() => {
+    // "Minha função" chooses the ACT, so the limits of the loaded roster follow the answer at once.
+    let profile = readStoredProfileFunction();
+    const sync = () => {
+      const next = readStoredProfileFunction();
+      if (next === profile) return;
+      profile = next;
+      setBundle(current => current.roster.days?.length ? { ...current, compliance: analyzeSafe(current.roster) } : current);
+    };
+    window.addEventListener('crewcheck:financial-config-changed', sync);
+    return () => window.removeEventListener('crewcheck:financial-config-changed', sync);
+  }, []);
+  useEffect(() => { if (bundle.roster.days?.length) rememberRosterCrewProfile(bundle.roster); }, [bundle.roster]);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawerState] = useState(false);
   const menuScrollRef = useRef(0);

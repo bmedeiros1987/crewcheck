@@ -195,7 +195,10 @@ function fakePool({ broken = false } = {}) {
   for(const flags of [{AIRLABS_RESERVES_ENABLED:'false'},{AIRLABS_RESERVES_INDEPENDENT_QUOTAS:'false'}]){
     run=server({...two,...flags},{k1:'offline',k2:row});await run.read({},800);assert.deepEqual(run.used,['k1']);
   }
-  run=server(two,{k1:'offline',k2:row});await run.read({radarMaxKeys:undefined},800);assert.deepEqual(run.used,['k1'],'legacy never activates reserves');
+  run=server(two,{k1:'offline',k2:row});await run.read({radarMaxKeys:undefined},800);assert.deepEqual(run.used,['k1','k2'],'the current route uses the reserve once both flags are on');
+  for(const flags of [{AIRLABS_RESERVES_ENABLED:'false'},{AIRLABS_RESERVES_INDEPENDENT_QUOTAS:'false'}]){
+    run=server({...two,...flags},{k1:'offline',k2:row});await run.read({radarMaxKeys:undefined},800);assert.deepEqual(run.used,['k1'],'the current route keeps one key while a flag is off');
+  }
   run=server(two,{k1:row,k2:row});await run.read({radarBeforeTransport:async()=>false},800);assert.deepEqual(run.used,[],'authority loss after reservation vetoes transport');
   run=server(two,{k1:row,k2:row});const live=await run.read({},800),cached=await run.read({},800);assert.equal(live.networkAttempted,true);assert.equal(live.cached,false);assert.equal(cached.networkAttempted,false);assert.equal(cached.cached,true);
   run=server(two,{k1:'offline',k2:row});await run.read({},800);now+=11*MIN;

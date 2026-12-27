@@ -44,7 +44,7 @@ try {
  const args={category:'domestic',slot:'mainMeal',date:'2026-01-01',context:j.readFinancialActApplicability(),owned:null};
  assert.equal(r.resolveSharedAllowanceSlot(args).value,109.44);
  assert.equal(r.resolveSharedAllowanceSlot({...args,date:'2026-12-01'}).value,114.79);assert.equal(r.resolveSharedAllowanceSlot({...args,date:'2027-12-01'}).kind,'pending');
- assert.equal(r.resolveSharedAllowanceSlot({...args,category:'north_america'}).kind,'reference');
+ assert.equal(r.resolveSharedAllowanceSlot({...args,category:'north_america'}).kind,'forecast');
  assert.equal(r.resolveSharedAllowanceSlot({...args,category:'mexico'}).kind,'pending');
  login('synthetic-b');const unknown=j.readFinancialActApplicability();assert.equal(r.resolveSharedAllowanceSlot({...args,context:unknown}).kind,'pending');
  for(const source of ['learned','personal_reference','manual'])assert.equal(r.resolveSharedAllowanceSlot({...args,date:'2032-01-01',context:unknown,owned:{value:0,source,version:'synthetic',description:'synthetic'}}).value,0,'independent zero survives unknown applicability');

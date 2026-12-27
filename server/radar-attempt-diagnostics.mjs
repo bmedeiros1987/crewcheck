@@ -2,8 +2,8 @@ import { normalizeRadarGate } from '../shared/radar-field-evidence.mjs';
 import { radarSourceEpoch } from '../shared/gate-query-day.mjs';
 
 const PROVIDERS = Object.freeze(['flightaware','custom','aviationstack','airlabs','aerodatabox','cirium-sky','cirium-flex','oag']);
-const INSTRUMENTED = Object.freeze(['flightaware','custom','aviationstack','airlabs','aerodatabox']);
-const COUNTERS = Object.freeze(['networkAttempts','httpResponses','httpErrorResponses','transportFailures','timeouts','invalidJsonResponses','normalizedResults','matchedWithGateResults','matchedWithoutGateResults','rejectedOccurrenceResults','unavailableResults']);
+const INSTRUMENTED = Object.freeze(['flightaware','custom','aviationstack','airlabs','aerodatabox','oag']);
+const COUNTERS = Object.freeze(['networkAttempts','httpResponses','httpErrorResponses','transportFailures','timeouts','invalidJsonResponses','normalizedResults','matchedWithGateResults','matchedWithoutGateResults','rejectedOccurrenceResults','unavailableResults','cacheHits','coalescedReads']);
 const REASONS = new Set(['source-unverified','source-origin-date-unverified','source-other-flight-or-route','source-instant-unverified','source-other-day','source-other-occurrence','source-stale','source-occurrence-confirmed']);
 const format = value => value == null ? 'missing' : typeof value !== 'string' ? 'non-string' : !value.trim() ? 'empty'
   : Number.isFinite(radarSourceEpoch(value)) ? 'absolute-valid'
@@ -18,6 +18,8 @@ export function createRadarAttemptDiagnostics({now=Date.now}={}) {
     transport(provider,event,status) {
       const state=states.get(provider);if(!state)return;
       if(event==='attempt')increment(state,'networkAttempts');
+      else if(event==='cache-hit')increment(state,'cacheHits');
+      else if(event==='coalesced')increment(state,'coalescedReads');
       else if(event==='http'&&Number.isInteger(status)&&status>=100&&status<=599){increment(state,'httpResponses');state.lastHttpStatus=status;if(status<200||status>=300)increment(state,'httpErrorResponses');}
       else if(event==='transport'||event==='timeout'){increment(state,'transportFailures');if(event==='timeout')increment(state,'timeouts');}
       else if(event==='invalid-json')increment(state,'invalidJsonResponses');

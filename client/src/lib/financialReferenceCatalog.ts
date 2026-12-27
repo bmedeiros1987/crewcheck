@@ -33,6 +33,14 @@ export function salaryFloorReference(args:{company:string;role:FinancialCrewRole
     clauses:'2.3.1/2.3.2',unconfigured:Object.freeze(['chiefSupplement','personalDeductions'])});
 }
 
+/** Pilots' ACT 2.7: monthly captain pay for the aircraft, indexed like the salaries.
+ * The agreement has no such amount for first officers or cabin crew. */
+const printedEquipmentPay = {wide:667790,a320:491539,embraer:163846} as const;
+export function captainEquipmentPayMinor(fleet:keyof typeof printedEquipmentPay,month:string):number|null {
+  const steps=payrollMonthBounds(month)?actIndexationAt(month):null;
+  return steps?steps.reduce((minor,step)=>Number((BigInt(minor)*BigInt(10000+salaryBasisPoints(step))+5000n)/10000n),printedEquipmentPay[fleet] as number):null;
+}
+
 /** Explicitly chooses an already-personal value first, even zero. Catalogues
  * are suggestions: the consumer must separately confirm before adopting one. */
 type ScopedSalaryValue={ownerId:string;month:string;amountMinor:number|null;sourceId:string;includesCO:boolean};
