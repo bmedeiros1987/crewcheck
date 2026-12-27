@@ -3,6 +3,8 @@
 import { gateQueryDay, radarResultDecision, radarSourceEpoch } from '../shared/gate-query-day.mjs';
 import { normalizeRadarGate, normalizeRadarRegistration } from '../shared/radar-field-evidence.mjs';
 
+import { beforeRadarDeadline, RADAR_DEADLINE } from './oag-radar.mjs';
+
 const ROUTING = 'oag-airlabs-v1';
 const FRESH = 30 * 60_000;
 const gateValue = raw => {
@@ -51,12 +53,15 @@ export async function runOagAirLabsSequence({ identity, primary, fallback = null
   const trail = [];
   const denied = reason => project(null, '', trail, reason, now());
   const validWindow = () => Number.isFinite(deadline) && now() < deadline && gateQueryDay(identity, now()).allowed;
-  const admitted = async () => { try { return validWindow() && typeof admit === 'function' && await admit() === true && validWindow(); } catch { return false; } };
+  const admissionUntil = async (until) => { try { return validWindow() && now() < until && typeof admit === 'function' && await beforeRadarDeadline(admit, until, now) === true && validWindow() && now() < until; } catch { return false; } };
+  const admitted = () => admissionUntil(deadline);
   if (typeof primary !== 'function' || (fallback !== null && typeof fallback !== 'function') || !await admitted()) return denied('authority-or-context-unverified');
   // Keep time for the next source, rather than letting the primary's two keys consume the whole request.
   const primaryDeadline = fallback && deadline-now() > minFallbackMs*2 ? deadline-minFallbackMs : deadline;
   let first;
-  try { first = await primary({ deadline: primaryDeadline, admit: admitted }); } catch { first = null; }
+  try { first = await beforeRadarDeadline(() => primary({ deadline: primaryDeadline, admit: () => admissionUntil(primaryDeadline) }), primaryDeadline, now); } catch { first = null; }
+  // A timed-out adapter may still be unwinding. Never start another provider concurrently.
+  if (first === RADAR_DEADLINE) { trail.push(details('oag', null, false, now())); return denied('primary-deadline'); }
   if (!await admitted()) return denied('authority-or-deadline');
   const firstOk = eligible(first,'oag',identity,now()) && now() <= primaryDeadline;
   trail.push(details('oag',first,firstOk,now()));
@@ -65,7 +70,8 @@ export async function runOagAirLabsSequence({ identity, primary, fallback = null
   if (!fallback || deadline-now() < minFallbackMs) return firstOk ? project(first,'oag',trail,reason,now()) : denied(reason);
   if (!await admitted()) return denied('authority-or-deadline');
   let second;
-  try { second = await fallback({ deadline, admit: admitted }); } catch { second = null; }
+  try { second = await beforeRadarDeadline(() => fallback({ deadline, admit: admitted }), deadline, now); } catch { second = null; }
+  if (second === RADAR_DEADLINE) { trail.push(details('airlabs', null, false, now())); return denied('fallback-deadline'); }
   if (!await admitted()) return denied('authority-or-deadline');
   const secondOk = eligible(second,'airlabs',identity,now());
   trail.push(details('airlabs',second,secondOk,now()));

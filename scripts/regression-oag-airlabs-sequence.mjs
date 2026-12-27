@@ -33,4 +33,19 @@ assert.equal(pub.sourceTrail.length,1);assert.equal(pub.sourceTrail[0].cached,tr
 assert.equal(pub.sourceStatusUpdatedAt,oag.sourceStatusUpdatedAt);assert.equal(pub.canonicalReadOnly,true);assert(!JSON.stringify(pub).includes('SYNTHETIC'));
 assert.deepEqual(oagSequencePublicProjection({radarRouting:'cirium-flightaware-v1'},now),{});
 
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const started=Date.now(), movingNow=()=>now+Date.now()-started;
+let fallbackCalls=0, latePermission;
+let slowStart=Date.now();
+const slow=await runOagAirLabsSequence({identity,now:movingNow,deadline:movingNow()+250,minFallbackMs:50,
+  admit:async()=>true,primary:async({admit})=>{await sleep(650);latePermission=await admit();return oag;},
+  fallback:async()=>{fallbackCalls++;return air;}});
+assert.equal(slow.ok,false);assert(Date.now()-slowStart<550);
+assert.equal(fallbackCalls,0,'must not race an adapter still unwinding');
+await sleep(550);assert.equal(latePermission,false);
+slowStart=Date.now();
+const slowFallback=await runOagAirLabsSequence({identity,now:movingNow,deadline:movingNow()+250,minFallbackMs:50,
+  admit:async()=>true,primary:async()=>null,fallback:async({admit})=>{await sleep(650);latePermission=await admit();return air;}});
+assert.equal(slowFallback.ok,false);assert(Date.now()-slowStart<550);
+await sleep(550);assert.equal(latePermission,false);
 console.log('PASS OAG first / AirLabs fallback: ordered, no duplicate, exact occurrence, source/cache and receipt, cancel and deadline');

@@ -2,6 +2,7 @@
 // No key, roster, account identifier, upstream URL or raw payload is ever returned.
 import { gateQueryDay, radarFlightId, radarSourceEpoch, radarResultDecision } from '../shared/gate-query-day.mjs';
 import { normalizeRadarGate, normalizeRadarRegistration } from '../shared/radar-field-evidence.mjs';
+import { radarAttemptDiagnostics } from './radar-attempt-diagnostics.mjs';
 import { createRadarSourceCache, radarOccurrenceKey } from './radar-paid-sources.mjs';
 
 const MIN = 60_000, DAY = 24 * 60 * MIN, FRESH = 15 * MIN;
@@ -10,6 +11,22 @@ const KEY_NAMES = ['OAG_FLIGHT_INFO_PRIMARY_KEY', 'OAG_FLIGHT_INFO_SECONDARY_KEY
 const limit = value => /^\d{1,6}$/.test(String(value ?? '').trim()) ? Number(value) : 0;
 const utcDay = ms => new Date(ms).toISOString().slice(0, 10);
 const safe = (value, max = 16) => typeof value === 'string' && value.length <= max && /^[A-Za-z0-9 .-]+$/.test(value) ? value.trim() : '';
+// Deadline also covers admission, ledger locks and coalesced cache waits.
+export const RADAR_DEADLINE = Symbol('radar-deadline');
+export async function beforeRadarDeadline(work, deadline, now = Date.now) {
+  const remaining = deadline - now();
+  if (!Number.isFinite(remaining) || remaining <= 0) return RADAR_DEADLINE;
+  let timer;
+  try {
+    const result = await Promise.race([
+      new Promise(resolve => { timer = setTimeout(() => resolve(RADAR_DEADLINE), remaining); }),
+      Promise.resolve().then(() => now() < deadline ? work() : RADAR_DEADLINE),
+    ]);
+    return now() >= deadline ? RADAR_DEADLINE : result;
+  } finally { clearTimeout(timer); }
+}
+const clock = value => typeof value === 'string' &&
+  /^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/.test(value) ? value.slice(0,5) : '';
 const statusNames = { Scheduled: 'Programado', OutGate: 'Saiu do portão', InAir: 'Em voo', Landed: 'Pousou', InGate: 'No portão de chegada', Canceled: 'Cancelado', Diverted: 'Desviado' };
 const failed = (reason, options = {}) => ({ ok: false, configured: true, provider: 'oag', reason, ...options });
 
@@ -68,7 +85,7 @@ export function normalizeOagStatus(payload, identity, now = Date.now()) {
     gate: irregular || status.state === 'Canceled' ? '' : normalizeRadarGate(status.departure?.gate),
     terminal: safe(status.departure?.actualTerminal), registration: normalizeRadarRegistration(status.equipment?.aircraftRegistrationNumber),
     status: irregular ? 'Operação irregular informada' : Object.hasOwn(statusNames, status.state) ? statusNames[status.state] : '', cancelled: status.state === 'Canceled', irregular,
-    departure: safe(row.departure?.time?.local), arrival: safe(row.arrival?.time?.local),
+    departure: clock(row.departure?.time?.local), arrival: clock(row.arrival?.time?.local),
     aircraft: safe(row.aircraftType?.iata),
   };
   if (!radarResultDecision(value, identity, now).allowed) return failed('unverified-occurrence');
@@ -78,7 +95,23 @@ export function normalizeOagStatus(payload, identity, now = Date.now()) {
 // One shared, fail-closed counter for BOTH keys: no assumption that quotas are independent.
 // Use the existing state table. Do not fall back to a process counter on database errors.
 export function createOagQuotaLedger({ pool, now = Date.now } = {}) {
-  return { async reserve(policy) {
+  return { async usage() {
+    let connection;
+    try {
+      const db = typeof pool === 'function' ? await pool() : pool;
+      if (!db?.getConnection) return null;
+      connection = await db.getConnection();
+      const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?', [STATE_KEY]);
+      if (!Array.isArray(rows)) return null;
+      const day=utcDay(now()),oldest=utcDay(now()-32*DAY);
+      // A successful lookup with no row means no local reservations, not provider usage.
+      if (rows.length===0) return {today:0,last33Days:0};
+      const state=typeof rows[0]?.payload==='string'?JSON.parse(rows[0].payload):rows[0]?.payload;
+      if (state?.v!==1||state.kind!=='radar-oag-status'||!state.days||typeof state.days!=='object'||Array.isArray(state.days)||
+        Object.entries(state.days).some(([k,v])=>!/^\d{4}-\d{2}-\d{2}$/.test(k)||k>day||!Number.isSafeInteger(v)||v<0))return null;
+      return {today:state.days[day]||0,last33Days:Object.entries(state.days).filter(([k])=>k>=oldest).reduce((sum,[,v])=>sum+v,0)};
+    } catch {return null;} finally {connection?.release?.();}
+  }, async reserve(policy) {
     if (!policy || !policy.daily || !policy.monthly) return false;
     let connection;
     try {
@@ -110,31 +143,43 @@ export function createOagQuotaLedger({ pool, now = Date.now } = {}) {
 }
 
 export function createOagRadarSource({ env = process.env, now = Date.now, ledger, pool, fetchImpl = globalThis.fetch,
-  cache = createRadarSourceCache({ now, okTtlMs: FRESH, missTtlMs: 10 * MIN }), maxTimeoutMs = 2200 } = {}) {
+  diagnostics = radarAttemptDiagnostics, cache = createRadarSourceCache({ now, okTtlMs: FRESH, missTtlMs: 10 * MIN }), maxTimeoutMs = 2200 } = {}) {
   const quota = ledger ?? createOagQuotaLedger({ pool, now });
-  return { async run(identity, { admit, deadline = now() + maxTimeoutMs } = {}) {
+  return { async adminUsage() {
+    const policy=oagStatusPolicy(env);
+    const configured=KEY_NAMES.some(name=>String(env[name]||'').trim());
+    if(!configured)return null;
+    let raw;try{raw=typeof quota.usage==='function'?await beforeRadarDeadline(()=>quota.usage(),now()+400,now):null;}catch{raw=null;}
+    const production=env.RENDER_GIT_BRANCH==='main'&&env.IS_PULL_REQUEST!=='true';
+    const scope=production&&policy&&(env.OAG_RADAR_ACCESS_MODE==='owner'&&String(env.OAG_RADAR_OWNER_EMAIL||'').trim()?'owner':env.OAG_RADAR_ACCESS_MODE==='all'&&env.OAG_RADAR_DISTRIBUTION_APPROVED==='true'&&env.OAG_RADAR_TEMP_CACHE_APPROVED==='true'?'all':'off')||'off';
+    return {key:'oag',configured:true,enabled:scope!=='off',accessMode:scope,oagUsage:{
+      state:raw&&raw!==RADAR_DEADLINE?'known':'unknown',
+      today:raw&&raw!==RADAR_DEADLINE?raw.today:null,last33Days:raw&&raw!==RADAR_DEADLINE?raw.last33Days:null,
+      dailyLimit:policy?.daily??null,monthlyLimit:policy?.monthly??null,providerUsage:'unknown'}};
+  }, async run(identity, { admit, deadline = now() + maxTimeoutMs } = {}) {
     const policy = oagStatusPolicy(env), query = oagFlightQuery(identity, now());
-    const admitted = async () => { try { return typeof admit === 'function' && await admit() === true; } catch { return false; } };
+    const admitted = async () => { try { return typeof admit === 'function' && await beforeRadarDeadline(admit, deadline, now) === true; } catch { return false; } };
     if (!policy || !query || !Number.isFinite(deadline) || deadline <= now() || !await admitted()) return null;
     // One cache across primary and secondary; do not re-query merely because a valid response has no gate.
     let startedTransport = false, performedWork = false;
-    const result = await cache.run(radarOccurrenceKey('oag', identity), async () => {
+    const result = await beforeRadarDeadline(() => cache.run(radarOccurrenceKey('oag', identity), async () => {
       performedWork = true;
       for (let i = 0; i < policy.keys.length; i++) {
         // Give the primary at most half the remaining clock when a reserve exists.
         const remaining = Math.min(deadline - now(), maxTimeoutMs);
         const timeout = i === 0 && policy.keys.length > 1 ? Math.floor(remaining / 2) : remaining;
         if (timeout < 100 || !await admitted()) return failed('deadline-or-authority', { cacheable: false });
-        if (!await quota.reserve(policy)) return failed('quota-or-ledger-unavailable', { cacheable: false });
+        if (await beforeRadarDeadline(() => quota.reserve(policy), deadline, now) !== true) return failed('quota-or-ledger-unavailable', { cacheable: false });
         // No new transport after expiry or authority loss during reservation.
         const left = Math.min(timeout, deadline - now());
         if (left < 100 || !await admitted() || deadline <= now()) return failed('deadline-or-authority', { cacheable: false });
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), Math.min(left, deadline - now()));
         try {
-          startedTransport = true;
+          startedTransport = true; diagnostics.transport('oag','attempt');
           const response = await fetchImpl(query.url, { headers: { Accept: 'application/json', 'Subscription-Key': policy.keys[i] },
             signal: controller.signal, redirect: 'error' });
+          diagnostics.transport('oag','http',response.status);
           if (deadline <= now() || !await admitted()) return failed('deadline-or-authority', { cacheable: false });
           // A 401 may mean the primary credential expired. Do not bypass entitlement, shared throttle or invalid request.
           if (response.status === 401 || [502,503,504].includes(response.status)) {
@@ -142,19 +187,23 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
             return failed('provider-unavailable');
           }
           if (!response.ok) return failed(response.status === 429 ? 'provider-quota' : 'provider-rejected');
-          let body; try { body = await response.json(); } catch { return failed('invalid-response'); }
+          let body; try { body = await response.json(); } catch(error) { diagnostics.transport('oag',controller.signal.aborted?'timeout':error?.name==='SyntaxError'?'invalid-json':'transport'); return failed('invalid-response'); }
           if (deadline <= now() || !await admitted()) return failed('deadline-or-authority', { cacheable: false });
-          return normalizeOagStatus(body, identity, now());
+          const normalized=normalizeOagStatus(body, identity, now());
+          diagnostics.result('oag',normalized,radarResultDecision(normalized,identity,now()));
+          return normalized;
         } catch {
+          diagnostics.transport('oag',controller.signal.aborted?'timeout':'transport');
           if (i + 1 >= policy.keys.length || deadline <= now()) return failed('provider-unavailable');
         } finally { clearTimeout(timer); }
       }
       return failed('provider-unavailable');
-    });
-    if (!await admitted() || now() >= deadline || !gateQueryDay(identity, now()).allowed) return null;
+    }), deadline, now);
+    if (result === RADAR_DEADLINE || !await admitted() || now() >= deadline || !gateQueryDay(identity, now()).allowed) return null;
     if (result?.ok && (!radarResultDecision(result, identity, now()).allowed ||
         now() - radarSourceEpoch(result.sourceStatusUpdatedAt) > 30 * MIN)) return failed('status-stale');
     // Tag this particular read, not the original cached or coalesced transport.
+    if(result&&!performedWork)diagnostics.transport('oag',result.cached===true?'cache-hit':'coalesced');
     return result ? { ...result, cached: !performedWork || result.cached === true, networkAttempted: startedTransport } : result;
   }};
 }

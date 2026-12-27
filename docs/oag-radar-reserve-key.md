@@ -49,3 +49,8 @@ mode additionally requires explicitly verified distribution and temporary-cache 
 OAG_RADAR_DISTRIBUTION_APPROVED=true and OAG_RADAR_TEMP_CACHE_APPROVED=true. Do not configure
 these flags based solely on a free quota screenshot. Full AirLabs callback is connected, but requires #1497 to be merged with re-admission immediately before transport. Until then the route detects absence of the multi-key guard and does not call AirLabs. All-account routing must remain OFF until the verified license/terms, all relevant CI and review, and #1497 are complete. OAG content is
 advisory only; no canonical writes, flight dispatch/regulatory inference, or gate-change alerts.
+
+### Admin diagnostics and deadlines
+- Admission, ledger reservation, coalesced wait and provider sequencing are bounded by the absolute request deadline. A late reservation remains conservative, but cannot start a transport; a timed-out adapter does not trigger a parallel fallback.
+- Only authenticated Admin sees OAG configuration/scope, process-local actual transport, normalized gate counts, cache/coalesced reads and durable local reservations (today UTC/rolling 33 days). Reading diagnostics makes no provider requests and reveals no keys. Provider billing/usage remains unknown; reservation counts are not charges. A ledger read timeout/error is unavailable, not zero.
+- OAG local scheduled clocks are validated separately (HH:mm[:ss]); they are not reported as actual or estimated timestamps.
