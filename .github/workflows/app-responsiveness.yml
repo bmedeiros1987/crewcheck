@@ -1,0 +1,52 @@
+name: App responsiveness
+on:
+  pull_request:
+    paths:
+      - 'scripts/ci/prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-browser-mirror-coverage.py'
+      - 'client/src/App.tsx'
+      - 'client/src/components/TermsGate.tsx'
+      - 'client/src/components/StartupProgress.tsx'
+      - 'client/src/lib/authClient.ts'
+      - 'client/src/lib/termsClient.ts'
+      - 'client/src/lib/rosterContinuity.ts'
+      - 'shared/timezone-choice.mjs'
+      - 'scripts/auth-contract-fixture.mjs'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-app-responsiveness.mjs'
+      - 'scripts/regression-app-opens-silent-server-browser.mjs'
+      - '.github/workflows/app-responsiveness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  responsiveness:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/regression-app-responsiveness.mjs
+      - run: node scripts/v139/apply.mjs
+      - run: npx tsc --noEmit
+      - run: npx vite build
+      - name: Prefer Ubuntu archive for browser system dependencies
+        run: |
+          python3 scripts/ci/test-prefer-ubuntu-archive.py
+          python3 scripts/ci/test-browser-mirror-coverage.py
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            python3 scripts/ci/prefer-ubuntu-archive.py /etc/apt/apt-mirrors.txt > "$RUNNER_TEMP/browser-apt-mirrors.txt"
+            sudo install -m 644 "$RUNNER_TEMP/browser-apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
+      - name: Install isolated synthetic browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/app-responsiveness" --ignore-scripts --no-audit --no-fund playwright@1.55.0
+          node "$RUNNER_TEMP/app-responsiveness/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Open the compiled app against a silent server
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/app-responsiveness/package.json
+        run: node scripts/regression-app-opens-silent-server-browser.mjs
