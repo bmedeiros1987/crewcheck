@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createRadarQuota, createRadarQuotaGuard, createRadarQuotaLedger, radarQuotaLimits } from '../server/radar-quota.mjs';
+import vm from 'node:vm';
+import ts from 'typescript';
+import { AIRLABS_KEYS, createRadarQuota, createRadarQuotaGuard, createRadarQuotaLedger, radarQuotaLimits } from '../server/radar-quota.mjs';
 
 // Synthetic flights, clock and database only; no provider, key or network.
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -118,7 +120,45 @@ function fakePool({ broken = false } = {}) {
   const source = fs.readFileSync('server.mjs', 'utf8');
   for (const [provider, request, host] of [['airlabs', 'requestAirLabs', 'https://airlabs.co/'], ['aviationstack', 'requestAviationstack', 'https://api.aviationstack.com/'], ['aerodatabox', 'requestAeroDataBox', '/flights/number/{flight}']]) {
     assert.equal(source.split(host).length - 1, 1, host); assert.equal(source.split(`${request}(`).length - 1, 2, request);
-    assert(source.includes(`return radarQuota.run('${provider}', ctx?.gateQueryEvidence, {`), provider);
+    assert(source.includes(provider === 'airlabs' ? 'return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(' : `return radarQuota.run('${provider}', ctx?.gateQueryEvidence, {`), provider);
   }
+
+  // Spare AirLabs keys through the real adapter, transport and cooldown.
+  const ast = ts.createSourceFile('server.mjs', source, 99, true, ts.ScriptKind.JS);
+  const code = ['envAny', 'firstKnown', 'jsonFetch', 'providerAvailable', 'markProvider', 'noteProviderError', 'providerAirLabs', 'requestAirLabs']
+    .map(name => ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name).getText(ast)).join('\n');
+  const identity = flight('2026-12-27T17:40:00.000Z'), ctx = { iata: 'LA9901', gateQueryEvidence: identity };
+  const row = { response: { flight_iata: 'LA9901', dep_iata: 'GRU', arr_iata: 'REC', dep_gate: '12', dep_time_utc: '2026-12-27 17:40' } };
+  const server = (env, answers) => {
+    now = Date.parse('2026-12-27T16:40:00Z');
+    const used = [], health = new Map();
+    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env }), radarHealth: health, process: { env }, AbortController, setTimeout, clearTimeout,
+      radarAttemptDiagnostics: { transport() {}, result() {} }, radarResultDecision: () => ({}), Date: class extends Date { static now() { return now; } },
+      fetch: async url => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const body = answers[key]; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => body }; } });
+    vm.runInContext(code, scope);
+    return { used, health, read: (extra = {}) => scope.providerAirLabs({ ...ctx, ...extra }, 100) };
+  };
+  const failure = code => ({ error: { code } }), two = { AIRLABS_API_KEY: 'k1', AIRLABS_API_KEY_2: 'k2' };
+  let run = server(two, { k1: row, k2: row });
+  assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k1'], 'a working first key never spends the second');
+  for (const broken of [failure('month_limit_exceeded'), failure('unknown_api_key'), 'offline']) {
+    run = server(two, { k1: broken, k2: row });
+    assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k1', 'k2']);
+    now += MIN; assert.equal((await run.read()).gate, '12'); assert.equal(run.used.length, 2, 'the answer of the second key is shared too');
+    assert.equal(run.health.get('airlabs_2').lastFail, undefined, 'each key keeps its own state');
+  }
+  run = server(two, { k1: failure('month_limit_exceeded'), k2: row }); await run.read();
+  now += 16 * MIN; await run.read(); assert.deepEqual(run.used, ['k1', 'k2', 'k2'], 'an exhausted key rests while the second works');
+  run = server(two, { k1: failure('not_found'), k2: row });
+  assert.equal((await run.read()).ok, false); assert.deepEqual(run.used, ['k1'], 'an unknown flight does not spend another key');
+  run = server({ ...two, AIRLABS_DAILY_LIMIT: '0' }, { k1: row, k2: row });
+  assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k2'], 'the app limit of the first key also moves on');
+  const four = { ...two, AIRLABS_API_KEY_3: 'k3', AIRLABS_API_KEY_4: 'k4' }, spent = failure('month_limit_exceeded');
+  run = server(four, { k1: spent, k2: spent, k3: spent, k4: row });
+  assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k1', 'k2', 'k3', 'k4']);
+  run = server(four, { k1: spent, k2: spent, k3: spent, k4: spent });
+  assert.equal((await run.read()).ok, false); now += 11 * MIN; await run.read(); assert.equal(run.used.length, 4, 'with every key exhausted the app stops asking');
+  assert.equal(await server({}, {}).read(), null);
+  assert.deepEqual(radarQuotaLimits('airlabs_2', {}), { monthly: 950, daily: 60 });
 }
-console.log('PASS radar source quota: cadence, receipt, coalescing, failures, cooldown, daily/31-day limits, restart and outage; synthetic only');
+console.log('PASS radar source quota: cadence, receipt, coalescing, failures, cooldown, daily/31-day limits, restart, outage and spare keys; synthetic only');

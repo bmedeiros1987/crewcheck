@@ -1,7 +1,7 @@
 import { radarAttemptDiagnostics } from './server/radar-attempt-diagnostics.mjs';
 import { runCiriumFlightAwareSequence, sequentialRadarProjection } from './server/radar-sequential.mjs';
 import { configureRadarPaidSources } from './server/radar-paid-sources.mjs';
-import { createRadarQuota } from './server/radar-quota.mjs';
+import { AIRLABS_KEYS, createRadarQuota } from './server/radar-quota.mjs';
 import { formatWeatherNoticeDetails } from './shared/weatherNoticeDetails.mjs';
 import { buildCanonicalRosterEvents } from './server/concierge/generated/canonicalRoster.mjs';
 import { customGateSourceUpdate } from './server/gate-source-update.mjs';
@@ -118,7 +118,7 @@ function scoreRadar(item = {}, ctx = {}) {
   if (item.cancelled) score += 8;
   return Math.max(0, Math.min(100, score));
 }
-async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = '', identity) {
+async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = '', identity, health = radarProvider) {
   const tracked = ['flightaware','custom','aviationstack','airlabs','aerodatabox'].includes(radarProvider);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -132,15 +132,15 @@ async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = ''
     let response;
     try { response = await fetch(url, { ...options, signal: controller.signal }); }
     catch (error) {
-      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : 'transport'); noteProviderError(radarProvider); }
+      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : 'transport'); noteProviderError(health); }
       throw error;
     }
     if (tracked) {
       radarAttemptDiagnostics.transport(radarProvider, 'http', response.status);
-      markProvider(radarProvider, response.ok, response.status);
+      markProvider(health, response.ok, response.status);
     }
     const payload = await response.json().catch((error) => {
-      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : error?.name === 'SyntaxError' ? 'invalid-json' : 'transport'); noteProviderError(radarProvider); }
+      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : error?.name === 'SyntaxError' ? 'invalid-json' : 'transport'); noteProviderError(health); }
       return null;
     });
     // The following two providers document JSON errors (even on HTTP 200).
@@ -178,7 +178,7 @@ async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = ''
           const delay = /^\d{1,10}$/.test(retry.trim()) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
           if (Number.isFinite(delay) && delay > 0) waitMs = Math.max(waitMs, Math.min(delay, 24 * 3_600_000));
         }
-        markProvider(radarProvider, false, response.status, kind, waitMs);
+        markProvider(health, false, response.status, kind, waitMs);
       }
     }
     return { response, payload, report };
@@ -334,26 +334,29 @@ async function requestAviationstack(ctx, timeoutMs, key) {
   });
 }
 async function providerAirLabs(ctx, timeoutMs) {
-  const key = envAny(['AIRLABS_API_KEY']);
-  if (!key) return null;
+  const keys = AIRLABS_KEYS.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => item.value);
+  if (!keys.length) return null;
   // Shared answer, refresh interval and quota: never call the source outside this guard.
-  return radarQuota.run('airlabs', ctx?.gateQueryEvidence, {
-    force: ctx?.radarForce === true,
-    ready: () => providerAvailable('airlabs', ['AIRLABS_API_KEY']),
-    call: () => requestAirLabs(ctx, timeoutMs, key),
-  });
+  // A spare key is read only when the previous one fails or runs out.
+  return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }) => ({
+    provider,
+    ready: () => providerAvailable(provider, [env]),
+    call: () => requestAirLabs(ctx, timeoutMs, value, provider),
+  })), ctx?.radarForce === true);
 }
-async function requestAirLabs(ctx, timeoutMs, key) {
+async function requestAirLabs(ctx, timeoutMs, key, health) {
   const started = Date.now();
   const url = `https://airlabs.co/api/v9/flight?flight_iata=${encodeURIComponent(ctx.iata)}&api_key=${encodeURIComponent(key)}`;
-  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'airlabs', ctx?.gateQueryEvidence);
+  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'airlabs', ctx?.gateQueryEvidence, health);
   if (!response.ok || payload?.error) {
-    markProvider('airlabs', false, response.status);
-    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
+    markProvider(health, false, response.status);
+    // Another key would get the same answer to an unknown flight or a wrong request.
+    const tryNext = !['not_found', 'wrong_params', 'unknown_method'].includes(payload?.error?.code);
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.', ...(tryNext ? { tryNext } : {}) });
   }
   const row = payload?.response || payload;
   if (!row || typeof row !== 'object' || Array.isArray(row)) return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
-  markProvider('airlabs', true);
+  markProvider(health, true);
   // Only the explicitly UTC-named field can omit its zone suffix. Never
   // reinterpret dep_time (origin-local), estimated or actual clocks as UTC.
   const namedUtc = typeof row.dep_time_utc === 'string' ? row.dep_time_utc.trim() : row.dep_time_utc;
@@ -427,7 +430,7 @@ function configuredProviders() {
     { key: 'flightaware', available: Boolean(envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) },
     { key: 'custom', available: Boolean(envAny(['CREWCHECK_FLIGHT_STATUS_URL'])) },
     { key: 'aviationstack', available: Boolean(envAny(['AVIATIONSTACK_API_KEY'])) },
-    { key: 'airlabs', available: Boolean(envAny(['AIRLABS_API_KEY'])) },
+    ...AIRLABS_KEYS.map(({ provider, env }) => ({ key: provider, available: Boolean(envAny([env])) })).filter((item) => item.key === 'airlabs' || item.available),
     { key: 'aerodatabox', available: Boolean(envAny(['AERODATABOX_API_KEY'])) },
   ];
 }

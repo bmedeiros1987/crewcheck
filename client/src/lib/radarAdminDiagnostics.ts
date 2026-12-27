@@ -2,7 +2,7 @@
 type Provider = { key?: string; configured?: boolean; lastOkAt?: string | null; lastFailAt?: string | null; lastHttpStatus?: number | null; lastErrorAt?: string | null; lastProviderErrorKind?: string; cooldownUntil?: string | null; usage?: { today: number; last31Days: number; dailyLimit: number | null; monthlyLimit: number | null } };
 type Counts = { networkAttempts?: number; timeouts?: number; matchedWithGateResults?: number; matchedWithoutGateResults?: number };
 
-const NAMES: Record<string, string> = { aviationstack: 'Aviationstack', airlabs: 'AirLabs', aerodatabox: 'AeroDataBox', flightaware: 'FlightAware', custom: 'Fonte própria', 'cirium-sky': 'Cirium Sky', 'cirium-flex': 'Cirium Flex' };
+const NAMES: Record<string, string> = { aviationstack: 'Aviationstack', airlabs: 'AirLabs', airlabs_2: 'AirLabs (2ª chave)', airlabs_3: 'AirLabs (3ª chave)', airlabs_4: 'AirLabs (4ª chave)', aerodatabox: 'AeroDataBox', flightaware: 'FlightAware', custom: 'Fonte própria', 'cirium-sky': 'Cirium Sky', 'cirium-flex': 'Cirium Flex' };
 const KINDS: Record<string, string> = {
   'rate-limit': 'muitas consultas seguidas', 'hourly-quota': 'limite por hora atingido', 'daily-quota': 'limite diário atingido', 'monthly-quota': 'limite mensal atingido',
   'limit-unknown': 'limite de uso atingido', 'access-error': 'chave ou permissão recusada', 'no-data': 'voo não encontrado na fonte', 'application-error': 'a fonte devolveu erro', 'http-error': 'a fonte devolveu erro',

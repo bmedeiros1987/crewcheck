@@ -3,7 +3,10 @@ import { radarOccurrenceKey } from './radar-paid-sources.mjs';
 // Plans with a monthly request quota (AirLabs free: 1,000 for the whole app). Every call to
 // these sources goes through this guard: one shared answer per published flight, a refresh
 // interval that follows the departure time, and a durable count that survives restarts.
-export const RADAR_QUOTA_PROVIDERS = Object.freeze(['airlabs', 'aviationstack', 'aerodatabox']);
+// Spare AirLabs keys, in order of use: AIRLABS_API_KEY, then AIRLABS_API_KEY_2 to _4.
+export const AIRLABS_KEYS = Object.freeze([['airlabs', 'AIRLABS_API_KEY'], ['airlabs_2', 'AIRLABS_API_KEY_2'], ['airlabs_3', 'AIRLABS_API_KEY_3'], ['airlabs_4', 'AIRLABS_API_KEY_4']]
+  .map(([provider, env]) => Object.freeze({ provider, env })));
+export const RADAR_QUOTA_PROVIDERS = Object.freeze([...AIRLABS_KEYS.map(item => item.provider), 'aviationstack', 'aerodatabox']);
 export const RADAR_QUOTA_WINDOW_DAYS = 31; // Any billing month fits, whatever its start day.
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const RECEIPT_MAX_AGE = 30 * MINUTE; // Same limit as radarResultDecision: older is not shown as current.
@@ -15,7 +18,7 @@ export const radarQuotaKey = provider => `radar-quota:v1:${provider}`;
 const limit = (value, fallback) => /^\d{1,7}$/.test(String(value ?? '').trim()) ? Number(value) : fallback;
 /** <PROVIDER>_MONTHLY_LIMIT / <PROVIDER>_DAILY_LIMIT. Only AirLabs has a known plan, so only it has a default. */
 export function radarQuotaLimits(provider, env = process.env) {
-  const name = provider.toUpperCase(), known = provider === 'airlabs';
+  const name = provider.toUpperCase(), known = provider.startsWith('airlabs');
   return { monthly: limit(env[`${name}_MONTHLY_LIMIT`], known ? 950 : Infinity), daily: limit(env[`${name}_DAILY_LIMIT`], known ? 60 : Infinity) };
 }
 
@@ -88,7 +91,8 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
   } });
 }
 
-const notice = message => ({ ok: false, configured: true, latencyMs: 0, message });
+// `tryNext`: this key could not answer, so another key of the same source may.
+const notice = (message, tryNext = false) => ({ ok: false, configured: true, latencyMs: 0, message, ...(tryNext ? { tryNext } : {}) });
 
 export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = process.env, maxEntries = 256 }) {
   const ledger = createRadarQuotaLedger({ provider, pool, now, env });
@@ -117,10 +121,10 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
         usage = { today: spent.today, last31Days: spent.month, dailyLimit: Number.isFinite(limits.daily) ? limits.daily : null, monthlyLimit: Number.isFinite(limits.monthly) ? limits.monthly : null };
         if (!spent.ok) {
           return reusable ? replay(entry)
-            : notice(`Limite ${spent.reason === 'monthly-limit' ? 'mensal' : 'diário'} de consultas do radar atingido. Use o portão manual ou o painel do aeroporto.`);
+            : notice(`Limite ${spent.reason === 'monthly-limit' ? 'mensal' : 'diário'} de consultas do radar atingido. Use o portão manual ou o painel do aeroporto.`, spent.reason === 'monthly-limit' || force || !plan.early);
         }
         let value;
-        try { value = await call(); } catch { value = notice('Fonte operacional sem resposta agora.'); }
+        try { value = await call(); } catch { value = notice('Fonte operacional sem resposta agora.', true); }
         if (!value) return null;
         const at = now();
         value = { ...value, sourceReceivedAt: at };
@@ -138,8 +142,19 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
 
 export function createRadarQuota(options = {}) {
   const guards = new Map(RADAR_QUOTA_PROVIDERS.map(provider => [provider, createRadarQuotaGuard({ ...options, provider })]));
+  const run = (provider, identity, request) => guards.get(provider).run(identity, request);
   return Object.freeze({
-    run: (provider, identity, request) => guards.get(provider).run(identity, request),
+    run,
+    /** Keys of one source, in order: the next one is read only when the previous could not answer. */
+    async runKeys(identity, keys, force = false) {
+      let last = null;
+      for (const { provider, ready, call } of keys) {
+        const result = await run(provider, identity, { ready, call, force });
+        if (result && result.tryNext !== true) return result;
+        last = result || last;
+      }
+      return last;
+    },
     usage: provider => guards.get(provider)?.usage() ?? null,
   });
 }
