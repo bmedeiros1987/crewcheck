@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, FileDown, Mail, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { archivedRosterByMonth } from '@/lib/archivedMonths';
-import { financialRosterCrewIdentity, openRosterDisplayWindow } from '@/lib/databaseClient';
+import * as rosterDatabase from '@/lib/databaseClient';
 import type { CrewRoster, RosterDay } from '@/lib/pdfParser';
 import { listArchivedRosters } from '@/lib/rosterArchive';
 import { buildYearRecap, countLabel, hoursLabel, monthName, recapDays, recapYears, type Ranking, type RecapPoint, type YearRecap as Recap } from '@/lib/yearRecap';
@@ -16,6 +16,9 @@ type Props = {
   onAddRosters: () => void;
 };
 const TOP = 5;
+/** The display window is added to databaseClient when the sources are prepared; before that, only the open roster is read. */
+const { financialRosterCrewIdentity, openRosterDisplayWindow = async (primary: CrewRoster) => primary } = rosterDatabase as
+  Pick<typeof rosterDatabase, 'financialRosterCrewIdentity'> & { openRosterDisplayWindow?: (primary: CrewRoster) => Promise<CrewRoster> };
 /** Wall clock in Brasília, the civil time the rosters are published in. */
 const brasiliaNow = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date()).replace(' ', 'T');
 
