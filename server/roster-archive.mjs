@@ -30,8 +30,8 @@ async function readJson(req) {
 export function archiveInput(input) {
   const fileName = typeof input?.fileName === 'string' ? input.fileName.trim().slice(0, 255) : '';
   const pdf = typeof input?.pdf === 'string' ? Buffer.from(input.pdf, 'base64') : Buffer.alloc(0);
-  const archivedAt = new Date(input?.archivedAt ?? NaN);
-  if (!fileName || !pdf.length || !Number.isFinite(archivedAt.getTime())) throw new ArchiveError('ARCHIVE_INVALID_INPUT');
+  const archivedAt = new Date(input?.archivedAt ?? NaN), sentAt = new Date(input?.sentAt ?? Date.now());
+  if (!fileName || !pdf.length || !Number.isFinite(archivedAt.getTime()) || !Number.isFinite(sentAt.getTime())) throw new ArchiveError('ARCHIVE_INVALID_INPUT');
   if (pdf.length > ROSTER_ARCHIVE_LIMITS.pdfBytes) throw new ArchiveError('ARCHIVE_FILE_TOO_LARGE', 413);
   if (!pdf.subarray(0, 1024).includes('%PDF-')) throw new ArchiveError('ARCHIVE_NOT_A_PDF');
   const roster = input.roster ?? null;
@@ -40,7 +40,7 @@ export function archiveInput(input) {
   if (json && Buffer.byteLength(json) > ROSTER_ARCHIVE_LIMITS.rosterBytes) throw new ArchiveError('ARCHIVE_FILE_TOO_LARGE', 413);
   const { year, month } = roster || {};
   const dated = Number.isInteger(year) && year >= 2000 && year <= 2100 && Number.isInteger(month) && month >= 1 && month <= 12;
-  return { sha256: createHash('sha256').update(pdf).digest('hex'), fileName, size: pdf.length, year: dated ? year : null, month: dated ? month : null, archivedAt, roster: json, pdf };
+  return { sha256: createHash('sha256').update(pdf).digest('hex'), fileName, size: pdf.length, year: dated ? year : null, month: dated ? month : null, archivedAt, heldMs: sentAt - archivedAt, roster: json, pdf };
 }
 
 const ITEM = 'sha256,file_name,size,roster_year,roster_month,archived_at';
@@ -60,9 +60,13 @@ export function createRosterArchiveStore(db) {
     // The profile lock is the first lock of account erasure too: an upload cannot outlive the account.
     async add(owner, entry) {
       return withProfileLocks(db, [owner], async (client) => {
-        const { rows } = await client.query('SELECT sha256,size,deleted_at FROM crewcheck_roster_archive WHERE owner_id=$1', [owner]);
+        const { rows } = await client.query('SELECT sha256,size,deleted_at,TIMESTAMPDIFF(MICROSECOND,deleted_at,CURRENT_TIMESTAMP(3))/1000 AS removed_ms FROM crewcheck_roster_archive WHERE owner_id=$1', [owner]);
         const live = rows.filter((row) => !row.deleted_at);
         if (live.some((row) => row.sha256 === entry.sha256)) return false;
+        // A device that had the file since before its removal cannot bring it back; adding it later can.
+        // Both are elapsed times, one per clock, so a wrong device clock does not matter.
+        const removed = rows.find((row) => row.deleted_at && row.sha256 === entry.sha256);
+        if (removed && entry.heldMs > Number(removed.removed_ms)) throw new ArchiveError('ARCHIVE_REMOVED', 409);
         if (live.length >= ROSTER_ARCHIVE_LIMITS.files || live.reduce((sum, row) => sum + Number(row.size), entry.size) > ROSTER_ARCHIVE_LIMITS.accountBytes) throw new ArchiveError('ARCHIVE_FULL', 409);
         await client.query(`INSERT INTO crewcheck_roster_archive(owner_id,sha256,file_name,size,roster_year,roster_month,archived_at,roster,pdf) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
           ON DUPLICATE KEY UPDATE file_name=VALUES(file_name),roster_year=VALUES(roster_year),roster_month=VALUES(roster_month),archived_at=VALUES(archived_at),roster=VALUES(roster),pdf=VALUES(pdf),deleted_at=NULL`,

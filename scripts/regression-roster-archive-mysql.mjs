@@ -14,6 +14,10 @@ import mysql from 'mysql2/promise';
 import { mysqlAdapter } from '../server/mysql-platform-adapter.mjs';
 import { createOwnerRecordHandlers, rosterArchiveErasureStatements, ROSTER_ARCHIVE_LIMITS, ROSTER_ARCHIVE_PATH } from '../server/roster-archive.mjs';
 
+// The app must not send files that the server always refuses.
+const clientLimit = /accountPdfBytes: (\d+) \* 1024 \* 1024/.exec(fs.readFileSync(new URL('../client/src/lib/rosterArchive.ts', import.meta.url), 'utf8'));
+assert.equal(Number(clientLimit?.[1]) * 1024 * 1024, ROSTER_ARCHIVE_LIMITS.pdfBytes, 'app and server agree on the largest PDF');
+
 const binary = process.env.ROSTER_ARCHIVE_TEST_MYSQLD;
 if (!binary || !path.isAbsolute(binary)) throw new Error('Set ROSTER_ARCHIVE_TEST_MYSQLD to an installed MySQL 8 mysqld.');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-archive-')), data = path.join(root, 'data'), socketPath = path.join(root, 'db.sock');
@@ -83,6 +87,21 @@ try {
   assert.deepEqual([blank.pdf, blank.roster], [null, null], 'removed contents do not stay in the database');
   assert.equal((await call(A, 'POST', '', upload('um'))).status, 201, 'the user can add it again');
   assert.deepEqual((await call(A, 'GET')).body.removed, []);
+
+  // A device that kept the file from before the removal must not bring it back; adding it later does.
+  const ago = (ms, clock = 0) => ({ archivedAt: new Date(Date.now() + clock - ms).toISOString(), sentAt: new Date(Date.now() + clock).toISOString() });
+  const old = hash(pdf('antigo'));
+  assert.equal((await call(A, 'POST', '', upload('antigo', ago(60_000)))).status, 201);
+  assert.equal((await call(A, 'DELETE', `/${old}`)).status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  for (const clock of [0, -3_600_000, 3_600_000]) {
+    assert.deepEqual(await call(A, 'POST', '', upload('antigo', ago(60_000, clock))), { status: 409, body: { ok: false, code: 'ARCHIVE_REMOVED' } }, `kept from before the removal, device clock ${clock} ms off`);
+  }
+  assert.equal((await call(A, 'POST', '', upload('antigo', { archivedAt: ago(60_000).archivedAt }))).status, 409, 'an app version without sentAt is covered too');
+  assert.deepEqual((await call(A, 'GET')).body.removed, [old]);
+  const [[still]] = await pool.query('SELECT pdf FROM crewcheck_roster_archive WHERE sha256=?', [old]);
+  assert.equal(still.pdf, null, 'a refused upload stores nothing');
+  assert.equal((await call(A, 'POST', '', upload('antigo', ago(100, -3_600_000)))).status, 201, 'added again after the removal, even with a slow device clock');
 
   await call(B, 'POST', '', upload('b'));
   await pool.query('UPDATE crewcheck_roster_archive SET size=? WHERE owner_id=?', [ROSTER_ARCHIVE_LIMITS.accountBytes, B]);

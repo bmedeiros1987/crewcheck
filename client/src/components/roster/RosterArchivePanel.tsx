@@ -27,7 +27,11 @@ function dayLabel(day: RosterDay): string {
 function syncLabel(sync: ArchiveSync): string {
   if (!sync.account) return 'Cópia na conta indisponível agora. As escalas estão salvas neste dispositivo.';
   if (sync.missing) return `${plural(sync.missing, 'escala da conta ainda não chegou', 'escalas da conta ainda não chegaram')} a este dispositivo. Abra de novo para tentar outra vez.`;
-  return sync.pending ? `${plural(sync.pending, 'escala ainda está', 'escalas ainda estão')} só neste dispositivo.` : 'Salvas na sua conta. Aparecem em todos os seus dispositivos.';
+  const local = [
+    sync.pending ? `${plural(sync.pending, 'escala ainda está', 'escalas ainda estão')} só neste dispositivo.` : '',
+    sync.tooLarge ? `${plural(sync.tooLarge, 'escala passa de 4 MB e fica', 'escalas passam de 4 MB e ficam')} só neste dispositivo.` : '',
+  ].filter(Boolean).join(' ');
+  return local || 'Salvas na sua conta. Aparecem em todos os seus dispositivos.';
 }
 
 /** History only: nothing here opens, activates or announces a roster. */

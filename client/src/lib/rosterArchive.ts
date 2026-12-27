@@ -41,7 +41,7 @@ export type ParseRoster = (file: File) => Promise<CrewRoster>;
 
 const DB_PREFIX = 'crewcheck-roster-archive-v1:account:';
 const STORE = 'rosters';
-export const ARCHIVE_LIMITS = Object.freeze({ files: 500, pdfBytes: 10 * 1024 * 1024, zipBytes: 100 * 1024 * 1024, totalBytes: 200 * 1024 * 1024 });
+export const ARCHIVE_LIMITS = Object.freeze({ files: 500, pdfBytes: 10 * 1024 * 1024, accountPdfBytes: 4 * 1024 * 1024, zipBytes: 100 * 1024 * 1024, totalBytes: 200 * 1024 * 1024 });
 
 type Session = ReturnType<typeof captureAuthSession>;
 const staleSession = () => Object.assign(new Error('A conta mudou durante a operação. Nada mais foi gravado.'), { code: 'STALE_SESSION' });
@@ -165,8 +165,12 @@ export async function archiveRosterFiles(files: File[], parse: ParseRoster, onPr
 
 const ROUTE = '/api/platform/roster-archive';
 const SYNC_INTERVAL = 5 * 60_000;
-/** `account` false: the account copy is unavailable. `pending`: files still only on this device. `missing`: files in the account that did not arrive here. */
-export type ArchiveSync = { account: boolean; pending: number; missing: number };
+/**
+ * `account` false: the account copy is unavailable. `pending`: files still only on this device.
+ * `tooLarge`: files that stay here because the account refuses their size; never part of `pending`.
+ * `missing`: files in the account that did not arrive here.
+ */
+export type ArchiveSync = { account: boolean; pending: number; tooLarge: number; missing: number };
 type AccountItem = Omit<ArchivedRoster, 'owner' | 'roster'>;
 
 function toBase64(bytes: ArrayBuffer): string {
@@ -180,19 +184,29 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
   const local = await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll());
   let remote: { items: AccountItem[]; removed: string[] };
   try { remote = await authFetch<{ ok: boolean; items: AccountItem[]; removed: string[] }>(ROUTE, { cache: 'no-store' }); }
-  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced).length, missing: 0 }; }
+  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced).length, tooLarge: 0, missing: 0 }; }
   assertCurrent(session);
-  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length, missing: 0 };
+  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length, tooLarge: 0, missing: 0 };
   const inAccount = new Set(remote.items.map((item) => item.sha256)), removed = new Set(remote.removed);
-  let pending = 0;
+  let pending = 0, tooLarge = 0;
   for (const item of local) {
     const { sha256 } = item;
     // Removed on another device. A file added here again since then is not marked as synced.
     if (item.synced && removed.has(sha256)) { await withStore(session, 'readwrite', (store) => store.delete(sha256)); continue; }
     if (!inAccount.has(sha256)) {
+      if (item.size > ARCHIVE_LIMITS.accountPdfBytes) { tooLarge += 1; continue; }
       try {
-        await authFetch(ROUTE, { method: 'POST', body: JSON.stringify({ fileName: item.fileName, archivedAt: item.archivedAt, roster: item.roster, pdf: toBase64(item.pdf) }) });
-      } catch { assertCurrent(session); pending += 1; continue; }
+        // sentAt lets the server tell how long ago the file was added without trusting this clock.
+        await authFetch(ROUTE, { method: 'POST', body: JSON.stringify({ fileName: item.fileName, archivedAt: item.archivedAt, sentAt: new Date().toISOString(), roster: item.roster, pdf: toBase64(item.pdf) }) });
+      } catch (error) {
+        assertCurrent(session);
+        const { status, code } = error as { status?: number; code?: string };
+        // Added here before it was removed on another device: the removal wins, as for synced copies.
+        if (code === 'ARCHIVE_REMOVED') await withStore(session, 'readwrite', (store) => store.delete(sha256));
+        else if (status === 413) tooLarge += 1;
+        else pending += 1;
+        continue;
+      }
     }
     if (!item.synced) await withStore(session, 'readwrite', (store) => store.put({ ...item, synced: true }));
   }
@@ -209,7 +223,7 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
       missing -= 1;
     }
   }));
-  return { account: true, pending, missing };
+  return { account: true, pending, tooLarge, missing };
 }
 
 let running: { session: Session; result: Promise<ArchiveSync> } | null = null;
