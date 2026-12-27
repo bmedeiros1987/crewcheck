@@ -2867,11 +2867,13 @@ function estimateAbsence(planned: CrewRoster, executed: CrewRoster, dates: reado
 /** The recap's version of the comparison below. A day one of the rosters does not bring is missing data, not a change. */
 function recapMonthChange(planned: CrewRoster, executed: CrewRoster): MonthChange {
   const datesOf = (roster: CrewRoster) => new Set(comparableRosterEvents(roster).map(event => event.date));
-  const before = datesOf(planned), after = datesOf(executed), both = (iso: string) => before.has(iso) && after.has(iso);
+  const before = datesOf(planned), after = datesOf(executed), period = `${planned.year}-${pad2(planned.month)}`;
+  // Rosters also print days of the neighbouring months; each day is counted in its own month only.
+  const both = (iso: string) => iso.startsWith(period) && before.has(iso) && after.has(iso);
   const { changes, summary } = compareRosters(planned, executed), counted = changes.filter(change => both(change.date));
   const dates = [...new Set(counted.map(change => change.date))], shown = new Set([...before].filter(both).map(iso => `${iso.slice(8)}/${iso.slice(5, 7)}`));
   const { variable, allowances } = dates.length ? estimateAbsence(planned, executed, dates) : { variable: 0, allowances: [] };
-  return { period: `${planned.year}-${pad2(planned.month)}`, changes: counted.length, days: dates.length, daysOffLost: summary.lostDaysOff.filter(label => shown.has(label)).length, variable, allowances };
+  return { period, changes: counted.length, days: dates.length, daysOffLost: summary.lostDaysOff.filter(label => shown.has(label)).length, variable, allowances };
 }
 
 function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload: () => void }) {

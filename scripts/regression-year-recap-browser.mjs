@@ -33,6 +33,9 @@ const published = structuredClone(active);
 published.days[2] = { ...published.days[0], date: '03/12/2026' };
 // One published day off became medical leave in the executed roster.
 active.days[8] = { ...active.days[8], type: 'OTHER', pairingCode: 'DM' };
+// A border day of January also changed: it belongs to January, not to this comparison.
+published.days.push({ ...published.days[0], date: '01/01/2027' });
+active.days.push({ ...active.days[5], date: '01/01/2027' });
 const archive = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((month) => ({ sha256: `synthetic-${pad(month)}`, owner: 'synthetic-a', fileName: `synthetic-${pad(month)}.pdf`, size: 1, archivedAt: '2026-12-01T00:00:00Z', year: 2026, month, roster: roster(month), pdf: new ArrayBuffer(0) }));
 archive.push({ ...archive[0], sha256: 'synthetic-colleague', month: 11, roster: { ...roster(11), crewId: '11111111', crewName: 'SOMEONE ELSE' } });
 
