@@ -21,6 +21,7 @@ export function civilDate(instant: number): string {
   const date = new Date(instant - BRT);
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()}`;
 }
+export const civilClock = (instant: number) => new Date(instant - BRT).toISOString().slice(11, 16);
 const overlap = (interval: Interval, start: number, end: number) => Math.max(0, Math.min(interval.end, end) - Math.max(interval.start, start));
 
 function union(intervals: Interval[]): Interval[] {
@@ -40,7 +41,7 @@ function union(intervals: Interval[]): Interval[] {
  */
 export function provenWork(events: readonly CanonicalRosterEvent[]) {
   const full: Interval[] = [], standby: Interval[] = [], missing: number[] = [];
-  const duties: PublishedDuty[] = [];
+  const duties: PublishedDuty[] = [], standbys: PublishedDuty[] = [];
   const seen = new Set<string>();
   for (const event of events) {
     if (event.kind !== 'flight' && event.kind !== 'duty') continue;
@@ -54,7 +55,7 @@ export function provenWork(events: readonly CanonicalRosterEvent[]) {
     // No single duty lasts a day: a longer span is a reading that joined two of them.
     const proven = measured?.state === 'available' && interval.end > interval.start && interval.end - interval.start <= DAY;
     const flights = event.kind === 'flight' ? events.filter(item => item.kind === 'flight' && item.journeyId === event.journeyId) : [];
-    if (!isStandby) duties.push({ start: proven ? interval.start : Date.parse(event.startDateTime), end: proven ? interval.end : Date.parse(event.endDateTime), proven,
+    (isStandby ? standbys : duties).push({ start: proven ? interval.start : Date.parse(event.startDateTime), end: proven ? interval.end : Date.parse(event.endDateTime), proven,
       sectors: flights.length, label: flights.map(item => item.flightNumber).join(', ') || event.publishedDay.pairingCode || event.publishedDay.type });
     if (!proven) { missing.push(Date.parse(event.startDateTime)); continue; }
     (isStandby ? standby : full).push(interval);
@@ -68,6 +69,7 @@ export function provenWork(events: readonly CanonicalRosterEvent[]) {
   }
   return {
     duties: duties.sort((a, b) => a.start - b.start),
+    standbys,
     /** Published duties left out of the sum because their hours are not proven. */
     leftOutBetween: (start: number, end: number) => missing.filter(instant => instant >= start && instant < end).length,
     minutesBetween: (start: number, end: number) => (work.reduce((sum, item) => sum + overlap(item, start, end), 0)
