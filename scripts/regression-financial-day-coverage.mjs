@@ -405,6 +405,7 @@ try{
   const callbacks=[],refs=[],loaded=[{roster:nov,source:'synthetic'}];let index=0,refIndex=0,renderState,updatedLoaded=loaded;
   const states=[0,0,available,[],loaded,true,[],false,''];
   const scope=vm.createContext({...libs,React,Date:FixtureDate,window,localStorage,
+   openFinancialHistory:async item=>(await libs.openSavedRoster(item.id,item)).roster,
    CalendarDays:()=>null,PersistentFinancialHistory:()=>null,FinancialScreenContext:{Provider:()=>null},
    useFinancialPrivacy:()=>({hidden:false,amount:v=>v,text:v=>v}),
    useFinancialNavigation:()=>({context:{screen:'summary',kind:'custom',month:'2026-11',day:'2026-11-01',from:'2026-11-01',to:'2026-11-03',currency:'BRL',comparison:'month'},update:()=>{},navigate:()=>{},back:()=>{}}),
@@ -413,7 +414,7 @@ try{
   });
   vm.runInContext(ts.transpileModule(explorerNodes.map(node=>node.getText(explorerAst).replace(/^export default /,'')).join('\n')+'\nglobalThis.Explorer=FinancialHistoryExplorer;',{compilerOptions:{target:99,jsx:ts.JsxEmit.React}}).outputText,scope);
   const render=()=>{index=0;refIndex=0;callbacks.length=0;scope.Explorer({roster:nov,calculate:roster=>({roster}),metric:()=>({}),mode,render:state=>{renderState=state;return null;}});};render();
-  requests.length=0;const load=callbacks.find(fn=>fn.toString().includes('openSavedRoster'));assert(load,'actual source loading effect');load();
+  requests.length=0;const load=callbacks.find(fn=>fn.toString().includes('openFinancialHistory'));assert(load,'actual source loading effect');load();
   for(let turn=0;turn<5;turn++)await new Promise(setImmediate);
   return{requests:[...requests],state:renderState,loaded:updatedLoaded,load,render,controls:()=>renderState.controls,loadedNow:()=>updatedLoaded};
  }

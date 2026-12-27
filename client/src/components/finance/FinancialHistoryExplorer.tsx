@@ -5,7 +5,8 @@ import { CalendarDays } from 'lucide-react';
 import { getStoredUser, getToken } from '@/lib/authClient';
 import { financialRateOwner } from '@/lib/financialStatementLearning';
 import { isMonthlyFinancialSettingsKey } from '@/lib/financialMonthlySettings';
-import { listSavedRosters, openSavedRoster, financialRosterCrewIdentity, type SavedRosterSummary } from '@/lib/databaseClient';
+import { financialRosterCrewIdentity, type SavedRosterSummary } from '@/lib/databaseClient';
+import { listFinancialHistory, openFinancialHistory } from '@/lib/financialHistorySources';
 import type { CrewRoster } from '@/lib/pdfParser';
 import { financialMonths, financialRange, latestFinancialPeriods, validFinancialDay, allowanceSourceRange, type FinancialRange } from '@/lib/financialHistoryPeriods';
 import { financialComparisonPeriods } from '@/lib/financialComparisonPeriods';
@@ -78,11 +79,11 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
     if(!owner||!crew)return;
     setBusy(true);setNotice('');
     let localFallback=false;
-    listSavedRosters(72,false,{preserveRevisions:true,onUnavailable:()=>{localFallback=true;}}).then(items=>{
+    listFinancialHistory(crew,()=>{localFallback=true;}).then(({items,limited})=>{
       if(version!==epoch.current||session()!==owner)return;
       const latest=latestFinancialPeriods(items,crew,financialRosterCrewIdentity);setInventory(latest.items);setConflicts(latest.conflicts);setCoverageReady(true);
       if(localFallback){setRecovery(value=>({...value,inventory:true}));setNotice('Histórico remoto indisponível; consulta baseada nas fontes locais disponíveis.');}
-      if(!localFallback&&items.length>=72)setNotice('Histórico limitado às 72 escalas retornadas; não representa todos os períodos da conta.');
+      if(!localFallback&&limited)setNotice('Histórico limitado às 72 escalas retornadas; não representa todos os períodos da conta.');
     }).catch(()=>{if(version===epoch.current&&session()===owner){setRecovery(value=>({...value,inventory:true}));setNotice('Não foi possível consultar outros meses. A escala selecionada continua disponível.');}})
       .finally(()=>{if(version===epoch.current&&session()===owner)setBusy(false);});
   },[owner,crew,initialMonth,roster,authRevision]);
@@ -100,7 +101,7 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
     for(const {item,token} of attempts)fetching.current.set(item.id,token);
     setBusy(true);
     // Read-only history lookup: never activates, saves or changes the selected roster.
-    Promise.allSettled(requests.map(async item=>({roster:(await openSavedRoster(item.id,item)).roster,source:item.sourceFileName || 'Histórico da escala'}))).then(results=>{
+    Promise.allSettled(requests.map(async item=>({roster:await openFinancialHistory(item),source:item.sourceFileName || 'Histórico da escala'}))).then(results=>{
       if(version!==epoch.current||session()!==owner)return;
       const accepted=results.flatMap((result,index)=>{
         const {item,token}=attempts[index];if(fetching.current.get(item.id)!==token)return [];

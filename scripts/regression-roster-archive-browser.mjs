@@ -2,6 +2,7 @@
 // Synthetic PDFs only; every non-local request is aborted and every /api call is recorded.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -42,27 +43,47 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 try {
   browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
-  const context = await browser.newContext({ viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
-  const calls = [];
-  await context.route('**/*', (route) => {
-    const request = route.request(), url = new URL(request.url());
-    if (url.origin !== origin) { calls.push(`EXTERNAL ${url.origin}`); return route.abort(); }
-    if (!url.pathname.startsWith('/api/')) return route.continue();
-    calls.push(`${request.method()} ${url.pathname}`);
-    if (url.pathname === '/api/rosters') return route.fulfill({ json: { ok: true, rosters: [] } });
-    if (url.pathname === '/api/platform/account/delete') return route.fulfill({ json: { ok: true, deleted: true } });
-    return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
-  });
-  await context.addInitScript(() => {
-    if (!localStorage.getItem('crewcheck_auth_token')) {
-      localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', role: 'user' }));
-      localStorage.setItem('crewcheck_auth_token', 'synthetic-a');
+  // Stand-in for /api/platform/roster-archive; the real one is covered by regression-roster-archive-mysql.mjs.
+  const account = { online: false, files: new Map(), removed: new Set() };
+  const accountRoute = (route, request, pathname) => {
+    if (!account.online || request.headers().authorization !== 'Bearer synthetic-a') return route.fulfill({ status: 503, json: { ok: false, code: 'ARCHIVE_UNAVAILABLE' } });
+    const sha256 = pathname.split('/')[4];
+    if (request.method() === 'POST') {
+      const body = request.postDataJSON(), key = createHash('sha256').update(Buffer.from(body.pdf, 'base64')).digest('hex');
+      account.files.set(key, { ...body, sha256: key, size: Buffer.from(body.pdf, 'base64').length, year: body.roster?.year ?? null, month: body.roster?.month ?? null });
+      account.removed.delete(key);
+      return route.fulfill({ status: 201, json: { ok: true, added: true, sha256: key } });
     }
-    localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
-    localStorage.setItem('crewcheck_demo_mode_seen', '1');
-  });
-  const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+    if (request.method() === 'DELETE') { account.files.delete(sha256); account.removed.add(sha256); return route.fulfill({ json: { ok: true } }); }
+    if (sha256) return route.fulfill({ json: { ok: true, item: account.files.get(sha256) } });
+    return route.fulfill({ json: { ok: true, items: [...account.files.values()].map(({ pdf: _pdf, roster: _roster, ...item }) => item), removed: [...account.removed] } });
+  };
+  const calls = [];
+  const openDevice = async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 900 }, serviceWorkers: 'block' });
+    await context.route('**/*', (route) => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== origin) { calls.push(`EXTERNAL ${url.origin}`); return route.abort(); }
+      if (!url.pathname.startsWith('/api/')) return route.continue();
+      if (/^\/api\/platform\/roster-archive(\/|$)/.test(url.pathname)) return accountRoute(route, request, url.pathname);
+      calls.push(`${request.method()} ${url.pathname}`);
+      if (url.pathname === '/api/rosters') return route.fulfill({ json: { ok: true, rosters: [] } });
+      if (url.pathname === '/api/platform/account/delete') return route.fulfill({ json: { ok: true, deleted: true } });
+      return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
+    });
+    await context.addInitScript(() => {
+      if (!localStorage.getItem('crewcheck_auth_token')) {
+        localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', role: 'user' }));
+        localStorage.setItem('crewcheck_auth_token', 'synthetic-a');
+      }
+      localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
+      localStorage.setItem('crewcheck_demo_mode_seen', '1');
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    return page;
+  };
+  const page = await openDevice();
   await page.clock.setFixedTime(new Date('2032-11-10T09:00:00Z'));
   await page.goto(`${origin}/app`);
 
@@ -71,17 +92,18 @@ try {
   await page.getByRole('button', { name: 'Ativar escala', exact: true }).click();
   await page.waitForFunction(() => sessionStorage.getItem('crewcheck_roster') && !document.querySelector('.cc-import-confirm-overlay'));
 
-  const openHistory = async () => {
+  const openHistory = async (page) => {
     await page.locator('.cz-app').waitFor();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'database' })));
     await page.getByRole('heading', { name: 'Escalas antigas' }).waitFor();
   };
   // Every roster, choice, planned-roster, review, notice, calendar and gate key the app keeps.
   const appState = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage].map((storage) => Object.keys(storage).sort().map((key) => [key, storage.getItem(key)]))));
-  const status = page.locator('.cc-roster-archive [role=status]');
+  const status = page.locator('.cc-roster-archive > [role=status]');
+  const syncText = (target, text) => target.locator('.cc-roster-archive-sync').getByText(text, { exact: false }).waitFor();
   const archiveInput = page.locator('.cc-roster-archive input[type=file]');
   const rows = page.locator('.cc-roster-archive ul > li');
-  await openHistory();
+  await openHistory(page);
   await page.waitForLoadState('networkidle');
   const before = await appState();
   assert.match(before, /LA ?9001/);
@@ -113,12 +135,12 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.cc-roster-archive ul > li').length === 4);
 
   assert.equal(await appState(), before, 'active roster, choices, notices and every other stored key are untouched');
-  assert.deepEqual(calls, [], 'no roster, Telegram, calendar or any other request');
+  assert.deepEqual(calls, [], 'nothing but the archive route is called: no active roster, Telegram or calendar');
   assert.deepEqual((await events.jsonValue()).filter((type) => type.startsWith('crewcheck:')), [], 'no app event announced a roster');
 
   // Reload: the archive persists and the active roster is still the active one.
   await page.reload();
-  await openHistory();
+  await openHistory(page);
   await rows.nth(3).waitFor();
   assert.match(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), /LA ?9001/);
   await rows.nth(2).locator('summary').click();
@@ -133,6 +155,50 @@ try {
     await page.locator('.cc-roster-archive').screenshot({ path: path.join(out, `SYNTHETIC-${theme}.png`) });
   }
 
+  // Once the account copy answers, everything goes up; a second device gets the same files.
+  await syncText(page, 'Cópia na conta indisponível');
+  account.online = true;
+  await page.reload();
+  await openHistory(page);
+  await syncText(page, 'Salvas na sua conta');
+  assert.equal(account.files.size, 4);
+  const second = await openDevice(), secondRows = second.locator('.cc-roster-archive ul > li');
+  await second.clock.setFixedTime(new Date('2032-11-10T09:00:00Z'));
+  await second.goto(`${origin}/app`);
+  await openHistory(second);
+  await syncText(second, 'Salvas na sua conta');
+  assert.deepEqual(await secondRows.locator('summary').allInnerTexts(), await rows.locator('summary').allInnerTexts());
+  assert.equal(await second.evaluate(() => sessionStorage.getItem('crewcheck_roster')), null, 'the second device gets no active roster from the archive');
+  await secondRows.nth(2).locator('summary').click();
+  const [copy] = await Promise.all([second.waitForEvent('download'), secondRows.nth(2).getByRole('button', { name: 'Baixar PDF' }).click()]);
+  assert.deepEqual(fs.readFileSync(await copy.path()), september);
+
+  // The financial history gets the months that only the archive has.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'salary' })));
+  await page.getByRole('button', { name: 'Gráficos', exact: true }).click();
+  const bar = (month) => page.locator('.cc-financial-bars').getByRole('button', { name: `Abrir ${month} de 2032` });
+  await page.waitForFunction(() => document.querySelectorAll('.cc-financial-bars button:not(:disabled)').length === 2);
+  for (const month of ['setembro', 'novembro']) assert.doesNotMatch(await bar(month).innerText(), /sem escala/);
+  assert.match(await bar('outubro').innerText(), /sem escala/);
+  assert.match(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), /LA ?9001/, 'reading old months keeps the active roster');
+  await page.screenshot({ path: path.join(out, 'SYNTHETIC-finance.png'), fullPage: true });
+  await openHistory(page);
+  await syncText(page, 'Salvas na sua conta');
+
+  // Offline removal is refused; online it reaches the other device, which does not send it back.
+  second.on('dialog', (dialog) => dialog.accept());
+  account.online = false;
+  await secondRows.nth(2).getByRole('button', { name: 'Remover' }).click();
+  await second.getByText('Não consegui remover da sua conta', { exact: false }).waitFor();
+  assert.equal(await secondRows.count(), 4);
+  account.online = true;
+  await secondRows.nth(2).getByRole('button', { name: 'Remover' }).click();
+  await second.waitForFunction(() => document.querySelectorAll('.cc-roster-archive ul > li').length === 3);
+  await page.reload();
+  await openHistory(page);
+  await page.waitForFunction(() => document.querySelectorAll('.cc-roster-archive ul > li').length === 3);
+  assert.equal(account.files.size, 3);
+
   // Another account on the same device sees nothing, and a switch during a batch stops the writes.
   const login = (id) => page.evaluate((user) => {
     localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: user, name: 'SYNTHETIC', role: 'user' }));
@@ -140,7 +206,7 @@ try {
     window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
   }, id);
   await login('SYNTHETIC-B');
-  await openHistory();
+  await openHistory(page);
   await page.waitForFunction(() => !document.querySelector('.cc-roster-archive ul > li'));
   await page.evaluate(() => {
     const read = File.prototype.arrayBuffer;
@@ -152,13 +218,13 @@ try {
   await archiveInput.setInputFiles([pdfFile('troca.pdf', june)]);
   await status.getByText('A conta mudou durante a operação', { exact: false }).waitFor();
   await login('SYNTHETIC-B');
-  await openHistory();
+  await openHistory(page);
   assert.equal(await rows.count(), 0, 'nothing was written after the switch');
 
   // Deleting the account deletes its archive and only its archive.
   await login('SYNTHETIC-A');
-  await openHistory();
-  await rows.nth(3).waitFor();
+  await openHistory(page);
+  await rows.nth(2).waitFor();
   await page.goto(`${origin}/delete-account`);
   page.on('dialog', (dialog) => dialog.accept('EXCLUIR'));
   await page.getByRole('button', { name: 'Excluir agora no app' }).click();

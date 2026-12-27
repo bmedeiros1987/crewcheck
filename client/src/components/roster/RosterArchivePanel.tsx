@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Download, Trash2, Upload } from 'lucide-react';
 import { requestBlobDownload } from '@/lib/blobDownload';
 import { parsePDF, type RosterDay } from '@/lib/pdfParser';
-import { archiveRosterFiles, deleteArchivedRoster, listArchivedRosters, readArchivedPdf, type ArchivedRoster, type ArchiveReport } from '@/lib/rosterArchive';
+import { archiveRosterFiles, deleteArchivedRoster, listArchivedRosters, readArchivedPdf, syncRosterArchive, type ArchivedRoster, type ArchiveReport, type ArchiveSync } from '@/lib/rosterArchive';
 import './roster-archive-panel.css';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -24,20 +24,30 @@ function dayLabel(day: RosterDay): string {
   return legs.length ? legs.join(' · ') : [day.pairingCode || day.type, day.dutyReport && day.dutyDebrief ? `${day.dutyReport}–${day.dutyDebrief}` : ''].filter(Boolean).join(' ');
 }
 
-/** History only: nothing here opens, activates, syncs or announces a roster. */
+function syncLabel(sync: ArchiveSync): string {
+  if (!sync.account) return 'Cópia na conta indisponível agora. As escalas estão salvas neste dispositivo.';
+  return sync.pending ? `${plural(sync.pending, 'escala ainda está', 'escalas ainda estão')} só neste dispositivo.` : 'Salvas na sua conta. Aparecem em todos os seus dispositivos.';
+}
+
+/** History only: nothing here opens, activates or announces a roster. */
 export function RosterArchivePanel() {
   const [items, setItems] = useState<ArchivedRoster[]>([]);
   const [progress, setProgress] = useState<string | null>(null);
   const [report, setReport] = useState<ArchiveReport | null>(null);
   const [error, setError] = useState('');
+  const [sync, setSync] = useState<ArchiveSync | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const reading = useRef(0);
 
   const reload = useCallback(async () => {
     const ticket = ++reading.current;
     try {
-      const next = await listArchivedRosters();
-      if (ticket === reading.current) setItems(next);
+      const show = async () => { const next = await listArchivedRosters({ sync: false }); if (ticket === reading.current) setItems(next); };
+      await show();
+      const synced = await syncRosterArchive();
+      if (ticket !== reading.current) return;
+      setSync(synced);
+      await show();
     } catch (reason) {
       if (ticket !== reading.current) return;
       setItems([]);
@@ -45,7 +55,7 @@ export function RosterArchivePanel() {
     }
   }, []);
   useEffect(() => {
-    const restart = () => { setItems([]); setReport(null); setError(''); void reload(); };
+    const restart = () => { setItems([]); setSync(null); setReport(null); setError(''); void reload(); };
     void reload();
     window.addEventListener('crewcheck:auth-changed', restart);
     return () => { reading.current += 1; window.removeEventListener('crewcheck:auth-changed', restart); };
@@ -63,13 +73,13 @@ export function RosterArchivePanel() {
   });
   const download = (item: ArchivedRoster) => run(async () => { requestBlobDownload(await readArchivedPdf(item.sha256), item.fileName); });
   const remove = (item: ArchivedRoster) => run(async () => {
-    if (!window.confirm(`Remover "${item.fileName}" do arquivo deste dispositivo?`)) return;
+    if (!window.confirm(`Remover "${item.fileName}" do arquivo de escalas antigas?`)) return;
     await deleteArchivedRoster(item.sha256);
     await reload();
   });
 
   return <section className="cc-roster-archive" aria-labelledby="cc-roster-archive-title">
-    <header><Archive aria-hidden="true"/><div><h2 id="cc-roster-archive-title">Escalas antigas</h2><p>Só para consulta. Não muda a escala ativa, o calendário, o Telegram nem os avisos. Fica salvo somente neste dispositivo, na sua conta.</p></div></header>
+    <header><Archive aria-hidden="true"/><div><h2 id="cc-roster-archive-title">Escalas antigas</h2><p>Só para consulta. Não muda a escala ativa, o calendário, o Telegram nem os avisos.</p>{sync && <p className="cc-roster-archive-sync" role="status">{syncLabel(sync)}</p>}</div></header>
     <input ref={input} hidden multiple type="file" accept=".pdf,.zip,application/pdf,application/zip" onChange={(event) => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void add(files); }}/>
     <button type="button" className="primary" disabled={progress !== null} onClick={() => input.current?.click()}><Upload aria-hidden="true"/> {progress || 'Adicionar PDFs ou ZIP'}</button>
     <div role="status">
