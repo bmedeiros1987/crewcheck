@@ -108,6 +108,6 @@ export function nextPayrollPayment(candidates: PayrollCandidate[], now = new Dat
   const total=next.lines.reduce((sum,line)=>sum+(line.value??NaN),0);
   if(!Number.isFinite(total)&&!issues.length)issues.push('Não foi possível totalizar a composição deste ciclo.');
   const timing=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(next.creditMonth+'-01T12:00:00Z'));
-  const origin=next.cycleBasis==='system_default'?'Perfil padrão LATAM/comissários; configuração de cálculo, sem confirmação individual de vínculo':next.cycleBasis==='owner_declaration'?'Perfil financeiro LATAM/comissários declarado nesta conta':'Ciclo empresarial revisado nesta conta';
+  const origin=next.cycleBasis==='system_default'?'Perfil padrão LATAM; configuração de cálculo, sem confirmação individual de vínculo':next.cycleBasis==='owner_declaration'?'Perfil financeiro LATAM declarado nesta conta':'Ciclo empresarial revisado nesta conta';
   return {kind:'payroll',range:next.range,timing:`Crédito esperado em ${timing}`,source:`${origin}: variáveis de ${next.operationalMonth}, fixos da folha ${next.fixedMonth}. Ciclo de variáveis ACT e orientação empresarial para fixos; dia exato e liquidação não confirmados.`,lines:next.lines,totals:issues.length?null:{BRL:total},calculationTotals:Object.prototype.hasOwnProperty.call(next,'calculationTotals')?next.calculationTotals:knownPaymentTotals(next.lines),calculationPartial:issues.length>0,issues,caption:'Folha · bruto estimado, antes dos descontos'};
 }

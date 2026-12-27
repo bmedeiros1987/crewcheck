@@ -8,7 +8,7 @@ export const MENU_SEARCH_TARGETS = [
   {id:'compliance-score',view:'load',label:'Conformidade da escala',path:'Carga de trabalho › Score de conformidade',terms:'relatórios indicadores conformidade score intensidade'},
   {id:'year-recap',view:'recap',label:'Retrospectiva do ano',path:'Escala e planejamento',terms:'resumo ano ranking pernoites cidades voos frequentes mapa colegas recordes'},
   {id:'chief-duty',view:'cockpit',label:'Marcar jornada como Chefe',path:'FlightDeck › Sua escala',terms:'chefe cabine voei de função adicional gratificação voo'},
-  {id:'cabin-function',view:'settings',label:'Minha função: CCM ou CMS',path:'Configurações › Minha função',terms:'função perfil chefe cabine auxiliar comissário ccm cms'},
+  {id:'cabin-function',view:'settings',label:'Minha função e avião',path:'Configurações › Minha função',terms:'função perfil chefe cabine auxiliar comissário ccm cms piloto comandante copiloto avião equipamento frota airbus a320 embraer wide body act'},
   {id:'theme',view:'settings',label:'Tema claro ou escuro',path:'Configurações › Aparência',terms:'tema claro escuro cores aparência modo premium'},
   {id:'location',view:'settings',label:'Acesso à localização',path:'Configurações › Localização',terms:'gps localização permissões mapa acesso'},
   {id:'pulse',view:'notifications',label:'CrewCheck Pulse',path:'Menu › Notificações',terms:'pulse banner aviso alertas notificações'},
