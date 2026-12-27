@@ -194,7 +194,7 @@ import { buildCrewCheckWatchSnapshot } from '@/lib/watchContext';
 import {savedStayEditorEvent} from '@/lib/stayEditorStore';
 import {stayEditorKey} from '@shared/stay-editor-store.mjs';
 import {setOperationalRadarContext,beginOperationalRadarRead,retainOperationalRadarResponse,originalOperationalRadarSnapshot,readOperationalRadarAdmission} from '@/lib/operationalRadarAdmission';
-import { retainLatestGateEvidence, nextGateUpdateWatermark, type GateSourceUpdate, type GateUpdateWatermark, canonicalFlightId, RADAR_GATE_STALE_MS, MANUAL_GATE_EVENT, manualGateIdentity, flightOperationalDate, gateChangeAlertAllowed, manualGateAccountKey, resolveNextFlightGate, radarSnapshotStorageKey, readCachedRadarForFlight, readManualGate, selectNextFlight } from '@/lib/nextFlightGate';
+import { retainLatestGateEvidence, nextGateUpdateWatermark, type GateSourceUpdate, type GateUpdateWatermark, providerLabel, canonicalFlightId, RADAR_GATE_STALE_MS, MANUAL_GATE_EVENT, manualGateIdentity, flightOperationalDate, gateChangeAlertAllowed, manualGateAccountKey, resolveNextFlightGate, radarSnapshotStorageKey, readCachedRadarForFlight, readManualGate, selectNextFlight } from '@/lib/nextFlightGate';
 import { applyNextFlightToWatchSnapshot } from '@/lib/nextFlightWatch';
 import { manualGateNoticeIdentity, manualGateNoticeScope, claimManualGateNotice } from '@/lib/manualGateNotices';
 import { ManualGateEditor } from '@/components/nextflight/ManualGateEditor';
@@ -1769,6 +1769,11 @@ function KpiCard({ icon: Icon, title, value, detail, tone = '' }: { icon: any; t
   return <article className={`cz-kpi ${tone}`}><span><Icon size={24}/></span><div><small>{title}</small><strong><MoneyText value={value}/></strong><p>{detail}</p></div></article>;
 }
 type RadarSnapshot = {
+  provider?: string;
+  radarRouting?: string;
+  sourceStatusUpdatedAt?: string;
+  cached?: boolean;
+  sourceTrail?: Array<{provider?:string; outcome?:string; cached?:boolean; networkAttempted?:boolean; receivedAt?:number|string}>;
   gateUpdate?: GateSourceUpdate | null;
   gateUpdateWatermark?: GateUpdateWatermark | null;
   gateEvidenceReceivedAt?: number;
@@ -3754,8 +3759,9 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
               onClick={() => setGateInfoOpenFor(gateInfoOpen ? null : contextKey)}
               style={{display:'inline-grid',placeItems:'center',minWidth:44,minHeight:44,padding:0,border:0,background:'transparent',color:'var(--crew-muted)',fontSize:'1.1rem',cursor:'pointer'}}><span aria-hidden="true">ⓘ</span></button>}
           </div>
+          {reportedGate && verified?.radarRouting === 'oag-airlabs-v1' && <small>Fonte: {gateInfo.reportedProvider} · não confirmado{gateInfo.reportedCached === true ? ' · cache' : ''}</small>}
           {visibleGate && gateInfoOpen && <p style={{marginBlock:'4px 8px'}}>
-            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}, sem confirmação operacional. ` : ''}
+            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}${gateInfo.reportedCached === true ? ' (cache)' : ''}, sem confirmação operacional. ` : ''}
             O portão pode mudar. Confira no painel do aeroporto.
           </p>}
           {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
@@ -3778,6 +3784,10 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         {event.status && <p>Planejamento da escala: {event.status}</p>}
         {gateInfo.plannedGate && <p>Portão na escala: {gateInfo.plannedGate} · não é confirmação em tempo real</p>}
         <p>{queryDetail}</p>
+        {verified?.radarRouting === 'oag-airlabs-v1' && <div>
+          {verified.provider && <p>Fonte da resposta: {providerLabel(verified.provider)}{verified.cached === true ? ' · cache' : ''}{verified.sourceReceivedAt ? ' · recebido às '+new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(verified.sourceReceivedAt)+' (Brasília)' : ''}</p>}
+          {verified.sourceTrail?.filter(x=>x.provider==='oag'||x.provider==='airlabs').map((x,i)=><p key={i}>{providerLabel(x.provider)}: {x.outcome==='reported-gate'?'portão informado, a confirmar':x.outcome==='no-gate'?'sem portão útil':x.outcome==='terminal-state'?'operação irregular ou cancelada':'sem resposta útil'}{x.cached===true?' · cache':x.networkAttempted===true?' · consultada nesta solicitação':''}</p>)}
+        </div>}
         {verified?.latencyMs && <p>Tempo de resposta: {latency}</p>}
         <div className="cz-tool-actions">
           <button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button>

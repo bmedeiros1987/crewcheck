@@ -14,7 +14,7 @@ import {createPaidRadarSource,createRadarSourceCache} from '../server/radar-paid
 const source=fs.readFileSync('server.mjs','utf8'),ast=ts.createSourceFile('server.mjs',source,99,true,ts.ScriptKind.JS);
 const extract=name=>{const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(fn,name);return fn.getText(ast);};
 const preparedNames=['radarAirportCode','flightAwareAirport','flightAwareScheduledDeparture','flightAwareOccurrenceRank','selectFlightAwareOccurrence'].filter(name=>ast.statements.some(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name));
-const names=[...preparedNames,'firstKnown','normalizeFlightRaw','buildFlightContext','jsonFetch','providerAvailable','markProvider','noteProviderError','providerAirLabs','requestAirLabs','normalizeFlightAwareFlight','providerFlightAware','publicRadarPayload','scoreRadar','runRadarRace','handleRadarHealth'];
+const names=[...preparedNames,'firstKnown','normalizeFlightRaw','buildFlightContext','jsonFetch','providerAvailable','markProvider','noteProviderError','providerAirLabs','requestAirLabs','normalizeFlightAwareFlight','providerFlightAware','publicRadarPayload','scoreRadar','runRadarRace','handleRadarHealth','handleRadarHealthWithOag'];
 const identity={flight:'LA8138',origin:'GRU',destination:'AEP',departureDate:'2026-11-04',scheduledDepartureUtc:'2026-11-04T20:05:00.000Z'};
 let now=Date.parse('2026-11-04T13:30:00Z'),mode,fetches,row,admin,health,release;
 let diagnostics,scope;
@@ -45,7 +45,10 @@ delete row.dep_time_utc;row.dep_time='2026-11-04 17:05';result=await call();asse
 admin=false;scope.handleRadarHealth({},{});assert.equal(health.body.attemptDiagnostics,undefined,'public health cannot see per-provider observations');
 admin=true;scope.handleRadarHealth({},{});assert.equal(health.body.attemptDiagnostics.scope,'process-local');assert.doesNotMatch(JSON.stringify(health.body),/SYNTHETIC_SECRET|private\.invalid|apikey=|Authorization/);
 for(const s of diagnostics.snapshot().providers)assert.deepEqual(s.confirmedBilledUsage,{state:'unknown',units:null});
-assert.equal(state('oag').instrumented,false);assert.equal(state('oag').counts,null,'unimplemented source never claims zero usage');
+assert.equal(state('oag').instrumented,true);assert.equal(state('oag').counts.networkAttempts,0,'local process only, never official usage');
+let adminReads=0;scope.oagRadarSource={adminUsage:async()=>{adminReads++;return {key:'oag',configured:true,enabled:false,oagUsage:{state:'unknown'}};}};
+admin=false;await scope.handleRadarHealthWithOag({},{});assert.equal(adminReads,0);assert.equal(health.body.providers,undefined);
+admin=true;await scope.handleRadarHealthWithOag({},{});assert.equal(adminReads,1);assert.equal(health.body.providers.find(x=>x.key==='oag').oagUsage.state,'unknown');
 const copy=diagnostics.snapshot();copy.providers[0].counts.networkAttempts=999;assert.notEqual(state('flightaware').counts.networkAttempts,999,'snapshots do not expose mutable state');
 const bounded=JSON.stringify(diagnostics.snapshot());for(let n=0;n<10_000;n++)diagnostics.transport('unknown-'+n,'attempt');assert.equal(JSON.stringify(diagnostics.snapshot()),bounded,'unknown names cannot grow provider storage');
 
