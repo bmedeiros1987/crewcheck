@@ -54,7 +54,7 @@ const EXPECTED_VIEWS = [
   'import', 'iflight', 'bids', 'map', 'database',
   'perdiem', 'salary', 'currency', 'crew',
   'routine', 'life', 'hotels', 'gyms', 'concierge', 'community',
-  'crewlocker', 'crewlock', 'reports', 'calendar', 'exports',
+  'crewlocker', 'crewlock', 'calendar', 'exports',
   'notifications', 'settings', 'plans', 'guardian', 'manual', 'support',
   'updates', 'maintenance', 'admin',
 ];
@@ -65,6 +65,8 @@ assert.ok(views.indexOf('routine') < views.indexOf('import'), 'Rotina antecede o
 for (const view of EXPECTED_VIEWS) assert.ok(views.includes(view), `destino ausente do menu: ${view}`);
 assert.equal(views.length, new Set(views).size, 'nenhum destino pode aparecer duas vezes no menu');
 assert.equal(views.length, EXPECTED_VIEWS.length, 'menu ganhou ou perdeu destino sem atualizar esta regressão');
+
+assert.deepEqual(items.filter(item => ['crew', 'crewlocker'].includes(item.view)).map(item => item.label), ['Relatórios de Bordo', 'CreWallet'], 'o item do menu tem o nome da tela que abre');
 
 // Ícone repetido não identifica nada: antes ShieldCheck servia seis destinos.
 const icons = items.map((item) => item.icon);

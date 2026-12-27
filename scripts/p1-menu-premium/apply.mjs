@@ -21,13 +21,17 @@ const MARKER = 'ordem por importância operacional — p1-menu-premium';
 const GROUPS = [
   { title: 'Hoje', views: ['cockpit', 'roster', 'compare'] },
   { title: 'Preparação', views: ['departure', 'wakeup', 'presentation', 'weather', 'mycar'] },
-  { title: 'Em operação', views: ['radar', 'alerts', 'regulation', 'load', 'emergency'] },
+  { title: 'Em operação', views: ['radar', 'crew', 'alerts', 'regulation', 'load', 'emergency'] },
   { title: 'Rotina e apoio', views: ['routine', 'life', 'hotels', 'gyms', 'concierge', 'community'] },
   { title: 'Escala e planejamento', views: ['import', 'iflight', 'bids', 'map', 'database'] },
-  { title: 'Financeiro', views: ['perdiem', 'salary', 'currency', 'crew'] },
-  { title: 'Documentos', views: ['crewlocker', 'crewlock', 'reports', 'calendar', 'exports'] },
+  { title: 'Financeiro', views: ['perdiem', 'salary', 'currency'] },
+  { title: 'Documentos', views: ['crewlocker', 'crewlock', 'calendar', 'exports'] },
   { title: 'Conta, ajuda e segurança', views: ['notifications', 'guardian', 'plans', 'settings', 'manual', 'support'] },
 ];
+
+/** Telas que repetem outra por inteiro. Continuam abrindo por link, mas não ocupam o Menu:
+ * o conteúdo de Relatórios (conformidade, carga e alertas) já está em Carga de trabalho. */
+const REPEATED = ['reports'];
 
 const ADMIN_GROUP = { title: 'Administração', views: ['updates', 'maintenance', 'admin'] };
 const FALLBACK_GROUP = { title: 'Outros destinos', views: [] };
@@ -57,6 +61,7 @@ const OVERRIDES = {
 
   radar: ['Radar de voos', 'Portão, terminal e status', 'Radar'],
   alerts: ['Irregularidades', 'Alertas confirmados', 'AlertTriangle'],
+  crew: ['Relatórios de Bordo', 'Horários do voo, ocorrências e apoio ao chefe', 'Users'],
   regulation: ['Regulamentação', 'RBAC 117, ACT e limites', 'ShieldCheck'],
   load: ['Carga de trabalho', 'Horas usadas e disponíveis', 'Gauge'],
   emergency: ['Emergência', 'Contatos e orientação já configurados', 'Siren'],
@@ -70,7 +75,6 @@ const OVERRIDES = {
   perdiem: ['Diárias', 'Previsão semanal e mensal', 'Banknote'],
   salary: ['Salário', 'Produção e adicionais', 'DollarSign'],
   currency: ['Calculadora de moedas', 'Conversão de referência', 'Calculator'],
-  crew: ['Tripulação e função', 'Composição e adicionais', 'Users'],
 
   routine: ['Rotina', 'Descanso, treino e preparação', 'Dumbbell'],
   life: ['CrewCheck Life', 'Bem-estar e dados pessoais opcionais', 'HeartPulse'],
@@ -79,11 +83,10 @@ const OVERRIDES = {
   concierge: ['Concierge', 'Vínculos, briefing e consultas', 'MessageCircle'],
   community: ['Pessoas e visitantes', 'Compartilhar escala, adicionar colegas e visitantes', 'UserPlus'],
 
-  // Crew Locker e CrewLock são telas diferentes com nomes quase iguais, e estavam em
+  // CreWallet (view crewlocker) e CrewLock são cofres diferentes com nomes quase iguais, e estavam em
   // grupos distantes um do outro. Ficam lado a lado, e a descrição diz qual é qual.
-  crewlocker: ['Crew Locker', 'Documentos no aparelho, com validade', 'FileLock2'],
+  crewlocker: ['CreWallet', 'Documentos no aparelho, com validade', 'FileLock2'],
   crewlock: ['CrewLock', 'Cofre de arquivos protegido por PIN', 'LockKeyhole'],
-  reports: ['Relatórios', 'Indicadores da operação', 'BarChart3'],
   calendar: ['Calendário', 'Google Calendar e ICS', 'CalendarCheck2'],
   exports: ['Exportar', 'PDF e compartilhamento', 'Share2'],
 
@@ -102,7 +105,7 @@ const OVERRIDES = {
 /** Ícones que a política usa e que o Home.tsx ainda não importa. */
 const REQUIRED_ICONS = [
   'Calculator', 'BellRing', 'Gauge', 'Siren', 'CalendarPlus', 'History', 'Banknote', 'Users', 'UserPlus',
-  'FileLock2', 'LockKeyhole', 'BarChart3', 'CalendarCheck2', 'Crown', 'RefreshCw', 'Wrench', 'Shield',
+  'FileLock2', 'LockKeyhole', 'CalendarCheck2', 'Crown', 'RefreshCw', 'Wrench', 'Shield',
 ];
 
 const ITEM = /\['([A-Za-z][A-Za-z0-9_]*)','([^']*)','([^']*)',\s*([A-Za-z_][A-Za-z0-9_]*)\]/g;
@@ -163,6 +166,7 @@ if (home.includes(MARKER)) {
 
   const groupItems = parseItems(groupsLiteral);
   groupItems.set('currency',{view:'currency',label:'Calculadora de moedas',desc:'Conversão de referência',icon:'Calculator'});
+  for (const view of REPEATED) groupItems.delete(view);
   const adminItems = parseItems(adminLiteral);
   if (!groupItems.size) throw new Error('[p1-menu-premium] Nenhum destino encontrado no menu.');
 
@@ -192,6 +196,7 @@ if (home.includes(MARKER)) {
   nextBlock = nextBlock.slice(0, shiftedAdmin.start) + nextAdmin + nextBlock.slice(shiftedAdmin.end);
 
   const before = parseItems(block);
+  for (const view of REPEATED) before.delete(view);
   const after = parseItems(nextBlock);
   for (const view of before.keys()) {
     if (!after.has(view)) throw new Error(`[p1-menu-premium] Destino perdido na reorganização: ${view}`);

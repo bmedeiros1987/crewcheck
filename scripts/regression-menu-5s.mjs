@@ -37,10 +37,12 @@ for (const route of [
   'cockpit', 'roster', 'compare', 'departure', 'wakeup', 'weather', 'presentation', 'mycar',
   'radar', 'alerts', 'regulation', 'load', 'emergency', 'import', 'iflight', 'bids', 'map', 'database', 'crewlocker',
   'perdiem', 'salary', 'currency', 'crew', 'concierge', 'hotels', 'gyms', 'routine', 'community', 'life',
-  'reports', 'calendar', 'exports', 'plans', 'settings', 'manual', 'guardian', 'support', 'crewlock',
+  'calendar', 'exports', 'plans', 'settings', 'manual', 'guardian', 'support', 'crewlock',
   'updates', 'maintenance', 'admin',
 ]) assert.match(preparedMenu, new RegExp(`\\['${route}',`), `menu index must keep ${route} discoverable`);
 
+assert.doesNotMatch(preparedMenu, /\['reports',/, 'Relatórios repete Carga de trabalho e sai do índice');
+assert.match(home, /view === 'reports' &&/, 'a tela continua abrindo por link');
 assert.match(preparedMenu, /const groups: Array/);
 assert.match(preparedMenu, /CrewCheckMark className="cz-menu-brandmark"/);
 assert.match(preparedMenu, /Buscar função/);

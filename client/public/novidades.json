@@ -1,5 +1,17 @@
 [
  {
+  "id": "2026-12-27-telas-limpas",
+  "date": "27/12/2026",
+  "title": "Cartão da jornada e Menu mais limpos",
+  "items": [
+   "As observações do cálculo agora ficam em Como foi calculado, dentro do cartão da jornada.",
+   "No Menu, Relatórios de Bordo e CreWallet aparecem com o nome da tela que abrem. A conformidade que ficava em Relatórios está em Carga de trabalho."
+  ],
+  "technical": [
+   "A tela Relatórios continua abrindo por link; saiu só do índice do Menu."
+  ]
+ },
+ {
   "id": "2026-12-27-chefe-na-jornada",
   "date": "27/12/2026",
   "title": "Função no perfil e chefe em um toque",
