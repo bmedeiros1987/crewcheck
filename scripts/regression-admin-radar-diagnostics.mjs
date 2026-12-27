@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';import {build} from 'esbuild';
+// Synthetic observations only; no provider, key or network.
+const dir=fs.mkdtempSync(path.join(process.cwd(),'.admin-radar-'));
+try{
+ const out=path.join(dir,'lib.cjs');await build({entryPoints:['client/src/lib/radarAdminDiagnostics.ts'],bundle:true,platform:'node',format:'cjs',outfile:out});
+ const {radarProviderLines}=createRequire(import.meta.url)(out),now=Date.parse('2026-10-21T12:00:00Z'),at='2026-10-21T11:00:00.000Z';
+ const lines=(item,counts={})=>radarProviderLines({providers:[{key:'aviationstack',configured:true,lastOkAt:null,lastFailAt:null,lastHttpStatus:null,...item}],attemptDiagnostics:{providers:[{provider:'aviationstack',counts}]}},now);
+ assert.equal(lines({lastFailAt:at,lastHttpStatus:429,lastProviderErrorKind:'monthly-quota',cooldownUntil:'2026-10-22T11:00:00.000Z'},{networkAttempts:3})[0].text,'Falhou às 21/10, 08:00: limite mensal atingido (HTTP 429) · em pausa até 22/10, 08:00 · 3 consultas, 0 com portão');
+ assert.match(lines({lastFailAt:at},{networkAttempts:1,timeouts:1})[0].text,/sem resposta a tempo · 1 consulta,/);
+ assert.match(lines({lastFailAt:at,lastProviderErrorKind:'access-error',cooldownUntil:at})[0].text,/chave ou permissão recusada$/,'an expired pause is not shown');
+ assert.match(lines({lastFailAt:at,lastOkAt:'2026-10-21T11:30:00.000Z',lastProviderErrorKind:'rate-limit'})[0].text,/^Respondeu às 21\/10, 08:30$/,'a later success wins');
+ assert.match(lines({})[0].text,/^Ainda não consultada/);
+ assert.deepEqual(radarProviderLines({ok:true,configured:3},now),[],'public payload shows nothing');assert.deepEqual(lines({configured:false}),[]);
+ assert.match(lines({lastFailAt:at,lastProviderErrorKind:'SYNTHETIC_PRIVATE'})[0].text,/falha na consulta/,'unknown category is never echoed');
+ assert.match(fs.readFileSync('client/src/pages/Home.tsx','utf8'),/item\.id === '\/api\/radar-health' && radarProviderLines\(item\.payload\)/);
+ console.log('PASS admin radar diagnostics: reason, pause, timeout, recovery, public and unknown payloads');
+}finally{fs.rmSync(dir,{recursive:true,force:true});}

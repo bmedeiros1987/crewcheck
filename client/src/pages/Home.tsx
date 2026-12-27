@@ -126,6 +126,7 @@ import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getPublished
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
 import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
 import { captureAuthSession } from '@/lib/authClient';
+import { radarProviderLines } from '@/lib/radarAdminDiagnostics';
 import { exportReport } from '@/lib/pdfExport';
 import { generateICalendar, downloadCalendarFile } from '@/lib/calendarExport';
 import { shareToWhatsApp, shareToTelegram, copyToClipboard, shareExportedPdfNative } from '@/lib/sharing';
@@ -3431,7 +3432,7 @@ function AdminSystemHealthDashboard() {
   const modules = items.find((item) => item.id === '/api/reliability/env')?.payload?.items || [];
   return <section className="cz-toolbox cc-admin-health-v1399">
     <header><span><Wifi/></span><div><small>OBSERVABILIDADE ADMIN</small><h2>Saúde do sistema e das APIs</h2><p>Visão protegida da operação, sem exibir chaves, tokens ou credenciais.</p></div><strong>{items.length ? `${operational}/${items.length}` : '—'}</strong></header>
-    <div className="cc-admin-health-grid-v1399">{items.map((item) => <article key={item.id} data-ok={item.ok}><i/><div><small>{item.ok ? 'OPERACIONAL' : item.configured ? 'DEGRADADO' : 'PENDENTE'}</small><h3>{item.label}</h3><p>{item.detail}</p></div></article>)}</div>
+    <div className="cc-admin-health-grid-v1399">{items.map((item) => <article key={item.id} data-ok={item.ok}><i/><div><small>{item.ok ? 'OPERACIONAL' : item.configured ? 'DEGRADADO' : 'PENDENTE'}</small><h3>{item.label}</h3><p>{item.detail}</p>{item.id === '/api/radar-health' && radarProviderLines(item.payload).map((line) => <p key={line.key}><b>{line.name}</b>: {line.text}</p>)}</div></article>)}</div>
     {modules.length > 0 && <details><summary>Todos os módulos configuráveis</summary><div className="cc-admin-module-grid-v1399">{modules.map((module: any) => <span key={module.id} data-ok={module.configured}><i/>{module.label}<b>{module.configured ? 'Pronto' : 'Pendente'}</b></span>)}</div></details>}
     <div className="cz-tool-actions"><button onClick={refresh} disabled={busy}><RotateCcw/> {busy ? 'Verificando…' : 'Atualizar diagnóstico'}</button></div>
   </section>;
