@@ -208,6 +208,8 @@ function stableData(value: any): any {
 }
 /** Exact in-memory semantic signature; never persisted or sent. */
 export function rosterSourceSignature(events: readonly RosterPresentationEvent[]) { return JSON.stringify(stableData(events)); }
+/** Same change detection for memo keys inside one component. Native serialization only: the sorted signature is too slow to run on every render. */
+export function rosterMemoSignature(events: readonly RosterPresentationEvent[]) { return JSON.stringify(events); }
 export function rosterOccurrenceCounts(events: readonly RosterPresentationEvent[]) {
   const counts = Object.fromEntries(rosterModes.map(mode => [mode, 0])) as Record<RosterMode, number>;
   const seen = new Set<string>(); let total = 0;

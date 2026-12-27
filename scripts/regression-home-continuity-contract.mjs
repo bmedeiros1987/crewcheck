@@ -29,7 +29,7 @@ function assertOperationalConsumers(source, preview) {
   assert.match(source, /homeOperationalRoster\(bundle\.roster, rosterWindowPrimaryRef\.current === bundle\.roster \? rosterWindow : bundle\.roster\)/);
   assert.match(source, /<HomeRosterPreview events=\{displayEvents\} operationalEvents=\{events\}/);
   assert.match(preview, /<NextFlightGateCard events=\{operationalEvents\}\/>/);
-  assert.match(preview, /const signature = rosterSourceSignature\(events\)/);
+  assert.match(preview, /const signature = rosterMemoSignature\(events\)/);
 }
 const home = fs.readFileSync('client/src/pages/Home.tsx', 'utf8');
 if (home.includes(fence)) assert.equal(repairHomeContinuity(home), home, 'actual prepared HOME must use the fenced history');

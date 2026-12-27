@@ -172,12 +172,21 @@ const ONLINE_CODES = new Set([
 /** Cursos e avaliações que o mesmo glossário descreve como presenciais. */
 const IN_PERSON_CODES = new Set(['C32F', 'MAR', 'MCK', 'PERIOPR', 'PID', 'PSO', 'REVA']);
 
+// The same codes and titles are classified thousands of times per render of a long roster.
+const normalizedTexts = new Map<string, string>();
 function normalize(value: unknown): string {
-  return String(value ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toUpperCase();
+  const text = String(value ?? '');
+  let result = normalizedTexts.get(text);
+  if (result === undefined) {
+    result = text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+    if (normalizedTexts.size >= 5_000) normalizedTexts.clear();
+    normalizedTexts.set(text, result);
+  }
+  return result;
 }
 
 // #303 — hierarquia de fontes de código.

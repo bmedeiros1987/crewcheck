@@ -1,5 +1,5 @@
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
-import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { rosterCardPresentation, rosterMemoSignature, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 import { StayOperationalDetails } from './StayOperationalDetails';
 import { rosterDisplayIso, rosterLabelDate, rosterUnconfirmedDateText, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
@@ -53,7 +53,7 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
   useEffect(() => { setHistoryOpen(null); setExpandedKey(null); }, [owner]);
   const titleId = `cc-aims-roster-${useId()}`;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const sourceSignature = rosterSourceSignature(events), operationalSignature = rosterSourceSignature(operationalEvents);
+  const sourceSignature = rosterMemoSignature(events), operationalSignature = rosterMemoSignature(operationalEvents);
   const eventRenderKeys = useMemo(() => {
     const occurrences = new Map<AimsRosterEvent, number>();
     return events.map((event, index) => {

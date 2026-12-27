@@ -72,6 +72,9 @@ function lastLocation(day: RosterDay) { return airport(day.legs?.at(-1)?.destina
 function firstLocation(day: RosterDay) { return airport(day.legs?.[0]?.origin || day.base); }
 function isPublishedRest(day: RosterDay) { return REST_CODES.has(String(day.type || day.pairingCode || '').trim().toUpperCase()); }
 
+// One shared formatter: creating one per inferred stay froze the app on multi-month rosters.
+const weekdayLabel = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
+
 function syntheticStay(date: Date, end: Date, start: Date, location: string, gapHours: number, roster: CrewRoster, suffix: string): RosterDay {
   const atBase = location === airport(roster.base);
   const type = atBase ? 'DESCANSO_BASE_CONTINUIDADE' : 'PERNOITE_CONTINUIDADE';
@@ -80,7 +83,7 @@ function syntheticStay(date: Date, end: Date, start: Date, location: string, gap
     dayNumber: date.getUTCDate(),
     month: date.getUTCMonth() + 1,
     year: date.getUTCFullYear(),
-    dayOfWeek: date.toLocaleDateString('pt-BR', { weekday:'short', timeZone:'UTC' }),
+    dayOfWeek: weekdayLabel.format(date),
     type,
     pairingCode: `${atBase ? 'DESCANSO BASE' : 'PERNOITE'} ${suffix}`.trim(),
     dutyReport: operationalTime(end),

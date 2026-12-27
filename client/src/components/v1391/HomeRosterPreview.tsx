@@ -3,7 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, CircleCheck, OctagonAlert, Tri
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { TodayCalendarIcon } from '@/components/navigation/HeaderSymbols';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
-import { rosterCardPresentation, rosterClockLabels, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { rosterCardPresentation, rosterClockLabels, rosterMemoSignature } from '@/lib/rosterPresentation';
 import { getStoredUser } from '@/lib/authClient';
 import { delayFromDeparture, delayMinutes, readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
 import { DUTY_DELAY_EVENT, readDutyDelays, type DutyDelay } from '@/lib/dutyDelay';
@@ -99,9 +99,11 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
   // Consulta rápida: tudo do dia, sem filtro (o filtro fica na legenda da escala completa).
   // The signature also catches same-array publication edits.
-  const signature = rosterSourceSignature(events);
+  const signature = rosterMemoSignature(events);
   const ordered = useMemo(() => events.filter(event => !event.placeholder && !event.id.includes('placeholder') && event.canonical?.kind !== 'journey-rest').slice().sort(rosterDisplayCompare), [events, signature]);
-  const dayEvents = ordered.filter(event => rosterDisplayIso(event) === selected);
+  const isos = useMemo(() => ordered.map(rosterDisplayIso), [ordered]);
+  const datesWithEvents = useMemo(() => new Set(isos), [isos]);
+  const dayEvents = ordered.filter((_, index) => isos[index] === selected);
   const [choices, setChoices] = useState<Record<string, DutyChoice>>({}), [delays, setDelays] = useState<Record<string, DutyDelay>>({});
   useEffect(() => {
     const load = () => { const account = getStoredUser()?.id; setChoices(readDutyChoices(window.localStorage, account)); setDelays(readDutyDelays(window.localStorage, account)); };
@@ -111,8 +113,8 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
   }, []);
   function choose(journey: string, choice: DutyChoice) { saveDutyChoice(window.localStorage, getStoredUser()?.id, journey, choice); setChoices(current => ({ ...current, [journey]: choice })); window.dispatchEvent(new Event('crewcheck:duty-choice')); }
   const duties = useMemo(() => dayEvents.map(event => rosterDutySummary(ordered, event, legalProfile, choices, delays)), [ordered, selected, legalProfile, choices, delays]);
-  const unknown = ordered.filter(event => !rosterDisplayIso(event)).length;
-  const nextDay = ordered.map(rosterDisplayIso).filter((iso): iso is string => Boolean(iso && iso > selected)).sort()[0];
+  const unknown = isos.filter(iso => !iso).length;
+  const nextDay = isos.filter((iso): iso is string => Boolean(iso && iso > selected)).sort()[0];
   function open(event: HomeRosterEvent) {
     const instant = rosterStrictInstant(event.canonical?.startDateTime || event.date);
     setPendingNavigationContext({ sourceView: 'home-roster', targetView: 'roster', programId: event.id, dateEpochMs: instant?.getTime(), returnView: 'cockpit', returnLabel: 'Voltar à Escala rápida', policy: 'once' });
@@ -128,7 +130,7 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
     <header><h2>Sua escala</h2><button type="button" className="cc-home-roster-today" aria-label="Escala completa, abrir em hoje" title="Escala completa" onClick={openToday}><TodayCalendarIcon size={30}/></button></header>
     <div className="cc-home-roster-period"><button type="button" aria-label="Sete dias anteriores" onClick={() => setStart(shiftDay(start, -7))}><ChevronLeft/></button><strong>{dayLabel(start, { month: 'long', year: 'numeric' })}</strong><button type="button" aria-label="Próximos sete dias" onClick={() => setStart(shiftDay(start, 7))}><ChevronRight/></button><button type="button" onClick={() => { setStart(today); setSelected(today); }}>Hoje</button></div>
     <div className="cc-home-roster-days" aria-label="Escolher data">
-      {Array.from({ length: 7 }, (_, index) => shiftDay(start, index)).map(iso => <button key={iso} type="button" aria-pressed={selected === iso} aria-label={dayLabel(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} onClick={() => select(iso)}><small>{dayLabel(iso, { weekday: 'short' })}</small><strong>{iso.slice(8)}</strong><span aria-hidden="true">{ordered.some(event => rosterDisplayIso(event) === iso) ? '•' : ' '}</span></button>)}
+      {Array.from({ length: 7 }, (_, index) => shiftDay(start, index)).map(iso => <button key={iso} type="button" aria-pressed={selected === iso} aria-label={dayLabel(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} onClick={() => select(iso)}><small>{dayLabel(iso, { weekday: 'short' })}</small><strong>{iso.slice(8)}</strong><span aria-hidden="true">{datesWithEvents.has(iso) ? '•' : ' '}</span></button>)}
     </div>
     <h3>{dayLabel(selected, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
     <div className="cc-home-roster-list">
