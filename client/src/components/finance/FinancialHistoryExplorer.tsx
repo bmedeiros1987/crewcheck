@@ -6,7 +6,7 @@ import { getStoredUser, getToken } from '@/lib/authClient';
 import { financialRateOwner } from '@/lib/financialStatementLearning';
 import { isMonthlyFinancialSettingsKey } from '@/lib/financialMonthlySettings';
 import { financialRosterCrewIdentity, type SavedRosterSummary } from '@/lib/databaseClient';
-import { listFinancialHistory, openFinancialHistory } from '@/lib/financialHistorySources';
+import { listFinancialHistory, openFinancialHistory, syncFinancialArchive } from '@/lib/financialHistorySources';
 import type { CrewRoster } from '@/lib/pdfParser';
 import { financialMonths, financialRange, latestFinancialPeriods, validFinancialDay, allowanceSourceRange, type FinancialRange } from '@/lib/financialHistoryPeriods';
 import { financialComparisonPeriods } from '@/lib/financialComparisonPeriods';
@@ -86,6 +86,7 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
       if(!localFallback&&limited)setNotice('Histórico limitado às 72 escalas retornadas; não representa todos os períodos da conta.');
     }).catch(()=>{if(version===epoch.current&&session()===owner){setRecovery(value=>({...value,inventory:true}));setNotice('Não foi possível consultar outros meses. A escala selecionada continua disponível.');}})
       .finally(()=>{if(version===epoch.current&&session()===owner)setBusy(false);});
+    syncFinancialArchive().then(changed=>{if(changed&&version===epoch.current&&session()===owner)setAuthRevision(value=>value+1);}).catch(()=>{});
   },[owner,crew,initialMonth,roster,authRevision]);
   useEffect(()=>{
     if(!owner||!crew)return;

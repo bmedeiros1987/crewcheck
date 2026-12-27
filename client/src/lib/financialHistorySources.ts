@@ -9,12 +9,13 @@ const monthKey = (item: { year?: number | null; month?: number | null }) => `${i
 
 /**
  * A saved roster of the same crew member always wins its month; the archive only fills months
- * without one. An unreadable archive never hides the saved history.
+ * without one. An unreadable archive never hides the saved history, and the account copy is
+ * fetched apart (syncFinancialArchive) so the charts never wait for uploads or downloads.
  */
 export async function listFinancialHistory(crew: string, onUnavailable: () => void): Promise<{ items: SavedRosterSummary[]; limited: boolean }> {
   const [saved, archived] = await Promise.all([
     listSavedRosters(72, false, { preserveRevisions: true, onUnavailable }),
-    listArchivedRosters().catch(() => []),
+    listArchivedRosters({ sync: false }).catch(() => []),
   ]);
   const taken = new Set(saved.filter((item) => financialRosterCrewIdentity(item) === crew).map(monthKey));
   const own = archived.filter((item) => item.roster && financialRosterCrewIdentity(item.roster) === crew);
@@ -25,6 +26,13 @@ export async function listFinancialHistory(crew: string, onUnavailable: () => vo
     sourceFileName: `Escala antiga · ${chosen.fileName}`, score: null, intensityScore: null, alertsCount: 0, criticalAlertsCount: 0, checksum: chosen.sha256,
   }));
   return { items: [...saved, ...extra], limited: saved.length >= 72 };
+}
+
+/** Brings the account's archive to this device; true when that changed the files here. */
+export async function syncFinancialArchive(): Promise<boolean> {
+  const files = (items: Array<{ sha256: string }>) => items.map((item) => item.sha256).sort().join();
+  const before = files(await listArchivedRosters({ sync: false }));
+  return files(await listArchivedRosters()) !== before;
 }
 
 /** Read-only: never activates, saves or changes the selected roster. */
