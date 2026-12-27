@@ -334,14 +334,29 @@ async function requestAviationstack(ctx, timeoutMs, key) {
   });
 }
 async function providerAirLabs(ctx, timeoutMs) {
-  const keys = AIRLABS_KEYS.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => item.value);
+  const configured = ctx?.radarMaxKeys === 2 ? AIRLABS_KEYS.slice(0, 2) : AIRLABS_KEYS;
+  const seen = new Set();
+  const keys = configured.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => {
+    if (!item.value || seen.has(item.value)) return false;
+    seen.add(item.value); return true;
+  });
   if (!keys.length) return null;
+  // Share ONE deadline across the sequential credentials. If the surrounding race has
+  // already settled, a spare must not start, including after async quota reservation.
+  const started = Date.now();
+  const deadline = Math.min(started + timeoutMs, Number.isFinite(ctx?.radarDeadline) ? ctx.radarDeadline : Infinity);
+  const canContinue = () => Date.now() < deadline && (typeof ctx?.radarCanContinue !== 'function' || ctx.radarCanContinue() === true);
   // Shared answer, refresh interval and quota: never call the source outside this guard.
-  // A spare key is read only when the previous one fails or runs out.
-  return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }) => ({
+  return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }, index) => ({
     provider,
-    ready: () => providerAvailable(provider, [env]),
-    call: () => requestAirLabs(ctx, timeoutMs, value, provider),
+    ready: () => canContinue() && providerAvailable(provider, [env]),
+    call: () => {
+      if (!canContinue()) return null;
+      const remaining = deadline - Date.now();
+      // Reserve time for the remaining credentials instead of giving each the whole race.
+      const slice = Math.floor(remaining / (keys.length - index));
+      return slice > 0 ? requestAirLabs(ctx, slice, value, provider) : null;
+    },
   })), ctx?.radarForce === true);
 }
 async function requestAirLabs(ctx, timeoutMs, key, health) {
@@ -470,15 +485,16 @@ async function runRadarRace(ctx, origin, destination, scheduledDeparture = '') {
   }
   const timeoutMs = Math.max(800, Math.min(5000, Number(process.env.CREWCHECK_RADAR_TIMEOUT_MS || 2400)));
   const started = Date.now();
+  let settled = false;
+  const airlabsContext = { ...ctx, radarDeadline: started + timeoutMs, radarCanContinue: () => !settled };
   const providers = [
     ['flightaware', () => providerFlightAware(ctx, timeoutMs)],
     ['custom', () => providerCustom(ctx, timeoutMs, origin, destination)],
     ['aviationstack', () => providerAviationstack(ctx, timeoutMs)],
-    ['airlabs', () => providerAirLabs(ctx, timeoutMs)],
+    ['airlabs', () => providerAirLabs(airlabsContext, timeoutMs)],
     ['aerodatabox', () => providerAeroDataBox(ctx, timeoutMs)],
   ];
   const results = [];
-  let settled = false;
   return await new Promise((resolve) => {
     const finish = () => {
       if (settled) return;

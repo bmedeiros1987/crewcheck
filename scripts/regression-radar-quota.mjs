@@ -131,12 +131,12 @@ function fakePool({ broken = false } = {}) {
   const row = { response: { flight_iata: 'LA9901', dep_iata: 'GRU', arr_iata: 'REC', dep_gate: '12', dep_time_utc: '2026-12-27 17:40' } };
   const server = (env, answers) => {
     now = Date.parse('2026-12-27T16:40:00Z');
-    const used = [], health = new Map();
-    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env }), radarHealth: health, process: { env }, AbortController, setTimeout, clearTimeout,
+    const used = [], timeouts = [], health = new Map();
+    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env }), radarHealth: health, process: { env }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
       radarAttemptDiagnostics: { transport() {}, result() {} }, radarResultDecision: () => ({}), Date: class extends Date { static now() { return now; } },
-      fetch: async url => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const body = answers[key]; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => body }; } });
+      fetch: async url => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => body }; } });
     vm.runInContext(code, scope);
-    return { used, health, read: (extra = {}) => scope.providerAirLabs({ ...ctx, ...extra }, 100) };
+    return { used, timeouts, health, read: (extra = {}, timeout = 100) => scope.providerAirLabs({ ...ctx, ...extra }, timeout) };
   };
   const failure = code => ({ error: { code } }), two = { AIRLABS_API_KEY: 'k1', AIRLABS_API_KEY_2: 'k2' };
   let run = server(two, { k1: row, k2: row });
@@ -158,6 +158,24 @@ function fakePool({ broken = false } = {}) {
   assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k1', 'k2', 'k3', 'k4']);
   run = server(four, { k1: spent, k2: spent, k3: spent, k4: spent });
   assert.equal((await run.read()).ok, false); now += 11 * MIN; await run.read(); assert.equal(run.used.length, 4, 'with every key exhausted the app stops asking');
+  // P2: the primary can consume its slice, while the spare still returns before the common deadline.
+  run = server(two, { k1: () => { now += 400; return 'offline'; }, k2: () => { now += 300; return row; } });
+  const deadline = now + 800;
+  assert.equal((await run.read({radarDeadline:deadline},800)).gate,'12');
+  assert.deepEqual(run.used,['k1','k2']); assert.deepEqual(run.timeouts,[400,400]); assert(now<deadline);
+  // No spare network attempt after the race has settled or the deadline has elapsed.
+  let active=true;
+  run=server(two,{k1:()=>{active=false;return 'offline';},k2:row});
+  await run.read({radarCanContinue:()=>active},800); assert.deepEqual(run.used,['k1']);
+  run=server(two,{k1:()=>{now+=801;return 'offline';},k2:row});
+  await run.read({radarDeadline:now+800},800); assert.deepEqual(run.used,['k1']);
+  let checks=0;
+  run=server(two,{k1:row,k2:row});
+  await run.read({radarCanContinue:()=>++checks===1},800); assert.deepEqual(run.used,[], 'expiry after quota reservation stops transport');
+  run=server({...two,AIRLABS_API_KEY_2:'k1'},{k1:failure('unknown_api_key')});
+  await run.read({},800); assert.deepEqual(run.used,['k1'],'same credential never queried twice');
+  run=server(four,{k1:spent,k2:spent,k3:row,k4:row});
+  await run.read({radarMaxKeys:2},800); assert.deepEqual(run.used,['k1','k2'],'OAG route permits just the two chosen AirLabs keys');
   assert.equal(await server({}, {}).read(), null);
   assert.deepEqual(radarQuotaLimits('airlabs_2', {}), { monthly: 950, daily: 60 });
 }
