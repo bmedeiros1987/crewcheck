@@ -80,33 +80,58 @@ try{
  await context.setOffline(true);await notice.getByText('Sem conexão.',{exact:false}).waitFor();check(await notice.getByRole('button',{name:'Atualizar agora'}).isDisabled(),'offline cannot request activation');check(await first.locator('#draft').inputValue()==='unsaved A','offline retains form');await context.setOffline(false);await notice.getByRole('button',{name:'Atualizar agora'}).waitFor();
  // The worker script alone changes. The HTML, asset list and buildId are identical.
  const button=notice.getByRole('button',{name:'Atualizar agora'});
+ await button.hover();
+ await first.waitForFunction(()=>window.snapshot().online&&window.snapshot().phase==='available');
  await first.evaluate(async()=>{
-   window.previous=(await navigator.serviceWorker.ready).waiting;
-   window.priorOffer=window.snapshot();
-   window.activations=0;
+   const registration=await navigator.serviceWorker.ready;
+   const trace=window.gesture={registration,sends:[],proofRequests:[]};
+   document.addEventListener('pointerdown',event=>{
+     trace.down={worker:registration.waiting,button:event.target.closest('button'),offer:window.snapshot()};
+   },{capture:true,once:true});
    const post=ServiceWorker.prototype.postMessage;
    ServiceWorker.prototype.postMessage=function(value,...args){
-     if(value?.type==='CREWCHECK_ACTIVATE_UPDATE')window.activations++;
+     if(value?.type==='CREWCHECK_UPDATE_INFO')trace.proofRequests.push(this);
+     if(value?.type==='CREWCHECK_ACTIVATE_UPDATE')trace.sends.push(this);
      return post.call(this,value,...args);
    };
  });
- await button.hover();await first.mouse.down();
+ const verifySends=async(expected,label)=>{
+   const actual=await first.evaluate(()=>{
+     const {sends,down,replacement}=window.gesture;
+     return sends.map(worker=>worker===down.worker?'previous':worker===replacement?'replacement':'unverified');
+   });
+   checks++;assert.deepEqual(actual,expected,label);
+ };
+ await first.mouse.down();
+ check(await first.evaluate(()=>{
+   const down=window.gesture.down;
+   return down?.worker?.state==='installed'&&down.offer.phase==='available'&&down.offer.online
+     &&down.button?.textContent==='Atualizar agora'&&!down.button.disabled;
+ }),'gesture starts on an enabled, verified waiting worker');
  workerSuffix='\n// replacement worker';await update();
- await first.waitForFunction(async()=>{
-   const next=(await navigator.serviceWorker.ready).waiting;
-   return next&&next!==window.previous&&next.state==='installed'
-     &&window.snapshot()!==window.priorOffer&&window.snapshot().phase==='available';
+ // Resuming online can publish another snapshot of the SAME worker. Only
+ // release when this gesture actually spans two independently verified offers.
+ await first.waitForFunction(()=>{
+   const {registration,down,proofRequests}=window.gesture;
+   const next=registration.waiting,offer=window.snapshot();
+   return next&&next!==down.worker&&next.state==='installed'&&proofRequests.includes(next)
+     &&offer.phase==='available'&&offer.offerId>down.offer.offerId;
  });
- await first.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
- check(await first.evaluate(()=>window.snapshot().buildId===window.priorOffer.buildId),'worker-only replacement keeps the build id');
+ check(await first.evaluate(()=>window.snapshot().buildId===window.gesture.down.offer.buildId),'worker-only replacement keeps the build id');
+ check(await first.evaluate(()=>{
+   const trace=window.gesture;
+   trace.replacement=trace.registration.waiting;
+   return !trace.down.button.isConnected&&trace.replacement!==trace.down.worker;
+ }),'stale button was retired before releasing');
+ await verifySends([],'discovering the replacement never activates it');
  await first.mouse.up();
- check(await first.evaluate(()=>window.activations===0),'a press begun on the former offer cannot activate the replacement');
+ await verifySends([],'a press begun on the former offer cannot activate the replacement');
  // Some engines retarget a click to the node now under the pointer.
  // Exercise that path even when mouse.up() cancelled the click in this browser.
  await button.dispatchEvent('click',{detail:1,bubbles:true});
- check(await first.evaluate(()=>window.activations===0),'a retargeted pointer click needs a press on this offer');
+ await verifySends([],'a retargeted pointer click needs a press on this offer');
  await notice.getByRole('button',{name:'Atualizar agora'}).click();await notice.getByRole('link',{name:'Abrir versão nova'}).waitFor();await second.getByRole('link',{name:'Abrir versão nova'}).waitFor();
- check(await first.evaluate(()=>window.activations===1),'one new click activates the verified replacement');
+ await verifySends(['replacement'],'one new click activates the verified replacement');
  check(await first.locator('#draft').inputValue()==='unsaved A','explicit activation preserves first form');check(await second.locator('#draft').inputValue()==='unsaved B','another tab activation preserves second form');check(await first.evaluate(()=>window.fixtureVersion==='a'),'controllerchange never reloads first tab');check(await second.evaluate(()=>window.fixtureVersion==='a'),'controllerchange never reloads other tab');check((await first.locator('#operation').innerText()).includes('em curso'),'in-progress action remains intact');
  await context.setOffline(true);const oldAsset=await first.evaluate(async()=>{const response=await fetch('/assets/app-a.js');return{status:response.status,text:await response.text()};});check(oldAsset.status===200&&oldAsset.text.includes('fixtureVersion="a"'),'old tab assets remain available offline');await context.setOffline(false);
  const popupPromise=context.waitForEvent('page');await notice.getByRole('link',{name:'Abrir versão nova'}).click();const fresh=await popupPromise;await fresh.waitForFunction(()=>window.fixtureVersion==='e');check(await first.locator('#draft').inputValue()==='unsaved A','opening new version does not discard old form');check(await fresh.evaluate(()=>window.permissionCalls===0),'no permission request');
