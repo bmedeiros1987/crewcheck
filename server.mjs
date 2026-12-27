@@ -334,11 +334,10 @@ async function requestAviationstack(ctx, timeoutMs, key) {
   });
 }
 async function providerAirLabs(ctx, timeoutMs) {
-  // A configured key is not proof of independent entitlement. Do not rotate across
-  // credentials in the legacy race, or before the operator has verified each subscription.
+  // A configured key is not proof of independent entitlement: the reserve stays off until
+  // the operator has verified each subscription and turned on both flags.
   const reservesAllowed = process.env.AIRLABS_RESERVES_ENABLED === 'true'
-    && process.env.AIRLABS_RESERVES_INDEPENDENT_QUOTAS === 'true'
-    && ctx?.radarMaxKeys === 2;
+    && process.env.AIRLABS_RESERVES_INDEPENDENT_QUOTAS === 'true';
   const configured = reservesAllowed ? AIRLABS_KEYS.slice(0, 2) : AIRLABS_KEYS.slice(0, 1);
   const seen = new Set();
   const keys = configured.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => {
