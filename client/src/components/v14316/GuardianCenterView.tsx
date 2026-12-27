@@ -3,6 +3,8 @@ import QRCode from 'qrcode';
 import { Copy, Download, ExternalLink, HeartPulse, KeyRound, QrCode, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { authFetch, captureAuthSession, type AuthUser } from '@/lib/authClient';
+import { requestBlobDownload } from '@/lib/blobDownload';
+import { imagePdf } from '@/lib/simplePdf';
 import './control-center.css';
 import HealthLockscreenCard from '@/components/health/HealthLockscreenCard';
 
@@ -83,15 +85,6 @@ export default function GuardianCenterView() {
   return <section aria-label="Saúde"><p role="status">{status}</p>{!session && <button type="button" onClick={() => setRecheck(value => value + 1)} disabled={status === 'Confirmando sua sessão…'}>Verificar sessão novamente</button>}<div ref={content} hidden={!session}>{session && <GuardianAccountForm key={epoch.current} session={session} result={result} onResult={updateResult}/>}</div></section>;
 }
 
-function downloadDataUrl(url: string, filename: string) {
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
-
 function GuardianAccountForm({ session, result, onResult }: { session: HealthDraftSession; result: GuardianResult | null; onResult(value: GuardianResult | null): void }) {
   const [form, setForm] = useState(() => readHealthDraft(session));
   const [qr, setQr] = useState('');
@@ -111,6 +104,15 @@ function GuardianAccountForm({ session, result, onResult }: { session: HealthDra
   }, [result?.url, session]);
 
   const filled = useMemo(() => [form.bloodType, form.allergies, form.medications, form.conditions, form.criticalNotes, form.contactPhone].filter((value) => String(value).trim()).length, [form]);
+
+  async function saveQr(kind: 'png' | 'pdf') {
+    if (!session.isCurrent() || !qr) return;
+    try {
+      const blob = kind === 'png' ? await (await fetch(qr)).blob()
+        : await imagePdf('QR Saúde', `Válido por ${result?.expiresInHours} horas a partir da criação.`, qr, { width: 120, height: 120 });
+      if (session.isCurrent()) void requestBlobDownload(blob, `CrewCheck-Saude-QR.${kind}`);
+    } catch { toast.error('Não consegui gerar o arquivo agora.'); }
+  }
 
   async function create() {
     if (!session.isCurrent() || createPending.current || result) return;
@@ -191,7 +193,7 @@ function GuardianAccountForm({ session, result, onResult }: { session: HealthDra
 
       <aside className="cc-control-card cc-guardian-preview">
         <h2>QR Saúde</h2>
-        {qr ? <><div className="cc-qr-frame"><img src={qr} alt="QR Code do CrewCheck Saúde"/></div><strong>Válido por {result?.expiresInHours} horas</strong><p>O QR abre uma página somente leitura com as informações autorizadas.</p><div className="cc-control-actions"><button onClick={copyLink}><Copy/> Copiar link</button><button onClick={() => session.isCurrent() && qr && downloadDataUrl(qr, 'CrewCheck-Saude-QR.png')}><Download/> Baixar QR</button><a href={result?.url} onClick={(event) => { if (!session.isCurrent()) event.preventDefault(); }} target="_blank" rel="noreferrer"><ExternalLink/> Testar</a><button className="danger" onClick={revoke} disabled={busy}><Trash2/> Revogar</button></div></> : <div className="cc-empty-panel"><QrCode/><h3>Crie o cartão para exibir o QR</h3><p>Preencha apenas as informações que deseja disponibilizar.</p></div>}
+        {qr ? <><div className="cc-qr-frame"><img src={qr} alt="QR Code do CrewCheck Saúde"/></div><strong>Válido por {result?.expiresInHours} horas</strong><p>O QR abre uma página somente leitura com as informações autorizadas.</p><div className="cc-control-actions"><button onClick={copyLink}><Copy/> Copiar link</button><button onClick={() => void saveQr('png')}><Download/> Baixar QR</button><button onClick={() => void saveQr('pdf')}><Download/> Baixar PDF</button><a href={result?.url} onClick={(event) => { if (!session.isCurrent()) event.preventDefault(); }} target="_blank" rel="noreferrer"><ExternalLink/> Testar</a><button className="danger" onClick={revoke} disabled={busy}><Trash2/> Revogar</button></div></> : <div className="cc-empty-panel"><QrCode/><h3>Crie o cartão para exibir o QR</h3><p>Preencha apenas as informações que deseja disponibilizar.</p></div>}
       </aside>
     </div>
     <HealthLockscreenCard values={form} isCurrent={session.isCurrent}/>
