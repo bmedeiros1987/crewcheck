@@ -57,9 +57,12 @@ export function recapDays(account: readonly RosterDay[], archive: readonly Archi
   return [...account.filter((day) => rosterDayKey(day)), ...filled].sort((a, b) => rosterDayKey(a)!.localeCompare(rosterDayKey(b)!));
 }
 
-export function recapYears(days: readonly RosterDay[], today: string): number[] {
-  const years = days.filter((day) => day.type !== 'OTHER' || day.legs?.length).map((day) => rosterDayKey(day)).filter((iso): iso is string => Boolean(iso) && iso! <= today).map((iso) => Number(iso.slice(0, 4)));
-  return [...new Set(years)].sort((a, b) => b - a);
+const brasiliaMinute = (now: string) => epochDay(now.slice(0, 10)) * DAY_MINUTES + (minutes(now.slice(11)) || 0);
+
+/** Years with at least one flight already flown, newest first. On 1 January last year still opens. */
+export function recapYears(days: readonly RosterDay[], now: string): number[] {
+  const limit = brasiliaMinute(now);
+  return [...new Set(sectorsOf(days, '').filter((sector) => !sector.extra && sector.end <= limit).map((sector) => Number(sector.iso.slice(0, 4))))].sort((a, b) => b - a);
 }
 
 function sectorsOf(days: readonly RosterDay[], fallbackBase: string): Sector[] {
@@ -105,7 +108,7 @@ function distanceKm(a: RecapPoint, b: RecapPoint): number {
 /** `now` is the wall clock in Brasília as YYYY-MM-DDTHH:MM: flights still ahead are never counted. */
 export function buildYearRecap(days: readonly RosterDay[], options: { year: number; now: string; base?: string; pointOf?: (airport: string) => RecapPoint | null }): YearRecap {
   const { year, now } = options;
-  const today = now.slice(0, 10), nowMinute = epochDay(today) * DAY_MINUTES + (minutes(now.slice(11)) || 0);
+  const today = now.slice(0, 10), nowMinute = brasiliaMinute(now);
   const until = today < `${year}-12-31` ? today : `${year}-12-31`;
   const inYear = (iso: string) => iso.startsWith(`${year}-`) && iso <= until;
   const all = sectorsOf(days, code(options.base));

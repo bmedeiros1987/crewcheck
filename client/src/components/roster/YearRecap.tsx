@@ -69,7 +69,7 @@ export function YearRecap({ roster, pointOf, renderMap, onAddRosters }: Props) {
     return () => { alive = false; };
   }, [roster, account]);
 
-  const years = useMemo(() => recapYears(days || [], now.slice(0, 10)), [days, now]);
+  const years = useMemo(() => recapYears(days || [], now), [days, now]);
   const year = chosenYear && years.includes(chosenYear) ? chosenYear : years[0];
   const recap = useMemo(() => (days && year ? buildYearRecap(days, { year, now, base, pointOf }) : null), [days, year, now, base, pointOf]);
 

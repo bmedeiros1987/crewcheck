@@ -42,7 +42,11 @@ export async function downloadYearRecap(recap: YearRecap): Promise<void> {
 
 /** False when the account has no Telegram connected yet: nothing was sent. */
 export async function sendYearRecapToTelegram(recap: YearRecap): Promise<boolean> {
-  const status = await authFetch<{ linked?: boolean }>('/api/telegram/link/status');
+  // An account without Telegram answers 200 with ok:false, which authFetch reports as an error.
+  const status = await authFetch<{ linked?: boolean }>('/api/telegram/link/status').catch((error) => {
+    if (error?.status === 200 && error?.payload?.linked === false) return error.payload as { linked?: boolean };
+    throw error;
+  });
   if (!status?.linked) return false;
   await authFetch('/api/telegram/send', { method: 'POST', body: JSON.stringify({ text: yearRecapText(recap) }) });
   return true;

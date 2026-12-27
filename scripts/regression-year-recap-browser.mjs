@@ -53,7 +53,7 @@ try {
     if (url.pathname === '/api/rosters') return route.fulfill({ json: { ok: true, rosters: [summary] } });
     if (url.pathname === '/api/rosters/active') return route.fulfill({ json: { ok: true, roster: summary, data: { roster: active, compliance: { score: 100, alerts: [] }, gym: [] } } });
     if (url.pathname === '/api/rosters/synthetic-active') return route.fulfill({ json: { ok: true, data: { roster: active, compliance: { score: 100, alerts: [] }, gym: [] } } });
-    if (url.pathname === '/api/telegram/link/status') return route.fulfill({ json: { ok: true, linked } });
+    if (url.pathname === '/api/telegram/link/status') return route.fulfill({ json: { ok: linked, linked } });
     if (['/api/telegram/send', '/api/email/share'].includes(url.pathname)) return route.fulfill({ json: { ok: true } });
     return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
   });

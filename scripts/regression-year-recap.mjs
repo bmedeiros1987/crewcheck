@@ -71,8 +71,12 @@ try {
   assert.equal(running.totals.extras, 0);
   assert.equal(running.until, '2031-03-05');
   assert.deepEqual(running.missingMonths, [1, 2]);
-  assert.deepEqual(recapYears(days, '2031-02-01'), []);
-  assert.deepEqual(recapYears(days, '2032-02-01'), [2031]);
+  assert.deepEqual(recapYears(days, '2031-02-01T12:00'), []);
+  assert.deepEqual(recapYears(days, '2032-02-01T12:00'), [2031]);
+  // New Year: days off and a flight still ahead do not hide last year's recap.
+  const newYear = [...days, day('01/01/2032', []), day('02/01/2032', [leg('LA1', 'BSB', 'GRU', '08:00', '10:00')])];
+  assert.deepEqual(recapYears(newYear, '2032-01-02T09:00'), [2031]);
+  assert.deepEqual(recapYears(newYear, '2032-01-02T10:00'), [2032, 2031]);
 
   const text = yearRecapText(recap);
   assert.match(text, /Onde mais pernoitei\n1\. Recife: 2 pernoites/);
