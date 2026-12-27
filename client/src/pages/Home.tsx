@@ -45,12 +45,13 @@ import { activatePublishedRoster, beginOwnedPlannedImport, loadOwnedPlannedRoste
 import { payableReserveHours } from '@/lib/financialReserveCredits';
 import { premiumKmFraction } from '@/lib/salaryKmClock';
 import { airportDistancePoint } from '@/lib/airportDistancePoints';
-import { actBasePay, actSalaryRole } from '@/lib/personalFixedPay';
+import { EQUIPMENT_PAY_LABEL, actBasePay, actEquipmentPay, actSalaryRole } from '@/lib/personalFixedPay';
 import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, flightRole, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, type ChiefChoices } from '@/lib/chiefGratification';
 import { AbsenceImpact, type AbsenceEstimate } from '@/components/finance/AbsenceImpact';
 import { isAbsenceDay, rosterWithExecutedDays } from '@/lib/absenceImpact';
 import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
 import { isCabinChief } from '@/lib/cabinFunction';
+import { readStoredProfileFunction } from '@/lib/actRules';
 import CabinFunctionSetting from '@/components/preferences/CabinFunctionSetting';
 import type { HomeFlightRole } from '@/components/roster/DutyRoleToggle';
 import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
@@ -3901,6 +3902,7 @@ type ActCompensationConfig = {
   baseFromAct?: boolean;
   baseLabel?: string;
   fixedAdditionsConfigured: boolean;
+  additionsLabel?: string;
   fixedAdditions: number;
   inssDeduction: number;
   irrfDeduction: number;
@@ -4039,7 +4041,9 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const ownBase = readOptionalNumberSetting('crewcheck_salary_base_brl') ?? learnedBase;
   const actBase = ownBase === null && !act.requiresManualFunction ? actBasePay(actSalaryRole(roster, cabin ? '' : act.functionLabel), effectiveDate.slice(0, 7)) : null;
   const basePay = ownBase ?? actBase ?? 0;
-  const fixedAdditions = readNumberSetting('crewcheck_salary_fixed_additions_brl', 0);
+  const ownAdditions = readOptionalNumberSetting('crewcheck_salary_fixed_additions_brl');
+  const equipmentPay = ownAdditions === null && !cabin && !act.requiresManualFunction ? actEquipmentPay(actSalaryRole(roster, act.functionLabel), effectiveDate.slice(0, 7)) : null;
+  const fixedAdditions = ownAdditions ?? equipmentPay ?? 0;
   const inssDeduction = readNumberSetting('crewcheck_salary_inss_brl', 0);
   const irrfDeduction = readNumberSetting('crewcheck_salary_irrf_brl', 0);
   const otherDeductions = readNumberSetting('crewcheck_salary_other_deductions_brl', 0);
@@ -4070,7 +4074,8 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     basePay,
     baseConfigured: ownBase !== null || actBase !== null,
     baseFromAct: actBase !== null,
-    fixedAdditionsConfigured: readOptionalNumberSetting('crewcheck_salary_fixed_additions_brl') !== null,
+    fixedAdditionsConfigured: ownAdditions !== null || equipmentPay !== null,
+    ...(equipmentPay !== null && { additionsLabel: EQUIPMENT_PAY_LABEL }),
     fixedAdditions,
     inssDeduction,
     irrfDeduction,
@@ -4688,6 +4693,7 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
       {rangeLabel && !controls && <p>{rangeLabel}</p>}
       <p>Estimativa por moeda · sem confirmação de pagamento.</p>
       {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'estimativa') && <p data-tariff-estimate>Café nacional estimado em 25% da refeição. Confira com o demonstrativo da LATAM.</p>}
+      {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'mínimo do ACT') && <p data-international-estimate>Diária internacional pelo mínimo do ACT, na moeda do país. Confira com o demonstrativo.</p>}
       {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'reajuste não confirmado') && <p data-taxi-unconfirmed>Táxi no último valor conhecido; reajuste não confirmado.</p>}
     </section>
     </FinancialScreen>
@@ -5972,6 +5978,18 @@ export default function Home() {
   currencyPreviousView.current=view;
   const [bundle, setBundle] = useState<BundleState>(loadRoster());
   const freeDayEvaluation=useFreeDayPostponementReview(bundle.roster,bundle.source);
+  useEffect(() => {
+    // "Minha função" chooses the ACT, so the limits of the loaded roster follow the answer at once.
+    let profile = readStoredProfileFunction();
+    const sync = () => {
+      const next = readStoredProfileFunction();
+      if (next === profile) return;
+      profile = next;
+      setBundle(current => current.roster.days?.length ? { ...current, compliance: analyzeSafe(current.roster) } : current);
+    };
+    window.addEventListener('crewcheck:financial-config-changed', sync);
+    return () => window.removeEventListener('crewcheck:financial-config-changed', sync);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [drawer, setDrawerState] = useState(false);
   const menuScrollRef = useRef(0);

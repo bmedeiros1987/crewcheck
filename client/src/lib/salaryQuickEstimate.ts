@@ -3,6 +3,8 @@ import {salaryFloorReference} from './financialReferenceCatalog';
 import {employeeTaxReference,estimateEmployeeInss,estimateMonthlyIrrf} from './financialTaxReferences';
 import {regulationAircraftEvidence} from './regulationAircraftEvidence';
 import {payrollMonthBounds} from './financialPayrollPeriods';
+import {actFixedRole} from './personalFixedPay';
+import {savedCrewFleet} from './crewProfile';
 import {payrollOperationalCoverage,type PayrollSnapshot} from './payrollPaymentComposition';
 
 /** Estimativa para a tela: usa o que a escala e a CCT já respondem, sem pedir
@@ -32,12 +34,13 @@ export function estimateSalary(snapshots:readonly PayrollSnapshot[],month:string
  if(flights&&production===null)return null;
  const configured=(name:string)=>snapshots.find(item=>item.month===name&&item.salary.config.baseConfigured&&!item.salary.config.baseFromAct&&item.salary.dsr?.isCurrent()&&item.presetScope?.allowsFixedMonth(name)===true);
  const own=configured(fixedMonth),other=own||configured(month)||[...snapshots].sort((a,b)=>b.month.localeCompare(a.month)).find(item=>item.month<=fixedMonth&&configured(item.month));
- const floor=salaryFloorReference({company:'TAM',role:'cabin',stage:'regular',month:fixedMonth});
+ const fixedRole=actFixedRole(snapshot.presetScope?.role||'cabin');
+ const floor=fixedRole&&salaryFloorReference({company:'TAM',role:fixedRole,stage:'regular',month:fixedMonth});
  const baseMinor=other?toMinor(other.salary.config.basePay):floor?.amountMinor;
  if(!validMinor(baseMinor))return null;
  const additions=(other||snapshot).salary.config,additionsMinor=additions.fixedAdditionsConfigured?toMinor(additions.fixedAdditions):0;
  const reserve=observed('reserve')||0,standby=observed('standby')||0,chief=observed('chief')||0;
- const regime=estimatedCabinRegime(snapshot.aircraft||[]);
+ const fleet=savedCrewFleet(),regime=fleet?(fleet==='wide'?'WB':'NB'):estimatedCabinRegime(snapshot.aircraft||[]);
  const dsrMinor=estimateCabinDsrMinor((production||0)+reserve+standby,regime);
  if(!validMinor(additionsMinor)||dsrMinor===null)return null;
  const lines=[

@@ -2,11 +2,12 @@ import {confirmedRateValueAt} from './financialStatementLearning';
 import {readFinancialSetting} from './financialSettingStore';
 import {readMonthlyFinancialSettings} from './financialMonthlySettings';
 import {applyMonthlySalaryInputs} from './monthlySalaryInputs';
-import {resolveCrewFunction} from './actRules';
-import {salaryFloorReference,type FinancialCrewRole} from './financialReferenceCatalog';
+import {readStoredProfileFunction,resolveCrewFunction} from './actRules';
+import {savedCrewFleet} from './crewProfile';
+import {captainEquipmentPayMinor,salaryFloorReference,type FinancialCrewRole} from './financialReferenceCatalog';
 
 export const BASE_PAY_SETTING='crewcheck_salary_base_brl',FIXED_ADDITIONS_SETTING='crewcheck_salary_fixed_additions_brl';
-export type PersonalFixedPay={basePay:number;baseConfigured:boolean;fixedAdditions:number;fixedAdditionsConfigured?:boolean;baseLabel?:string;baseFromAct?:boolean;source:string};
+export type PersonalFixedPay={basePay:number;baseConfigured:boolean;fixedAdditions:number;fixedAdditionsConfigured?:boolean;additionsLabel?:string;baseLabel?:string;baseFromAct?:boolean;source:string};
 
 /** ACT 2.3.2 has one salary per function. An unknown function or another
  * company has none: nothing is presumed from the roster's default category. */
@@ -24,6 +25,20 @@ export function actBasePay(role:FinancialCrewRole|null|undefined,month:string):n
  return reference?reference.amountMinor/100:null;
 }
 
+/** Cabin or pilot scope to the ACT salary row; captain and first officer come from the profile. */
+export function actFixedRole(scope?:'cabin'|'pilot'|null):FinancialCrewRole|null{
+ if(scope!=='pilot')return scope||null;
+ const key=resolveCrewFunction(readStoredProfileFunction()).functionKey;
+ return key==='pilot_commander'?'captain':key==='pilot_first_officer'?'copilot':null;
+}
+export const EQUIPMENT_PAY_LABEL='Gratificação de equipamento (ACT)';
+/** Only for a captain who said the aircraft: nothing is presumed from the roster. */
+export function actEquipmentPay(role:FinancialCrewRole|null|undefined,month:string):number|null{
+ const fleet=savedCrewFleet()||(/embraer/i.test(readStoredProfileFunction())?'embraer':null);
+ const minor=role==='captain'&&fleet?captainEquipmentPayMinor(fleet,month):null;
+ return minor===null?null:minor/100;
+}
+
 /** Same reading as the salary engine: one comma as the decimal mark. */
 function savedNumber(key:string):number|null{
  const raw=readFinancialSetting(key).trim().replace(',','.');
@@ -32,8 +47,8 @@ function savedNumber(key:string):number|null{
 /** The account's own fixed pay for a month, in the engine's precedence. It needs
  * no roster, so the next payroll month keeps a salary the user already gave. */
 export function personalFixedPay(month:string,role?:FinancialCrewRole|null):PersonalFixedPay{
- const manual=savedNumber(BASE_PAY_SETTING),own=manual??confirmedRateValueAt('salary.base',month+'-01'),base=own??actBasePay(role,month),additions=savedNumber(FIXED_ADDITIONS_SETTING);
- return applyMonthlySalaryInputs({basePay:base??0,baseConfigured:base!==null,baseFromAct:own===null&&base!==null,fixedAdditions:additions??0,fixedAdditionsConfigured:additions!==null,
+ const manual=savedNumber(BASE_PAY_SETTING),own=manual??confirmedRateValueAt('salary.base',month+'-01'),base=own??actBasePay(role,month),ownAdditions=savedNumber(FIXED_ADDITIONS_SETTING),additions=ownAdditions??actEquipmentPay(role,month);
+ return applyMonthlySalaryInputs({basePay:base??0,baseConfigured:base!==null,baseFromAct:own===null&&base!==null,fixedAdditions:additions??0,fixedAdditionsConfigured:additions!==null,...(ownAdditions===null&&additions!==null&&{additionsLabel:EQUIPMENT_PAY_LABEL}),
   inssDeduction:0,irrfDeduction:0,otherDeductions:0,configured:false,source:manual!==null?'Valor informado por você nesta conta.':own===null?'ACT LATAM 2025-2027, cláusula 2.3.2.':'Demonstrativo conferido nesta conta.'},month,readMonthlyFinancialSettings(month));
 }
 /** "3.500,50", "3500,50", "3500.50" and "R$ 3.500" to reais; anything else is refused. */
