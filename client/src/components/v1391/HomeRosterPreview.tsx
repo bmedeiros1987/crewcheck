@@ -7,7 +7,7 @@ import { rosterCardPresentation, rosterClockLabels, rosterSourceSignature } from
 import { getStoredUser } from '@/lib/authClient';
 import { delayFromDeparture, delayMinutes, readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
 import { DUTY_DELAY_EVENT, readDutyDelays, type DutyDelay } from '@/lib/dutyDelay';
-import { LOW_MARGIN_MINUTES, delayReason, flightScopeLabels, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
+import { LOW_MARGIN_MINUTES, delayReason, flightScopeLabels, nightLimitReason, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
 import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
 import { NextFlightGateCard } from '@/components/nextflight/NextFlightGateCard';
@@ -49,7 +49,7 @@ function NewDeparture({ legs, delay, onDelay }: { legs: Array<{ id: string; flig
 function JourneySummary({ duty, presentation, selected, choice, onChoice }: { choice: DutyChoice; onChoice: (choice: DutyChoice) => void; duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
   const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? '' : ` · ${iso === shiftDay(selected, 1) ? 'dia seguinte' : dayLabel(iso, { day: 'numeric', month: 'long' })}`; };
   const [editing, setEditing] = useState(false), editorId = useId();
-  const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null;
+  const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null, night = Boolean(duty?.nightLimit);
   return <div className="cc-home-roster-journey" role="group" aria-label="Resumo da jornada">
     <div className="cc-home-roster-journey-times">
       <span className="cc-home-roster-report"><small>Apresentação{suffix(report)}</small><strong>{report.slice(11) || presentation || '—'}</strong></span>
@@ -58,10 +58,12 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
     {duty && <small>{duty.flightScope ? `${flightScopeLabels[duty.flightScope]} · pós-voo de ${duty.postFlightMinutes} min` : 'Tipo de voo não identificado pelos aeroportos'}</small>}
     {duty?.delayEvidence && <small role="status">{delayReason(duty)}</small>}
     {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < LOW_MARGIN_MINUTES ? 'tight' : 'ok'}>
-      <small>Limite de regulamentação (calculado)</small>
+      <small>{night ? 'Limite de madrugadas' : 'Limite de regulamentação (calculado)'}</small>
       {duty.engineStopLimit && <span className="cc-home-roster-cut"><small>Corte dos motores até{suffix(duty.engineStopLimit)}</small><strong>{duty.engineStopLimit.slice(11)}</strong></span>}
-      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><span><strong>{margin === null ? 'Margem a confirmar' : marginText(margin, duty.confirmed && !duty.presentationUnverified)}</strong>{margin !== null && <span className="cc-home-roster-level">{margin < 0 ? <OctagonAlert aria-hidden="true"/> : margin < LOW_MARGIN_MINUTES ? <TriangleAlert aria-hidden="true"/> : <CircleCheck aria-hidden="true"/>}{margin < 0 ? 'Acima do limite' : margin < LOW_MARGIN_MINUTES ? 'Lastro baixo' : 'Lastro confortável'}</span>}</span><small>{editing ? 'Fechar' : duty.confirmed ? 'Ajustar' : 'Confirmar'}</small></button>
-      <small>Horário de Brasília (UTC−3){duty.flightScope && duty.flightScope !== 'domestic' && '; confira o horário local'}</small>
+      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><span><strong>{margin === null ? 'Margem a confirmar' : marginText(margin, night || duty.confirmed && !duty.presentationUnverified)}</strong>{margin !== null && <span className="cc-home-roster-level">{margin < 0 ? <OctagonAlert aria-hidden="true"/> : margin < LOW_MARGIN_MINUTES ? <TriangleAlert aria-hidden="true"/> : <CircleCheck aria-hidden="true"/>}{margin < 0 ? 'Acima do limite' : margin < LOW_MARGIN_MINUTES ? 'Lastro baixo' : 'Lastro confortável'}</span>}</span><small>{editing ? 'Fechar' : night || duty.confirmed ? 'Ajustar' : 'Confirmar'}</small></button>
+      {night && <span>Fim da jornada até: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span>}
+      {night && <details className="cc-home-roster-why"><summary>Por que 23:59</summary>{nightLimitReason(duty).map(line => <p key={line}>{line}</p>)}<p>Lei 13.475/2017, art. 42; ACT, cláusula 3.3.14. Horário de Brasília. Referência, não autorização.</p></details>}
+      {!night && <small>Horário de Brasília (UTC−3){duty.flightScope && duty.flightScope !== 'domestic' && '; confira o horário local'}</small>}
       {editing && <div id={editorId} className="cc-home-roster-choices">
         {([['Tripulação', 'composition', [['simple', 'Simples'], ['augmented', 'Composta'], ['relief', 'Revezamento']]], ['Aclimatação', 'acclimatization', [['acclimatized', 'Aclimatado'], ['not_acclimatized', 'Não aclimatado']]]] as const).map(([label, field, options]) =>
           <div key={field} role="group" aria-label={label}><small>{label}</small><div>{(options as readonly (readonly [string, string])[]).map(([value, text]) => <button key={value} type="button" aria-pressed={choice[field] === value} onClick={() => onChoice({ ...choice, [field]: value })}>{text}{!choice[field] && duty[field] === value ? ' (padrão)' : ''}</button>)}</div></div>)}
@@ -71,7 +73,7 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
         <small>Vale só para esta jornada; não altera a escala.</small>
         {duty.ruleSource && <small>Regra: {duty.ruleSource}</small>}
       </div>}
-      {margin === null
+      {night ? null : margin === null
         ? <>{duty.toConfirm.length > 0 && <span>Falta: {duty.toConfirm.join(', ')}.</span>}{duty.unsupported.length > 0 && <span>O app ainda não tem a tabela de limite para {duty.unsupported.join(' e ')}.</span>}</>
         : <><span>Limite da jornada: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span>{duty.presentationUnverified && <small>Cálculo com a apresentação {report.slice(11)} lida na importação. Confira se é a da escala oficial.</small>}<small>{duty.confirmed ? 'Tripulação simples e aclimatada, informado por você.' : `Falta confirmar: ${[!choice.composition && 'tripulação simples', !choice.acclimatization && 'aclimatação'].filter(Boolean).join(' e ')}.`} Referência, não autorização.</small></>}
     </div>}

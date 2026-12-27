@@ -60,7 +60,7 @@ const baseCity = (code?: string | null) => {
  * base contratual que encerra a jornada. A escala mostra só extra (PS) em todas as etapas e o destino
  * final na base; "a serviço" e a base contratual não vêm comprovados, por isso o resultado é "confira".
  */
-function looksLikeExtraReturn(group: readonly CanonicalRosterEvent[], base?: string | null): boolean {
+export function looksLikeExtraReturn(group: readonly CanonicalRosterEvent[], base?: string | null): boolean {
   const flights = group.filter(event => event.kind === 'flight').sort((a, b) => Date.parse(a.startDateTime) - Date.parse(b.startDateTime));
   const home = baseCity(base);
   return home !== '' && flights.length > 0 && flights.length === group.length
@@ -136,6 +136,16 @@ export function fullWindowAhead(monitor: NightMonitor, now: number): (NightWindo
   }
   return null;
 }
+
+/** Madrugada acima do limite em que uma jornada entraria se passasse da meia-noite. */
+export type NightDutyLimit = {
+  /** Posição na sequência, quando passaria do máximo de seguidas. */
+  streak: number | null;
+  /** Posição nas 168h, quando passaria do máximo no período. */
+  window: number | null;
+  /** Há etapa como tripulante na jornada, o que afasta a exceção do extra (ACT 3.3.14, § 1º). */
+  operating: boolean;
+};
 
 /** extra: terceira seguida que parece ser a exceção do extra no retorno à base; a pessoa confere. */
 export type NightLevel = 'over' | 'extra' | 'limit' | 'pending' | 'ok';
