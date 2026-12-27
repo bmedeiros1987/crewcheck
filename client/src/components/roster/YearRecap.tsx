@@ -12,7 +12,7 @@ import { listPlatformStays } from '@/lib/platformClient';
 import { listOwnedPlannedRosters } from '@/lib/plannedRosterStore';
 import { listArchivedRosters } from '@/lib/rosterArchive';
 import { loadStayEditor } from '@/lib/stayEditorStore';
-import { buildYearRecap, countLabel, hoursLabel, monthName, periodLabel, recapChanges, recapDays, recapPeriods, recapTitle, type MonthChange, type MoneyDelta, type Ranking, type RecapPoint, type RosterChanges, type SavedStay, type YearRecap as Recap } from '@/lib/yearRecap';
+import { buildYearRecap, countLabel, hoursLabel, monthName, periodLabel, recapChanges, recapDays, recapOpening, recapPeriods, recapTitle, type MonthChange, type MoneyDelta, type Ranking, type RecapPoint, type RosterChanges, type SavedStay, type YearRecap as Recap } from '@/lib/yearRecap';
 import { downloadYearRecap, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
 import './year-recap.css';
 
@@ -94,7 +94,7 @@ function ChangesCard({ changes }: { changes: RosterChanges }) {
 export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRosters }: Props) {
   const [days, setDays] = useState<RosterDay[] | null>(null);
   const [base, setBase] = useState('');
-  const [monthly, setMonthly] = useState(false);
+  const [mode, setMode] = useState<'year' | 'month' | ''>('');
   const [chosen, setChosen] = useState('');
   const [stays, setStays] = useState<SavedStay[]>([]);
   const [changes, setChanges] = useState<MonthChange[]>([]);
@@ -130,8 +130,10 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   }, [roster, account, compareMonth]);
 
   const periods = useMemo(() => recapPeriods(days || [], now), [days, now]);
+  const opening = useMemo(() => recapOpening(periods, now), [periods, now]);
+  const monthly = mode ? mode === 'month' : opening.monthly;
   const options = monthly ? periods.months : periods.years;
-  const period = options.includes(chosen) ? chosen : options[0];
+  const period = options.includes(chosen) ? chosen : monthly ? opening.month : opening.year;
   const recap = useMemo(() => (days && period ? buildYearRecap(days, { period, now, base, pointOf, stays, gyms: listGymVisits(), absenceAnswers: parseAbsenceReasons(readFinancialSetting(ABSENCE_REASONS_SETTING)) }) : null), [days, period, now, base, pointOf, stays]);
   const changed = useMemo(() => (period ? recapChanges(changes, period) : null), [changes, period]);
 
@@ -177,7 +179,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
 
   return <section className="cc-recap" aria-label={`Retrospectiva de ${recap.title}`}>
     <div className="cc-recap-period">
-      <div role="group" aria-label="Período">{([['Ano', false], ['Mês', true]] as const).map(([label, value]) => <button type="button" key={label} aria-pressed={monthly === value} onClick={() => { setMonthly(value); choose(''); }}>{label}</button>)}</div>
+      <div role="group" aria-label="Período">{([['Ano', false], ['Mês', true]] as const).map(([label, value]) => <button type="button" key={label} aria-pressed={monthly === value} onClick={() => { setMode(value ? 'month' : 'year'); choose(''); }}>{label}</button>)}</div>
       {options.length > 1 && <select aria-label={monthly ? 'Escolher o mês' : 'Escolher o ano'} value={period} onChange={(event) => choose(event.target.value)}>{options.map((value) => <option key={value} value={value}>{periodLabel(value).replace(' de ', ' ')}</option>)}</select>}
     </div>
     <div className="cc-recap-track" ref={track} tabIndex={0} aria-label="Cartões da retrospectiva" onScroll={(event) => { const node = event.currentTarget; setCard(Math.min(cards.length - 1, Math.round(node.scrollLeft / (node.clientWidth + 12)))); }}>

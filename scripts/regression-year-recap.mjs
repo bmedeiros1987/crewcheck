@@ -5,7 +5,7 @@ import { loadClientModules } from './lib/ts-module-harness.mjs';
 const modules = loadClientModules({ files: ['client/src/lib/airports.ts', 'client/src/lib/archivedMonths.ts', 'client/src/lib/yearRecap.ts'], stubs: { pdfParser: '' }, prefix: 'year-recap-' });
 try {
   const { archivedRosterByMonth, isUtcCopyOf } = modules.load('archivedMonths');
-  const { buildYearRecap, recapDays, recapChanges, recapPeriods, yearRecapText } = modules.load('yearRecap');
+  const { buildYearRecap, recapDays, recapChanges, recapOpening, recapPeriods, yearRecapText } = modules.load('yearRecap');
   const leg = (flightNumber, origin, destination, departureTime, arrivalTime, extra = {}) => ({ flightNumber, origin, destination, departureTime, arrivalTime, workType: 'OP', aircraftType: 'A320', ...extra });
   const day = (date, legs, extra = {}) => ({ date, type: legs.length ? 'VOO' : 'DO', pairingCode: '', base: 'BSB', legs, dutyReport: null, dutyDebrief: null, dutyHours: legs.length ? 6 : 0, flyingHours: null, isNextDay: false, hotel: null, ...extra });
   const roster = (month, days, year = 2031) => ({ crewName: 'SYNTHETIC', crewId: '1', base: 'BSB', rank: '', month, year, days, rawText: '' });
@@ -89,6 +89,14 @@ try {
   const inMarch = buildYearRecap(twoMonths, { period: '2031-03', now: '2031-04-10T12:00', base: 'BSB' });
   assert.deepEqual([inMarch.totals.flights, inMarch.until, inMarch.complete], [6, '2031-03-31', true]);
   assert.match(yearRecapText(inMarch), /^✈️ Meu março de 2031 no CrewCheck\n\n6 voos/);
+
+  // One recap at a time: the year at the turn of the year, the month the rest of the time, and the period that just ended first.
+  const offered = { years: ['2032', '2031'], months: ['2032-02', '2032-01', '2031-12'] };
+  assert.deepEqual(recapOpening({ years: ['2031'], months: ['2031-12', '2031-11'] }, '2031-12-20T10:00'), { monthly: false, year: '2031', month: '2031-12' });
+  assert.deepEqual(recapOpening({ years: ['2032', '2031'], months: ['2032-01', '2031-12'] }, '2032-01-05T10:00'), { monthly: false, year: '2031', month: '2031-12' });
+  assert.deepEqual(recapOpening(offered, '2032-02-03T10:00'), { monthly: true, year: '2032', month: '2032-01' });
+  assert.deepEqual(recapOpening(offered, '2032-02-20T10:00'), { monthly: true, year: '2032', month: '2032-02' });
+  assert.equal(recapOpening({ years: ['2032'], months: ['2032-02'] }, '2032-02-03T10:00').month, '2032-02');
 
   // Hotels and rooms count only on a stay the roster confirms, once each; gyms once per day.
   const saved = [

@@ -77,6 +77,19 @@ export function recapPeriods(days: readonly RosterDay[], now: string): { years: 
   return { years: newest(4), months: newest(7) };
 }
 
+/**
+ * One recap at a time. December and January open the year, and January still opens the one that ended;
+ * any other time opens the month, and its first week still opens the month that ended.
+ */
+export function recapOpening(periods: { years: string[]; months: string[] }, now: string): { monthly: boolean; year?: string; month?: string } {
+  const month = now.slice(5, 7), ended = (options: string[], current: string) => options.find((value) => value < current) || options[0];
+  return {
+    monthly: month !== '12' && month !== '01',
+    year: month === '01' ? ended(periods.years, now.slice(0, 4)) : periods.years[0],
+    month: Number(now.slice(8, 10)) <= 7 ? ended(periods.months, now.slice(0, 7)) : periods.months[0],
+  };
+}
+
 function sectorsOf(days: readonly RosterDay[], fallbackBase: string): Sector[] {
   const seen = new Set<string>();
   const sectors: Sector[] = [];
