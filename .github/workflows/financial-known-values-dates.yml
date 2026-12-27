@@ -61,6 +61,10 @@ on:
       - 'client/src/lib/actIndexation.ts'
       - 'client/src/lib/personalFixedPay.ts'
       - 'scripts/regression-chief-forecast-browser.cjs'
+      - 'client/src/lib/chiefGratification.ts'
+      - 'client/src/components/roster/DutyRoleToggle.tsx'
+      - 'client/src/components/roster/duty-role-toggle.css'
+      - 'scripts/regression-duty-role*'
       - 'client/src/lib/absenceImpact.ts'
       - 'scripts/regression-absence-impact*'
       - 'scripts/regression-salary-tariff-pending-browser.mjs'
@@ -172,6 +176,8 @@ jobs:
           node scripts/regression-roster-daily-allowance-browser.mjs
           node scripts/regression-salary-tariff-pending-browser.mjs
           node scripts/regression-chief-forecast-browser.cjs
+          node scripts/regression-duty-role-toggle.mjs
+          node scripts/regression-duty-role-browser.cjs
           node scripts/regression-absence-impact.mjs
           node scripts/regression-absence-impact-browser.cjs
           node scripts/regression-allowance-closed-duty-browser.cjs

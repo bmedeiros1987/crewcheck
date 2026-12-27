@@ -10,6 +10,7 @@ import { DUTY_DELAY_EVENT, readDutyDelays, type DutyDelay } from '@/lib/dutyDela
 import { LOW_MARGIN_MINUTES, delayReason, flightScopeLabels, nightLimitReason, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
 import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
+import { DutyRoleToggle, type HomeFlightRole } from '@/components/roster/DutyRoleToggle';
 import { NextFlightGateCard } from '@/components/nextflight/NextFlightGateCard';
 import './home-roster-preview.css';
 
@@ -19,7 +20,7 @@ export type HomeRosterEvent = {
   origin?: string; destination?: string; flightNumber?: string;
   presentation?: string; departure?: string; arrival?: string;
   day?: Record<string, any>; leg?: Record<string, any>;
-  canonical?: { date?: string; publishedDay?: { date?: string; type?: string; pairingCode?: string; hotel?: string | null }; kind?: string; code?: string; startDateTime?: string; endDateTime?: string; showPresentation?: boolean; isNextDay?: boolean };
+  canonical?: { journeyId?: string; date?: string; publishedDay?: { date?: string; type?: string; pairingCode?: string; hotel?: string | null }; kind?: string; code?: string; startDateTime?: string; endDateTime?: string; showPresentation?: boolean; isNextDay?: boolean };
 };
 
 function shiftDay(iso: string, offset: number) {
@@ -80,7 +81,7 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
   </div>;
 }
 /** Read-only projection of the same events used by RosterLaunchView. */
-export function HomeRosterPreview({ events, operationalEvents = events, conflictDates = [], legalProfile, onNavigate }: { events: HomeRosterEvent[]; operationalEvents?: HomeRosterEvent[]; conflictDates?: string[]; legalProfile?: LegalProfileSummary | null; onNavigate: (view: 'roster' | 'import') => void }) {
+export function HomeRosterPreview({ events, operationalEvents = events, conflictDates = [], legalProfile, flightRoleOf, onNavigate }: { events: HomeRosterEvent[]; operationalEvents?: HomeRosterEvent[]; conflictDates?: string[]; legalProfile?: LegalProfileSummary | null; flightRoleOf?: (event: any) => HomeFlightRole; onNavigate: (view: 'roster' | 'import') => void }) {
   const [now, setNow] = useState(() => Date.now());
   const today = rosterInstantIso(new Date(now), ROSTER_DISPLAY_TIME_ZONE)!;
   const [selected, setSelected] = useState(today);
@@ -132,7 +133,9 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
         const uncertainty = card.datesUnconfirmed ? 'Virada de dia indicada; datas a confirmar' : '';
         const [startLabel, endLabel] = rosterClockLabels[card.mode], duty = duties[index];
         const summary = duty ? duties.findIndex(item => item?.journeyId === duty.journeyId) === index : Boolean(card.presentation);
-        return <Fragment key={`${event.id}:${index}`}>{summary && <JourneySummary key={duty?.choiceKey || event.id} choice={choices[duty?.choiceKey || ''] || {}} onChoice={choice => duty && choose(duty.choiceKey, choice)} duty={duty} presentation={card.presentation} selected={selected}/>}<button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, ${endLabel.toLowerCase()} ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
+        return <Fragment key={`${event.id}:${index}`}>{summary && <JourneySummary key={duty?.choiceKey || event.id} choice={choices[duty?.choiceKey || ''] || {}} onChoice={choice => duty && choose(duty.choiceKey, choice)} duty={duty} presentation={card.presentation} selected={selected}/>}
+          {summary && duty && flightRoleOf && legalProfile?.role === 'cabin' && <DutyRoleToggle legs={ordered.filter(item => item.kind === 'flight' && item.canonical?.journeyId === duty.journeyId)} roleOf={flightRoleOf}/>}
+          <button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, ${endLabel.toLowerCase()} ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
           <span className="cc-home-roster-icon"><RosterActivityIcon mode={card.mode}/></span>
           <span className="cc-home-roster-copy"><strong>{card.title}{!card.nonOperational && event.leg?.workType && <small> · {event.leg.workType}</small>}</strong>
             {card.context && <span>{card.context}</span>}

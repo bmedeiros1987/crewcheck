@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, chiefKeyMonth, parseChiefMonths, withChiefChoice, withChiefMonth } from '@/lib/chiefGratification';
 import { readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
 import { readInstructor, writeInstructor } from '@/lib/instructorSetting';
+import { isCabinChief } from '@/lib/cabinFunction';
 import { useFinancialPrivacy } from './FinancialPrivacy';
 
 type RoleRow = { id: string; iso: string; flight: string; route: string; chief: number; instructor: number; chiefEligible: boolean; chiefKey?: string; chiefMarkable?: boolean; legKey?: string; instructing?: boolean };
@@ -17,15 +18,15 @@ export function FlightRolesPanel({ rows }: { rows: readonly RoleRow[] }) {
   const rawMonths = readFinancialSetting(CHIEF_MONTHS_SETTING), chosen = parseChiefMonths(rawMonths);
   const chiefLegs = legs.filter(row => row.chiefKey && (row.chiefMarkable || row.chiefEligible));
   const months = [...new Set(chiefLegs.map(row => chiefKeyMonth(row.chiefKey!)))].sort();
-  const instructor = readInstructor(), marked = chiefLegs.filter(row => row.chiefEligible), taught = legs.filter(row => row.instructing);
-  const showChief = chiefLegs.length > 0 && (marked.length > 0 || months.some(month => chosen.includes(month)));
+  const ccm = isCabinChief(), instructor = readInstructor(), marked = chiefLegs.filter(row => row.chiefEligible), taught = legs.filter(row => row.instructing);
+  const showChief = chiefLegs.length > 0 && (ccm || marked.length > 0 || months.some(month => chosen.includes(month)));
   const check = (saved: boolean) => { if (!saved) toast.error('Não foi possível salvar.'); };
   const mark = (setting: string, keys: string[], value: boolean) => check(writeFinancialSetting(setting, withChiefChoice(readFinancialSetting(setting), keys, value)));
   const total = (list: readonly RoleRow[], key: 'chief' | 'instructor') => list.reduce((sum, row) => sum + row[key], 0);
   const summary = (list: readonly RoleRow[], key: 'chief' | 'instructor') => flights(list.length) + (list.length ? ' · ' + (total(list, key) > 0 ? privacy.amount(brl(total(list, key))) : 'falta o valor') : '');
   return <section className="cc-flight-roles" aria-label="Voos como chefe ou instrutor">
     <div className="cc-chief-bar">
-      {months.map(month => <button type="button" key={month} className="cc-chief-toggle" aria-pressed={chosen.includes(month)} onClick={() => check(writeFinancialSetting(CHIEF_MONTHS_SETTING, withChiefMonth(rawMonths, month, !chosen.includes(month))))}><Star size={16} aria-hidden="true"/> Sou chefe em {month.slice(5)}/{month.slice(0, 4)}</button>)}
+      {!ccm && months.map(month => <button type="button" key={month} className="cc-chief-toggle" aria-pressed={chosen.includes(month)} onClick={() => check(writeFinancialSetting(CHIEF_MONTHS_SETTING, withChiefMonth(rawMonths, month, !chosen.includes(month))))}><Star size={16} aria-hidden="true"/> Sou chefe em {month.slice(5)}/{month.slice(0, 4)}</button>)}
       <button type="button" className="cc-chief-toggle" aria-pressed={instructor} onClick={() => check(writeInstructor(!instructor))}><GraduationCap size={16} aria-hidden="true"/> Dei instrução</button>
     </div>
     {(showChief || instructor) && <table>
