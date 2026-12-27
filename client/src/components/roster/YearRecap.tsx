@@ -85,7 +85,7 @@ function ChangesCard({ changes }: { changes: RosterChanges }) {
       {changes.gained.length > 0 && <div data-gained><dt>Ganhou, estimado</dt><dd>{money(changes.gained)}</dd></div>}
       {none && <div><dt>Diferença estimada</dt><dd>Nenhuma</dd></div>}
     </dl>
-    {!none && <FinancialPrivacyToggle/>}
+    {changes.lost.length + changes.gained.length > 0 && <FinancialPrivacyToggle/>}
     <p className="cc-recap-note">Compara {months(changes.months)}.{changes.unknown.length > 0 && ` Falta dado para calcular o valor de ${months(changes.unknown)}.`} A empresa pode pagar parte da diferença: confira no holerite.</p>
   </>;
 }
@@ -178,7 +178,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   return <section className="cc-recap" aria-label={`Retrospectiva de ${recap.title}`}>
     <div className="cc-recap-period">
       <div role="group" aria-label="Período">{([['Ano', false], ['Mês', true]] as const).map(([label, value]) => <button type="button" key={label} aria-pressed={monthly === value} onClick={() => { setMonthly(value); choose(''); }}>{label}</button>)}</div>
-      {options.length > 1 && <select aria-label={monthly ? 'Escolher o mês' : 'Escolher o ano'} value={period} onChange={(event) => choose(event.target.value)}>{options.map((value) => <option key={value} value={value}>{periodLabel(value)}</option>)}</select>}
+      {options.length > 1 && <select aria-label={monthly ? 'Escolher o mês' : 'Escolher o ano'} value={period} onChange={(event) => choose(event.target.value)}>{options.map((value) => <option key={value} value={value}>{periodLabel(value).replace(' de ', ' ')}</option>)}</select>}
     </div>
     <div className="cc-recap-track" ref={track} tabIndex={0} aria-label="Cartões da retrospectiva" onScroll={(event) => { const node = event.currentTarget; setCard(Math.min(cards.length - 1, Math.round(node.scrollLeft / (node.clientWidth + 12)))); }}>
       {cards.map((entry) => <article key={entry.id} data-card={entry.id}>{entry.body}</article>)}

@@ -72,6 +72,8 @@ try {
     localStorage.setItem('crewcheck_demo_mode_seen', '1');
     sessionStorage.setItem('crewcheck_roster', JSON.stringify(data));
     localStorage.setItem('crewcheck_planned_roster_snapshot_v2:SYNTHETIC-A', JSON.stringify(planned));
+    // Synthetic rates: the money of this test is not anyone's pay.
+    for (const [key, value] of Object.entries({ crewcheck_profile_rank: 'Comissário', crewcheck_act_day_km_metric_brl: '0.1', crewcheck_act_night_km_metric_brl: '0.2', crewcheck_act_reserve_hour_brl: '10', crewcheck_act_standby_hour_brl: '5' })) localStorage.setItem(key, value);
     const stay = (eventId, stayDate, airport, hotelName, room) => ({ eventId, signature: eventId, draft: { stayDate, airport, hotelName, room } });
     localStorage.setItem('crewcheck_stay_editor_v2:SYNTHETIC-A', JSON.stringify({ version: 2, accountId: 'SYNTHETIC-A', stays: { a: stay('a', '2031-12-01', '', 'Synthetic Inn', '512'), b: stay('b', '2031-12-06', '', 'Synthetic Inn', '8') } }));
     localStorage.setItem('crewcheck:life:account:v2:synthetic-a:crewcheck:life:gym-visits:v1', JSON.stringify([{ date: '2031-12-02', gym: 'Synthetic Gym' }, { date: '2031-11-02', gym: 'Synthetic Gym' }]));
@@ -112,10 +114,10 @@ try {
   assert.match(await page.locator('[data-card=flights] li').first().innerText(), /LA3000[\s\S]*64 vezes/);
   await page.locator('[data-card=map] .cz-google-map-preview').waitFor();
   const flat = (id) => page.locator(`[data-card=${id}]`).innerText().then((value) => value.replace(/\s+/g, ' '));
-  assert.match(await flat('hotels'), /Synthetic Inn .* 2 pernoites/);
+  assert.match(await flat('hotels'), /Synthetic Inn Manaus 1 pernoite 2 Synthetic Inn Salvador 1 pernoite/);
   assert.match(await flat('gyms'), /Synthetic Gym 2 treinos/);
   assert.match(await flat('absences'), /Licença médica 1 dia 1 vez Falta 0 dias/);
-  assert.match(await flat('changes'), /Dias alterados 2 .*Folgas retiradas 1/);
+  assert.match(await flat('changes'), /Dias alterados 2 Folgas retiradas 1 Perdeu, estimado R\$ [\d.,]+/);
   console.log('changes card:', await flat('changes'));
 
   const theme = (value) => page.evaluate((mode) => {
