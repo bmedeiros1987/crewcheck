@@ -6,14 +6,14 @@ import{build}from'esbuild';
 import{stampServiceWorkerBuild}from'./ci/stamp-service-worker-build.mjs';
 const require=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||import.meta.url),{chromium}=require('playwright');
 const raw=fs.readFileSync('client/public/sw.js','utf8'),push=fs.readFileSync('client/public/crewcheck-push-offline.js','utf8');
-const bundled=await build({stdin:{contents:"import React from'react';import{createRoot}from'react-dom/client';import Notice from'./client/src/components/PwaUpdateNotice';import{installPwaUpdateCoordinator}from'./client/src/lib/pwaUpdateCoordinator';window.fixtureStop=installPwaUpdateCoordinator();createRoot(document.getElementById('notice')).render(<Notice/>);navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});",resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outfile:'fixture.js',jsx:'automatic'});
+const bundled=await build({stdin:{contents:"import React from'react';import{createRoot}from'react-dom/client';import Notice from'./client/src/components/PwaUpdateNotice';import{installPwaUpdateCoordinator,pwaUpdateSnapshot}from'./client/src/lib/pwaUpdateCoordinator';window.snapshot=pwaUpdateSnapshot;window.fixtureStop=installPwaUpdateCoordinator();createRoot(document.getElementById('notice')).render(<Notice/>);navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});",resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outfile:'fixture.js',jsx:'automatic'});
 const js=bundled.outputFiles.find(f=>f.path.endsWith('.js')).text,css=bundled.outputFiles.find(f=>f.path.endsWith('.css')).text;
 const html=version=>`<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main><label>Rascunho<input id="draft"></label><p id="operation">Importação sintética em curso</p><div id="notice"></div></main><script src="/assets/app-${version}.js"></script>`;
 assert.notEqual(stampServiceWorkerBuild(raw,html('a')).buildId,stampServiceWorkerBuild(raw,html('b')).buildId,'same public version + new bundle must change worker bytes');
 assert.throws(()=>stampServiceWorkerBuild(raw,'<p>announcement only</p>'),'announcement without served entry is not downloadable');
-let stage='a',missing=false,servedMismatch=false,htmlTamper=false,rootMode='ok';
+let workerSuffix='',stage='a',missing=false,servedMismatch=false,htmlTamper=false,rootMode='ok';
 const probes=[];
-const server=http.createServer((req,res)=>{res.setHeader('cache-control','no-store');if(req.url==='/sw.js'){res.setHeader('content-type','text/javascript');res.end(stampServiceWorkerBuild(raw,html(stage),['/assets/pdf-dynamic.js','/assets/pdf.worker.mjs']).source);}
+const server=http.createServer((req,res)=>{res.setHeader('cache-control','no-store');if(req.url==='/sw.js'){res.setHeader('content-type','text/javascript');res.end(stampServiceWorkerBuild(raw,html(stage),['/assets/pdf-dynamic.js','/assets/pdf.worker.mjs']).source+workerSuffix);}
  else if(req.url==='/crewcheck-gate-receiver-offline.js'){res.setHeader('content-type','text/javascript');res.end(fs.readFileSync('client/public/crewcheck-gate-receiver-offline.js','utf8'));}
  else if(req.url==='/crewcheck-push-offline.js'){res.setHeader('content-type','text/javascript');res.end(push);}
  else if(req.url==='/assets/pdf-dynamic.js'||req.url==='/assets/pdf.worker.mjs'){res.setHeader('content-type','text/javascript');if(req.url===missing){res.statusCode=404;res.end('');}else res.end('// synthetic lazy PDF dependency');}
@@ -78,7 +78,31 @@ try{
  await notice.getByRole('button',{name:'Depois',exact:true}).click();await notice.waitFor({state:'hidden'});await second.getByRole('complementary').waitFor({state:'hidden'});check(await first.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting)),'defer leaves waiting worker intact');
  stage='e';await update();await notice.waitFor();await second.getByRole('complementary').waitFor();
  await context.setOffline(true);await notice.getByText('Sem conexão.',{exact:false}).waitFor();check(await notice.getByRole('button',{name:'Atualizar agora'}).isDisabled(),'offline cannot request activation');check(await first.locator('#draft').inputValue()==='unsaved A','offline retains form');await context.setOffline(false);await notice.getByRole('button',{name:'Atualizar agora'}).waitFor();
+ // The worker script alone changes. The HTML, asset list and buildId are identical.
+ const button=notice.getByRole('button',{name:'Atualizar agora'});
+ await first.evaluate(async()=>{
+   window.previous=(await navigator.serviceWorker.ready).waiting;
+   window.priorOffer=window.snapshot();
+   window.activations=0;
+   const post=ServiceWorker.prototype.postMessage;
+   ServiceWorker.prototype.postMessage=function(value,...args){
+     if(value?.type==='CREWCHECK_ACTIVATE_UPDATE')window.activations++;
+     return post.call(this,value,...args);
+   };
+ });
+ await button.hover();await first.mouse.down();
+ workerSuffix='\n// replacement worker';await update();
+ await first.waitForFunction(async()=>{
+   const next=(await navigator.serviceWorker.ready).waiting;
+   return next&&next!==window.previous&&next.state==='installed'
+     &&window.snapshot()!==window.priorOffer&&window.snapshot().phase==='available';
+ });
+ await first.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+ check(await first.evaluate(()=>window.snapshot().buildId===window.priorOffer.buildId),'worker-only replacement keeps the build id');
+ await first.mouse.up();
+ check(await first.evaluate(()=>window.activations===0),'a press begun on the former offer cannot activate the replacement');
  await notice.getByRole('button',{name:'Atualizar agora'}).click();await notice.getByRole('link',{name:'Abrir versão nova'}).waitFor();await second.getByRole('link',{name:'Abrir versão nova'}).waitFor();
+ check(await first.evaluate(()=>window.activations===1),'one new click activates the verified replacement');
  check(await first.locator('#draft').inputValue()==='unsaved A','explicit activation preserves first form');check(await second.locator('#draft').inputValue()==='unsaved B','another tab activation preserves second form');check(await first.evaluate(()=>window.fixtureVersion==='a'),'controllerchange never reloads first tab');check(await second.evaluate(()=>window.fixtureVersion==='a'),'controllerchange never reloads other tab');check((await first.locator('#operation').innerText()).includes('em curso'),'in-progress action remains intact');
  await context.setOffline(true);const oldAsset=await first.evaluate(async()=>{const response=await fetch('/assets/app-a.js');return{status:response.status,text:await response.text()};});check(oldAsset.status===200&&oldAsset.text.includes('fixtureVersion="a"'),'old tab assets remain available offline');await context.setOffline(false);
  const popupPromise=context.waitForEvent('page');await notice.getByRole('link',{name:'Abrir versão nova'}).click();const fresh=await popupPromise;await fresh.waitForFunction(()=>window.fixtureVersion==='e');check(await first.locator('#draft').inputValue()==='unsaved A','opening new version does not discard old form');check(await fresh.evaluate(()=>window.permissionCalls===0),'no permission request');

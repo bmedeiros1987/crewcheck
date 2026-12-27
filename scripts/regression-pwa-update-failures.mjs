@@ -72,6 +72,71 @@ for(const mode of ['reject','drop']){
  f.stop();
  eq(f.sw.listeners.get('controllerchange').size,0,'last owner unregisters');
 }
+// Keep the build id constant. The replacement need not implement the live-proof protocol.
+for(const phase of ['available','error']){
+ const f=fixture({mode:phase==='error'?'reject':'accept'});await turn();
+ if(phase==='error')eq(await f.api.requestPwaUpdate(),false);
+ eq(f.api.pwaUpdateSnapshot().phase,phase);
+ const pending=[];let activations=0;
+ const replacement={postMessage(value,[port]){
+   if(value.type==='CREWCHECK_UPDATE_INFO'){
+     pending.push(proof=>port.postMessage({ready:true,buildId:id,...proof}));
+     return;
+   }
+   eq(value.type,'CREWCHECK_ACTIVATE_UPDATE');
+   activations++;port.postMessage({accepted:true,buildId:id});
+ }};
+ f.registration.waiting=replacement;
+ // A tap can arrive even before the statechange listener starts inspecting the replacement.
+ const stale=f.api.requestPwaUpdate();
+ eq(activations,0,'old consent must never reach another waiting worker with the same buildId');
+ eq(await stale,false);eq(f.api.pwaUpdateSnapshot().phase,'idle');
+ eq(pending.length,1,'a mismatched click must request fresh proof only');
+ eq(await f.api.requestPwaUpdate(),false,'cannot accept pending proof');
+ pending.shift()({});await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'idle','a legacy reply cannot restore the offer');
+ f.registration.dispatchEvent(new Event('updatefound'));
+ pending.shift()({served:true});await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'available','replacement has its own verified offer');
+ eq(activations,0,'new proof cannot replay the original tap');
+ eq(await f.api.requestPwaUpdate(),true,'a new explicit tap can activate the replacement');
+ eq(activations,1);f.registration.waiting=null;f.sw.controller=replacement;
+ f.sw.dispatchEvent(new Event('controllerchange'));pending.shift()({served:true});await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'ready');f.stop();
+}
+{
+ const f=fixture();await turn();f.holdInfo();
+ const original=f.registration.waiting;
+ f.registration.dispatchEvent(new Event('updatefound'));
+ f.registration.waiting={...original};
+ f.registration.dispatchEvent(new Event('updatefound'));
+ f.pendingInfo.shift()();await turn();
+ eq(await f.api.requestPwaUpdate(),false,'late INFO from the replaced worker grants no consent');
+ eq(f.sends(),0);f.pendingInfo.shift()();await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'available');eq(f.sends(),0);f.stop();
+}
+{
+ const f=fixture();await turn();await f.api.requestPwaUpdate();
+ f.sw.dispatchEvent(new Event('controllerchange'));await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'ready');
+ f.registration.waiting={...f.sw.controller};
+ f.registration.dispatchEvent(new Event('updatefound'));await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'available','a distinct worker can be offered after a same-id takeover');
+ eq(f.sends(),1,'previous consent stays with the original worker');f.stop();
+}
+for(const tap of [false,true]){
+ const f=fixture();await turn();f.holdInfo();
+ f.sw.dispatchEvent(new Event('controllerchange'));
+ f.registration.waiting={...f.sw.controller};
+ f.registration.dispatchEvent(new Event('updatefound'));
+ const [oldController,newOffer]=f.pendingInfo;
+ newOffer();await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'available');
+ if(tap)eq(await f.api.requestPwaUpdate(),true);
+ oldController();await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,tap?'activating':'available','late controller info cannot overwrite another offer or activation');
+ eq(f.sends(),tap?1:0);f.stop();
+}
 for(const retry of ['online','tap']){
  const f=fixture();await turn();await f.api.requestPwaUpdate();
  f.registration.waiting=null; f.setServed(false);
