@@ -1,6 +1,7 @@
 const AIRPORT_CITY: Record<string, string> = {
   AJU: 'Aracaju',
   BEL: 'Belém',
+  BPS: 'Porto Seguro',
   BSB: 'Brasília',
   BVB: 'Boa Vista',
   CGB: 'Cuiabá',
@@ -47,7 +48,7 @@ export function airportCity(code?: string, fallback = 'Aeroporto') {
 // Display names only. These airports have no reviewed Radar timezone yet, so they
 // stay out of the catalog above, which guarantees Radar coverage.
 export const AIRPORT_NAME_ONLY: Record<string, string> = {
-  AQA: 'Araraquara', BAU: 'Bauru', BPS: 'Porto Seguro', IMP: 'Imperatriz', IOS: 'Ilhéus', JOI: 'Joinville',
+  AQA: 'Araraquara', BAU: 'Bauru', IMP: 'Imperatriz', IOS: 'Ilhéus', JOI: 'Joinville',
   LDB: 'Londrina', MGF: 'Maringá', NVT: 'Navegantes', PNZ: 'Petrolina', SJP: 'São José do Rio Preto', UDI: 'Uberlândia',
 };
 
