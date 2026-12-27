@@ -56,8 +56,9 @@ try {
   assert.equal(store.activatePublishedRoster(january, 'stale session'), null);
   session('SYN-B', 'another-token'); assert.equal(store.activatePublishedRoster(january), null, 'other account cannot activate it');
   session('SYN-A', 'new-synthetic-A-token');
-  for (let month = 2; month <= 8; month++) assert.ok(store.saveOwnedPlannedRoster({ ...roster, year: 2033, month }, 'M' + month));
-  assert.equal([...values.keys()].filter(key => key.startsWith(store.plannedRosterKey('SYN-A') + ':')).length, 6, 'bounded history');
+  for (let month = 2; month <= 15; month++) assert.ok(store.saveOwnedPlannedRoster({ ...roster, year: 2033 + Math.floor((month - 1) / 12), month: (month - 1) % 12 + 1 }, 'M' + month));
+  assert.equal([...values.keys()].filter(key => key.startsWith(store.plannedRosterKey('SYN-A') + ':')).length, 13, 'bounded history');
+  assert.equal(store.listOwnedPlannedRosters().length, 13, 'one published roster per month');
   assert.equal(store.activatePublishedRoster({ year: 2033, month: 3 }).source, 'M3'); assert.equal(store.activatePublishedRoster(january), null);
   console.log('PASS planned reference owner/session/visitor/expiry/forged metadata/period/fingerprint isolation, stale handlers, own-only clear and legacy ignored; synthetic accounts only');
 } finally {
