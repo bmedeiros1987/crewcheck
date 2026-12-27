@@ -11,12 +11,12 @@ import { selectAviationstackOccurrence } from '../server/aviationstack-occurrenc
 
 // Real adapter -> race -> public projection -> card resolver. Synthetic flight, transport and clock.
 const ast = ts.createSourceFile('server.mjs', fs.readFileSync('server.mjs', 'utf8'), 99, true, ts.ScriptKind.JS);
-const source = ['firstKnown', 'normalizeFlightRaw', 'buildFlightContext', 'providerAviationstack', 'scoreRadar', 'publicRadarPayload', 'runRadarRace']
+const source = ['firstKnown', 'normalizeFlightRaw', 'buildFlightContext', 'providerAviationstack', 'requestAviationstack', 'scoreRadar', 'publicRadarPayload', 'runRadarRace']
   .map(name => { const fn = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name); assert(fn, name); return fn.getText(ast); }).join('\n');
 const now = Date.parse('2032-10-21T16:45:00Z');
 const occurrence = { flight: 'LA9901', origin: 'BSB', destination: 'AJU', departureDate: '2032-10-21', scheduledDepartureUtc: '2032-10-21T17:40:00.000Z' };
 let data, calls = 0, failures = 0;
-const scope = vm.createContext({ ...policy, ...injection, ...fields, selectAviationstackOccurrence, gateQueryDay: evidence => policy.gateQueryDay(evidence, now),
+const scope = vm.createContext({ radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null}, ...policy, ...injection, ...fields, selectAviationstackOccurrence, gateQueryDay: evidence => policy.gateQueryDay(evidence, now),
   Date: class extends Date { static now() { return now; } }, URL, setTimeout, clearTimeout,
   process: { env: { CREWCHECK_RADAR_TIMEOUT_MS: '800' } }, envAny: keys => keys.includes('AVIATIONSTACK_API_KEY') ? 'SYNTHETIC_ONLY' : '',
   providerAvailable: () => true, markProvider: (_name, ok) => { if (!ok) failures++; },

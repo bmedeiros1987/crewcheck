@@ -117,13 +117,14 @@ const leg = { flightNumber: 'LA100', origin: 'GRU', destination: 'REC', departur
 const roster = { year: 2032, month: 10, base: 'GRU', days: [{ date: '14/10/2032', type: 'VOO', dutyReport: '08:00', dutyDebrief: '11:30', legs: [leg] }] };
 const scope = vm.createContext({ ...policy, ...radarEvidence, Date: FixedDate, buildCanonicalRosterEvents, gateQueryDay: (x, t) => policy.gateQueryDay(x, t ?? now), URL, setTimeout, clearTimeout, process: { env: { CREWCHECK_RADAR_TIMEOUT_MS: '800' } },
   envAny: keys => keys.find(key => envs.has(key)) ? (keys.includes('CREWCHECK_FLIGHT_STATUS_URL') ? 'https://fixture.invalid/{flight}' : 'OFFLINE_ONLY') : '',
+  radarQuota: { run: async (_provider, _identity, { call }) => call() },
   providerAvailable: keys => true, markProvider: () => {}, customGateSourceUpdate: payload => customGateSourceUpdate(payload, now), selectAeroDataBoxOccurrence,
   jsonFetch: async url => { const host = new URL(url).hostname; const key = host.includes('aerodatabox') ? 'aerodatabox' : host.includes('airlabs') ? 'airlabs' : 'custom'; return { response: { ok: key in bodies }, payload: structuredClone(bodies[key] ?? null) }; },
   providerFlightAware: async () => null, providerAviationstack: async () => null,
   ciriumRadarInjectionEnabled: () => false, defaultCiriumRadarOptions: () => undefined, ciriumRadarProjection: () => ({}), configuredProviders: () => [],
   conciergeExtractFlight: () => 'LA100', conciergeAccessMatches: () => true, conciergeLoadSnapshot: async () => snapshot, conciergeSaveSnapshotAsync: async () => { writes++; },
   conciergeNextProgram: () => ({ day: roster.days[0], legs: roster.days[0].legs }), conciergeFindFlight: () => ({ record: { day: roster.days[0], legs: roster.days[0].legs }, leg: roster.days[0].legs[0] }) });
-vm.runInContext(extract(source, ['firstKnown', 'normalizeFlightRaw', 'buildFlightContext', 'scoreRadar', 'publicRadarPayload', 'providerCustom', 'providerAirLabs', 'providerAeroDataBox', 'runRadarRace', 'conciergeApplyRadar', 'conciergeRadarReply'], 'server.mjs'), scope);
+vm.runInContext(extract(source, ['firstKnown', 'normalizeFlightRaw', 'buildFlightContext', 'scoreRadar', 'publicRadarPayload', 'providerCustom', 'providerAirLabs', 'requestAirLabs', 'providerAeroDataBox', 'requestAeroDataBox', 'runRadarRace', 'conciergeApplyRadar', 'conciergeRadarReply'], 'server.mjs'), scope);
 const race = async () => { const ctx = scope.buildFlightContext('LA100'); ctx.gateQueryEvidence = identity; return scope.runRadarRace(ctx, 'GRU', 'REC'); };
 const aerodatabox = (over = {}) => [{ number: 'LA 100', status: 'Boarding', lastUpdatedUtc: '2032-10-14 10:59Z', departure: { gate: '13', airport: { iata: 'GRU' }, scheduledTime: { utc: '2032-10-14 12:00Z' } }, arrival: { airport: { iata: 'REC' } }, aircraft: { reg: 'PR-ABC' }, ...over }];
 const airlabs = () => ({ response: { flight_iata: 'LA100', dep_iata: 'GRU', arr_iata: 'REC', dep_gate: '13', status: 'scheduled', dep_time_utc: '2032-10-14T12:00:00Z', updated: Math.floor(now / 1000) - 30 } });
