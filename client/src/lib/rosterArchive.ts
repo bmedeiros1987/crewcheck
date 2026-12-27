@@ -4,12 +4,13 @@
  * It is deliberately a separate store. /api/rosters keeps one row per account and month and
  * replaces it in place, startup reopens the newest import, and the calendar gives each day to
  * the last import. An old PDF sent down that path would become the active roster. Nothing here
- * writes to the active roster, its history, the calendar, Telegram, notices or the network, and
- * no active-roster reader looks at this store.
+ * writes to the active roster, its history, the calendar, Telegram or notices, and no
+ * active-roster reader looks at this store.
  *
- * Contents live only on this device, in one database per account.
+ * Each device keeps a full copy, in one database per account, and syncs it with the account
+ * through /api/platform/roster-archive. Without the account copy everything still works here.
  */
-import { captureAuthSession, getStoredUser, getToken } from './authClient';
+import { authFetch, captureAuthSession, getStoredUser, getToken } from './authClient';
 import { sha256Hex } from './fileSha256';
 import type { CrewRoster } from './pdfParser';
 
@@ -25,7 +26,8 @@ export type ArchivedRoster = {
   /** Null when the parser could not read the file. The PDF is kept anyway. */
   roster: CrewRoster | null;
 };
-type StoredRoster = ArchivedRoster & { pdf: ArrayBuffer };
+/** `synced`: the account has had this file, so its absence there means it was removed. */
+type StoredRoster = ArchivedRoster & { pdf: ArrayBuffer; synced?: boolean };
 
 export type ArchiveReport = {
   added: number;
@@ -156,18 +158,88 @@ export async function archiveRosterFiles(files: File[], parse: ParseRoster, onPr
     if (!roster) report.unread += 1;
   }
   onProgress?.(done, candidates.length);
+  await settled(); // so the next sync starts after these files
   if (report.added) await navigator.storage?.persist?.().catch(() => false);
   return report;
 }
 
+const ROUTE = '/api/platform/roster-archive';
+const SYNC_INTERVAL = 5 * 60_000;
+/** `account` false: the account copy is unavailable. `pending`: files still only on this device. `missing`: files in the account that did not arrive here. */
+export type ArchiveSync = { account: boolean; pending: number; missing: number };
+type AccountItem = Omit<ArchivedRoster, 'owner' | 'roster'>;
+
+function toBase64(bytes: ArrayBuffer): string {
+  const view = new Uint8Array(bytes); let binary = '';
+  for (let start = 0; start < view.length; start += 0x8000) binary += String.fromCharCode(...view.subarray(start, start + 0x8000));
+  return btoa(binary);
+}
+const fromBase64 = (value: string): ArrayBuffer => Uint8Array.from(atob(value), (char) => char.charCodeAt(0)).buffer;
+
+async function syncSession(session: Session): Promise<ArchiveSync> {
+  const local = await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll());
+  let remote: { items: AccountItem[]; removed: string[] };
+  try { remote = await authFetch<{ ok: boolean; items: AccountItem[]; removed: string[] }>(ROUTE, { cache: 'no-store' }); }
+  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced).length, missing: 0 }; }
+  assertCurrent(session);
+  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length, missing: 0 };
+  const inAccount = new Set(remote.items.map((item) => item.sha256)), removed = new Set(remote.removed);
+  let pending = 0;
+  for (const item of local) {
+    const { sha256 } = item;
+    // Removed on another device. A file added here again since then is not marked as synced.
+    if (item.synced && removed.has(sha256)) { await withStore(session, 'readwrite', (store) => store.delete(sha256)); continue; }
+    if (!inAccount.has(sha256)) {
+      try {
+        await authFetch(ROUTE, { method: 'POST', body: JSON.stringify({ fileName: item.fileName, archivedAt: item.archivedAt, roster: item.roster, pdf: toBase64(item.pdf) }) });
+      } catch { assertCurrent(session); pending += 1; continue; }
+    }
+    if (!item.synced) await withStore(session, 'readwrite', (store) => store.put({ ...item, synced: true }));
+  }
+  const here = new Set(local.map((item) => item.sha256));
+  const queue = remote.items.filter((item) => !here.has(item.sha256));
+  let missing = queue.length;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let next = queue.pop(); next; next = queue.pop()) {
+      let received: { item: AccountItem & { roster: CrewRoster | null; pdf: string } };
+      try { received = await authFetch(`${ROUTE}/${next.sha256}`, { cache: 'no-store' }); } catch { assertCurrent(session); continue; }
+      const { sha256, fileName, size, year, month, archivedAt, roster } = received.item, pdf = fromBase64(received.item.pdf);
+      if (sha256 !== next.sha256 || await sha256Hex(pdf) !== sha256) continue;
+      await withStore(session, 'readwrite', (store) => store.put({ sha256, owner: session.owner, fileName, size, year, month, archivedAt, roster, pdf, synced: true }));
+      missing -= 1;
+    }
+  }));
+  return { account: true, pending, missing };
+}
+
+let running: { session: Session; result: Promise<ArchiveSync> } | null = null;
+const settled = async () => { await running?.result.catch(() => undefined); };
+let lastSync: { session: Session; at: number } | null = null;
+/** Sends what only this device has and brings what only the account has. Safe to repeat. */
+export function syncRosterArchive(): Promise<ArchiveSync> {
+  const session = requireSession();
+  if (running?.session.isCurrent()) return running.result;
+  const started = { session, result: syncSession(session).then((result) => { if (result.account && !result.missing) lastSync = { session, at: Date.now() }; return result; })
+    .finally(() => { if (running === started) running = null; }) };
+  running = started;
+  return started.result;
+}
+
 /** Newest month first; files without a period last. Same month: file name, never a guessed revision order. */
-export async function listArchivedRosters(): Promise<ArchivedRoster[]> {
+async function readList(): Promise<ArchivedRoster[]> {
   const session = requireSession();
   const stored = await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll());
   const ordinal = (item: ArchivedRoster) => (item.year && item.month ? item.year * 12 + item.month : 0);
   return stored.filter((item) => item.owner === session.owner)
-    .map(({ pdf: _pdf, ...item }) => item)
+    .map(({ pdf: _pdf, synced: _synced, ...item }) => item)
     .sort((a, b) => ordinal(b) - ordinal(a) || a.fileName.localeCompare(b.fileName) || a.sha256.localeCompare(b.sha256));
+}
+/** Device and account together. `sync: false` reads only what is already on this device. */
+export async function listArchivedRosters({ sync = true } = {}): Promise<ArchivedRoster[]> {
+  if (sync && !(lastSync?.session.isCurrent() && Date.now() - lastSync.at < SYNC_INTERVAL)) {
+    await syncRosterArchive().catch((error) => { if (['STALE_SESSION', 'AUTH_REQUIRED'].includes(error?.code)) throw error; });
+  }
+  return readList();
 }
 
 /** The archived bytes, checked against the hash they were stored under. */
@@ -180,7 +252,15 @@ export async function readArchivedPdf(sha256: string): Promise<Blob> {
 }
 
 export async function deleteArchivedRoster(sha256: string): Promise<void> {
-  await withStore(requireSession(), 'readwrite', (store) => store.delete(sha256));
+  const session = requireSession();
+  await settled(); // a sync in progress could put the file back
+  const stored = await withStore<StoredRoster | undefined>(session, 'readonly', (store) => store.get(sha256));
+  // The account goes first: a copy left there would come back on the next sync.
+  if (stored?.synced) {
+    try { await authFetch(`${ROUTE}/${sha256}`, { method: 'DELETE' }); }
+    catch { assertCurrent(session); throw new Error('Não consegui remover da sua conta. Confira a conexão e tente de novo.'); }
+  }
+  await withStore(session, 'readwrite', (store) => store.delete(sha256));
 }
 
 /** Successful account erasure only. Takes the erased owner because the session may already be gone. */
