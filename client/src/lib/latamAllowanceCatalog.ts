@@ -68,9 +68,12 @@ const ESTIMATED_DOMESTIC_VERSION = 'tam-allowance-2026-12-inpc';
 const OBSERVED_MAIN_MEAL = Object.freeze({ minor: 11479, version: 'tam-allowance-2026-12-observed-v1' });
 /** Taxi has no indexation clause and is independent from breakfast, even when both had the same value. */
 const LAST_KNOWN_TAXI = Object.freeze({ minor: 2736, unconfirmedVersion: 'tam-allowance-taxi-2026-12-last-known-v1' });
+/** International ACT values are the agreement's minimum, not a rate seen in a statement. */
+const isInternationalActRow = (row: { rateVersion?: string; currency?: string }) => Boolean(row.currency && row.currency !== 'BRL' && row.rateVersion?.startsWith('tam-allowance-act-'));
 /** What is still unconfirmed in a default December/2026 value; empty when nothing is. */
-export function allowanceRowMark(row: { rateVersion?: string }): '' | 'estimativa' | 'reajuste não confirmado' {
+export function allowanceRowMark(row: { rateVersion?: string; currency?: string }): '' | 'estimativa' | 'mínimo do ACT' | 'reajuste não confirmado' {
   if (row.rateVersion?.startsWith(ESTIMATED_DOMESTIC_VERSION)) return 'estimativa';
+  if (isInternationalActRow(row)) return 'mínimo do ACT';
   return row.rateVersion?.startsWith(LAST_KNOWN_TAXI.unconfirmedVersion) ? 'reajuste não confirmado' : '';
 }
 export function resolveLatamAllowanceReference(input: { role: unknown; category: unknown; date: unknown; slot: unknown }): LatamAllowanceReference {

@@ -23,7 +23,7 @@ const GROUPS = [
   { title: 'Preparação', views: ['departure', 'wakeup', 'presentation', 'weather', 'mycar'] },
   { title: 'Em operação', views: ['radar', 'crew', 'alerts', 'regulation', 'load', 'emergency'] },
   { title: 'Rotina e apoio', views: ['routine', 'life', 'hotels', 'gyms', 'concierge', 'community'] },
-  { title: 'Escala e planejamento', views: ['import', 'iflight', 'bids', 'map', 'database'] },
+  { title: 'Escala e planejamento', views: ['import', 'iflight', 'bids', 'map', 'recap', 'database'] },
   { title: 'Financeiro', views: ['perdiem', 'salary', 'currency'] },
   { title: 'Documentos', views: ['crewlocker', 'crewlock', 'calendar', 'exports'] },
   { title: 'Conta, ajuda e segurança', views: ['notifications', 'guardian', 'plans', 'settings', 'manual', 'support'] },
@@ -70,6 +70,7 @@ const OVERRIDES = {
   iflight: ['Push iFlight', 'Importação assistida pelo iFlight', 'Plane'],
   bids: ['BIDS / PBS', 'Preferências da próxima escala', 'CalendarPlus'],
   map: ['Mapa do mês', 'Rotas publicadas', 'MapIcon'],
+  recap: ['Retrospectiva', 'Seu mês ou ano em ranking', 'Trophy'],
   database: ['Histórico', 'Escalas salvas', 'History'],
 
   perdiem: ['Diárias', 'Previsão semanal e mensal', 'Banknote'],
@@ -105,7 +106,7 @@ const OVERRIDES = {
 /** Ícones que a política usa e que o Home.tsx ainda não importa. */
 const REQUIRED_ICONS = [
   'Calculator', 'BellRing', 'Gauge', 'Siren', 'CalendarPlus', 'History', 'Banknote', 'Users', 'UserPlus',
-  'FileLock2', 'LockKeyhole', 'CalendarCheck2', 'Crown', 'RefreshCw', 'Wrench', 'Shield',
+  'FileLock2', 'LockKeyhole', 'CalendarCheck2', 'Crown', 'RefreshCw', 'Wrench', 'Shield', 'Trophy',
 ];
 
 const ITEM = /\['([A-Za-z][A-Za-z0-9_]*)','([^']*)','([^']*)',\s*([A-Za-z_][A-Za-z0-9_]*)\]/g;
@@ -150,6 +151,7 @@ function boundedSlice(source, open, closeToken, context) {
 let home = read(HOME);
 // Register the account notification destination before canonical grouping.
 if(home.includes("from '@/components/notifications/NotificationCenter'")&&!home.includes("['notifications','Notificações'"))home=home.replace("['settings','Configurações','Perfil e preferências',Settings]", "['notifications','Notificações','O que, por onde e quando',Bell], ['settings','Configurações','Perfil e preferências',Settings]");
+if (!home.includes("['recap',")) home = home.replace("['map','Mapa do mês','Rotas publicadas',MapIcon],", "$& ['recap','Retrospectiva','Seu mês ou ano em ranking',Trophy],");
 if (home.includes(MARKER)) {
   console.log('[p1-menu-premium] Menu já normalizado; nada a fazer.');
 } else {

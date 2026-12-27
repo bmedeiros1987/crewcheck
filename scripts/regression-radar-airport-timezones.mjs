@@ -45,6 +45,7 @@ vm.runInContext(ts.transpileModule(caller.getText(ast),{compilerOptions:{target:
 const zones = {JPA:'America/Fortaleza',FLN:'America/Sao_Paulo',NAT:'America/Fortaleza',VIX:'America/Sao_Paulo',JFK:'America/New_York',LIS:'Europe/Lisbon'};
 // Explicit expectations, based on the origin's clock (not the BRT roster clock).
 const extraWindows = [
+  ['BPS','2026-12-27','2026-12-27T03:00:00Z','2026-12-28T03:00:00Z','2026-12-27T20:35:00Z'],
   ['OPS','2026-12-04','2026-12-04T04:00:00Z','2026-12-05T04:00:00Z','2026-12-05T03:30:00Z'],
   ['FEN','2026-12-05','2026-12-05T02:00:00Z','2026-12-06T02:00:00Z','2026-12-05T02:30:00Z'],
   ['LHR','2026-10-25','2026-10-24T23:00:00Z','2026-10-26T00:00:00Z','2026-10-25T12:00:00Z'],

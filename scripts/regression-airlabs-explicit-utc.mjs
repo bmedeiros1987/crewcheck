@@ -17,7 +17,7 @@ const identity={flight:'LA8138',origin:'GRU',destination:'AEP',departureDate:'20
 let row,calls=0,utcResult;
 const scope=vm.createContext({...policy,...injection,...fields,gateQueryDay:evidence=>policy.gateQueryDay(evidence,now),Date:class extends Date{static now(){return now;}},URL,setTimeout,clearTimeout,
  process:{env:{CREWCHECK_RADAR_TIMEOUT_MS:'800'}},envAny:keys=>keys.includes('AIRLABS_API_KEY')?'SYNTHETIC_ONLY':'',// Quota guard passes through here; regression-radar-quota.mjs covers it.
- radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null},providerAvailable:()=>true,markProvider:()=>{},
+ AIRLABS_KEYS:[{provider:'airlabs',env:'AIRLABS_API_KEY'}],radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,runKeys:async(_identity,[{call,ready}])=>ready()?call():null,usage:()=>null},providerAvailable:()=>true,markProvider:()=>{},
  jsonFetch:async()=>{calls++;return{response:{ok:true,status:200},payload:{response:row}};},
  providerFlightAware:async()=>null,providerCustom:async()=>null,providerAviationstack:async()=>null,providerAeroDataBox:async()=>null,
  configuredProviders:()=>[{key:'airlabs',available:true}]});

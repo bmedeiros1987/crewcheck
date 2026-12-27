@@ -1,4 +1,5 @@
 import type { CrewRoster } from './pdfParser';
+import { crewFunctionText } from './crewProfile';
 
 export type CrewRole = 'cabin' | 'pilot';
 export type CrewRoleSelection = CrewRole | 'auto';
@@ -302,11 +303,11 @@ export function crewRoleSelectionFromFunction(value?: string | null): CrewRoleSe
   return resolved.role === 'cabin' || resolved.role === 'pilot' ? resolved.role : 'auto';
 }
 
-function readStoredProfileFunction(): string {
+export function readStoredProfileFunction(): string {
   try {
     const storage = typeof globalThis !== 'undefined' ? (globalThis as any).localStorage : null;
     if (!storage) return '';
-    return String(storage.getItem('crewcheck_profile_rank') || storage.getItem('crewcheck_profile_function') || storage.getItem('crewcheck_role_selection_label') || '').trim();
+    return crewFunctionText(String(storage.getItem('crewcheck_profile_rank') || storage.getItem('crewcheck_profile_function') || storage.getItem('crewcheck_role_selection_label') || '').trim());
   } catch { return ''; }
 }
 
@@ -319,8 +320,8 @@ export function getLegalProfile(
   const rule = ACT_RULES[role];
   const inferredAircraft = inferAircraftGroupWithProvenance(roster);
   const storedProfileFunction = readStoredProfileFunction();
-  const profileAircraftContext: AircraftGroupContext | undefined = !aircraftContext && /\bEMBRAER\b/i.test(storedProfileFunction)
-    ? { aircraftGroup: 'narrowBody', source: 'perfil', evidence: [storedProfileFunction] }
+  const profileAircraftContext: AircraftGroupContext | undefined = !aircraftContext && /\b(?:EMBRAER|A320|WIDE BODY)\b/i.test(storedProfileFunction)
+    ? { aircraftGroup: /\bWIDE BODY\b/i.test(storedProfileFunction) ? 'wideBody' : 'narrowBody', source: 'perfil', evidence: [storedProfileFunction] }
     : undefined;
   const effectiveAircraftContext = aircraftContext || profileAircraftContext;
   const aircraftGroup = effectiveAircraftContext?.aircraftGroup || inferredAircraft.aircraftGroup;

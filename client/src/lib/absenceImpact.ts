@@ -28,7 +28,7 @@ export function withAbsenceReason(raw: string, dates: readonly string[], reason:
 }
 
 /** A code beside other work may belong to something else, so free text counts only on a day the parser left without a code. */
-function rosterReason(day: RosterDay): AbsenceReason | null {
+export function rosterReason(day: RosterDay): AbsenceReason | null {
   const hasLegs = Array.isArray(day.legs) && day.legs.length > 0, pairing = clean(day.pairingCode).split('/')[0], type = clean(day.type);
   const coded = /[A-Z]/.test(pairing) || (type !== '' && type !== 'OTHER');
   const codes = [pairing, type, ...(hasLegs || coded ? [] : [clean(day.rawText).match(RAW_CODE)?.[1] || ''])];

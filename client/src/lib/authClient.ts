@@ -205,14 +205,24 @@ function publicApiErrorMessage(payload: any, status: number, reason: AuthErrorRe
   return String(payload?.message || (`Erro HTTP ${status}`));
 }
 
+// A read that never answers must end in "try again", not in a screen loading forever. Long enough
+// for a cold server. Writes keep waiting: giving up on one would not say whether it was saved.
+const READ_TIMEOUT_MS = 60_000;
+
 async function jsonFetch<T>(url: string, init?: RequestInit, session?: { isCurrent(): boolean; isSameSession(): boolean; onExpired?(): void }): Promise<T> {
   const protectedRequest = !isPublicAuthRequest(url);
   const requestSession = protectedRequest ? captureAuthSession() : null;
   const token = requestSession?.token ?? null;
+  const unavailable = () => new AuthClientError(publicApiErrorMessage(null, 0, 'backend_unavailable'), 0, 'BACKEND_UNAVAILABLE', null, 'backend_unavailable');
+  const limited = typeof AbortController !== 'undefined' && !init?.signal && (init?.method || 'GET').toUpperCase() === 'GET';
+  const controller = limited ? new AbortController() : null;
+  const readTimer = controller ? setTimeout(() => controller.abort(), READ_TIMEOUT_MS) : undefined;
   let response: Response;
+  let payload: any;
   try {
     response = await fetch(url, {
       ...init,
+      ...(controller ? { signal: controller.signal } : {}),
       credentials: init?.credentials || 'same-origin',
       headers: {
         'content-type': 'application/json',
@@ -220,13 +230,19 @@ async function jsonFetch<T>(url: string, init?: RequestInit, session?: { isCurre
         ...(init?.headers || {}),
       },
     });
+    // A connection that dies halfway through a successful answer is not an empty success.
+    payload = await response.json().catch((error: unknown) => {
+      if (response.ok && ['AbortError', 'TypeError'].includes((error as Error)?.name)) throw error;
+      return {};
+    });
   } catch {
     // fetch() itself rejected: offline, DNS/connection failure, or an aborted (timed out)
     // request. There is no response and no session information either way - this must
     // never be confused with a confirmed-invalid session.
-    throw new AuthClientError(publicApiErrorMessage(null, 0, 'backend_unavailable'), 0, 'BACKEND_UNAVAILABLE', null, 'backend_unavailable');
+    throw unavailable();
+  } finally {
+    clearTimeout(readTimer);
   }
-  const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.ok === false) {
     const reason = classifyAuthErrorReason(response.status, String(payload?.code || '').toUpperCase(), protectedRequest);
     // A guest401 is still rejected, but cannot expire a session that never existed.

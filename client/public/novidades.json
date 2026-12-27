@@ -1,5 +1,31 @@
 [
  {
+  "id": "2026-12-27-retrospectiva-mensal",
+  "date": "27/12/2026",
+  "title": "Retrospectiva também por mês",
+  "items": [
+   "Em Menu, Retrospectiva, escolha Ano ou Mês. Em dezembro e janeiro ela abre no ano; no resto do tempo, no mês.",
+   "Novos cartões: hotéis, quartos e academias, licenças e faltas, e o que mudou da escala publicada para a executada.",
+   "Quartos, licenças, faltas e dinheiro ficam só na sua tela: não vão no Telegram, no e-mail nem no PDF."
+  ],
+  "technical": [
+   "Academias: cada check-in fica guardado por conta neste aparelho. Escala publicada: guardada por até 13 meses por conta neste aparelho."
+  ]
+ },
+ {
+  "id": "2026-12-27-retrospectiva",
+  "date": "27/12/2026",
+  "title": "Retrospectiva do ano",
+  "items": [
+   "Seu ano em cartões: onde mais pernoitou, cidades mais visitadas, voos mais frequentes, mapa e recordes. Abra em Menu, Retrospectiva do ano.",
+   "Receba o resumo no seu Telegram ou e-mail, ou baixe em PDF.",
+   "Para completar os meses que faltam, adicione as escalas antigas em Histórico."
+  ],
+  "technical": [
+   "Só leitura: junta o histórico da conta e o arquivo de escalas antigas, com uma escala por mês (archivedRosterByMonth)."
+  ]
+ },
+ {
   "id": "2026-12-27-telas-limpas",
   "date": "27/12/2026",
   "title": "Cartão da jornada e Menu mais limpos",

@@ -1,6 +1,7 @@
 import { carePresentationForScheduleActivity, classifyScheduleActivity, isJourneyRestScheduleActivity, type ScheduleActivityLike } from './scheduleActivityClassification';
 import { getRosterCodeDefinition } from './rosterCodes';
 import { airportCity } from './airports';
+import { publishedRestWindowInRow } from './freeDayStartEvidence';
 import { rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from './rosterDisplayDate';
 
 /** Read-only presentation. Never replaces the canonical activity classifier. */
@@ -155,8 +156,11 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
     if (['estimated', 'absent', 'unknown'].includes(published.dutyReportSource || day.dutyReportSource)) start = '—';
     if (['estimated', 'absent', 'unknown'].includes(published.dutyDebriefSource || day.dutyDebriefSource)) end = '—';
   }
-  const restWindow = mode === 'rest' ? published.publishedRestWindow || day.publishedRestWindow : null;
-  if (restWindow) { start = sourceClock(restWindow.start); end = restWindow.end ? sourceClock(restWindow.end) : '—'; }
+  const restWindow = mode === 'rest' ? published.publishedRestWindow || day.publishedRestWindow
+    || publishedRestWindowInRow(published.rawText || day.rawText, published.pairingCode || day.pairingCode || published.type || day.type) : null;
+  // The day suffix is printed evidence, so it becomes the date label instead of being checked against the all-day bounds.
+  const restDays = Number(/\(\+(\d)\)$/.exec(restWindow?.end || '')?.[1] || 0);
+  if (restWindow) { start = sourceClock(restWindow.start); end = restWindow.end ? sourceClock(restWindow.end.replace(/\(\+\d\)$/, '')) : '—'; }
   if (isJourneyRestScheduleActivity(event)) {
     const proven = Number.isFinite(event.canonical?.restMinutes) && event.canonical!.restMinutes > 0;
     start = proven ? instantClock(event.canonical?.startDateTime, zone) || '—' : '—';
@@ -164,7 +168,7 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   }
   const startBoundary = clockBoundary(event.canonical?.startDateTime, start, displayedDay, zone);
   const endBoundary = clockBoundary(event.canonical?.endDateTime, end, displayedDay, zone);
-  const startDate = startBoundary.label, endDate = endBoundary.label;
+  const startDate = startBoundary.label, endDate = restDays ? restDays === 1 ? 'dia seguinte' : `${restDays} dias depois` : endBoundary.label;
   const startDay = rosterInstantIso(event.canonical?.startDateTime || '', zone), endDay = rosterInstantIso(event.canonical?.endDateTime || '', zone);
   const datesUnconfirmed = startBoundary.unconfirmed || endBoundary.unconfirmed || Boolean((event.canonical?.isNextDay || published.isNextDay || day.isNextDay) && (!startDay || !endDay));
   const presentation = !nonOperational && (flight || Boolean(clockParts(start))) && event.canonical?.showPresentation !== false && event.presentation !== 'Conexão/Solo' && clockParts(String(event.presentation || ''))
@@ -208,6 +212,8 @@ function stableData(value: any): any {
 }
 /** Exact in-memory semantic signature; never persisted or sent. */
 export function rosterSourceSignature(events: readonly RosterPresentationEvent[]) { return JSON.stringify(stableData(events)); }
+/** Same change detection for memo keys inside one component. Native serialization only: the sorted signature is too slow to run on every render. */
+export function rosterMemoSignature(events: readonly RosterPresentationEvent[]) { return JSON.stringify(events); }
 export function rosterOccurrenceCounts(events: readonly RosterPresentationEvent[]) {
   const counts = Object.fromEntries(rosterModes.map(mode => [mode, 0])) as Record<RosterMode, number>;
   const seen = new Set<string>(); let total = 0;

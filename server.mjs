@@ -1,7 +1,10 @@
+import { createOagRadarSource } from './server/oag-radar.mjs';
+import { oagRadarAccess, runOagRadarRoute } from './server/oag-radar-route.mjs';
+import { oagSequencePublicProjection } from './server/oag-airlabs-sequence.mjs';
 import { radarAttemptDiagnostics } from './server/radar-attempt-diagnostics.mjs';
 import { runCiriumFlightAwareSequence, sequentialRadarProjection } from './server/radar-sequential.mjs';
 import { configureRadarPaidSources } from './server/radar-paid-sources.mjs';
-import { createRadarQuota } from './server/radar-quota.mjs';
+import { AIRLABS_KEYS, createRadarQuota } from './server/radar-quota.mjs';
 import { formatWeatherNoticeDetails } from './shared/weatherNoticeDetails.mjs';
 import { buildCanonicalRosterEvents } from './server/concierge/generated/canonicalRoster.mjs';
 import { customGateSourceUpdate } from './server/gate-source-update.mjs';
@@ -21,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from './server/weather/critical-observation.mjs';
 import './server/telegram-fast-ack.mjs';
+import { createDownloadRelay } from './server/download-relay.mjs';
 import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
@@ -30,8 +34,10 @@ import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } fro
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, 'dist');
 const port = Number(process.env.PORT || 4173);
-const radarHealth = new Map();
+// Create Radar adapters outside the legacy live-location source preparation anchor.
 const radarQuota = createRadarQuota({ pool: () => conciergeDbPool() });
+const oagRadarSource = createOagRadarSource({ pool: () => conciergeDbPool() });
+const radarHealth = new Map();
 
 // CrewCheck Reliability crash guard — logs only sanitized messages.
 process.on('unhandledRejection', (reason) => { console.error('[crewcheck:unhandledRejection]', reason instanceof Error ? reason.message : String(reason || 'unknown')); });
@@ -72,6 +78,7 @@ function publicRadarPayload(item = {}, now = Date.now()) {
     ...radarFieldEvidenceGaps(item, now),
     ...ciriumRadarProjection(item),
     ...(item.radarRouting ? sequentialRadarProjection(item) : {}),
+    ...(typeof oagSequencePublicProjection==='function' ? oagSequencePublicProjection(item,now) : {}),
     ok: Boolean(item.ok),
     configured: Boolean(item.configured),
     flight: firstKnown(item.flight, item.ident),
@@ -80,7 +87,7 @@ function publicRadarPayload(item = {}, now = Date.now()) {
     terminal: firstKnown(item.terminal),
     departure: firstKnown(item.departure),
     // Public key of the answering source, so the app can name a reported gate.
-    ...(['flightaware', 'custom', 'aviationstack', 'airlabs', 'aerodatabox', 'cirium-sky', 'cirium-flex'].includes(item.provider) ? { provider: item.provider } : {}),
+    ...(['flightaware', 'custom', 'aviationstack', 'airlabs', 'aerodatabox', 'cirium-sky', 'cirium-flex', 'oag'].includes(item.provider) ? { provider: item.provider } : {}),
     scheduledDepartureUtc: item.scheduledDepartureUtc,
     sourceReceivedAt: item.sourceReceivedAt,
     ...(item.gateEvidenceReceivedAt !== undefined ? { gateEvidenceReceivedAt: item.gateEvidenceReceivedAt } : {}),
@@ -118,7 +125,7 @@ function scoreRadar(item = {}, ctx = {}) {
   if (item.cancelled) score += 8;
   return Math.max(0, Math.min(100, score));
 }
-async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = '', identity) {
+async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = '', identity, health = radarProvider) {
   const tracked = ['flightaware','custom','aviationstack','airlabs','aerodatabox'].includes(radarProvider);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -132,15 +139,15 @@ async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = ''
     let response;
     try { response = await fetch(url, { ...options, signal: controller.signal }); }
     catch (error) {
-      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : 'transport'); noteProviderError(radarProvider); }
+      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : 'transport'); noteProviderError(health); }
       throw error;
     }
     if (tracked) {
       radarAttemptDiagnostics.transport(radarProvider, 'http', response.status);
-      markProvider(radarProvider, response.ok, response.status);
+      markProvider(health, response.ok, response.status);
     }
     const payload = await response.json().catch((error) => {
-      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : error?.name === 'SyntaxError' ? 'invalid-json' : 'transport'); noteProviderError(radarProvider); }
+      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : error?.name === 'SyntaxError' ? 'invalid-json' : 'transport'); noteProviderError(health); }
       return null;
     });
     // The following two providers document JSON errors (even on HTTP 200).
@@ -178,7 +185,7 @@ async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = ''
           const delay = /^\d{1,10}$/.test(retry.trim()) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
           if (Number.isFinite(delay) && delay > 0) waitMs = Math.max(waitMs, Math.min(delay, 24 * 3_600_000));
         }
-        markProvider(radarProvider, false, response.status, kind, waitMs);
+        markProvider(health, false, response.status, kind, waitMs);
       }
     }
     return { response, payload, report };
@@ -334,26 +341,63 @@ async function requestAviationstack(ctx, timeoutMs, key) {
   });
 }
 async function providerAirLabs(ctx, timeoutMs) {
-  const key = envAny(['AIRLABS_API_KEY']);
-  if (!key) return null;
-  // Shared answer, refresh interval and quota: never call the source outside this guard.
-  return radarQuota.run('airlabs', ctx?.gateQueryEvidence, {
-    force: ctx?.radarForce === true,
-    ready: () => providerAvailable('airlabs', ['AIRLABS_API_KEY']),
-    call: () => requestAirLabs(ctx, timeoutMs, key),
+  // A configured key is not proof of independent entitlement: the reserve stays off until
+  // the operator has verified each subscription and turned on both flags.
+  const reservesAllowed = process.env.AIRLABS_RESERVES_ENABLED === 'true'
+    && process.env.AIRLABS_RESERVES_INDEPENDENT_QUOTAS === 'true';
+  const configured = reservesAllowed ? AIRLABS_KEYS.slice(0, 2) : AIRLABS_KEYS.slice(0, 1);
+  const seen = new Set();
+  const keys = configured.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => {
+    if (!item.value || seen.has(item.value)) return false;
+    seen.add(item.value); return true;
   });
+  if (!keys.length) return null;
+  // Share ONE deadline across the sequential credentials. If the surrounding race has
+  // already settled, a spare must not start, including after async quota reservation.
+  const started = Date.now();
+  const deadline = Math.min(started + timeoutMs, Number.isFinite(ctx?.radarDeadline) ? ctx.radarDeadline : Infinity);
+  const canContinue = () => Date.now() < deadline && (typeof ctx?.radarCanContinue !== 'function' || ctx.radarCanContinue() === true);
+  // Shared answer, refresh interval and quota: never call the source outside this guard.
+  let transportStarted=false;
+  return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }, index) => ({
+    provider,
+    ready: () => canContinue() && providerAvailable(provider, [env]),
+    call: async () => {
+      if (!canContinue()) return null;
+      if(typeof ctx?.radarBeforeTransport==='function'){
+        try{if(await ctx.radarBeforeTransport()!==true)return null;}catch{return null;}
+        if(!canContinue())return null;
+      }
+      const remaining = deadline - Date.now();
+      // Reserve time only for spares that can currently leave. Configured
+      // credentials in cooldown must not take time away from a working key.
+      const eligibleSpareCount = keys.slice(index + 1).filter(item => providerAvailable(item.provider, [item.env])).length;
+      const slice = Math.floor(remaining / (1 + eligibleSpareCount));
+      if(slice<=0)return null;
+      transportStarted=true;
+      return requestAirLabs(ctx, slice, value, provider);
+    },
+  })), ctx?.radarForce === true, ctx?.radarMaxKeys===2).then(result=>result && ctx?.radarMaxKeys===2
+    ? {...result,provider:'airlabs',networkAttempted:transportStarted,...(typeof result.cached==='boolean'?{cached:result.cached}:{})}
+    : result);
 }
-async function requestAirLabs(ctx, timeoutMs, key) {
+async function requestAirLabs(ctx, timeoutMs, key, health) {
   const started = Date.now();
   const url = `https://airlabs.co/api/v9/flight?flight_iata=${encodeURIComponent(ctx.iata)}&api_key=${encodeURIComponent(key)}`;
-  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'airlabs', ctx?.gateQueryEvidence);
+  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'airlabs', ctx?.gateQueryEvidence, health);
   if (!response.ok || payload?.error) {
-    markProvider('airlabs', false, response.status);
-    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
+    markProvider(health, false, response.status);
+    // Another key would get the same answer to an unknown flight or a wrong request.
+    const tryNext = !['not_found', 'wrong_params', 'unknown_method'].includes(payload?.error?.code);
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.', ...(tryNext ? { tryNext } : {}) });
   }
+  // jsonFetch returns null when a successful HTTP response cannot be read or
+  // parsed (including a body timeout). That is a transport failure, not a
+  // definitive "flight not found"; let the next key use only remaining time.
+  if (payload == null) return report({ ok: false, configured: true, tryNext: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   const row = payload?.response || payload;
   if (!row || typeof row !== 'object' || Array.isArray(row)) return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
-  markProvider('airlabs', true);
+  markProvider(health, true);
   // Only the explicitly UTC-named field can omit its zone suffix. Never
   // reinterpret dep_time (origin-local), estimated or actual clocks as UTC.
   const namedUtc = typeof row.dep_time_utc === 'string' ? row.dep_time_utc.trim() : row.dep_time_utc;
@@ -427,7 +471,7 @@ function configuredProviders() {
     { key: 'flightaware', available: Boolean(envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) },
     { key: 'custom', available: Boolean(envAny(['CREWCHECK_FLIGHT_STATUS_URL'])) },
     { key: 'aviationstack', available: Boolean(envAny(['AVIATIONSTACK_API_KEY'])) },
-    { key: 'airlabs', available: Boolean(envAny(['AIRLABS_API_KEY'])) },
+    ...AIRLABS_KEYS.map(({ provider, env }) => ({ key: provider, available: Boolean(envAny([env])) })).filter((item) => item.key === 'airlabs' || item.available),
     { key: 'aerodatabox', available: Boolean(envAny(['AERODATABOX_API_KEY'])) },
   ];
 }
@@ -438,6 +482,18 @@ async function runRadarRace(ctx, origin, destination, scheduledDeparture = '') {
   const decision = gateQueryDay(evidence);
   if (!decision.allowed || evidence?.origin !== origin || evidence?.destination !== destination || evidence?.flight !== ctx.raw)
     return gateQuerySuppressed(decision.allowed ? { reason: 'occurrence-unverified' } : decision);
+  // The new opt-in route owns this request; NEVER launch the legacy provider race as well.
+  if (ctx.oagRadarAccess && typeof runOagRadarRoute==='function') {
+    const result=await runOagRadarRoute({ctx,source:oagRadarSource,
+      // Only a merged multi-key quota guard can serve the ordered fallback. The
+      // owner canary never reaches it; the adapter re-admits after reservation.
+      airlabs:typeof radarQuota!=='undefined'&&typeof radarQuota.runKeys==='function'
+        ? async ({deadline,admit}) => providerAirLabs({...ctx,radarForce:false,radarMaxKeys:2,
+          radarDeadline:deadline,radarCanContinue:()=>Date.now()<deadline,radarBeforeTransport:admit},
+          Math.max(1,deadline-Date.now())) : null});
+    if(result)return publicRadarPayload(result);
+    return gateQuerySuppressed({reason:'source-unavailable'});
+  }
   if (ciriumRadarInjectionEnabled(ctx.ciriumRadarOptions)) {
     let result;
     const options = ctx.ciriumRadarOptions;
@@ -467,15 +523,16 @@ async function runRadarRace(ctx, origin, destination, scheduledDeparture = '') {
   }
   const timeoutMs = Math.max(800, Math.min(5000, Number(process.env.CREWCHECK_RADAR_TIMEOUT_MS || 2400)));
   const started = Date.now();
+  let settled = false;
+  const airlabsContext = { ...ctx, radarDeadline: started + timeoutMs, radarCanContinue: () => !settled };
   const providers = [
     ['flightaware', () => providerFlightAware(ctx, timeoutMs)],
     ['custom', () => providerCustom(ctx, timeoutMs, origin, destination)],
     ['aviationstack', () => providerAviationstack(ctx, timeoutMs)],
-    ['airlabs', () => providerAirLabs(ctx, timeoutMs)],
+    ['airlabs', () => providerAirLabs(airlabsContext, timeoutMs)],
     ['aerodatabox', () => providerAeroDataBox(ctx, timeoutMs)],
   ];
   const results = [];
-  let settled = false;
   return await new Promise((resolve) => {
     const finish = () => {
       if (settled) return;
@@ -532,6 +589,7 @@ async function handleRadar(req, res, url, radarOptions = {}) {
   const email = telegramAppRequestAllowed(radarUser) ? conciergeSafeKey(radarUser.email) : '';
   const authorityCurrent = () => { const user=telegramRequestUser(req,{email:url.searchParams.get('email') || '',name:url.searchParams.get('name') || '',conciergeKey:url.searchParams.get('conciergeKey') || ''}); return telegramAppRequestAllowed(user) && conciergeSafeKey(user.email) === email && user.authenticated === radarUser.authenticated && user.accessKeyHash === radarUser.accessKeyHash; };
   const profile = { email, name: radarUser.name || '', authenticated: radarUser.authenticated, accessKeyHash: radarUser.accessKeyHash };
+  if(typeof oagRadarAccess==='function')ctx.oagRadarAccess=oagRadarAccess({email,authenticated:profile.authenticated,manual:ctx.radarForce,channel:'http'});
   const occurrenceRequest = { flight: ctx.raw, origin, destination, departureDate: url.searchParams.get('departureDate') || '', scheduledDepartureUtc: url.searchParams.get('scheduledDepartureUtc') || '' };
   const loadAuthority = async () => {
     if (!email || !authorityCurrent()) return null;
@@ -589,6 +647,7 @@ async function handleRadar(req, res, url, radarOptions = {}) {
   const info = findPublishedGateLeg(currentAuthority.roster, ctx.gateQueryEvidence, buildCanonicalRosterEvents(currentAuthority.roster));
   if (!info) return sendJson(res,200,{...gateQuerySuppressed({reason:'response-occurrence-changed'}),exportedToConcierge:false});
   if (!payload.ok || payload.radarRouting === 'cirium-flightaware-v1') return sendJson(res,200,{...payload,exportedToConcierge:false});
+  if (payload.canonicalReadOnly === true) return sendJson(res,200,{...payload,exportedToConcierge:false});
   if (currentAuthority.snapshot) {
     const snapshot = currentAuthority.snapshot;
     conciergeApplyRadar(snapshot, info, payload);
@@ -602,7 +661,12 @@ function radarHealthAdmin(req) {
   try { const payload = cc1371Verify(cc1371RequestToken(req)); return Boolean(payload?.admin || cc1371IsAdmin(payload?.email)); }
   catch { return false; }
 }
-function handleRadarHealth(req, res) {
+async function handleRadarHealthWithOag(req,res) {
+  // Read only durable counters; never query a flight provider from the Admin screen.
+  const oag=radarHealthAdmin(req)?await oagRadarSource.adminUsage():null;
+  return handleRadarHealth(req,res,oag);
+}
+function handleRadarHealth(req, res, oag=null) {
   const configured = configuredProviders();
   const iso = at => Number.isFinite(at) ? new Date(at).toISOString() : null;
   return sendJson(res, 200, {
@@ -611,10 +675,10 @@ function handleRadarHealth(req, res) {
     message: configured.some((item) => item.available) ? 'Fontes configuradas para teste automático.' : 'Nenhuma fonte de radar configurada.',
     timeoutMs: Number(process.env.CREWCHECK_RADAR_TIMEOUT_MS || 2400),
     // Admin only, since the last restart: configured flag and call outcomes, never keys or flights.
-    ...(radarHealthAdmin(req) ? { attemptDiagnostics: radarAttemptDiagnostics.snapshot(), providers: configured.map(({ key, available }) => {
+    ...(radarHealthAdmin(req) ? { attemptDiagnostics: radarAttemptDiagnostics.snapshot(), providers: [...configured.map(({ key, available }) => {
       const state = radarHealth.get(key) || {};
       return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), ...(state.lastProviderErrorKind ? { lastProviderErrorKind: state.lastProviderErrorKind, cooldownUntil: iso(state.cooldownUntil) } : {}), ...(radarQuota.usage(key) ? { usage: radarQuota.usage(key) } : {}) };
-    }) } : {}),
+    }),...(oag?[oag]:[])] } : {}),
   });
 }
 
@@ -2668,8 +2732,12 @@ async function conciergeRadarReply(text, profile, snapshot) {
   // Flex budget, cache and ledger, with account/occurrence re-admission around each paid call,
   // never through the unbudgeted legacy race. Off (no paid primary), the legacy race is unchanged.
   const paidOptions = defaultCiriumRadarOptions();
-  if (ciriumRadarInjectionEnabled(paidOptions) && typeof paidOptions.primary === 'function') {
-    queryContext.ciriumRadarOptions = paidOptions;
+  if(typeof oagRadarAccess==='function')queryContext.oagRadarAccess=oagRadarAccess({email:profile.email,
+    authenticated:profile.authenticated===true || (profile.linked===true && Boolean(profile.chatId) && Boolean(profile.accessKeyHash)),
+    channel:'telegram'});
+  const paidRoute=ciriumRadarInjectionEnabled(paidOptions) && typeof paidOptions.primary === 'function';
+  if (queryContext.oagRadarAccess || paidRoute) {
+    if(paidRoute)queryContext.ciriumRadarOptions = paidOptions;
     queryContext.radarReadAdmission = async () => {
       try {
         if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return false;
@@ -2696,7 +2764,11 @@ async function conciergeRadarReply(text, profile, snapshot) {
   }
   if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({reason:'response-context-expired'}).message;
   const verified = verifiedRadarFields(radar, queryContext.gateQueryEvidence, Date.now());
-  const shown = field => verified[field] || (verified.gaps[field] ? `indisponível (${radarEvidenceGapLabel(verified.gaps[field])})` : 'a confirmar');
+  const reportedRoute=radar.radarRouting==='oag-airlabs-v1';
+  const source=radar.provider==='oag'?'OAG':radar.provider==='airlabs'?'AirLabs':'Fonte operacional';
+  const shown = field => verified[field] || (reportedRoute && radar.ok && ['gate','status'].includes(field) && radar[field]
+    ? `${radar[field]} · informado por ${source}, a confirmar`
+    : (verified.gaps[field] ? `indisponível (${radarEvidenceGapLabel(verified.gaps[field])})` : 'a confirmar'));
   const lines = [
     `Radar ${buildFlightContext(flight).iata || flight}`,
     `${info?.leg?.origin || radar.origin || '—'} → ${info?.leg?.destination || radar.destination || '—'}`,
@@ -2706,6 +2778,13 @@ async function conciergeRadarReply(text, profile, snapshot) {
     `Chegada: ${radar.arrival || info?.leg?.arrivalTime || 'a confirmar'}`,
     `Qualidade da consulta: ${Number(radar.quality || 0)}% · ${Number(radar.alternatives || 0)} fonte(s) útil(eis)`,
   ];
+  if(reportedRoute){
+    for(const entry of radar.sourceTrail||[]){
+      const label=entry.provider==='oag'?'OAG':entry.provider==='airlabs'?'AirLabs':'';
+      if(label)lines.push(`Fonte: ${label} · ${entry.cached===true?'cache':entry.networkAttempted===true?'consultada agora':'sem nova consulta confirmada'} · ${entry.outcome==='reported-gate'?'portão informado':entry.outcome==='no-gate'?'sem portão':entry.outcome==='terminal-state'?'operação irregular/cancelada':'sem resposta útil'}`);
+    }
+    if(radar.ok&&Number.isFinite(radar.sourceReceivedAt))lines.push(`Recebido às ${new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(radar.sourceReceivedAt)} (Brasília). Confira no painel do aeroporto.`);
+  }
   if (!radar.ok) lines.push(radar.message || 'As fontes não confirmaram dados ao vivo agora.');
   else if (verified.gate) lines.push('Portão comprovado pela fonte nesta consulta; a escala publicada não foi alterada.');
   return lines.join('\n');
@@ -4363,6 +4442,13 @@ function serveStatic(req, res, url) {
   });
 }
 configureRadarPaidSources({ pool: conciergeDbPool });
+const handleDownloadRelay = createDownloadRelay({
+  identify: (req) => {
+    const identity = cc1371Verify(cc1371RequestToken(req));
+    if (identity) return String(identity.email || identity.sub || 'conta').toLowerCase();
+    return cc1371AuthRequired() ? '' : String(req.socket?.remoteAddress || 'local');
+  },
+});
 http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const incomingHost = String(req.headers.host || '').split(':')[0].toLowerCase();
@@ -4370,6 +4456,7 @@ http.createServer(async (req, res) => {
     res.writeHead(308, { location: `https://crewcheck.online${url.pathname}${url.search}`, 'cache-control': 'public, max-age=3600' });
     return res.end();
   }
+  if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay(req, res, url)) return;
   if (await handleV139Route(req, res, url)) return;
   if (['/crewcheck-repair','/repair','/safe-start','/emergency'].includes(url.pathname) || /^\/__crewcheck_boot_rescue_\d+\.html$/.test(url.pathname)) return handleCrewCheckStaticShell(req, res);
 
@@ -4421,7 +4508,7 @@ if (url.pathname === '/api/telegram/link/start') return handleTelegramLinkStart(
   if (url.pathname === '/api/alarm/test') return handleAlarmTest(req, res, url);
   if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true, app: 'CrewCheck', version:'14.1.7', reliability: true, platform: true, encoding: 'UTF-8', defaultTimezone: 'America/Sao_Paulo' });
   if (url.pathname === '/api/radar-flight') return handleRadar(req, res, url);
-  if (url.pathname === '/api/radar-health') return handleRadarHealth(req, res, url);
+  if (url.pathname === '/api/radar-health') return handleRadarHealthWithOag(req, res);
   if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { ok: false, message: 'Recurso operacional indisponível agora.' });
   return serveStatic(req, res, url);
 }).listen(port, () => {

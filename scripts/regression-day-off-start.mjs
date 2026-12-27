@@ -15,8 +15,10 @@ const base = day => ({ date: `${pad(day)}/03/${YEAR}`, dayNumber: day, month: MO
 const off = (day, clock = null, code = 'DO') => ({ ...base(day), type: code, pairingCode: code, freeDayStartEvidence: { date: base(day).date, code, clock, clockSource: clock ? 'published' : 'absent',
   utcOffsetMinutes: null, timeZoneSource: 'unknown', tokenExcerpt: `${code} ${clock || ''}`.trim(), origin: 'AIMS published rest tokens', convertedDocument: false } });
 const duty = (day, report, debrief, extra = {}) => ({ ...base(day), type: 'CRM', pairingCode: 'CRM', dutyReport: report, dutyDebrief: debrief, dutyReportSource: 'published', dutyDebriefSource: 'published', ...extra });
-const analyze = (plan, rank = 'CC') => {
-  const result = analyzeCompliance({ crewName: 'SINTETICO', rank, base: 'GRU', month: MONTH, year: YEAR, days: Array.from({ length: 31 }, (_, index) => plan[index + 1] || off(index + 1)) });
+// Two rest days close the previous month, unless the case is about not having them.
+const PREVIOUS = [28, 29].map(day => ({ ...off(day, '00:00'), date: `${day}/02/${YEAR}`, month: 2 }));
+const analyze = (plan, rank = 'CC', previous = PREVIOUS) => {
+  const result = analyzeCompliance({ crewName: 'SINTETICO', rank, base: 'GRU', month: MONTH, year: YEAR, days: [...previous, ...Array.from({ length: 31 }, (_, index) => plan[index + 1] === null ? [] : plan[index + 1] || off(index + 1)).flat()] });
   return { alerts: result.alerts.filter(alert => alert.code === 'DAY_OFF_START'), row: result.checks.find(check => check.key === 'day-off-start') };
 };
 // Day 1 opens the month resting, so only the run that starts after the duty is under test.
@@ -70,4 +72,19 @@ for (const [label, last, first] of [
 // OFF only extends the rest, and pilots follow their own ACT with the same clause.
 assert.equal(analyze({ 1: off(1, '00:00'), 9: duty(9, '08:00', '16:00'), 10: off(10, '01:00', 'OFF'), 11: off(11, '00:00') }).alerts.length, 0);
 assert.match(analyze({ 1: off(1, '00:00'), 9: duty(9, '08:00', '16:00'), 10: off(10, '01:00') }, 'CP').alerts[0].legalReference, /Pilotos/);
+// A standby on the day of the day off starts a new run, even right after a rest day.
+const withStandby = clock => analyze({ 1: off(1, '00:00'), 9: off(9, '00:00', 'OFF'), 10: [duty(10, '06:00', '09:00', standby), off(10, clock)], 11: off(11, '00:00') });
+assert.equal(withStandby('21:00').alerts.length, 0);
+assert.equal(withStandby('21:00').row.state, 'ok');
+assert.match(withStandby('10:00').alerts[0].description, /10\/03 às 10:00, 11h antes do fim do repouso de 12h/);
+
+// Without the days before it, a day off is unread even when another one in the month is fine.
+const opening = analyze({ 1: off(1, '04:00'), 9: duty(9, '08:00', '16:00'), 10: off(10, '04:00') }, 'CC', []);
+assert.equal(opening.alerts.length, 0);
+assert.equal(opening.row.state, 'partial');
+assert.match(opening.row.note, /1 folga sem horário ou dia anterior/);
+const gap = analyze({ 9: null, 10: off(10, '04:00') });
+assert.equal(gap.row.state, 'partial', 'the day before was not published');
+// A proven early start stays an alert even when another day before it is missing.
+assert.equal(analyze({ 8: null, 9: duty(9, '08:00', '16:00'), 10: off(10, '01:00') }).alerts.length, 1);
 console.log('PASS day-off start: compared with the end of duty and rest, only from printed clocks');

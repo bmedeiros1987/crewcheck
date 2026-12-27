@@ -33,7 +33,7 @@ const at = (date: string, clock: string) => midnight(date) + (Number(clock.slice
 /**
  * Compares the printed start of each run of days off with the end of the duty or standby before it: the ACT says a day
  * off always starts after the regular rest (3.4.4, § 1). Both clocks come from the same roster and are read
- * in the same reference as the duties. A missing clock is counted as unread, never filled in.
+ * in the same reference as the duties. A missing clock or an unpublished day before is counted as unread, never filled in.
  */
 export function reviewDayOffStarts(days: readonly RosterDay[], { duties, standbys }: { duties: readonly PublishedDuty[]; standbys: readonly PublishedDuty[] }, year: number, month: number): DayOffStartReview {
   const result: DayOffStartReview = { checked: 0, unread: 0, early: [] };
@@ -41,8 +41,10 @@ export function reviewDayOffStarts(days: readonly RosterDay[], { duties, standby
   const embedded = new Map(collectMissingEmbeddedFormalDoIntervals(days).map(item => [item.date, item.startTime]));
   const resting = new Map<string, RosterDay[]>();
   for (const day of days) if (REST.test(code(day)) && !day.legs?.length) resting.set(day.date, [...(resting.get(day.date) || []), day]);
+  const published = new Set(days.filter(day => code(day) !== '' && code(day) !== 'OTHER' || day.legs?.length || day.dutyReport).map(day => midnight(day.date)));
   const isRest = (instant: number) => [...resting.keys(), ...embedded.keys()].some(date => midnight(date) === instant);
 
+  const services = [...duties, ...standbys];
   for (const date of new Set([...resting.keys(), ...embedded.keys()])) {
     const first = midnight(date);
     if (first < civilMidnight(year, month, 1) || first >= civilMidnight(year, month + 1, 1)) continue;
@@ -53,19 +55,21 @@ export function reviewDayOffStarts(days: readonly RosterDay[], { duties, standby
       : group.map(day => day.freeDayStartEvidence?.clockSource === 'published' ? day.freeDayStartEvidence.clock : null));
     const clock = clocks.size === 1 ? [...clocks][0] : null;
     const start = clock ? at(date, clock) : null;
-    // A run goes on from the day before, unless a duty of this same day came in between.
-    if (isRest(first - DAY) && !duties.some(item => item.start >= first && item.start < (start ?? first + DAY))) continue;
+    // A run goes on from the day before, unless a duty or a standby of this same day came in between.
+    if (isRest(first - DAY) && !services.some(item => item.start >= first && item.start < (start ?? first + DAY))) continue;
     if (start === null) { result.unread++; continue; }
-    const before = [...duties, ...standbys].filter(item => item.start < start);
-    if (!before.length) continue;
-    const last = before.reduce((latest, item) => item.end > latest.end ? item : latest);
-    if (!last.proven) { result.unread++; continue; }
+    const before = services.filter(item => item.start < start);
+    const last = before.length ? before.reduce((latest, item) => item.end > latest.end ? item : latest) : null;
+    // A service lasts up to a day and asks for up to 24 h of rest, so an unpublished day in the two before may hide one.
+    const covered = [first - DAY, first - 2 * DAY].every(day => published.has(day) || (last !== null && last.start >= day + DAY));
+    if (!last || !last.proven) { if (!covered || last) result.unread++; continue; }
     // An uncalled standby asks for 12 h whatever its length (ACT 3.3.11, § 4).
     const standby = standbys.includes(last), restMinutes = minimumRestMinutes(standby ? 0 : (last.end - last.start) / MINUTE).statutory;
     const insideMinutes = Math.max(0, (last.end - start) / MINUTE);
     const earlyMinutes = (last.end - start) / MINUTE + restMinutes;
     // "00:00" also marks a whole calendar day, so on its own it does not prove when the rest was cut.
-    if (clock === '00:00' && !insideMinutes && earlyMinutes > 0) { result.unread++; continue; }
+    // An unpublished day may hide a later service, which only an answer of "regular" depends on.
+    if (earlyMinutes > 0 ? clock === '00:00' && !insideMinutes : !covered) { result.unread++; continue; }
     result.checked++;
     if (earlyMinutes > 0) result.early.push({ date, start, last, standby, restMinutes, insideMinutes, earlyMinutes });
   }

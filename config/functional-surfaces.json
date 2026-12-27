@@ -28,6 +28,7 @@
     { "id": "emergency", "view": "emergency", "title": "Emergência", "group": "operation", "priority": "P2", "critical": false, "navigation": true, "render": "view === 'emergency'", "source": "configured" },
     { "id": "bids", "view": "bids", "title": "BIDS / PBS", "group": "planning", "priority": "P2", "critical": false, "navigation": true, "render": "view === 'bids'", "source": "local" },
     { "id": "monthly-map", "view": "map", "title": "Mapa do mês", "group": "planning", "priority": "P2", "critical": false, "navigation": true, "render": "view === 'map'", "source": "canonical" },
+    { "id": "year-recap", "view": "recap", "title": "Retrospectiva", "group": "planning", "priority": "P2", "critical": false, "navigation": true, "render": "view === 'recap'", "source": "canonical" },
     { "id": "history", "view": "database", "title": "Histórico", "group": "planning", "priority": "P1", "critical": true, "navigation": true, "render": "view === 'database'", "source": "database-local" },
     { "id": "crew-locker", "view": "crewlocker", "title": "CreWallet", "group": "planning", "priority": "P2", "critical": false, "navigation": true, "render": "view === 'crewlocker'", "source": "protected-local" },
     { "id": "perdiem", "view": "perdiem", "title": "Diárias", "group": "finance", "priority": "P1", "critical": true, "navigation": true, "render": "view === 'perdiem'", "source": "canonical" },

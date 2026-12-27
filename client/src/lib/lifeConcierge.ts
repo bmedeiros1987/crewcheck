@@ -1,3 +1,4 @@
+import { rememberGymVisit } from './gymVisits';
 import {readLifeAccountJson, writeLifeAccountJson, removeLifeAccountValue, clearLifeAccountStorage} from './lifeAccountStorage';
 export type LifePeriod = 'auto' | 'manha' | 'tarde' | 'noite' | 'qualquer';
 export type LifeFlexibility = 'flexivel' | 'equilibrado' | 'estruturado';
@@ -294,6 +295,7 @@ export function recordHydration(amountMl?: number): LifeEvent {
 }
 
 export function recordGymCheckIn(gymName = '', share = false): LifeEvent {
+  rememberGymVisit(gymName);
   return recordLifeEvent({
     type: 'gym_checkin',
     status: 'completed',

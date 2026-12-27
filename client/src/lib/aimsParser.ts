@@ -1,6 +1,6 @@
 import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
 import { aimsSourceDateIso, aimsFlightSourceIdentity, newAimsFlightSourceCoverage, finalizeAimsFlightSourceCoverage, mergeAimsFlightSourceCoverage, type AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
-import { capturePublishedFreeDayStart, capturePublishedRestWindow, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { capturePublishedFreeDayStart, capturePublishedRestWindow, continuedRestEnd, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
 /**
  * Parser for "Escala de Tripulante Convertida para padrão AIMS" PDF format.
  * This format has a column-per-day layout extracted as sequential text blocks.
@@ -65,6 +65,12 @@ type AimsPhysicalLeg = AimsHumanLeg & {
   startsAfterActivity?: boolean;
 };
 
+/** The last of five or more dates printed side by side, with nothing between them. */
+function endsAimsDateRow(content: string, markers: readonly { marker: string; pos: number }[], index: number): boolean {
+  return index >= 4 && markers.slice(index - 4, index).every((item, offset) =>
+    !content.slice(item.pos + item.marker.length, markers[index - 3 + offset].pos).trim());
+}
+
 function aimsHumanRosterLooksComplete(roster: CrewRoster): boolean {
   const days = roster.days || [];
   const flightDays = days.filter((day) => day.type === 'VOO' && (day.legs || []).length > 0).length;
@@ -105,6 +111,9 @@ function parseAimsRosterHumanText(fullText: string): CrewRoster | null {
     const marker = markers[i];
     const start = marker.pos + marker.marker.length;
     const end = i + 1 < markers.length ? markers[i + 1].pos : content.length;
+    // Na grade, as datas vêm todas na mesma linha: o texto depois da última é o das outras colunas também,
+    // e não a programação dela. Quem lê esse dia é a leitura por coluna.
+    if (endsAimsDateRow(content, markers, i)) continue;
     const rawBlock = content.slice(start, end).trim();
     const dateObj = new Date(marker.year, marker.month - 1, marker.day);
     const date = formatAimsHumanDate(dateObj);
@@ -889,9 +898,11 @@ function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (Crew
     const windows = candidates.flatMap(candidate => candidate?.days || [])
       .filter(item => item.date === sourceDay.date && (item.pairingCode || item.type) === (sourceDay.pairingCode || sourceDay.type))
       .flatMap(item => item.publishedRestWindow || capturePublishedRestWindow(String(item.rawText || '').trim().split(/\s+/)) || []);
-    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start && item.end === windows[0].end);
+    // Só a leitura por coluna enxerga o fim no dia seguinte: a leitura que não o vê não o contradiz.
+    const ends = new Set(windows.flatMap(item => item.end || []));
+    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start) && ends.size <= 1;
     const { publishedRestWindow: _unverified, ...withoutWindow } = sourceDay;
-    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: windows[0] } : withoutWindow;
+    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: { start: windows[0].start, end: [...ends][0] || null } } : withoutWindow;
     const matching = candidates.flatMap(candidate => candidate?.days || []).filter(item => item.date === day.date
       && (item.pairingCode || item.type) === (day.pairingCode || day.type));
     const evidence = matching.map(item => item.freeDayStartEvidence
@@ -1081,6 +1092,16 @@ function parseAimsRosterFromVisualRows(fullText: string, visualRows: AimsVisualR
       days.push(day);
     }
   }
+
+  // Uma folga que passa da meia-noite termina impressa no topo da coluna do dia seguinte.
+  columns.forEach((column, index) => {
+    const next = columns[index + 1];
+    if (!next || Math.round((next.dateObj.getTime() - column.dateObj.getTime()) / 86_400_000) !== 1) return;
+    const rest = continuedRestEnd(column.tokens, next.tokens);
+    const day = rest && days.find(item => item.date === column.date && item.pairingCode === rest.code && !item.legs.length
+      && (item.publishedRestWindow?.start ?? rest.start) === rest.start);
+    if (rest && day) day.publishedRestWindow = { start: rest.start, end: rest.end };
+  });
 
   const evidence = newAimsFlightSourceCoverage('aims_visual');
   evidence.sourceDates = columns.map(column => aimsSourceDateIso(column.date));

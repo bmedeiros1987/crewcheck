@@ -32,3 +32,7 @@ The 43 additional IATA origins in `reviewedRadarAirportTimeZones` close the know
 - [Public LA8084 schedule](https://www.flightradar24.com/data/flights/LA8084) supplies a GRU→LHR overnight itinerary for the synthetic roster. The test supplies 23:55 departure / 11:25 arrival on the BRT roster, corresponding to 02:55Z / 14:25Z next day. The lookup uses the departure date in GRU, never the UTC/LHR date. The observed status, gate, registration and equipment fields used in the test are fixture values, not a live check.
 
 The tests exercise every added origin through the canonical roster and Radar caller; explicit midnight/DST windows include OPS, FEN, LHR, MIA, MEX, CUN, ASU and AKL. This is a reviewed list, not worldwide coverage. No new runtime lookup, polling, credentials or quota.
+
+### BPS (27 Dec 2026)
+
+Radar-only: BPS / SBPS, Porto Seguro, Bahia. [Airport operator](https://www.portoseguro-aero.com.br/caracteristicas-do-aeroporto/), [DECEA ROTAER](https://aisweb.decea.mil.br/index.cfm?codigo=SBPS&i=aerodromos), [IANA zone1970.tab](https://raw.githubusercontent.com/eggert/tz/main/zone1970.tab) map BR-BA to America/Bahia. Use the IANA location, not a fixed offset or personal base.
