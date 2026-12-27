@@ -3,10 +3,11 @@
 // Synthetic data only: no URL, credential or environment database is accepted.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import { register } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import mysql from 'mysql2/promise';
@@ -20,7 +21,7 @@ const asRoot = process.getuid?.() === 0 ? ['--user=root'] : [];
 const pdf = (name) => Buffer.from(`%PDF-1.4\nsynthetic ${name}\n%%EOF`);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const A = 'synthetic-a@example.invalid', B = 'synthetic-b@example.invalid';
-let child, pool, server;
+let child, pool, server, platformPool;
 try {
   assert.equal(spawnSync(binary, ['--no-defaults', ...asRoot, '--initialize-insecure', `--datadir=${data}`]).status, 0, 'disposable initialization');
   child = spawn(binary, ['--no-defaults', ...asRoot, `--datadir=${data}`, `--socket=${socketPath}`, `--pid-file=${root}/pid`, '--skip-networking', '--secure-file-priv=NULL', '--mysqlx=OFF', '--skip-log-bin'], { stdio: 'ignore' });
@@ -99,10 +100,63 @@ try {
   assert.equal((await late).status, 404);
   const [owners] = await pool.query('SELECT DISTINCT owner_id FROM crewcheck_roster_archive');
   assert.deepEqual(owners.map((row) => row.owner_id), [B], 'erasure removes only that account');
-  console.log('PASS roster archive account copy: migration replay, dedupe, concurrency, byte fidelity, isolation, limits, removal, erasure race');
+
+  // The same route through the real platform: signed session, its own pool options, account deletion.
+  // Only the driver's destination and the pinned TLS certificate are replaced, for platform.mjs alone.
+  const admin = await mysql.createConnection({ socketPath, user: 'root', multipleStatements: true });
+  await admin.query('CREATE DATABASE platform_fixture; USE platform_fixture;');
+  for (const file of ['20260715_003_aiven_mysql_full_platform.sql', '20261017_020_financial_ledger_mysql.sql', '20261227_022_roster_archive_mysql.sql']) {
+    await admin.query(fs.readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+  }
+  globalThis.syntheticPlatformPool = ({ host, port, ssl, user, password, database, ...options }) => {
+    assert.equal(host, 'database.invalid');
+    return platformPool = mysql.createPool({ ...options, socketPath, user: 'root', database: 'platform_fixture' });
+  };
+  const stub = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
+  register(stub(`const stubs = ${JSON.stringify({
+    'mysql2/promise': stub('export const createPool = (options) => globalThis.syntheticPlatformPool(options);'),
+    './mysql-verified-tls.mjs': stub('export const verifiedMysqlTls = () => undefined;'),
+  })};
+  export const resolve = (specifier, context, next) => stubs[specifier] && context.parentURL?.endsWith('/server/platform.mjs')
+    ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context);`));
+  Object.assign(process.env, { NODE_ENV: 'test', CREWCHECK_AUTH_SECRET: 'synthetic-archive-test-only', DATABASE_URL: 'mysql://synthetic:synthetic@database.invalid/synthetic' });
+  const { handlePlatformRoute } = await import('../server/platform.mjs');
+  server.close();
+  server = http.createServer(async (req, res) => { if (!await handlePlatformRoute(req, res, new URL(req.url, 'http://localhost'))) res.writeHead(404).end('{}'); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const session = (claims) => {
+    const body = [{ alg: 'HS256', typ: 'JWT' }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.');
+    return { authorization: `Bearer ${body}.${createHmac('sha256', process.env.CREWCHECK_AUTH_SECRET).update(body).digest('base64url')}` };
+  };
+  const request = async (headers, method, route, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${route}`, { method, headers, body: body && JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+  const C = session({ email: 'synthetic-c@example.invalid', role: 'free' }), D = session({ email: 'synthetic-d@example.invalid', role: 'free' });
+  for (const headers of [C, D]) {
+    // The profile exists once the account has used the platform.
+    await admin.query("INSERT INTO crewcheck_platform_profiles(email,public_id,display_name) VALUES(?,?,'SYNTHETIC')", headers === C ? ['synthetic-c@example.invalid', 'SYNTHC'] : ['synthetic-d@example.invalid', 'SYNTHD']);
+    assert.equal((await request(headers, 'POST', ROSTER_ARCHIVE_PATH, upload('plataforma'))).status, 201);
+  }
+  const sha = hash(pdf('plataforma')), item = await request(C, 'GET', `${ROSTER_ARCHIVE_PATH}/${sha}`);
+  assert.deepEqual(Buffer.from(item.body.item.pdf, 'base64'), pdf('plataforma'));
+  assert.deepEqual([item.body.item.roster, item.body.item.archivedAt], [upload('plataforma').roster, '2032-01-02T03:04:05.678Z'], 'the platform pool returns the same reading');
+  assert.equal((await request({}, 'GET', ROSTER_ARCHIVE_PATH)).status, 403);
+  assert.equal((await request(session({ email: 'synthetic-c@example.invalid', role: 'visitor', aud: 'crewcheck-visitor' }), 'GET', ROSTER_ARCHIVE_PATH)).status, 403);
+  assert.equal((await request({ authorization: `${C.authorization}x` }, 'GET', ROSTER_ARCHIVE_PATH)).status, 403, 'a tampered session is refused');
+  assert.equal((await request(C, 'GET', '/api/platform/finance/history')).body.code, 'FINANCIAL_LEDGER_NOT_ENABLED', 'the financial ledger keeps its own switch');
+  const [[active]] = await admin.query('SELECT COUNT(*) AS total FROM crewcheck_platform_rosters');
+  assert.equal(active.total, 0, 'the archive never reaches the active rosters');
+  const deletion = await request(C, 'POST', '/api/platform/account/delete', { confirmation: 'EXCLUIR' });
+  assert.equal(deletion.status, 200, JSON.stringify(deletion.body));
+  const [kept] = await admin.query('SELECT owner_id FROM crewcheck_roster_archive');
+  assert.deepEqual(kept.map((row) => row.owner_id), ['synthetic-d@example.invalid'], 'account deletion erases only its own archive');
+  await admin.end();
+  console.log('PASS roster archive account copy: migration replay, dedupe, concurrency, byte fidelity, isolation, limits, removal, erasure race, platform route and account deletion');
 } finally {
   server?.close();
   await pool?.end();
+  await platformPool?.end();
   if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
   fs.rmSync(root, { recursive: true, force: true });
 }
