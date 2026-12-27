@@ -10,13 +10,14 @@ import * as fields from '../shared/radar-field-evidence.mjs';
 
 // Real adapter/race/public projection; only credentials, transport and clock are synthetic.
 const text=fs.readFileSync('server.mjs','utf8'),ast=ts.createSourceFile('server.mjs',text,99,true,ts.ScriptKind.JS);
-const names=['firstKnown','normalizeFlightRaw','buildFlightContext','providerAirLabs','scoreRadar','publicRadarPayload','runRadarRace'];
+const names=['firstKnown','normalizeFlightRaw','buildFlightContext','providerAirLabs','requestAirLabs','scoreRadar','publicRadarPayload','runRadarRace'];
 const source=names.map(name=>{const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(fn,name);return fn.getText(ast);}).join('\n');
 const now=Date.parse('2026-11-04T13:30:00Z');
 const identity={flight:'LA8138',origin:'GRU',destination:'AEP',departureDate:'2026-11-04',scheduledDepartureUtc:'2026-11-04T20:05:00.000Z'};
 let row,calls=0,utcResult;
 const scope=vm.createContext({...policy,...injection,...fields,gateQueryDay:evidence=>policy.gateQueryDay(evidence,now),Date:class extends Date{static now(){return now;}},URL,setTimeout,clearTimeout,
- process:{env:{CREWCHECK_RADAR_TIMEOUT_MS:'800'}},envAny:keys=>keys.includes('AIRLABS_API_KEY')?'SYNTHETIC_ONLY':'',providerAvailable:()=>true,markProvider:()=>{},
+ process:{env:{CREWCHECK_RADAR_TIMEOUT_MS:'800'}},envAny:keys=>keys.includes('AIRLABS_API_KEY')?'SYNTHETIC_ONLY':'',// Quota guard passes through here; regression-radar-quota.mjs covers it.
+ radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null},providerAvailable:()=>true,markProvider:()=>{},
  jsonFetch:async()=>{calls++;return{response:{ok:true,status:200},payload:{response:row}};},
  providerFlightAware:async()=>null,providerCustom:async()=>null,providerAviationstack:async()=>null,providerAeroDataBox:async()=>null,
  configuredProviders:()=>[{key:'airlabs',available:true}]});

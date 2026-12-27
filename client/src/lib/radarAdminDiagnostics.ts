@@ -1,5 +1,5 @@
 /** Admin-only text for the finite, sanitized radar observations of /api/radar-health. */
-type Provider = { key?: string; configured?: boolean; lastOkAt?: string | null; lastFailAt?: string | null; lastHttpStatus?: number | null; lastErrorAt?: string | null; lastProviderErrorKind?: string; cooldownUntil?: string | null };
+type Provider = { key?: string; configured?: boolean; lastOkAt?: string | null; lastFailAt?: string | null; lastHttpStatus?: number | null; lastErrorAt?: string | null; lastProviderErrorKind?: string; cooldownUntil?: string | null; usage?: { today: number; last31Days: number; dailyLimit: number | null; monthlyLimit: number | null } };
 type Counts = { networkAttempts?: number; timeouts?: number; matchedWithGateResults?: number; matchedWithoutGateResults?: number };
 
 const NAMES: Record<string, string> = { aviationstack: 'Aviationstack', airlabs: 'AirLabs', aerodatabox: 'AeroDataBox', flightaware: 'FlightAware', custom: 'Fonte própria', 'cirium-sky': 'Cirium Sky', 'cirium-flex': 'Cirium Flex' };
@@ -21,6 +21,9 @@ export function radarProviderLines(payload: any, now = Date.now()): Array<{ key:
       if (Date.parse(item.cooldownUntil || '') > now) parts.push(`em pausa até ${clock(item.cooldownUntil!)}`);
     } else parts.push(Number.isFinite(worked) ? `Respondeu às ${clock(item.lastOkAt!)}` : 'Ainda não consultada desde a última atualização do servidor');
     if (counts.networkAttempts) parts.push(`${counts.networkAttempts} ${counts.networkAttempts === 1 ? 'consulta' : 'consultas'}, ${counts.matchedWithGateResults || 0} com portão`);
+    const usage = item.usage;
+    const of = (used: number, limit: number | null) => limit === null ? `${used}` : `${used} de ${limit}`;
+    if (usage && Number.isFinite(usage.today) && Number.isFinite(usage.last31Days)) parts.push(`cota usada: ${of(usage.today, usage.dailyLimit)} hoje, ${of(usage.last31Days, usage.monthlyLimit)} em 31 dias`);
     return { key: item.key!, name: NAMES[item.key!] || item.key!, text: parts.join(' · ') };
   });
 }

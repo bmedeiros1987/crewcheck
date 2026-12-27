@@ -14,7 +14,7 @@ import {createPaidRadarSource,createRadarSourceCache} from '../server/radar-paid
 const source=fs.readFileSync('server.mjs','utf8'),ast=ts.createSourceFile('server.mjs',source,99,true,ts.ScriptKind.JS);
 const extract=name=>{const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(fn,name);return fn.getText(ast);};
 const preparedNames=['radarAirportCode','flightAwareAirport','flightAwareScheduledDeparture','flightAwareOccurrenceRank','selectFlightAwareOccurrence'].filter(name=>ast.statements.some(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name));
-const names=[...preparedNames,'firstKnown','normalizeFlightRaw','buildFlightContext','jsonFetch','providerAvailable','markProvider','noteProviderError','providerAirLabs','normalizeFlightAwareFlight','providerFlightAware','publicRadarPayload','scoreRadar','runRadarRace','handleRadarHealth'];
+const names=[...preparedNames,'firstKnown','normalizeFlightRaw','buildFlightContext','jsonFetch','providerAvailable','markProvider','noteProviderError','providerAirLabs','requestAirLabs','normalizeFlightAwareFlight','providerFlightAware','publicRadarPayload','scoreRadar','runRadarRace','handleRadarHealth'];
 const identity={flight:'LA8138',origin:'GRU',destination:'AEP',departureDate:'2026-11-04',scheduledDepartureUtc:'2026-11-04T20:05:00.000Z'};
 let now=Date.parse('2026-11-04T13:30:00Z'),mode,fetches,row,admin,health,release;
 let diagnostics,scope;
@@ -23,6 +23,8 @@ function reset(){
  row={flight_iata:'LA8138',dep_iata:'GRU',arr_iata:'AEP',dep_time_utc:identity.scheduledDepartureUtc,dep_gate:'QA18',status:'scheduled'};
  diagnostics=createRadarAttemptDiagnostics({now:()=>now});
  scope=vm.createContext({...policy,...evidence,...injection,runCiriumFlightAwareSequence:o=>runCiriumFlightAwareSequence({...o,now:()=>now}),sequentialRadarProjection,
+  // Quota guard passes through here; regression-radar-quota.mjs covers it.
+  radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null},
   radarAttemptDiagnostics:diagnostics,radarHealth:new Map(),URL,AbortController,setTimeout,clearTimeout,
   Date:class extends Date{static now(){return now;}},process:{env:{AIRLABS_API_KEY:'SYNTHETIC_SECRET',FLIGHTAWARE_AEROAPI_KEY:'SYNTHETIC_SECRET',RADAR_FLIGHTAWARE_FALLBACK_ENABLED:'true',CIRIUM_FLEX_RADAR_ENABLED:'true',CREWCHECK_RADAR_TIMEOUT_MS:'800'}},
   envAny:keys=>keys.some(k=>['AIRLABS_API_KEY','FLIGHTAWARE_AEROAPI_KEY'].includes(k))?'SYNTHETIC_SECRET':'',
@@ -111,7 +113,7 @@ reset();scope.fetch=async()=>({status:200,ok:true,json:async()=>({error:{code:'n
  result=await call();assert.equal(result.ok,false);assert.equal(state('airlabs').counts.matchedWithGateResults,0);
 reset();scope.process.env.AVIATIONSTACK_API_KEY='SYNTHETIC_SECRET';scope.envAny=keys=>keys.includes('AVIATIONSTACK_API_KEY')?'SYNTHETIC_SECRET':'';
 scope.selectAviationstackOccurrence=()=>{throw Error('error payload cannot become occurrence evidence');};
-vm.runInContext(extract('providerAviationstack'),scope);
+vm.runInContext(extract('providerAviationstack')+extract('requestAviationstack'),scope);
 scope.fetch=async()=>({status:200,ok:true,json:async()=>({error:{code:'rate_limit_reached'},data:[{departure:{gate:'QA99'}}]})});
 result=await scope.providerAviationstack({...scope.buildFlightContext('LA8138'),gateQueryEvidence:identity},100);
 assert.equal(result.ok,false);assert.equal(state('aviationstack').counts.unavailableResults,1);

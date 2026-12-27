@@ -14,5 +14,6 @@ try{
  assert.deepEqual(radarProviderLines({ok:true,configured:3},now),[],'public payload shows nothing');assert.deepEqual(lines({configured:false}),[]);
  assert.match(lines({lastFailAt:at,lastProviderErrorKind:'SYNTHETIC_PRIVATE'})[0].text,/falha na consulta/,'unknown category is never echoed');
  assert.match(fs.readFileSync('client/src/pages/Home.tsx','utf8'),/item\.id === '\/api\/radar-health' && radarProviderLines\(item\.payload\)/);
+ assert.match(lines({lastOkAt:at,usage:{today:4,dailyLimit:60,last31Days:90,monthlyLimit:950}})[0].text,/cota usada: 4 de 60 hoje, 90 de 950 em 31 dias$/);
  console.log('PASS admin radar diagnostics: reason, pause, timeout, recovery, public and unknown payloads');
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

@@ -1,6 +1,7 @@
 import { radarAttemptDiagnostics } from './server/radar-attempt-diagnostics.mjs';
 import { runCiriumFlightAwareSequence, sequentialRadarProjection } from './server/radar-sequential.mjs';
 import { configureRadarPaidSources } from './server/radar-paid-sources.mjs';
+import { createRadarQuota } from './server/radar-quota.mjs';
 import { formatWeatherNoticeDetails } from './shared/weatherNoticeDetails.mjs';
 import { buildCanonicalRosterEvents } from './server/concierge/generated/canonicalRoster.mjs';
 import { customGateSourceUpdate } from './server/gate-source-update.mjs';
@@ -30,6 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, 'dist');
 const port = Number(process.env.PORT || 4173);
 const radarHealth = new Map();
+const radarQuota = createRadarQuota({ pool: () => conciergeDbPool() });
 
 // CrewCheck Reliability crash guard — logs only sanitized messages.
 process.on('unhandledRejection', (reason) => { console.error('[crewcheck:unhandledRejection]', reason instanceof Error ? reason.message : String(reason || 'unknown')); });
@@ -292,7 +294,14 @@ async function providerCustom(ctx, timeoutMs, origin, destination) {
 }
 async function providerAviationstack(ctx, timeoutMs) {
   const key = envAny(['AVIATIONSTACK_API_KEY']);
-  if (!key || !providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY'])) return null;
+  if (!key) return null;
+  return radarQuota.run('aviationstack', ctx?.gateQueryEvidence, {
+    force: ctx?.radarForce === true,
+    ready: () => providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY']),
+    call: () => requestAviationstack(ctx, timeoutMs, key),
+  });
+}
+async function requestAviationstack(ctx, timeoutMs, key) {
   const started = Date.now();
   const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(key)}&flight_iata=${encodeURIComponent(ctx.iata)}`;
   const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'aviationstack', ctx?.gateQueryEvidence);
@@ -326,7 +335,15 @@ async function providerAviationstack(ctx, timeoutMs) {
 }
 async function providerAirLabs(ctx, timeoutMs) {
   const key = envAny(['AIRLABS_API_KEY']);
-  if (!key || !providerAvailable('airlabs', ['AIRLABS_API_KEY'])) return null;
+  if (!key) return null;
+  // Shared answer, refresh interval and quota: never call the source outside this guard.
+  return radarQuota.run('airlabs', ctx?.gateQueryEvidence, {
+    force: ctx?.radarForce === true,
+    ready: () => providerAvailable('airlabs', ['AIRLABS_API_KEY']),
+    call: () => requestAirLabs(ctx, timeoutMs, key),
+  });
+}
+async function requestAirLabs(ctx, timeoutMs, key) {
   const started = Date.now();
   const url = `https://airlabs.co/api/v9/flight?flight_iata=${encodeURIComponent(ctx.iata)}&api_key=${encodeURIComponent(key)}`;
   const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'airlabs', ctx?.gateQueryEvidence);
@@ -362,7 +379,14 @@ async function providerAirLabs(ctx, timeoutMs) {
 }
 async function providerAeroDataBox(ctx, timeoutMs) {
   const key = envAny(['AERODATABOX_API_KEY']);
-  if (!key || !providerAvailable('aerodatabox', ['AERODATABOX_API_KEY'])) return null;
+  if (!key) return null;
+  return radarQuota.run('aerodatabox', ctx?.gateQueryEvidence, {
+    force: ctx?.radarForce === true,
+    ready: () => providerAvailable('aerodatabox', ['AERODATABOX_API_KEY']),
+    call: () => requestAeroDataBox(ctx, timeoutMs, key),
+  });
+}
+async function requestAeroDataBox(ctx, timeoutMs, key) {
   const started = Date.now();
   const host = envAny(['AERODATABOX_RAPIDAPI_HOST']) || 'aerodatabox.p.rapidapi.com';
   const template = envAny(['AERODATABOX_URL_TEMPLATE']) || `https://${host}/flights/number/{flight}?withAircraftImage=false&withLocation=false`;
@@ -503,6 +527,7 @@ async function handleRadar(req, res, url, radarOptions = {}) {
   const origin = String(url.searchParams.get('origin') || '').trim();
   const destination = String(url.searchParams.get('destination') || '').trim();
   if (!ctx.raw) return sendJson(res, 200, { ok: false, configured: false, message: 'Voo não identificado na escala.', quality: 0 });
+  ctx.radarForce = url.searchParams.get('force') === '1';
   const radarUser = telegramRequestUser(req, { email: url.searchParams.get('email') || '', name: url.searchParams.get('name') || '', conciergeKey: url.searchParams.get('conciergeKey') || '' });
   const email = telegramAppRequestAllowed(radarUser) ? conciergeSafeKey(radarUser.email) : '';
   const authorityCurrent = () => { const user=telegramRequestUser(req,{email:url.searchParams.get('email') || '',name:url.searchParams.get('name') || '',conciergeKey:url.searchParams.get('conciergeKey') || ''}); return telegramAppRequestAllowed(user) && conciergeSafeKey(user.email) === email && user.authenticated === radarUser.authenticated && user.accessKeyHash === radarUser.accessKeyHash; };
@@ -588,7 +613,7 @@ function handleRadarHealth(req, res) {
     // Admin only, since the last restart: configured flag and call outcomes, never keys or flights.
     ...(radarHealthAdmin(req) ? { attemptDiagnostics: radarAttemptDiagnostics.snapshot(), providers: configured.map(({ key, available }) => {
       const state = radarHealth.get(key) || {};
-      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), ...(state.lastProviderErrorKind ? { lastProviderErrorKind: state.lastProviderErrorKind, cooldownUntil: iso(state.cooldownUntil) } : {}) };
+      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), ...(state.lastProviderErrorKind ? { lastProviderErrorKind: state.lastProviderErrorKind, cooldownUntil: iso(state.cooldownUntil) } : {}), ...(radarQuota.usage(key) ? { usage: radarQuota.usage(key) } : {}) };
     }) } : {}),
   });
 }
