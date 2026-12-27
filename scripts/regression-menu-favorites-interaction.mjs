@@ -168,10 +168,10 @@ try {
     };
     const stored = (account) => page.evaluate((a) => JSON.parse(localStorage.getItem('crewcheck:menu-favorites:v1:' + a) || 'null'), account);
 
-    // default: 3 favorites on top, 38 in the catalog, no stars, each destination once
+    // default: 3 favorites on top, 39 in the catalog, no stars, each destination once
     const initialChips = await chips(); const initialRows = await rows();
     check(initialChips.length === 3, label(`3 default favorites, got ${initialChips.length}`));
-    check(initialRows.length === 38, label(`38 catalog rows, got ${initialRows.length}`));
+    check(initialRows.length === 39, label(`39 catalog rows, got ${initialRows.length}`));
     check(new Set([...initialChips, ...initialRows]).size === 42, label('every destination exactly once'));
     check([...initialChips,...initialRows].filter(label=>label==='Calculadora de moedas').length === 1,label('currency calculator exactly once across catalog and favorites'));
     check(initialRows.includes('Notificações'),label('new canonical notification destination present'));
