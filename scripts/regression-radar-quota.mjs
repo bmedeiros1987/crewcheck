@@ -132,11 +132,11 @@ function fakePool({ broken = false } = {}) {
   const server = (env, answers) => {
     now = Date.parse('2026-12-27T16:40:00Z');
     const used = [], timeouts = [], health = new Map();
-    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env }), radarHealth: health, process: { env }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
+    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env, pool:fakePool({broken:env.TEST_LEDGER_OFFLINE==='true'}) }), radarHealth: health, process: { env:{AIRLABS_RESERVES_ENABLED:'true',AIRLABS_RESERVES_INDEPENDENT_QUOTAS:'true',...env} }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
       radarAttemptDiagnostics: { transport() {}, result() {} }, radarResultDecision: () => ({}), Date: class extends Date { static now() { return now; } },
       fetch: async (url,opts) => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => { if(body==='slow-but-good')return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{now+=300;resolve(row);},300);opts.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(new Error('aborted body'));},{once:true});}); if(body==='invalid-json')throw new SyntaxError('bad JSON'); if(body==='body-timeout')return await new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>{now+=400;reject(new Error('aborted body'));},{once:true})); return body; } }; } });
     vm.runInContext(code, scope);
-    return { used, timeouts, health, read: (extra = {}, timeout = 100) => scope.providerAirLabs({ ...ctx, ...extra }, timeout) };
+    return { used, timeouts, health, read: (extra = {}, timeout = 100) => scope.providerAirLabs({ ...ctx, radarMaxKeys:2, ...extra }, timeout) };
   };
   const failure = code => ({ error: { code } }), two = { AIRLABS_API_KEY: 'k1', AIRLABS_API_KEY_2: 'k2' };
   let run = server(two, { k1: row, k2: row });
@@ -155,9 +155,9 @@ function fakePool({ broken = false } = {}) {
   assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k2'], 'the app limit of the first key also moves on');
   const four = { ...two, AIRLABS_API_KEY_3: 'k3', AIRLABS_API_KEY_4: 'k4' }, spent = failure('month_limit_exceeded');
   run = server(four, { k1: spent, k2: spent, k3: spent, k4: row });
-  assert.equal((await run.read()).gate, '12'); assert.deepEqual(run.used, ['k1', 'k2', 'k3', 'k4']);
+  assert.equal((await run.read()).ok, false); assert.deepEqual(run.used, ['k1', 'k2'], 'only the two authorized credentials are eligible');
   run = server(four, { k1: spent, k2: spent, k3: spent, k4: spent });
-  assert.equal((await run.read()).ok, false); now += 11 * MIN; await run.read(); assert.equal(run.used.length, 4, 'with every key exhausted the app stops asking');
+  assert.equal((await run.read()).ok, false); now += 11 * MIN; await run.read(); assert.equal(run.used.length, 2, 'with both keys exhausted the app stops asking');
   // P2: the primary can consume its slice, while the spare still returns before the common deadline.
   run = server(two, { k1: () => { now += 400; return 'offline'; }, k2: () => { now += 300; return row; } });
   const deadline = now + 800;
@@ -190,8 +190,19 @@ function fakePool({ broken = false } = {}) {
   for(const name of ['airlabs_2','airlabs_3','airlabs_4'])run.health.set(name,{cooldownUntil:now+60000});
   assert.equal((await run.read({},800)).gate,'12');assert.deepEqual(run.used,['k1']);assert.deepEqual(run.timeouts,[800]);
   run=server(four,{k1:()=>{now+=400;return 'offline';},k2:row,k3:row,k4:row});
-  for(const name of ['airlabs_2','airlabs_4'])run.health.set(name,{cooldownUntil:now+60000});
-  assert.equal((await run.read({},800)).gate,'12');assert.deepEqual(run.used,['k1','k3']);assert.deepEqual(run.timeouts,[400,400]);
+  for(const name of ['airlabs_3','airlabs_4'])run.health.set(name,{cooldownUntil:now+60000});
+  assert.equal((await run.read({},800)).gate,'12');assert.deepEqual(run.used,['k1','k2']);assert.deepEqual(run.timeouts,[400,400]);
+  for(const flags of [{AIRLABS_RESERVES_ENABLED:'false'},{AIRLABS_RESERVES_INDEPENDENT_QUOTAS:'false'}]){
+    run=server({...two,...flags},{k1:'offline',k2:row});await run.read({},800);assert.deepEqual(run.used,['k1']);
+  }
+  run=server(two,{k1:'offline',k2:row});await run.read({radarMaxKeys:undefined},800);assert.deepEqual(run.used,['k1'],'legacy never activates reserves');
+  run=server(two,{k1:row,k2:row});await run.read({radarBeforeTransport:async()=>false},800);assert.deepEqual(run.used,[],'authority loss after reservation vetoes transport');
+  run=server(two,{k1:row,k2:row});const live=await run.read({},800),cached=await run.read({},800);assert.equal(live.networkAttempted,true);assert.equal(live.cached,false);assert.equal(cached.networkAttempted,false);assert.equal(cached.cached,true);
+  run=server(two,{k1:'offline',k2:row});await run.read({},800);now+=11*MIN;
+  const mixed=await run.read({},800);assert.equal(mixed.gate,'12');assert.equal(mixed.cached,true);assert.equal(mixed.networkAttempted,true);
+  assert.deepEqual(run.used,['k1','k2','k1'],'new primary failure plus cached reserve retains accurate cache');
+  run=server({...two,TEST_LEDGER_OFFLINE:'true'},{k1:row,k2:row});
+  assert.equal((await run.read({},800)).ok,false);assert.deepEqual(run.used,[],'ordered route fails closed if ledger offline');
   assert.equal(await server({}, {}).read(), null);
   assert.deepEqual(radarQuotaLimits('airlabs_2', {}), { monthly: 950, daily: 60 });
 }

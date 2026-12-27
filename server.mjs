@@ -334,7 +334,12 @@ async function requestAviationstack(ctx, timeoutMs, key) {
   });
 }
 async function providerAirLabs(ctx, timeoutMs) {
-  const configured = ctx?.radarMaxKeys === 2 ? AIRLABS_KEYS.slice(0, 2) : AIRLABS_KEYS;
+  // A configured key is not proof of independent entitlement. Do not rotate across
+  // credentials in the legacy race, or before the operator has verified each subscription.
+  const reservesAllowed = process.env.AIRLABS_RESERVES_ENABLED === 'true'
+    && process.env.AIRLABS_RESERVES_INDEPENDENT_QUOTAS === 'true'
+    && ctx?.radarMaxKeys === 2;
+  const configured = reservesAllowed ? AIRLABS_KEYS.slice(0, 2) : AIRLABS_KEYS.slice(0, 1);
   const seen = new Set();
   const keys = configured.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => {
     if (!item.value || seen.has(item.value)) return false;
@@ -347,19 +352,28 @@ async function providerAirLabs(ctx, timeoutMs) {
   const deadline = Math.min(started + timeoutMs, Number.isFinite(ctx?.radarDeadline) ? ctx.radarDeadline : Infinity);
   const canContinue = () => Date.now() < deadline && (typeof ctx?.radarCanContinue !== 'function' || ctx.radarCanContinue() === true);
   // Shared answer, refresh interval and quota: never call the source outside this guard.
+  let transportStarted=false;
   return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }, index) => ({
     provider,
     ready: () => canContinue() && providerAvailable(provider, [env]),
-    call: () => {
+    call: async () => {
       if (!canContinue()) return null;
+      if(typeof ctx?.radarBeforeTransport==='function'){
+        try{if(await ctx.radarBeforeTransport()!==true)return null;}catch{return null;}
+        if(!canContinue())return null;
+      }
       const remaining = deadline - Date.now();
       // Reserve time only for spares that can currently leave. Configured
       // credentials in cooldown must not take time away from a working key.
       const eligibleSpareCount = keys.slice(index + 1).filter(item => providerAvailable(item.provider, [item.env])).length;
       const slice = Math.floor(remaining / (1 + eligibleSpareCount));
-      return slice > 0 ? requestAirLabs(ctx, slice, value, provider) : null;
+      if(slice<=0)return null;
+      transportStarted=true;
+      return requestAirLabs(ctx, slice, value, provider);
     },
-  })), ctx?.radarForce === true);
+  })), ctx?.radarForce === true, ctx?.radarMaxKeys===2).then(result=>result && ctx?.radarMaxKeys===2
+    ? {...result,provider:'airlabs',networkAttempted:transportStarted,...(typeof result.cached==='boolean'?{cached:result.cached}:{})}
+    : result);
 }
 async function requestAirLabs(ctx, timeoutMs, key, health) {
   const started = Date.now();

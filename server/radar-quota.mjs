@@ -60,11 +60,12 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
     if (result.ok) unsaved = add(unsaved, { [brtDay(at)]: 1 });
     return result;
   };
-  return Object.freeze({ async reserve(early = false) {
+  return Object.freeze({ async reserve(early = false, requireDurable = false) {
+    const closed=()=>({ok:false,reason:'ledger-unavailable',today:null,month:null});
     let connection, recovered = {};
     try {
       const resolved = typeof pool === 'function' ? await pool() : pool;
-      if (!resolved?.getConnection) return reserveLocal(early);
+      if (!resolved?.getConnection) return requireDurable ? closed() : reserveLocal(early);
       connection = await resolved.getConnection();
       // Own statement, as in the paid ledger: avoids a lock upgrade deadlock between workers.
       await connection.query('INSERT IGNORE INTO crewcheck_telegram_state (state_key, payload) VALUES (?, ?)',
@@ -84,7 +85,7 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
     } catch {
       unsaved = add(unsaved, recovered);
       try { await connection?.rollback(); } catch {}
-      return reserveLocal(early);
+      return requireDurable ? closed() : reserveLocal(early);
     } finally {
       connection?.release?.();
     }
@@ -101,10 +102,10 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
   // The original receipt travels with the copy, so a reused answer never looks newer.
   const replay = entry => entry.value.ok === true && now() - entry.at > RECEIPT_MAX_AGE
     ? notice('Consulta do radar em modo econômico. A busca do portão fica mais frequente a partir de 2 horas antes da partida.')
-    : structuredClone(entry.value);
+    : {...structuredClone(entry.value),cached:true};
   return Object.freeze({
     /** `ready` refuses without spending (cooldown); `call` is the single upstream request. */
-    async run(identity, { call, ready = () => true, force = false }) {
+    async run(identity, { call, ready = () => true, force = false, requireDurable = false }) {
       if (!identity || !Number.isFinite(Date.parse(identity.scheduledDepartureUtc))) return null;
       const key = radarOccurrenceKey(provider, identity), entry = entries.get(key);
       const plan = radarRefreshPlan(identity.scheduledDepartureUtc, now());
@@ -112,14 +113,15 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
         const ttl = entry.value.ok === true ? plan.ttlMs : Math.min(FAILURE_TTL, plan.ttlMs);
         if (now() - entry.at < (force ? FORCE_MIN_AGE : ttl)) return replay(entry);
       }
-      if (pending.has(key)) return structuredClone(await pending.get(key));
+      if (pending.has(key)) { const shared=structuredClone(await pending.get(key)); return shared ? {...shared,cached:true} : shared; }
       const work = (async () => {
         const reusable = entry && now() - entry.at <= RECEIPT_MAX_AGE;
         if (!ready()) return reusable ? replay(entry) : null;
-        const spent = await ledger.reserve(plan.early && !force);
+        const spent = await ledger.reserve(plan.early && !force,requireDurable);
         const limits = radarQuotaLimits(provider, env);
         usage = { today: spent.today, last31Days: spent.month, dailyLimit: Number.isFinite(limits.daily) ? limits.daily : null, monthlyLimit: Number.isFinite(limits.monthly) ? limits.monthly : null };
         if (!spent.ok) {
+          if(spent.reason==='ledger-unavailable')return notice('Controle de franquia indisponível. Nenhuma nova consulta enviada.');
           return reusable ? replay(entry)
             : notice(`Limite ${spent.reason === 'monthly-limit' ? 'mensal' : 'diário'} de consultas do radar atingido. Use o portão manual ou o painel do aeroporto.`, spent.reason === 'monthly-limit' || force || !plan.early);
         }
@@ -127,7 +129,7 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
         try { value = await call(); } catch { value = notice('Fonte operacional sem resposta agora.', true); }
         if (!value) return null;
         const at = now();
-        value = { ...value, sourceReceivedAt: at };
+        value = { ...value, sourceReceivedAt: at, cached:false };
         entries.delete(key);
         entries.set(key, { value, at });
         if (entries.size > maxEntries) entries.delete(entries.keys().next().value);
@@ -146,10 +148,10 @@ export function createRadarQuota(options = {}) {
   return Object.freeze({
     run,
     /** Keys of one source, in order: the next one is read only when the previous could not answer. */
-    async runKeys(identity, keys, force = false) {
+    async runKeys(identity, keys, force = false, requireDurable = false) {
       let last = null;
       for (const { provider, ready, call } of keys) {
-        const result = await run(provider, identity, { ready, call, force });
+        const result = await run(provider, identity, { ready, call, force, requireDurable });
         if (result && result.tryNext !== true) return result;
         last = result || last;
       }
