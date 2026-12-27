@@ -22,6 +22,15 @@ assert.deepEqual(menu.readMenuFavorites(storage, null, allowed), [], 'anonymous 
 assert.equal(menu.saveMenuFavorites(storage, null, allowed, ['settings']), false, 'anonymous menu must not persist favorites');
 assert.deepEqual(menu.normalizeMenuFavorites(['radar', 'invalid', 'radar', 'roster'], allowed, []), ['radar', 'roster']);
 assert.equal(menu.normalizeMenuFavorites(['cockpit', 'roster', 'radar', 'departure', 'settings', 'hotels'], allowed, []).length, 5);
+// Relatórios left the Menu for Carga de trabalho: a saved shortcut follows it, in its place and only once.
+const withLoad = [...allowed, 'load', 'crewlocker'];
+values.set(menu.menuFavoritesKey('A'), JSON.stringify(['reports']));
+assert.deepEqual(menu.readMenuFavorites(storage, 'A', withLoad), ['load'], 'an only favorite is not lost');
+assert.deepEqual(menu.normalizeMenuFavorites(['radar', 'reports', 'roster', 'load'], withLoad, []), ['radar', 'load', 'roster'], 'the first position is kept');
+assert.deepEqual(menu.normalizeMenuFavorites(['load', 'reports', 'crewlocker'], withLoad, []), ['load', 'crewlocker'], 'CreWallet keeps its id');
+assert.equal(menu.normalizeMenuFavorites(['reports', 'load', ...allowed], withLoad, []).length, 5);
+assert.deepEqual(menu.normalizeMenuFavorites(['reports'], ['reports', 'load'], []), ['reports'], 'an entry still in the Menu is untouched');
+assert.deepEqual(menu.normalizeMenuFavorites(['reports'], allowed, []), []);
 assert.equal(menu.menuEntryMatches('meteorologia', 'Meteorologia', 'METAR e TAF', 'Operação'), true);
 assert.equal(menu.menuEntryMatches('operacao', 'Radar', 'Portão e status', 'Operação'), true, 'search must ignore accents');
 assert.equal(menu.resetMenuFavorites(storage, 'A'), true);
