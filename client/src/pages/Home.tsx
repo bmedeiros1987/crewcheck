@@ -143,6 +143,7 @@ import { RosterAccountPendingNotice } from '@/components/roster/RosterAccountPen
 import { airportCity } from '@/lib/airports';
 import { MonthMapActions, MonthMapCities } from '@/components/roster/MonthMapPanel';
 import { monthMapPaths } from '@/lib/monthMapPaths';
+import { YearRecap } from '@/components/roster/YearRecap';
 import { buildCanonicalRosterEvents, normalizeRosterDays, selectNextRosterEvent, rosterCounters, type CanonicalRosterEvent } from '@/lib/canonicalRoster';
 import { isOperationalCanonicalEvent } from '@/lib/canonicalRoster';
 import { isSmartDepartureEligible, publishedPresentationOf } from '@/lib/scheduleActivityClassification';
@@ -206,6 +207,7 @@ import '@/components/v1394/v1394.css';
 import '@/components/v1399/premium.css';
 
 type ZeroView =
+  | 'recap'
   | 'cockpit' | 'roster' | 'alerts' | 'departure' | 'settings' | 'notifications' | 'maintenance' | 'import' | 'features'
   | 'currency' | 'radar' | 'weather' | 'perdiem' | 'salary' | 'reports' | 'calendar' | 'exports' | 'routine' | 'database' | 'crew' | 'load' | 'wakeup' | 'hotels' | 'presentation' | 'map' | 'mycar' | 'gyms' | 'iflight' | 'updates' | 'concierge' | 'plans' | 'community' | 'compare' | 'regulation' | 'bids' | 'admin';
 
@@ -493,10 +495,10 @@ function openMonthlyGoogleMap(destinations: Array<AirportMapPoint & { count: num
 }
 
 
-function buildGoogleStaticMonthlyMapUrl(destinations: Array<AirportMapPoint & { count: number }>, segments: Array<{ from: AirportMapPoint; to: AirportMapPoint }>): string {
+function buildGoogleStaticMonthlyMapUrl(destinations: Array<AirportMapPoint & { count: number }>, segments: Array<{ from: AirportMapPoint; to: AirportMapPoint }>, limit = 18): string {
   const key = mapsBrowserKey();
   if (!key || !destinations.length) return '';
-  const points = destinations.slice(0, 18);
+  const points = destinations.slice(0, limit);
   const markers = points.map((point, index) => `markers=${encodeURIComponent(`color:${index === 0 ? 'blue' : 'red'}|label:${point.code.slice(0, 1)}|${point.lat},${point.lon}`)}`).join('&');
   const path = monthMapPaths(segments).map((value) => `&path=${encodeURIComponent(value)}`).join('');
   return `https://maps.googleapis.com/maps/api/staticmap?size=900x520&scale=2&maptype=roadmap&${markers}${path}&key=${encodeURIComponent(key)}`;
@@ -3111,6 +3113,18 @@ function MonthlyMapView({ events, actions }: { events: ZeroLeg[]; actions: Quick
   const embedUrl = buildGoogleMapsEmbedSearchUrl(query);
   const staticMapUrl = buildGoogleStaticMonthlyMapUrl(destinations, data.segments);
   return <><Brand back/><section className="cz-panel-head"><h1>Mapa do mês</h1><p>Disponível dentro de Escala · {new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(currentMonth)} · {destinations.length} cidade(s) · {data.totalKm.toLocaleString('pt-BR')} km estimados</p></section><section className="cz-month-map-card cz-google-month-card"><header><div><strong>Destinos da escala vigente</strong><span>Cidades do mês marcadas a partir da escala importada.</span></div><MonthMapActions onOpen={() => openMonthlyGoogleMap(destinations)} onPdf={actions.sharePdf} onEmail={actions.email}/></header><div className="cz-google-map-preview cz-world-map">{staticMapUrl ? <img className="cz-static-map-img" src={staticMapUrl} alt="Mapa estático dos destinos do mês" loading="lazy"/> : embedUrl ? <iframe title="Mapa do mês pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><Globe2/><strong>Mapa aguardando configuração.</strong><span>Use Abrir mapa para visualizar os destinos da escala vigente.</span></div>}</div><MonthMapCities cities={destinations.slice(0, 18).map((point) => ({ code: point.code, name: city(point.code), count: point.count }))}/>{!destinations.length && <article className="cz-empty-real"><MapIcon/><h2>Sem destinos mapeáveis</h2><p>Importe a escala oficial para exibir e compartilhar as cidades do mês.</p></article>}</section></>;
+}
+
+/** Same map as Mapa do mês, for every airport of the year. */
+function yearRecapMap(airports: Array<{ code: string; count: number }>, pairs: Array<{ from: string; to: string }>) {
+  const destinations = airports.flatMap(({ code, count }) => { const point = airportPoint(code); return point ? [{ ...point, count }] : []; });
+  const segments = pairs.flatMap((pair) => { const from = airportPoint(pair.from), to = airportPoint(pair.to); return from && to ? [{ from, to }] : []; });
+  const staticMapUrl = buildGoogleStaticMonthlyMapUrl(destinations, segments, 45);
+  const embedUrl = buildGoogleMapsEmbedSearchUrl(monthlyMapQuery(destinations));
+  return <div className="cz-month-map-card cz-google-month-card"><div className="cz-google-map-preview cz-world-map">{staticMapUrl ? <img className="cz-static-map-img" src={staticMapUrl} alt="Mapa das cidades do ano" loading="lazy"/> : embedUrl ? <iframe title="Mapa do ano pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><Globe2/><strong>Mapa aguardando configuração.</strong></div>}</div></div>;
+}
+function YearRecapView({ roster, setView }: { roster: CrewRoster; setView: (view: ZeroView) => void }) {
+  return <><Brand back/><section className="cz-panel-head"><h1>Retrospectiva do ano</h1></section><YearRecap roster={roster} pointOf={airportPoint} renderMap={yearRecapMap} onAddRosters={() => setView('database')}/></>;
 }
 
 function CarView({ event }: { event: ZeroLeg }) {
@@ -5786,6 +5800,7 @@ function normalizeInitialView(value: string | null): ZeroView {
   if (value === 'gyms' || value === 'academias' || value === 'academia' || value === 'wellhub') return 'gyms';
   if (value === 'presentation' || value === 'apresentacao') return 'presentation';
   if (value === 'map' || value === 'mapa') return 'map';
+  if (value === 'recap' || value === 'retrospectiva') return 'recap';
   if (value === 'mycar' || value === 'meucarro' || value === 'carro' || value === 'car') return 'mycar';
   if (value === 'iflight' || value === 'push-iflight') return 'iflight';
   if (value === 'database') return 'database';
@@ -6379,6 +6394,7 @@ export default function Home() {
     {view === 'gyms' && <GymsView events={events}/>}
     {view === 'presentation' && <PresentationManagerView events={events}/>}
     {view === 'map' && <MonthlyMapView events={events} actions={actions}/>}
+    {view === 'recap' && <YearRecapView roster={bundle.roster} setView={setView}/>}
     {view === 'database' && <DatabaseView setBundle={setBundle} setView={setView}/>}
     {view === 'crew' && <CrewToolsView bundle={bundle}/>}
     <BottomNav view={view} setView={setView} openMenu={() => setDrawer(true)} alertCount={actionableComplianceAlerts(reviewableCompliance(compliance, bundle.roster)).length} alertSignature={complianceAlertSignature(reviewableCompliance(compliance, bundle.roster))}/>

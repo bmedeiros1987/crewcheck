@@ -1,0 +1,193 @@
+/** Year recap: everything a published roster can rank, counted once. Pure; no storage, no network. */
+import { airportCity } from './airports';
+import type { ArchivedMonth } from './archivedMonths';
+import type { FlightLeg, RosterDay } from './pdfParser';
+import { resolveRosterDays, rosterDayKey, type RosterPublication } from './rosterImportOrder';
+
+export type RankItem = { label: string; detail?: string; count: number };
+export type Ranking = { id: string; title: string; unit: [string, string]; items: RankItem[] };
+export type RecapPoint = { code: string; lat: number; lon: number };
+export type YearRecap = {
+  year: number;
+  /** Last civil day counted: 31 December, or today while the year is running. */
+  until: string;
+  /** Months (1-12) with no published day up to `until`. */
+  missingMonths: number[];
+  totals: { flights: number; hours: number; km: number; cities: number; stays: number; daysOff: number; extras: number };
+  rankings: Ranking[];
+  records: Array<{ title: string; value: string; detail: string }>;
+  /** Every airport and pair the crew member travelled, for the existing map. */
+  airports: Array<{ code: string; count: number }>;
+  segments: Array<{ from: string; to: string }>;
+};
+
+const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const DAY_KINDS: Record<string, string> = {
+  VOO: 'Voo', DO: 'Folga', DOF: 'Folga', DR: 'Folga', OFF: 'Folga', HSB: 'Sobreaviso', HSBE: 'Sobreaviso', ASB: 'Reserva', RES: 'Reserva', CRM: 'Treinamento',
+};
+const DAY_MINUTES = 1440;
+/** Shorter gaps between two duties away from base are not a stay; a wait inside one duty never is. */
+const MIN_STAY_MINUTES = 8 * 60;
+/** Longer gaps mean a missing roster in between, so where the person slept is unknown. */
+const MAX_STAY_MINUTES = 6 * DAY_MINUTES;
+
+const code = (value?: string | null) => String(value || '').trim().toUpperCase();
+const minutes = (clock?: string | null) => {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(clock || '').trim());
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+};
+const epochDay = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+const brDate = (iso: string) => iso.split('-').reverse().join('/');
+export const hoursLabel = (value: number) => {
+  const total = Math.round(value * 60);
+  return `${Math.floor(total / 60).toLocaleString('pt-BR')}h${String(total % 60).padStart(2, '0')}`;
+};
+
+type Sector = { iso: string; day: RosterDay; leg: FlightLeg; from: string; to: string; base: string; start: number; end: number; hours: number; extra: boolean };
+
+/**
+ * The account's own history owns its dates; the archive only fills the dates it does not have.
+ * Around a month change the month the date belongs to wins, so no flight counts twice.
+ */
+export function recapDays(account: readonly RosterDay[], archive: readonly ArchivedMonth[]): RosterDay[] {
+  const own = new Set(account.map(rosterDayKey).filter(Boolean));
+  const publications: RosterPublication[] = archive.map(({ chosen }) => ({ roster: chosen.roster, importedAt: null }));
+  const filled = resolveRosterDays(publications).days.filter((day) => !own.has(rosterDayKey(day)));
+  return [...account.filter((day) => rosterDayKey(day)), ...filled].sort((a, b) => rosterDayKey(a)!.localeCompare(rosterDayKey(b)!));
+}
+
+export function recapYears(days: readonly RosterDay[], today: string): number[] {
+  const years = days.filter((day) => day.type !== 'OTHER' || day.legs?.length).map((day) => rosterDayKey(day)).filter((iso): iso is string => Boolean(iso) && iso! <= today).map((iso) => Number(iso.slice(0, 4)));
+  return [...new Set(years)].sort((a, b) => b - a);
+}
+
+function sectorsOf(days: readonly RosterDay[], fallbackBase: string): Sector[] {
+  const seen = new Set<string>();
+  const sectors: Sector[] = [];
+  for (const day of days) {
+    const iso = rosterDayKey(day);
+    if (!iso || /CANCEL/i.test(`${day.type} ${day.pairingCode}`)) continue;
+    let previous = -Infinity;
+    for (const leg of day.legs || []) {
+      const from = code(leg.origin), to = code(leg.destination), departure = minutes(leg.departureTime), arrival = minutes(leg.arrivalTime);
+      if (!from || !to || departure === null || arrival === null) continue;
+      const key = [iso, leg.flightNumber, from, to, departure].join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      let start = epochDay(iso) * DAY_MINUTES + departure;
+      // A duty that crosses midnight keeps every leg on the day it began.
+      if (start < previous) start += DAY_MINUTES;
+      const duration = leg.duration && leg.duration > 0 ? leg.duration * 60 : (arrival - departure + DAY_MINUTES) % DAY_MINUTES;
+      previous = start;
+      sectors.push({ iso, day, leg, from, to, base: code(day.base) || fallbackBase, start, end: start + duration, hours: duration / 60, extra: ['PS', 'DH'].includes(code(leg.workType)) });
+    }
+  }
+  return sectors.sort((a, b) => a.start - b.start);
+}
+
+function rank(entries: Iterable<{ label: string; detail?: string; weight?: number }>): RankItem[] {
+  const totals = new Map<string, RankItem>();
+  for (const { label, detail, weight = 1 } of entries) {
+    const item = totals.get(label) || { label, detail, count: 0 };
+    item.count += weight;
+    totals.set(label, item);
+  }
+  return [...totals.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'pt-BR'));
+}
+
+function distanceKm(a: RecapPoint, b: RecapPoint): number {
+  const rad = (value: number) => value * Math.PI / 180;
+  const s = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(s));
+}
+
+/** `now` is the wall clock in Brasília as YYYY-MM-DDTHH:MM: flights still ahead are never counted. */
+export function buildYearRecap(days: readonly RosterDay[], options: { year: number; now: string; base?: string; pointOf?: (airport: string) => RecapPoint | null }): YearRecap {
+  const { year, now } = options;
+  const today = now.slice(0, 10), nowMinute = epochDay(today) * DAY_MINUTES + (minutes(now.slice(11)) || 0);
+  const until = today < `${year}-12-31` ? today : `${year}-12-31`;
+  const inYear = (iso: string) => iso.startsWith(`${year}-`) && iso <= until;
+  const all = sectorsOf(days, code(options.base));
+  const travelled = all.filter((sector) => inYear(sector.iso) && sector.end <= nowMinute);
+  const flown = travelled.filter((sector) => !sector.extra);
+  const place = (airport: string) => airportCity(airport);
+  const away = (sector: Sector, airport: string) => !sector.base || place(airport) !== place(sector.base);
+
+  const stays = all.flatMap((sector, index) => {
+    const next = all[index + 1];
+    const gap = next ? next.start - sector.end : 0;
+    return next && next.day !== sector.day && inYear(sector.iso) && next.start <= nowMinute && place(next.from) === place(sector.to) && away(sector, sector.to)
+      && gap >= MIN_STAY_MINUTES && gap <= MAX_STAY_MINUTES ? [{ label: place(sector.to) }] : [];
+  });
+  const dayKinds = new Map<string, Set<string>>();
+  const published = new Set<number>();
+  for (const day of days) {
+    const iso = rosterDayKey(day);
+    if (!iso || !inYear(iso)) continue;
+    const kind = DAY_KINDS[day.type];
+    if (!kind) continue;
+    published.add(Number(iso.slice(5, 7)));
+    dayKinds.set(kind, (dayKinds.get(kind) || new Set()).add(iso));
+  }
+  const lastMonth = until.startsWith(String(year)) ? Number(until.slice(5, 7)) : 0;
+  const route = (sector: Sector) => [sector.from, sector.to].sort().join(' ⇄ ');
+  const visits = rank(travelled.filter((sector) => away(sector, sector.to)).map((sector) => ({ label: place(sector.to) })));
+  const colleagues = flown.flatMap((sector) => {
+    const names = (sector.leg.crew || []).filter((member) => !member.isCurrentCrew && member.name?.trim()).map((member) => member.name.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR'));
+    return [...new Set(names)].map((label) => ({ label }));
+  });
+  const rankings: Ranking[] = [
+    { id: 'stays', title: 'Onde mais pernoitei', unit: ['pernoite', 'pernoites'] as [string, string], items: rank(stays) },
+    { id: 'places', title: 'Lugares que mais visitei', unit: ['pouso', 'pousos'] as [string, string], items: visits },
+    { id: 'flights', title: 'Voos mais frequentes', unit: ['vez', 'vezes'] as [string, string], items: rank(flown.map((sector) => ({ label: code(sector.leg.flightNumber).replace(/\s/g, ''), detail: `${sector.from} → ${sector.to}` }))) },
+    { id: 'routes', title: 'Rotas mais voadas', unit: ['voo', 'voos'] as [string, string], items: rank(flown.map((sector) => ({ label: route(sector) }))) },
+    { id: 'months', title: 'Meses em que mais voei', unit: ['voo', 'voos'] as [string, string], items: rank(flown.map((sector) => ({ label: MONTHS[Number(sector.iso.slice(5, 7)) - 1] }))) },
+    { id: 'weekdays', title: 'Dias da semana com mais voos', unit: ['voo', 'voos'] as [string, string], items: rank(flown.map((sector) => ({ label: WEEKDAYS[(epochDay(sector.iso) + 4) % 7] }))) },
+    { id: 'aircraft', title: 'Aeronaves', unit: ['voo', 'voos'] as [string, string], items: rank(flown.filter((sector) => sector.leg.aircraftType?.trim()).map((sector) => ({ label: code(sector.leg.aircraftType) }))) },
+    { id: 'days', title: 'Como foram meus dias', unit: ['dia', 'dias'] as [string, string], items: rank([...dayKinds].map(([label, dates]) => ({ label, weight: dates.size }))) },
+    { id: 'colleagues', title: 'Com quem mais voei', unit: ['voo', 'voos'] as [string, string], items: rank(colleagues) },
+  ].filter((ranking) => ranking.items.length);
+
+  const point = options.pointOf || (() => null);
+  const km = flown.reduce((sum, sector) => { const a = point(sector.from), b = point(sector.to); return a && b ? sum + distanceKm(a, b) : sum; }, 0);
+  const longest = flown.reduce<Sector | null>((best, sector) => (!best || sector.hours > best.hours ? sector : best), null);
+  const perDay = rank(flown.map((sector) => ({ label: sector.iso })))[0];
+  const duty = days.reduce<RosterDay | null>((best, day) => {
+    const iso = rosterDayKey(day);
+    return iso && inYear(iso) && iso < today && day.type === 'VOO' && (day.dutyHours || 0) > (best?.dutyHours || 0) ? day : best;
+  }, null);
+  return {
+    year, until,
+    missingMonths: Array.from({ length: lastMonth }, (_, index) => index + 1).filter((month) => !published.has(month)),
+    totals: { flights: flown.length, hours: flown.reduce((sum, sector) => sum + sector.hours, 0), km: Math.round(km), cities: visits.length, stays: stays.length, daysOff: dayKinds.get('Folga')?.size || 0, extras: travelled.length - flown.length },
+    rankings,
+    records: [
+      longest && { title: 'Voo mais longo', value: hoursLabel(longest.hours), detail: `${longest.from} → ${longest.to} · ${brDate(longest.iso)}` },
+      duty && { title: 'Jornada mais longa', value: hoursLabel(duty.dutyHours!), detail: brDate(rosterDayKey(duty)!) },
+      perDay && perDay.count > 1 && { title: 'Mais voos em um dia', value: String(perDay.count), detail: brDate(perDay.label) },
+    ].filter((record): record is { title: string; value: string; detail: string } => Boolean(record)),
+    airports: rank(travelled.flatMap((sector) => [{ label: sector.from }, { label: sector.to }])).map((item) => ({ code: item.label, count: item.count })),
+    segments: travelled.map((sector) => ({ from: sector.from, to: sector.to })),
+  };
+}
+
+export const monthName = (month: number) => MONTHS[month - 1];
+export const countLabel = (count: number, [one, many]: [string, string]) => `${count.toLocaleString('pt-BR')} ${count === 1 ? one : many}`;
+
+/** What leaves the app by Telegram, e-mail or PDF. Colleagues' names stay on the screen. */
+export const sharedRankings = (recap: YearRecap) => recap.rankings.filter((ranking) => ranking.id !== 'colleagues');
+
+export function yearRecapText(recap: YearRecap): string {
+  const { totals } = recap;
+  const lines = [
+    `✈️ Meu ${recap.year} no CrewCheck`, recap.until.endsWith('12-31') ? '' : `Até ${brDate(recap.until)}`,
+    '', `${countLabel(totals.flights, ['voo', 'voos'])} · ${hoursLabel(totals.hours)} de voo`,
+    `${countLabel(totals.stays, ['pernoite', 'pernoites'])} · ${countLabel(totals.cities, ['cidade', 'cidades'])}${totals.km ? ` · ${totals.km.toLocaleString('pt-BR')} km` : ''}`,
+  ];
+  for (const ranking of sharedRankings(recap)) {
+    lines.push('', ranking.title, ...ranking.items.slice(0, 5).map((item, index) => `${index + 1}. ${item.label}${item.detail ? ` (${item.detail})` : ''}: ${countLabel(item.count, ranking.unit)}`));
+  }
+  if (recap.records.length) lines.push('', 'Recordes', ...recap.records.map((record) => `${record.title}: ${record.value} (${record.detail})`));
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^(.*)\n\n(Até)/, '$1\n$2');
+}
