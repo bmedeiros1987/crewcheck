@@ -1,6 +1,6 @@
 import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
 import { aimsSourceDateIso, aimsFlightSourceIdentity, newAimsFlightSourceCoverage, finalizeAimsFlightSourceCoverage, mergeAimsFlightSourceCoverage, type AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
-import { capturePublishedFreeDayStart, capturePublishedRestWindow, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { capturePublishedFreeDayStart, capturePublishedRestWindow, continuedRestEnd, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
 /**
  * Parser for "Escala de Tripulante Convertida para padrão AIMS" PDF format.
  * This format has a column-per-day layout extracted as sequential text blocks.
@@ -889,9 +889,11 @@ function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (Crew
     const windows = candidates.flatMap(candidate => candidate?.days || [])
       .filter(item => item.date === sourceDay.date && (item.pairingCode || item.type) === (sourceDay.pairingCode || sourceDay.type))
       .flatMap(item => item.publishedRestWindow || capturePublishedRestWindow(String(item.rawText || '').trim().split(/\s+/)) || []);
-    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start && item.end === windows[0].end);
+    // Só a leitura por coluna enxerga o fim no dia seguinte: a leitura que não o vê não o contradiz.
+    const ends = new Set(windows.flatMap(item => item.end || []));
+    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start) && ends.size <= 1;
     const { publishedRestWindow: _unverified, ...withoutWindow } = sourceDay;
-    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: windows[0] } : withoutWindow;
+    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: { start: windows[0].start, end: [...ends][0] || null } } : withoutWindow;
     const matching = candidates.flatMap(candidate => candidate?.days || []).filter(item => item.date === day.date
       && (item.pairingCode || item.type) === (day.pairingCode || day.type));
     const evidence = matching.map(item => item.freeDayStartEvidence
@@ -1081,6 +1083,16 @@ function parseAimsRosterFromVisualRows(fullText: string, visualRows: AimsVisualR
       days.push(day);
     }
   }
+
+  // Uma folga que passa da meia-noite termina impressa no topo da coluna do dia seguinte.
+  columns.forEach((column, index) => {
+    const next = columns[index + 1];
+    if (!next || Math.round((next.dateObj.getTime() - column.dateObj.getTime()) / 86_400_000) !== 1) return;
+    const rest = continuedRestEnd(column.tokens, next.tokens);
+    const day = rest && days.find(item => item.date === column.date && item.pairingCode === rest.code && !item.legs.length
+      && (item.publishedRestWindow?.start ?? rest.start) === rest.start);
+    if (rest && day) day.publishedRestWindow = { start: rest.start, end: rest.end };
+  });
 
   const evidence = newAimsFlightSourceCoverage('aims_visual');
   evidence.sourceDates = columns.map(column => aimsSourceDateIso(column.date));
