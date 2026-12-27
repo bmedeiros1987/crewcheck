@@ -134,7 +134,7 @@ function fakePool({ broken = false } = {}) {
     const used = [], timeouts = [], health = new Map();
     const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env }), radarHealth: health, process: { env }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
       radarAttemptDiagnostics: { transport() {}, result() {} }, radarResultDecision: () => ({}), Date: class extends Date { static now() { return now; } },
-      fetch: async (url,opts) => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => { if(body==='invalid-json')throw new SyntaxError('bad JSON'); if(body==='body-timeout')return await new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>{now+=400;reject(new Error('aborted body'));},{once:true})); return body; } }; } });
+      fetch: async (url,opts) => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => { if(body==='slow-but-good')return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{now+=300;resolve(row);},300);opts.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(new Error('aborted body'));},{once:true});}); if(body==='invalid-json')throw new SyntaxError('bad JSON'); if(body==='body-timeout')return await new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>{now+=400;reject(new Error('aborted body'));},{once:true})); return body; } }; } });
     vm.runInContext(code, scope);
     return { used, timeouts, health, read: (extra = {}, timeout = 100) => scope.providerAirLabs({ ...ctx, ...extra }, timeout) };
   };
@@ -184,6 +184,14 @@ function fakePool({ broken = false } = {}) {
   await run.read({},800); assert.deepEqual(run.used,['k1'],'same credential never queried twice');
   run=server(four,{k1:spent,k2:spent,k3:row,k4:row});
   await run.read({radarMaxKeys:2},800); assert.deepEqual(run.used,['k1','k2'],'OAG route permits just the two chosen AirLabs keys');
+  // A healthy primary gets the full budget if every configured reserve is cooling down.
+  // The actual abort timer, not just the timeout argument, decides if 300ms succeeds.
+  run=server(four,{k1:'slow-but-good',k2:row,k3:row,k4:row});
+  for(const name of ['airlabs_2','airlabs_3','airlabs_4'])run.health.set(name,{cooldownUntil:now+60000});
+  assert.equal((await run.read({},800)).gate,'12');assert.deepEqual(run.used,['k1']);assert.deepEqual(run.timeouts,[800]);
+  run=server(four,{k1:()=>{now+=400;return 'offline';},k2:row,k3:row,k4:row});
+  for(const name of ['airlabs_2','airlabs_4'])run.health.set(name,{cooldownUntil:now+60000});
+  assert.equal((await run.read({},800)).gate,'12');assert.deepEqual(run.used,['k1','k3']);assert.deepEqual(run.timeouts,[400,400]);
   assert.equal(await server({}, {}).read(), null);
   assert.deepEqual(radarQuotaLimits('airlabs_2', {}), { monthly: 950, daily: 60 });
 }

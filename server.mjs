@@ -353,8 +353,10 @@ async function providerAirLabs(ctx, timeoutMs) {
     call: () => {
       if (!canContinue()) return null;
       const remaining = deadline - Date.now();
-      // Reserve time for the remaining credentials instead of giving each the whole race.
-      const slice = Math.floor(remaining / (keys.length - index));
+      // Reserve time only for spares that can currently leave. Configured
+      // credentials in cooldown must not take time away from a working key.
+      const eligibleSpareCount = keys.slice(index + 1).filter(item => providerAvailable(item.provider, [item.env])).length;
+      const slice = Math.floor(remaining / (1 + eligibleSpareCount));
       return slice > 0 ? requestAirLabs(ctx, slice, value, provider) : null;
     },
   })), ctx?.radarForce === true);
