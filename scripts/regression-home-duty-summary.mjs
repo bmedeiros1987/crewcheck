@@ -40,8 +40,21 @@ try{
   const wide=ui({...day,legs:[{...leg,aircraftType:'B789'}]});const wideHtml=text(m.render(wide));assert.match(wideHtml,/Margem a confirmar\|Confirmar\|Horário de Brasília[^|]*\|(?:; confira o horário local\|)?Falta: composição da tripulação/);assert.doesNotMatch(wideHtml,/Margem de|Lastro|Limite da jornada: |Corte dos motores/,'no number without proven premises');
   assert.match(text(m.render(ui({...day,legs:[{...leg,aircraftType:''}]}))),/Margem a confirmar/);
   assert.match(text(m.render(ui({...day,dutyReport:null,dutyReportSource:'absent',legs:[{...leg,presentationTime:undefined}]}))),/Falta: apresentação publicada/);
+  const ask=(list,choice)=>m.rosterDutySummary(list,list[0],null,{[m.rosterDutySummary(list,list[0]).choiceKey]:choice});
+  // Reported case: an imported report with unrecorded origin, two legs crossing midnight. Same number, labelled provisional.
+  const night=(source,report='17:10')=>ui({...day,date:'26/10/2026',dutyReport:report,dutyReportSource:source,dutyDebrief:null,dutyDebriefSource:'absent',legs:[{...leg,origin:'JPA',destination:'GRU',departureTime:'17:45',arrivalTime:'21:10',presentationTime:undefined},{...leg,flightNumber:'QA1235',origin:'GRU',destination:'BPS',departureTime:'23:45',arrivalTime:'01:40',isNextDay:true,presentationTime:undefined}]});
+  const known=night('published'),expected=m.rosterDutySummary(known,known[0]);assert.equal(expected.presentationUnverified,false);assert.notEqual(expected.marginMinutes,null);
+  for(const source of ['unknown','estimated','absent',undefined]){
+   const list=night(source),s=m.rosterDutySummary(list,list[0]);
+   assert.deepEqual([s.presentation,s.presentationUnverified,s.dutyEnd,s.limitEnd,s.marginMinutes,s.toConfirm],['2026-10-26T17:10',true,expected.dutyEnd,expected.limitEnd,expected.marginMinutes,[]]);
+   const both=ask(list,{composition:'simple',acclimatization:'acclimatized'});assert.equal(both.confirmed,true);assert.equal(both.presentationUnverified,true);
+  }
+  // Copied departure or an implausible lead is still no report.
+  for(const bad of ['17:45','12:00','18:30']){const list=night('unknown',bad),s=m.rosterDutySummary(list,list[0]);assert.equal(s.marginMinutes,null,bad);assert.deepEqual(s.toConfirm,['apresentação publicada']);}
+  const unverified=text(m.render(ui({...day,dutyReportSource:'unknown',legs:[{...leg,presentationTime:undefined}]})));
+  assert.match(unverified,/Margem provisória de 45 min/);assert.match(unverified,/apresentação 06:00 lida na importação\. Confira/);assert.doesNotMatch(unverified,/Falta: apresentação/);assert.doesNotMatch(html,/lida na importação/);
   // Stated conditions: the one table on record calculates; every other combination stays without a number.
-  const ask=(list,choice)=>m.rosterDutySummary(list,list[0],null,{[m.rosterDutySummary(list,list[0]).choiceKey]:choice}),mia=ui({...day,legs:[{...leg,destination:'MIA'}]});
+  const mia=ui({...day,legs:[{...leg,destination:'MIA'}]});
   assert.equal(ask(ps,{composition:'simple'}).marginMinutes,45);assert.equal(ask(mia,{acclimatization:'acclimatized'}).marginMinutes,45);
   for(const [choice,reason] of [[{composition:'relief'},'revezamento'],[{composition:'augmented'},'tripulação composta'],[{acclimatization:'not_acclimatized'},'tripulante não aclimatado']]){
    const s=ask(events,choice);assert.equal(s.marginMinutes,null);assert.equal(s.limitEnd,'');assert.equal(s.engineStopLimit,'');assert.deepEqual(s.unsupported,[reason]);
