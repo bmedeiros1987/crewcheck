@@ -101,6 +101,10 @@ try{
  check(await first.evaluate(()=>window.snapshot().buildId===window.priorOffer.buildId),'worker-only replacement keeps the build id');
  await first.mouse.up();
  check(await first.evaluate(()=>window.activations===0),'a press begun on the former offer cannot activate the replacement');
+ // Some engines retarget a click to the node now under the pointer.
+ // Exercise that path even when mouse.up() cancelled the click in this browser.
+ await button.dispatchEvent('click',{detail:1,bubbles:true});
+ check(await first.evaluate(()=>window.activations===0),'a retargeted pointer click needs a press on this offer');
  await notice.getByRole('button',{name:'Atualizar agora'}).click();await notice.getByRole('link',{name:'Abrir versão nova'}).waitFor();await second.getByRole('link',{name:'Abrir versão nova'}).waitFor();
  check(await first.evaluate(()=>window.activations===1),'one new click activates the verified replacement');
  check(await first.locator('#draft').inputValue()==='unsaved A','explicit activation preserves first form');check(await second.locator('#draft').inputValue()==='unsaved B','another tab activation preserves second form');check(await first.evaluate(()=>window.fixtureVersion==='a'),'controllerchange never reloads first tab');check(await second.evaluate(()=>window.fixtureVersion==='a'),'controllerchange never reloads other tab');check((await first.locator('#operation').innerText()).includes('em curso'),'in-progress action remains intact');
