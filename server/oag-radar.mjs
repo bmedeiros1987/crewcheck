@@ -43,7 +43,7 @@ export function oagFlightQuery(identity, now = Date.now()) {
 
 export function normalizeOagStatus(payload, identity, now = Date.now()) {
   const query = oagFlightQuery(identity, now);
-  if (!query || !Array.isArray(payload?.data) || payload.paging?.next || Number(payload.paging?.totalPages || 1) > 1)
+  if (!query || !Array.isArray(payload?.data) || payload.data.length > 10 || payload.paging?.next || Number(payload.paging?.totalPages || 1) > 1)
     return failed('unverified-occurrence');
   const rows = payload.data.filter(row => row?.carrier?.iata === query.carrier && row?.flightNumber === query.number &&
     (row.serviceSuffix || '') === query.suffix && row?.departure?.airport?.iata === identity.origin &&
@@ -117,7 +117,9 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
     const admitted = async () => { try { return typeof admit === 'function' && await admit() === true; } catch { return false; } };
     if (!policy || !query || !Number.isFinite(deadline) || deadline <= now() || !await admitted()) return null;
     // One cache across primary and secondary; do not re-query merely because a valid response has no gate.
+    let startedTransport = false, performedWork = false;
     const result = await cache.run(radarOccurrenceKey('oag', identity), async () => {
+      performedWork = true;
       for (let i = 0; i < policy.keys.length; i++) {
         // Give the primary at most half the remaining clock when a reserve exists.
         const remaining = Math.min(deadline - now(), maxTimeoutMs);
@@ -130,6 +132,7 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), Math.min(left, deadline - now()));
         try {
+          startedTransport = true;
           const response = await fetchImpl(query.url, { headers: { Accept: 'application/json', 'Subscription-Key': policy.keys[i] },
             signal: controller.signal, redirect: 'error' });
           if (deadline <= now() || !await admitted()) return failed('deadline-or-authority', { cacheable: false });
@@ -151,6 +154,7 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
     if (!await admitted() || now() >= deadline || !gateQueryDay(identity, now()).allowed) return null;
     if (result?.ok && (!radarResultDecision(result, identity, now()).allowed ||
         now() - radarSourceEpoch(result.sourceStatusUpdatedAt) > 30 * MIN)) return failed('status-stale');
-    return result;
+    // Tag this particular read, not the original cached or coalesced transport.
+    return result ? { ...result, cached: !performedWork || result.cached === true, networkAttempted: startedTransport } : result;
   }};
 }

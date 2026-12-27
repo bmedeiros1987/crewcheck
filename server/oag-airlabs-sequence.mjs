@@ -25,8 +25,8 @@ const gate = result => result?.operationalConflicts?.includes('gate') || termina
 const details = (provider, result, valid, at) => ({
   provider, outcome: valid ? terminalState(result) ? 'terminal-state' : gate(result) ? 'reported-gate' : 'no-gate' : 'unavailable',
   // A coalesced or cached read is not necessarily a network request. Never infer live transport.
-  ...(result?.cached === true ? { cached: true } : {}),
-  ...(result?.networkAttempted === true ? { networkAttempted: true } : {}),
+  ...(typeof result?.cached === 'boolean' ? { cached: result.cached } : {}),
+  ...(typeof result?.networkAttempted === 'boolean' ? { networkAttempted: result.networkAttempted } : {}),
   ...(valid && fresh(result.sourceReceivedAt, at) ? { receivedAt: result.sourceReceivedAt } : {}),
 });
 function project(result, provider, trail, reason, now) {
@@ -43,7 +43,7 @@ function project(result, provider, trail, reason, now) {
     registration: normalizeRadarRegistration(result.registration), cancelled: result.cancelled === true, irregular: result.irregular === true,
     operationalConflicts: Array.isArray(result.operationalConflicts) ? result.operationalConflicts.filter(x=>['gate','status','registration'].includes(x)) : [],
     ...(provider==='oag' && fresh(result.sourceStatusUpdatedAt,now) ? { sourceStatusUpdatedAt: result.sourceStatusUpdatedAt } : {}),
-    ...(result.cached===true ? { cached:true } : {}) };
+    ...(typeof result.cached==='boolean' ? { cached:result.cached } : {}) };
   return out;
 }
 
@@ -71,4 +71,22 @@ export async function runOagAirLabsSequence({ identity, primary, fallback = null
   trail.push(details('airlabs',second,secondOk,now()));
   if (secondOk && (gate(second) || terminalState(second) || !firstOk)) return project(second,'airlabs',trail,reason,now());
   return firstOk ? project(first,'oag',trail,reason,now()) : denied(reason);
+}
+
+// Explicit whitelist for HTTP/Telegram projections. Never forward an adapter's raw response.
+export function oagSequencePublicProjection(item = {}, now = Date.now()) {
+  if (item.radarRouting !== ROUTING) return {};
+  const allowedProviders = ['oag','airlabs'];
+  const allowedOutcomes = ['terminal-state','reported-gate','no-gate','unavailable'];
+  const sourceTrail = (Array.isArray(item.sourceTrail) ? item.sourceTrail : []).slice(0,2)
+    .filter(x=>x && allowedProviders.includes(x.provider) && allowedOutcomes.includes(x.outcome))
+    .map(x=>({provider:x.provider,outcome:x.outcome,
+      ...(typeof x.cached==='boolean' ? {cached:x.cached} : {}),
+      ...(typeof x.networkAttempted==='boolean' ? {networkAttempted:x.networkAttempted} : {}),
+      ...(fresh(x.receivedAt,now) ? {receivedAt:x.receivedAt} : {})}));
+  return { radarRouting:ROUTING, canonicalReadOnly:true, exportedToConcierge:false, sourceTrail,
+    ...(typeof item.cached==='boolean' ? {cached:item.cached} : {}),
+    ...(item.provider==='oag' && fresh(item.sourceStatusUpdatedAt,now) ? {sourceStatusUpdatedAt:item.sourceStatusUpdatedAt} : {}),
+    ...(allowedProviders.includes(item.provider) ? {provider:item.provider} : {}),
+    ...(item.irregular===true ? {irregular:true} : {}), ...(item.cancelled===true ? {cancelled:true} : {}) };
 }

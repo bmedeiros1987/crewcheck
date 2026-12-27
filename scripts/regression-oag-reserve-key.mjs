@@ -12,7 +12,7 @@ const row = { carrier:{iata:'LA'}, flightNumber:100, serviceSuffix:'',
   statusDetails:[{state:'Scheduled',updatedAt:'2032-10-14T19:55:00Z',departure:{gate:'7',actualTerminal:'1'},arrival:{gate:'33'},equipment:{aircraftRegistrationNumber:'PR-XYZ'}}] };
 const data = { data:[row], paging:{totalPages:1} };
 const q = oagFlightQuery(identity, now);
-assert.equal(q.url.hostname,'api.oag.com'); assert.equal(q.url.searchParams.get('Content'),'Status');
+assert.equal(q.url.hostname,'api.oag.com'); assert.equal(q.url.searchParams.get('Content'),'Status'); assert.equal(q.url.searchParams.get('Limit'),'10');
 assert.equal(q.url.searchParams.get('DepartureDateTime'),identity.departureDate);
 assert.equal(q.url.searchParams.get('CarrierCode'),'LA'); assert.equal(q.url.searchParams.get('FlightNumber'),'100');
 assert.equal(q.url.searchParams.get('DepartureAirport'),'JPA'); assert.equal(q.url.searchParams.get('ArrivalAirport'),'CGH');
@@ -26,7 +26,7 @@ let result=normalizeOagStatus(data,identity,now);
 assert.equal(result.gate,'7'); assert.equal(result.sourceStatusUpdatedAt,'2032-10-14T19:55:00.000Z');
 assert.equal(result.gateUpdate,undefined); assert.equal(verifiedRadarFields(result,identity,now).gate,'');
 for(const bad of [
-  {...data,data:[row,row]}, {...data,paging:{next:'https://example.invalid'}},
+  {...data,data:[row,row]}, {...data,data:Array.from({length:11},(_,i)=>({...row,flightNumber:100+i}))}, {...data,paging:{next:'https://example.invalid'}},
   {...data,data:[{...row,flightNumber:4546}]},
   {...data,data:[{...row,departure:{...row.departure,time:{local:'17:35'}}}]},
   {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],updatedAt:'2032-10-14T19:00:00Z'}]}]},
@@ -47,8 +47,8 @@ function setup(sequence, opts={}) {
   return { source,keys,reservations:()=>reservations };
 }
 let s=setup([mockResponse(200)]);
-assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');
-assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');
+let live=await s.source.run(identity,{admit:allow}); assert.equal(live.gate,'7'); assert.equal(live.networkAttempted,true); assert.equal(live.cached,false);
+let cached=await s.source.run(identity,{admit:allow}); assert.equal(cached.gate,'7'); assert.equal(cached.networkAttempted,false); assert.equal(cached.cached,true); assert.equal(cached.sourceReceivedAt,live.sourceReceivedAt);
 assert.equal(s.keys.length,1); assert.equal(s.reservations(),1);
 s=setup([mockResponse(401),mockResponse(200)]);
 assert.equal((await s.source.run(identity,{admit:allow})).gate,'7');
@@ -67,6 +67,8 @@ s=setup(['late',mockResponse(200)]);assert.equal(await s.source.run(identity,{ad
 now -= 3000;
 s=setup([mockResponse(200)]); const concurrent=await Promise.all(Array.from({length:15},()=>s.source.run(identity,{admit:allow})));
 assert.equal(concurrent.filter(x=>x?.gate==='7').length,15);assert.equal(s.keys.length,1);
+assert.equal(concurrent.filter(x=>x.networkAttempted===true).length,1);
+assert.equal(concurrent.filter(x=>x.cached===true).length,14);
 assert.equal(JSON.stringify(concurrent).includes('SYNTHETIC_'),false);
 assert.equal(await createOagQuotaLedger({pool:()=>{throw Error('offline')}}).reserve({daily:2,monthly:20}),false);
 let saved;
