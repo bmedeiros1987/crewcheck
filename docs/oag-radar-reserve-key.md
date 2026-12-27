@@ -47,6 +47,5 @@ and the same required status/limit flags. Telegram cannot enter this mode. No se
 source in this owner canary; it cannot redistribute data to external users. The all-account
 mode additionally requires explicitly verified distribution and temporary-cache rights via
 OAG_RADAR_DISTRIBUTION_APPROVED=true and OAG_RADAR_TEMP_CACHE_APPROVED=true. Do not configure
-these flags based solely on a free quota screenshot. Full AirLabs callback wiring is still
-pending #1497 integration with re-admission immediately before transport. OAG content is
+these flags based solely on a free quota screenshot. Full AirLabs callback is connected, but requires #1497 to be merged with re-admission immediately before transport. Until then the route detects absence of the multi-key guard and does not call AirLabs. All-account routing must remain OFF until the verified license/terms, all relevant CI and review, and #1497 are complete. OAG content is
 advisory only; no canonical writes, flight dispatch/regulatory inference, or gate-change alerts.

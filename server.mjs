@@ -446,9 +446,12 @@ async function runRadarRace(ctx, origin, destination, scheduledDeparture = '') {
   // The new opt-in route owns this request; NEVER launch the legacy provider race as well.
   if (ctx.oagRadarAccess && typeof runOagRadarRoute==='function') {
     const result=await runOagRadarRoute({ctx,source:oagRadarSource,
-      // AirLabs multi-key wiring is enabled only after its common deadline and re-admission
-      // contract is available. Until then the owner canary never queries a second provider.
-      airlabs:null});
+      // Only a merged multi-key quota guard can serve the ordered fallback. The
+      // owner canary never reaches it; the adapter re-admits after reservation.
+      airlabs:typeof radarQuota!=='undefined'&&typeof radarQuota.runKeys==='function'
+        ? async ({deadline,admit}) => providerAirLabs({...ctx,radarForce:false,radarMaxKeys:2,
+          radarDeadline:deadline,radarCanContinue:()=>Date.now()<deadline,radarBeforeTransport:admit},
+          Math.max(1,deadline-Date.now())) : null});
     if(result)return publicRadarPayload(result);
     return gateQuerySuppressed({reason:'source-unavailable'});
   }
@@ -603,7 +606,8 @@ async function handleRadar(req, res, url, radarOptions = {}) {
     return sendJson(res,200,{...gateQuerySuppressed({reason:'response-occurrence-changed'}),exportedToConcierge:false});
   const info = findPublishedGateLeg(currentAuthority.roster, ctx.gateQueryEvidence, buildCanonicalRosterEvents(currentAuthority.roster));
   if (!info) return sendJson(res,200,{...gateQuerySuppressed({reason:'response-occurrence-changed'}),exportedToConcierge:false});
-  if (!payload.ok || payload.canonicalReadOnly === true || payload.radarRouting === 'cirium-flightaware-v1') return sendJson(res,200,{...payload,exportedToConcierge:false});
+  if (!payload.ok || payload.radarRouting === 'cirium-flightaware-v1') return sendJson(res,200,{...payload,exportedToConcierge:false});
+  if (payload.canonicalReadOnly === true) return sendJson(res,200,{...payload,exportedToConcierge:false});
   if (currentAuthority.snapshot) {
     const snapshot = currentAuthority.snapshot;
     conciergeApplyRadar(snapshot, info, payload);

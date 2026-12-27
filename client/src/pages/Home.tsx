@@ -3759,7 +3759,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
               onClick={() => setGateInfoOpenFor(gateInfoOpen ? null : contextKey)}
               style={{display:'inline-grid',placeItems:'center',minWidth:44,minHeight:44,padding:0,border:0,background:'transparent',color:'var(--crew-muted)',fontSize:'1.1rem',cursor:'pointer'}}><span aria-hidden="true">ⓘ</span></button>}
           </div>
-          {reportedGate && <small>Fonte: {gateInfo.reportedProvider} · a confirmar{gateInfo.reportedCached === true ? ' · cache' : ''}</small>}
+          {reportedGate && verified?.radarRouting === 'oag-airlabs-v1' && <small>Fonte: {gateInfo.reportedProvider} · não confirmado{gateInfo.reportedCached === true ? ' · cache' : ''}</small>}
           {visibleGate && gateInfoOpen && <p style={{marginBlock:'4px 8px'}}>
             {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}${gateInfo.reportedCached === true ? ' (cache)' : ''}, sem confirmação operacional. ` : ''}
             O portão pode mudar. Confira no painel do aeroporto.

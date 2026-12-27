@@ -25,8 +25,17 @@ calls=[];r=await runOagRadarRoute({ctx:{...ctx,oagRadarAccess:'all'},source:{run
 calls=[];r=await runOagRadarRoute({ctx,source,airlabs,env,now:()=>now-3*60*60000});assert.equal(r.ok,false);assert.equal(calls.length,0);
 const code=fs.readFileSync('server.mjs','utf8'),ast=ts.createSourceFile('server.mjs',code,99,true,ts.ScriptKind.JS);
 const extract=names=>names.map(name=>ast.statements.find(x=>ts.isFunctionDeclaration(x)&&x.name?.text===name).getText(ast)).join('\n');
-let legacy=0;const vmctx=vm.createContext({...query,...fields,oagSequencePublicProjection,oagRadarSource:source,process:{env},Date:class extends Date{static now(){return now;}},gateQueryDay:id=>query.gateQueryDay(id,now),runOagRadarRoute:options=>runOagRadarRoute({...options,now:()=>now,env}),ciriumRadarInjectionEnabled:()=>{legacy++;return false},ciriumRadarProjection:()=>({}),sequentialRadarProjection:()=>({}),setTimeout,clearTimeout});
+let legacy=0,routeEnv=env;const vmctx=vm.createContext({...query,...fields,oagSequencePublicProjection,oagRadarSource:source,process:{env},Date:class extends Date{static now(){return now;}},gateQueryDay:id=>query.gateQueryDay(id,now),runOagRadarRoute:options=>runOagRadarRoute({...options,now:()=>now,env:routeEnv}),ciriumRadarInjectionEnabled:()=>{legacy++;return false},ciriumRadarProjection:()=>({}),sequentialRadarProjection:()=>({}),setTimeout,clearTimeout});
 vm.runInContext(extract(['firstKnown','publicRadarPayload','runRadarRace']),vmctx);
 calls=[];r=await vmctx.runRadarRace({...ctx,raw:identity.flight},identity.origin,identity.destination);assert.equal(r.provider,'oag');assert.equal(r.gate,'7');assert.equal(r.canonicalReadOnly,true);assert.equal(r.gateUpdate,null);assert.equal(r.sourceTrail[0].networkAttempted,true);assert.equal(legacy,0);assert.deepEqual(calls,['oag']);
 calls=[];r=await vmctx.runRadarRace({...ctx,raw:'LA999'},identity.origin,identity.destination);assert.equal(r.querySuppressed,true);assert.equal(calls.length,0);assert.equal(legacy,0);
+// Exercise the actual server integration of the approved sequential fallback.
+routeEnv=all;calls=[];vmctx.oagRadarSource={run:async()=>{calls.push('oag');return null}};
+vmctx.radarQuota={runKeys:()=>{}};
+vmctx.providerAirLabs=async (request,timeout)=>{assert.equal(request.radarForce,false);assert.equal(request.radarMaxKeys,2);assert.equal(await request.radarBeforeTransport(),true);assert.equal(request.radarCanContinue(),true);assert(timeout>0);return airlabs();};
+r=await vmctx.runRadarRace({...ctx,oagRadarAccess:'all',raw:identity.flight},identity.origin,identity.destination);
+assert.equal(r.provider,'airlabs');assert.equal(r.gate,'8');assert.deepEqual(calls,['oag','airlabs']);assert.equal(legacy,0);
+delete vmctx.radarQuota;calls=[];
+r=await vmctx.runRadarRace({...ctx,oagRadarAccess:'all',raw:identity.flight},identity.origin,identity.destination);
+assert.equal(r.ok,false);assert.deepEqual(calls,['oag']);assert.equal(legacy,0);
 console.log('PASS OAG real server race entry: private/manual, opt-in, preview OFF, budget window, exact occurrence, no legacy fanout, no gate proof or roster write');
