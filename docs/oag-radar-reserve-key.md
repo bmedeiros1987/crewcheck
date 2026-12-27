@@ -38,3 +38,15 @@ automatic gate-proof contracts. Keep legacy path unchanged when OFF. Add persist
 with TTL and no cross-account private details. Verify real source only when license
 and quota are confirmed, then activate by separate authorized settings. Do not
 implicitly activate OAG_ENABLED/EXTRA_ENABLED legacy flags.
+
+## Isolated activation scope
+The server route is connected but default OFF. Render must report main branch, no PR preview.
+Owner-only evaluation requires OAG_RADAR_ACCESS_MODE=owner, OAG_RADAR_OWNER_EMAIL set privately,
+an authenticated exact matching account, a manual Radar refresh, daily limit 1 for one test,
+and the same required status/limit flags. Telegram cannot enter this mode. No secondary data
+source in this owner canary; it cannot redistribute data to external users. The all-account
+mode additionally requires explicitly verified distribution and temporary-cache rights via
+OAG_RADAR_DISTRIBUTION_APPROVED=true and OAG_RADAR_TEMP_CACHE_APPROVED=true. Do not configure
+these flags based solely on a free quota screenshot. Full AirLabs callback wiring is still
+pending #1497 integration with re-admission immediately before transport. OAG content is
+advisory only; no canonical writes, flight dispatch/regulatory inference, or gate-change alerts.
