@@ -57,17 +57,17 @@ export function normalizeOagStatus(payload, identity, now = Date.now()) {
   if (!ranked.length || now - ranked[0].stamp > 30 * MIN ||
       (ranked[1] && ranked[1].stamp === ranked[0].stamp)) return failed('status-time-unverified');
   const { value: status, stamp } = ranked[0];
-  if (status.irregularOperationType || status.diversionAirport ||
-      (status.departure?.airport?.iata && status.departure.airport.iata !== identity.origin) ||
-      (status.arrival?.airport?.iata && status.arrival.airport.iata !== identity.destination)) return failed('irregular-operation');
+  const irregular = Boolean(status.irregularOperationType || status.diversionAirport || status.state === 'Diverted');
+  if (!irregular && ((status.departure?.airport?.iata && status.departure.airport.iata !== identity.origin) ||
+      (status.arrival?.airport?.iata && status.arrival.airport.iata !== identity.destination))) return failed('irregular-operation');
   const value = {
     ok: true, configured: true, provider: 'oag', flight: identity.flight, origin: row.departure.airport.iata,
     destination: row.arrival.airport.iata, scheduledDepartureUtc: new Date(query.planned).toISOString(),
     sourceReceivedAt: now, sourceStatusUpdatedAt: new Date(stamp).toISOString(),
     // updatedAt applies to the status snapshot, not specifically the gate. Do NOT mint gateUpdate proof.
-    gate: status.state === 'Canceled' ? '' : normalizeRadarGate(status.departure?.gate),
+    gate: irregular || status.state === 'Canceled' ? '' : normalizeRadarGate(status.departure?.gate),
     terminal: safe(status.departure?.actualTerminal), registration: normalizeRadarRegistration(status.equipment?.aircraftRegistrationNumber),
-    status: Object.hasOwn(statusNames, status.state) ? statusNames[status.state] : '', cancelled: status.state === 'Canceled',
+    status: irregular ? 'Operação irregular informada' : Object.hasOwn(statusNames, status.state) ? statusNames[status.state] : '', cancelled: status.state === 'Canceled', irregular,
     departure: safe(row.departure?.time?.local), arrival: safe(row.arrival?.time?.local),
     aircraft: safe(row.aircraftType?.iata),
   };

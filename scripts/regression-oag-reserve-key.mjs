@@ -31,9 +31,9 @@ for(const bad of [
   {...data,data:[{...row,departure:{...row.departure,time:{local:'17:35'}}}]},
   {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],updatedAt:'2032-10-14T19:00:00Z'}]}]},
   {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],updatedAt:'2032-10-14T20:10:00Z'}]}]},
-  {...data,data:[{...row,statusDetails:[{...row.statusDetails[0],irregularOperationType:'Diversion'}]}]},
 ]) assert.equal(normalizeOagStatus(bad,identity,now).ok,false);
 assert.equal(normalizeOagStatus({data:[{...row,statusDetails:[{...row.statusDetails[0],departure:{}}]}]},identity,now).gate,'');
+const diversion=normalizeOagStatus({data:[{...row,statusDetails:[{...row.statusDetails[0],irregularOperationType:'Diversion'}]}]},identity,now);assert.equal(diversion.irregular,true);assert.equal(diversion.gate,'');
 
 const allow = async () => true;
 const mockResponse = (status, body=data) => ({status,ok:status===200,json:async()=>structuredClone(body)});

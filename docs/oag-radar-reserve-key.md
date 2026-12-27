@@ -26,10 +26,15 @@ within one hard deadline. All requests counted conservatively before transport.
 Generic statusDetails.updatedAt is not a per-gate observation: no gateUpdate proof,
 no automatic portão notices based solely on that timestamp. Never use arrival gate.
 
-Next: reconcile with #1497 and existing gate admission, add a bounded OAG fallback
-only after the current sources have no usable gate, with authority revalidation on
-HTTP and Telegram, explicit provider label + receipt age; keep Watch/alerts evidence
-threshold unchanged. Add persistent sanitized cache only if the license allows it,
+Bruno's latest direction: OAG primary (its two credentials sequentially), then AirLabs
+as the only fallback (its two credentials sequentially), no parallel sources in this
+new opt-in route. Source adapter and standalone sequence are tested but not wired.
+Expose sourceTrail, selected provider, original receivedAt, status snapshot timestamp
+(if available), fallback reason and explicit cache status. Never claim a network
+request just because an adapter was called. Hold cancellation or irregular-operation
+reports without masking them with another gate. Next: reconcile with #1497 and existing
+gate admission, wire HTTP/Telegram and public/UI/Watch projections without weakening
+automatic gate-proof contracts. Keep legacy path unchanged when OFF. Add persistent sanitized cache only if the license allows it,
 with TTL and no cross-account private details. Verify real source only when license
 and quota are confirmed, then activate by separate authorized settings. Do not
 implicitly activate OAG_ENABLED/EXTRA_ENABLED legacy flags.
