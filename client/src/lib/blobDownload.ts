@@ -1,10 +1,5 @@
 import { toast } from 'sonner';
-import { androidAppHost, deliverOnAndroidApp } from './androidAppDownload';
-
-type DownloadOptions = {
-  /** The file must not leave the phone, not even encrypted. */
-  localOnly?: boolean;
-};
+import { androidAppHost, deliverOnAndroidApp, type DeliveryOptions } from './androidAppDownload';
 
 function downloadName(fileName: string): string {
   const safeName = fileName.replace(/[\\/\u0000-\u001f\u007f]/g, '_') || 'CrewCheck-documento';
@@ -36,10 +31,11 @@ function browserDownload(blob: Blob, name: string): void {
 
 /**
  * Saves a file to the device's Downloads and tells the user where it went, so callers
- * show no message of their own. Resolves false when it could not be saved (already told).
+ * show no message of their own. Resolves false when it could not be saved (already told)
+ * or when the account or the caller's own guard changed meanwhile (nothing is exported).
  * In a browser a click is not a receipt: the message says the download started.
  */
-export function requestBlobDownload(blob: Blob, fileName: string, options: DownloadOptions = {}): Promise<boolean> {
+export function requestBlobDownload(blob: Blob, fileName: string, options: DeliveryOptions = {}): Promise<boolean> {
   if (!blob.size) throw new Error('O arquivo está vazio. Gere o documento novamente.');
   const name = downloadName(fileName);
   const host = androidAppHost();
@@ -49,6 +45,7 @@ export function requestBlobDownload(blob: Blob, fileName: string, options: Downl
     return Promise.resolve(true);
   }
   return deliverOnAndroidApp(host, blob, name, options).then((delivery) => {
+    if (delivery.via === 'cancelled') return false;
     if (delivery.via === 'device') toast.success('Salvo em Downloads', { description: name, duration: 10_000, action: { label: 'Abrir', onClick: delivery.open } });
     else toast.message('O navegador do celular vai salvar o arquivo', { description: `${name} fica na pasta Downloads.`, duration: 10_000 });
     return true;

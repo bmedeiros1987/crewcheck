@@ -87,6 +87,21 @@ try {
     await page.close();
   }
 
+  // Consent withdrawn or account changed while the file is being prepared: nothing goes out.
+  for (const kind of ['new', 'current']) for (const change of ['consent', 'account']) {
+    uploads.length = 0;
+    page = await app(kind);
+    result = await page.evaluate(async (what) => {
+      let consent = true;
+      const pending = downloads.requestBlobDownload(new Blob(['x'.repeat(64)]), 'SYNTHETIC.pdf', { isCurrent: () => consent });
+      if (what === 'consent') consent = false; else localStorage.setItem('crewcheck_auth_token', 'other-synthetic-account');
+      return { done: await pending, calls: window.calls };
+    }, change);
+    assert.equal(result.done, false, `${kind}/${change}`);
+    assert.deepEqual([result.calls.saved.length, uploads.length, result.calls.external.length], [0, 0, 0], `${kind}/${change}`);
+    await page.close();
+  }
+
   // Health image: refused rather than sent out of the phone, even encrypted.
   uploads.length = 0;
   page = await app('current');

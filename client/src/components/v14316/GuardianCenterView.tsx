@@ -110,7 +110,7 @@ function GuardianAccountForm({ session, result, onResult }: { session: HealthDra
     try {
       const blob = kind === 'png' ? await (await fetch(qr)).blob()
         : await imagePdf('QR Saúde', `Válido por ${result?.expiresInHours} horas a partir da criação.`, qr, { width: 120, height: 120 });
-      if (session.isCurrent()) void requestBlobDownload(blob, `CrewCheck-Saude-QR.${kind}`);
+      if (session.isCurrent()) void requestBlobDownload(blob, `CrewCheck-Saude-QR.${kind}`, { isCurrent: session.isCurrent });
     } catch { toast.error('Não consegui gerar o arquivo agora.'); }
   }
 
