@@ -64,6 +64,8 @@ export interface RosterDay {
   freeDayStartEvidence?: import('./freeDayStartEvidence').PublishedFreeDayStartEvidence;
   /** Horários impressos ao lado de folga ou férias. Só para mostrar; nunca contam como jornada. */
   publishedRestWindow?: import('./freeDayStartEvidence').PublishedRestWindow;
+  /** A sigla está na linha das programações do PDF, sem data nem horário próprios: não é legenda. */
+  publishedWithoutClock?: boolean;
   date: string; // DD/MM/YYYY
   dayOfWeek: string;
   dayNumber?: number;
@@ -362,6 +364,11 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
     }
   }
 
+  // Altura em que as colunas com data imprimem a sigla da programação, por página.
+  const codeRows = new Map<number, number[]>();
+  for (const group of groups) if (DATE_TOKEN_RE.test(group.text)) codeRows.set(group.page, [...(codeRows.get(group.page) || []), ...rosterCodeHeights(group.items)]);
+  const onCodeRow = (group: { page: number; items: VisualItem[] }) => rosterCodeHeights(group.items).some(y => (codeRows.get(group.page) || []).some(row => Math.abs(row - y) <= 4));
+
   const days: RosterDay[] = [];
   let currentDate: { day: number; month: number; year: number } | null = null;
   let openFlightDuty: RosterDay | null = null;
@@ -371,8 +378,12 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
     if (!currentDate) continue;
     const parsed = parseTransposedColumnGroup(group, currentDate, base);
     if (!parsed || !isPublishedRosterContextMonth(parsed.month || defaultMonth, parsed.year || defaultYear, defaultMonth, defaultYear)) continue;
-    // Uma coluna só com sigla, sem data nem horário, é a legenda do PDF: não é programação do último dia.
-    if (!parsed.legs?.length && !/\d/.test(group.text)) continue;
+    // Uma coluna só com sigla, sem data nem horário, é a legenda do PDF, a não ser que a sigla esteja na
+    // mesma linha das outras programações: aí é uma atividade publicada sem horário e fica no dia.
+    if (!parsed.legs?.length && !/\d/.test(group.text)) {
+      if (!onCodeRow(group)) continue;
+      parsed.publishedWithoutClock = true;
+    }
     if (parsed.type === 'VOO' && parsed.legs?.length && !dateToken && openFlightDuty) {
       mergeTransposedFlightDuty(openFlightDuty, parsed);
       continue;
@@ -382,6 +393,9 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
   }
   return dedupeColumnarRosterDays(days);
 }
+
+const ROSTER_CODE_ITEM = /^(?:HSBE?|ASB|RCFI|CRM[A-Z]*|MT|CBF|EMER|DOPR?|DOF?|DR|OFF|VC|C\d{2,3}F|LA\s?\d{3,4})$/i;
+const rosterCodeHeights = (items: VisualItem[]) => items.filter(item => ROSTER_CODE_ITEM.test(item.str.trim())).map(item => item.y);
 
 function mergeTransposedFlightDuty(target: RosterDay, continuation: RosterDay): void {
   for (const leg of continuation.legs || []) {
