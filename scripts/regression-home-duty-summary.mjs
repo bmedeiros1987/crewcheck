@@ -104,6 +104,11 @@ try{
    assert.deepEqual(fifth.s.nightLimit,{streak:null,window:5,operating:true});assert.equal(fifth.s.limitEnd,'2026-10-21T23:59');assert.match(m.nightLimitReason(fifth.s).join(' '),/5ª em 168 h \(máximo 4\).*extra também não é permitido: a exceção vale só para a 3ª seguida/);
    // Forecast already past midnight: over the night limit.
    assert.equal(of([late(19),late(20),evening(['OP','OP'],'23:50')]).s.marginMinutes,-21);
+   // Unknown or relief crew has no duty-time limit: a forecast past midnight still counts, however early the report.
+   const long=flight(21,'10:30',[['BPS','GRU','11:30','23:50']]);long.legs[0].aircraftType='B789';
+   for(const composition of [undefined,'relief']){const first=of([late(19),late(20),long]),s=composition?of([late(19),late(20),long],{[first.s.choiceKey]:{composition}}).s:first.s;assert.equal(s.dutyTimeLimit,'');assert.deepEqual([s.nightLimit?.streak,s.limitEnd,s.marginMinutes],[3,'2026-10-21T23:59',-21],composition||'unknown crew');}
+   // A calculated duty-time limit before 23:59 comes first, even with a forecast past midnight.
+   const simple=structuredClone(long);simple.legs[0].aircraftType='A320';const earlier=of([late(19),late(20),simple]).s;assert.ok(earlier.dutyTimeLimit&&earlier.dutyTimeLimit<'2026-10-21T23:59');assert.deepEqual([earlier.nightLimit,earlier.limitEnd],[null,earlier.dutyTimeLimit]);
    // Extra only and home: the third in a row is allowed, the fifth in 168 h is not.
    assert.equal(of([late(19),late(20),evening(['PS','PS'])]).s.nightLimit,null);
    const extraFifth=of([early(15),early(16),early(18),late(19),evening(['PS','PS'])]).s;assert.equal(extraFifth.nightLimit.window,5);assert.equal(extraFifth.engineStopLimit,'','no engine cut when the last leg is not operated');
