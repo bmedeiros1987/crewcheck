@@ -52,9 +52,15 @@ assert.equal(analyze({ 2: duty(2, '08:00', '14:00', 'HSB', 'estimated') }).row('
 const nights = analyze(days([2, 3, 4], day => duty(day, '00:30', '05:30')));
 assert.equal(nights.row('nights-streak').state, 'above');
 assert.equal(nights.row('nights-streak').value, '3');
-assert.equal(nights.row('nights-168').state, 'ok', 'the other night rule keeps its own answer');
+assert.equal(nights.row('nights-168').state, 'partial', 'the other night rule keeps its own answer');
+assert.match(nights.row('nights-168').note, /últimos dias do mês anterior/);
+const later = days([12, 13], day => duty(day, '00:30', '05:30'));
+for (const key of ['nights-streak', 'nights-168']) {
+  assert.equal(analyze(later).row(key).state, 'ok', `${key}: far from the start of the month`);
+  assert.equal(analyze(later, 20).row(key).state, 'partial', `${key}: the roster stops before the month does`);
+}
 // The checklist, the night panel and the alert give one answer.
-const apart = analyze(days([2, 3, 5, 6], day => duty(day, '00:30', '05:30')));
+const apart = analyze(days([12, 13, 15, 16], day => duty(day, '00:30', '05:30')));
 assert.equal(apart.row('nights-streak').value, '2', 'a night without work in between restarts the streak');
 assert.equal(apart.row('nights-streak').state, 'ok');
 const extraReturn = analyze(days([2, 3, 4], day => day < 4 ? duty(day, '00:30', '05:30') : ({ ...duty(day, '00:30', '05:30', 'VOO'),
