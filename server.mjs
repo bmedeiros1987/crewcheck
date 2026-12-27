@@ -33,9 +33,10 @@ import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } fro
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, 'dist');
 const port = Number(process.env.PORT || 4173);
-const radarHealth = new Map();
+// Create Radar adapters outside the legacy live-location source preparation anchor.
 const radarQuota = createRadarQuota({ pool: () => conciergeDbPool() });
 const oagRadarSource = createOagRadarSource({ pool: () => conciergeDbPool() });
+const radarHealth = new Map();
 
 // CrewCheck Reliability crash guard — logs only sanitized messages.
 process.on('unhandledRejection', (reason) => { console.error('[crewcheck:unhandledRejection]', reason instanceof Error ? reason.message : String(reason || 'unknown')); });
