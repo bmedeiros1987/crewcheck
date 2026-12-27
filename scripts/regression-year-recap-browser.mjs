@@ -86,7 +86,7 @@ try {
   const open = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'recap' })));
   await open();
   await page.locator('.cc-recap').waitFor();
-  assert.match(await page.locator('.cc-recap-note').innerText(), /Sem escala de janeiro, fevereiro.*novembro/s);
+  assert.match(await page.locator('.cc-recap > .cc-recap-note').innerText(), /Sem escala de janeiro, fevereiro.*novembro/s);
 
   // Old rosters complete the year; another person's roster in the archive does not enter it.
   await page.evaluate((records) => new Promise((resolve, reject) => {
@@ -99,8 +99,8 @@ try {
   await page.getByRole('heading', { name: 'Mapa do mês' }).waitFor();
   const stored = await page.evaluate(() => sessionStorage.getItem('crewcheck_roster'));
   await open();
-  await page.locator('.cc-recap-note', { hasText: 'novembro' }).waitFor();
-  assert.equal(await page.locator('.cc-recap-note').innerText().then((text) => text.replace(/\s+/g, ' ')), 'Sem escala de novembro. Adicionar escalas');
+  await page.locator('.cc-recap > .cc-recap-note', { hasText: 'novembro' }).waitFor();
+  assert.equal(await page.locator('.cc-recap > .cc-recap-note').innerText().then((text) => text.replace(/\s+/g, ' ')), 'Sem escala de novembro. Adicionar escalas');
   // 10 months x 6 blocks x 3 flights, plus the four December blocks already flown on the 20th.
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '192');
 

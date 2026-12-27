@@ -185,7 +185,14 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
     saved.delete(match);
     return [{ label: match.hotel.trim(), detail: stay.label, room: match.room.trim() }];
   });
-  const gyms = new Map((options.gyms || []).filter((visit) => visit.gym.trim() && inPeriod(visit.date)).map((visit) => [`${visit.date}|${visit.gym.trim().toLocaleLowerCase('pt-BR')}`, { label: visit.gym.trim() }]));
+  // The same gym typed with other capitals is one gym, and one day is one workout.
+  const gymNames = new Map<string, string>(), gyms = new Map<string, { label: string }>();
+  for (const visit of options.gyms || []) {
+    const gym = visit.gym.trim(), key = gym.toLocaleLowerCase('pt-BR');
+    if (!gym || !inPeriod(visit.date)) continue;
+    if (!gymNames.has(key)) gymNames.set(key, gym);
+    gyms.set(`${visit.date}|${key}`, { label: gymNames.get(key)! });
+  }
   const dayKinds = new Map<string, Set<string>>();
   const published = new Set<number>();
   for (const day of days) {
