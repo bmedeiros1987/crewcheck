@@ -1,0 +1,26 @@
+/** Admin-only text for the finite, sanitized radar observations of /api/radar-health. */
+type Provider = { key?: string; configured?: boolean; lastOkAt?: string | null; lastFailAt?: string | null; lastHttpStatus?: number | null; lastErrorAt?: string | null; lastProviderErrorKind?: string; cooldownUntil?: string | null };
+type Counts = { networkAttempts?: number; timeouts?: number; matchedWithGateResults?: number; matchedWithoutGateResults?: number };
+
+const NAMES: Record<string, string> = { aviationstack: 'Aviationstack', airlabs: 'AirLabs', aerodatabox: 'AeroDataBox', flightaware: 'FlightAware', custom: 'Fonte própria', 'cirium-sky': 'Cirium Sky', 'cirium-flex': 'Cirium Flex' };
+const KINDS: Record<string, string> = {
+  'rate-limit': 'muitas consultas seguidas', 'hourly-quota': 'limite por hora atingido', 'daily-quota': 'limite diário atingido', 'monthly-quota': 'limite mensal atingido',
+  'limit-unknown': 'limite de uso atingido', 'access-error': 'chave ou permissão recusada', 'no-data': 'voo não encontrado na fonte', 'application-error': 'a fonte devolveu erro', 'http-error': 'a fonte devolveu erro',
+};
+const clock = (value: string) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value));
+
+export function radarProviderLines(payload: any, now = Date.now()): Array<{ key: string; name: string; text: string }> {
+  if (!Array.isArray(payload?.providers)) return [];
+  return (payload.providers as Provider[]).filter(item => item?.configured && item.key).map(item => {
+    const counts: Counts = payload.attemptDiagnostics?.providers?.find((row: any) => row?.provider === item.key)?.counts || {};
+    const failed = Date.parse(item.lastFailAt || ''), worked = Date.parse(item.lastOkAt || ''), failing = Number.isFinite(failed) && !(worked > failed);
+    const parts: string[] = [];
+    if (failing) {
+      const reason = KINDS[item.lastProviderErrorKind || ''] || (counts.timeouts ? 'sem resposta a tempo' : 'falha na consulta');
+      parts.push(`Falhou às ${clock(item.lastFailAt!)}: ${reason}${item.lastHttpStatus ? ` (HTTP ${item.lastHttpStatus})` : ''}`);
+      if (Date.parse(item.cooldownUntil || '') > now) parts.push(`em pausa até ${clock(item.cooldownUntil!)}`);
+    } else parts.push(Number.isFinite(worked) ? `Respondeu às ${clock(item.lastOkAt!)}` : 'Ainda não consultada desde a última atualização do servidor');
+    if (counts.networkAttempts) parts.push(`${counts.networkAttempts} ${counts.networkAttempts === 1 ? 'consulta' : 'consultas'}, ${counts.matchedWithGateResults || 0} com portão`);
+    return { key: item.key!, name: NAMES[item.key!] || item.key!, text: parts.join(' · ') };
+  });
+}
