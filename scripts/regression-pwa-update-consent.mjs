@@ -55,7 +55,9 @@ try{
  rootMode='ok';
  await context.addCookies([{name:'synthetic',value:'fixture',url:origin}]);probes.length=0;
  const live=await publication();check(live.ready&&live.served,'verified public HTML plus complete download required');
- check(probes.length>0&&probes.every(v=>!v.cookie&&/no-cache|no-store/.test(v.cache)),'public recheck omits credentials and bypasses browser cache');
+ check(probes.length>0,'publication proof reaches the network');
+ check(probes.every(v=>!v.cookie),'publication proof omits cookies');
+ check(probes.every(v=>/no-cache|no-store/.test(v.cache)),'publication proof forbids cached responses');
  await context.clearCookies();
  // Roll back the served HTML between offering and the explicit tap.
  servedMismatch=true;await notice.getByRole('button',{name:'Atualizar agora'}).click();

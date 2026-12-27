@@ -15,6 +15,8 @@ async function servedPublication(deadline) {
     if (remaining <= 0) return null;
     const response = await fetch(root.href, {
       cache: 'no-store', credentials: 'omit', mode: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer',
+      // Do not rely on the browser adding a wire-level directive for shared caches.
+      headers: { 'Cache-Control': 'no-cache, no-store' },
       ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? {signal: AbortSignal.timeout(remaining)} : {}),
     });
     if (response.url !== root.href || response.redirected || response.status !== 200 || hasPrivateCachePolicy(response)
