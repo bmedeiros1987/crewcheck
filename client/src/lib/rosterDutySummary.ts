@@ -72,14 +72,15 @@ export type RosterDutySummary = {
 const civil = (iso: string | null) => iso ? new Date(Date.parse(iso) - 180 * 60_000).toISOString().slice(0, 16) : '';
 
 const shift = (stamp: string, minutes: number) => new Date(Date.parse(`${stamp}Z`) + minutes * 60_000).toISOString().slice(0, 16);
-/** Without a duty-time limit, the longest simple-crew duty tells whether midnight is within reach. */
+/** Without a duty-time limit, the longest simple-crew duty tells whether midnight is within reach.
+ * A forecast past midnight counts by itself. */
 const REACH_MINUTES = 13 * 60;
 
 /** Night work starts at 00:00, so a duty that may not enter it ends by 23:59 of the report day. */
-function nightCap(events: readonly any[], journeyId: string, start: string, dutyTimeLimit: string, profile?: LegalProfileSummary | null): { end: string; limit: NightDutyLimit } | null {
+function nightCap(events: readonly any[], journeyId: string, start: string, dutyEnd: string, dutyTimeLimit: string, profile?: LegalProfileSummary | null): { end: string; limit: NightDutyLimit } | null {
   if (!start) return null;
   const end = `${start.slice(0, 10)}T23:59`;
-  if ((dutyTimeLimit || shift(start, REACH_MINUTES)) <= end) return null;
+  if (dutyTimeLimit ? dutyTimeLimit <= end : shift(start, REACH_MINUTES) <= end && dutyEnd <= end) return null;
   const canonical = [...new Map(events.filter(item => item?.canonical?.id && item.canonical.journeyId).map(item => [item.canonical.id, item.canonical])).values()];
   const limit = nightLimitForJourney(canonical, journeyId, Date.parse(`${end}:00-03:00`) + 60_000, profile);
   return limit && { end, limit };
@@ -134,7 +135,7 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
   const { choiceKey, choice, scope, form, delayEvidence, legs } = dutyScenario(context, event.canonical.journeyId, choices, delays);
   const { assessment, toConfirm, unsupported, limited } = gatedDutyAssessment(context, form, profile);
   const dutyEnd = civil(assessment.projectedDutyEnd) || context.form.plannedEnd, dutyTimeLimit = limited ? civil(assessment.normalDutyEnd) : '';
-  const night = nightCap(events, event.canonical.journeyId, context.form.presentation || legs[0]?.departure || '', dutyTimeLimit, profile);
+  const night = nightCap(events, event.canonical.journeyId, context.form.presentation || legs[0]?.departure || '', dutyEnd, dutyTimeLimit, profile);
   const cut = night && context.legs.at(-1)?.workType?.toUpperCase() === 'OP' && context.form.postFlight ? shift(night.end, -Number(context.form.postFlight)) : '';
   return {
     journeyId: event.canonical.journeyId,
