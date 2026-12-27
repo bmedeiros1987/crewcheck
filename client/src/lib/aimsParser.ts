@@ -65,6 +65,12 @@ type AimsPhysicalLeg = AimsHumanLeg & {
   startsAfterActivity?: boolean;
 };
 
+/** The last of five or more dates printed side by side, with nothing between them. */
+function endsAimsDateRow(content: string, markers: readonly { marker: string; pos: number }[], index: number): boolean {
+  return index >= 4 && markers.slice(index - 4, index).every((item, offset) =>
+    !content.slice(item.pos + item.marker.length, markers[index - 3 + offset].pos).trim());
+}
+
 function aimsHumanRosterLooksComplete(roster: CrewRoster): boolean {
   const days = roster.days || [];
   const flightDays = days.filter((day) => day.type === 'VOO' && (day.legs || []).length > 0).length;
@@ -105,6 +111,9 @@ function parseAimsRosterHumanText(fullText: string): CrewRoster | null {
     const marker = markers[i];
     const start = marker.pos + marker.marker.length;
     const end = i + 1 < markers.length ? markers[i + 1].pos : content.length;
+    // Na grade, as datas vêm todas na mesma linha: o texto depois da última é o das outras colunas também,
+    // e não a programação dela. Quem lê esse dia é a leitura por coluna.
+    if (endsAimsDateRow(content, markers, i)) continue;
     const rawBlock = content.slice(start, end).trim();
     const dateObj = new Date(marker.year, marker.month - 1, marker.day);
     const date = formatAimsHumanDate(dateObj);
