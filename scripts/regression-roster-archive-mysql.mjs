@@ -105,7 +105,7 @@ try {
   // Only the driver's destination and the pinned TLS certificate are replaced, for platform.mjs alone.
   const admin = await mysql.createConnection({ socketPath, user: 'root', multipleStatements: true });
   await admin.query('CREATE DATABASE platform_fixture; USE platform_fixture;');
-  for (const file of ['20260715_003_aiven_mysql_full_platform.sql', '20261017_020_financial_ledger_mysql.sql', '20261227_022_roster_archive_mysql.sql']) {
+  for (const file of ['20260715_003_aiven_mysql_full_platform.sql', '20260715_005_v139_recovery_bids_crewlock.sql', '20261017_020_financial_ledger_mysql.sql', '20261227_022_roster_archive_mysql.sql']) {
     await admin.query(fs.readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   globalThis.syntheticPlatformPool = ({ host, port, ssl, user, password, database, ...options }) => {
