@@ -11,7 +11,7 @@ await build({ entryPoints: ['client/src/lib/complianceEngine.ts'], bundle: true,
 const { analyzeCompliance } = await import(outfile);
 
 const YEAR = 2032, MONTH = 3, pad = value => String(value).padStart(2, '0');
-const base = day => ({ date: `${pad(day)}/03/${YEAR}`, dayNumber: day, month: MONTH, year: YEAR, dayOfWeek: '', legs: [], dutyReport: null, dutyDebrief: null, dutyHours: null, flyingHours: null, rawText: '', pairingCode: '' });
+const base = day => ({ date: `${pad(day)}/03/${YEAR}`, dayNumber: day, month: MONTH, year: YEAR, dayOfWeek: '', base: 'GRU', legs: [], dutyReport: null, dutyDebrief: null, dutyHours: null, flyingHours: null, rawText: '', pairingCode: '' });
 const off = day => ({ ...base(day), type: 'DO', pairingCode: 'DO' });
 const duty = (day, report, debrief, type = 'CRM', source = 'published') => ({ ...base(day), type, pairingCode: type, dutyReport: report, dutyDebrief: debrief, dutyReportSource: source, dutyDebriefSource: source });
 const roster = (plan, length = 31) => ({ crewName: 'SINTETICO', rank: 'CC', base: 'GRU', month: MONTH, year: YEAR, days: Array.from({ length }, (_, index) => plan[index + 1] || off(index + 1)) });
