@@ -207,13 +207,14 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
           return failed('quota-or-ledger-unavailable', { cacheable: false });
         }
         // No new transport after expiry or authority loss during reservation.
-        const left = Math.min(timeout, deadline - now());
-        if (left < MIN_TRANSPORT_MS || !await admitted() || deadline <= now()) {
+        // The clock is read after the last admission: that wait also counts against the minimum.
+        const authorized = await admitted(), left = Math.min(timeout, deadline - now());
+        if (!authorized || left < MIN_TRANSPORT_MS) {
           giveBack(ticket); // Nothing left yet. From fetchImpl on, the reservation is never given back.
           return failed('deadline-or-authority', { cacheable: false });
         }
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), Math.min(left, deadline - now()));
+        const timer = setTimeout(() => controller.abort(), left);
         try {
           startedTransport = true; diagnostics.transport('oag','attempt');
           const response = await fetchImpl(query.url, { headers: { Accept: 'application/json', 'Subscription-Key': policy.keys[i] },

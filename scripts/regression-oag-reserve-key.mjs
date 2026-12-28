@@ -151,6 +151,13 @@ await Promise.all(['connect', 'lock', 'update', 'commit'].map(async name => {
   assert.equal((await route.read()).gate, '7'); assert.equal(db.today(), 1);
   await route.read({ identity: { ...identity, flight: 'LA200' } }); assert.equal(route.sent.length, 2); assert.equal(db.today(), 2, 'each occurrence is counted');
 }
+// The last admission may use up the time: under the minimum, nothing leaves and the unit returns.
+{
+  const db = slowDb(), route = slow(db); let checks = 0;
+  const outcome = await route.read({ admit: async () => { if (++checks === 3) await sleep(230); return true; } }); await sleep(30);
+  assert.notEqual(outcome?.ok, true);
+  assert.equal(checks >= 3, true); assert.equal(route.sent.length, 0, 'no request with less than the minimum time'); assert.equal(db.today(), 0);
+}
 // A request that may have left is never given back: timeout, network error, refusal, late authority loss.
 for (const [name, answer, spent] of [
   ['timeout', async () => { await sleep(350); return mockResponse(200); }, 1], ['network', () => { throw Error('synthetic'); }, 2],
