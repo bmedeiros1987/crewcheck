@@ -60,9 +60,10 @@ if (!home.includes('<RosterLaunchView events={rosterEvents} roster={bundle.roste
  if (!home.includes('<RosterLaunchView events={rosterEvents}')) throw new Error('Pulse experience: shipping roster context anchor missing');
  home=home.replace('<RosterLaunchView events={rosterEvents}', '<RosterLaunchView events={rosterEvents} roster={bundle.roster}');
 }
-// The list layout marks the days of critical alerts the crew member has not reviewed yet.
-if (!home.includes('alertDays={criticalAlertDays(')) {
- home=home.replace('<RosterLaunchView events={rosterEvents} roster={bundle.roster}', '<RosterLaunchView events={rosterEvents} roster={bundle.roster} alertDays={criticalAlertDays(actionableComplianceAlerts(bundle.compliance))}');
+// The list layout marks the days of critical alerts the crew member has not reviewed yet:
+// same source, review identity and account ownership as the Alerts notice and badge.
+if (!home.includes('alertDays={')) {
+ home=home.replace('<RosterLaunchView events={rosterEvents} roster={bundle.roster}', '<RosterLaunchView events={rosterEvents} roster={bundle.roster} alertDays={alertRosterOwned(bundle.roster) ? criticalAlertDays(actionableComplianceAlerts(reviewableCompliance(compliance, bundle.roster))) : undefined}');
 }
 fs.writeFileSync(path, home);
 const cssPath='client/src/styles/ipad-header-recovery.css';

@@ -14,6 +14,8 @@ const names=['Brand','CrewCheckMark','actionableComplianceAlerts','currentCompli
 const fns=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
 const home=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='Home');
 const producer=home.body.statements.find(n=>ts.isExpressionStatement(n)&&n.getText(ast).includes("reconcileCrewCheckPulse('compliance'"));assert(producer,'exercise actual Home producer');
+// The roster list reads the alerts through this exact Home expression; run it instead of a copy.
+let listAlertDays;(function find(node){if(ts.isJsxAttribute(node)&&node.name.getText(ast)==='alertDays')listAlertDays=node.initializer.expression.getText(ast);ts.forEachChild(node,find);})(home);assert(listAlertDays,'prepared Home must feed the roster list alerts');
 const entry=`import React,{useEffect,useState} from 'react';import {createRoot} from 'react-dom/client';import {createPortal} from 'react-dom';import {Plane,Menu,Home as HomeIcon,CalendarDays,Bell,BriefcaseBusiness,Navigation} from 'lucide-react';
 import CrewCheckPulse from '${path.resolve('client/src/components/pulse/CrewCheckPulse.tsx')}';
 import {FlightDeckContextUnavailable} from '${path.resolve('client/src/components/navigation/FlightDeckNavigationContext.tsx')}';
@@ -27,6 +29,7 @@ import {alertLocale,alertText} from '${path.resolve('client/src/lib/alertExperie
 import {phoneNoticeDue,recordPhoneNotice} from '${path.resolve('client/src/lib/alertPhoneNotice.ts')}';
 import {getSavedLanguage} from '${path.resolve('client/src/lib/i18n.ts')}';
 import {alertRosterOwned} from '${path.resolve('client/src/lib/alertRosterOwnership.ts')}';
+import {criticalAlertDays} from '${path.resolve('client/src/lib/rosterListAlerts.ts')}';
 import * as runtime from '${path.resolve('client/src/components/pulse/pulseRuntime.ts')}';
 import * as nav from '${path.resolve('client/src/lib/navigationContext.ts')}';
 import * as complianceSemantics from '${path.resolve('client/src/lib/complianceAlertSemantics.ts')}';
@@ -41,7 +44,7 @@ const initial={roster:{year:2032,month:10,days:[{date:'01/10/2032',type:'VOO',du
 function bind(bundle){const id=JSON.parse(localStorage.getItem('crewcheck_auth_user')||'null')?.id;if(id)localStorage.setItem('crewcheck_roster_choice_v1_'+encodeURIComponent(id.toLowerCase()),JSON.stringify({owner:id.toLowerCase(),roster:bundle.roster}));}
 window.fixture={runtime,reviews,ground,nav,lang:getSavedLanguage,bind,initial};
 function Harness(){const[bundle,setBundle]=useState(initial),[view,setView]=useState('cockpit'),[alertExperienceRevision,bump]=useState(0);const compliance=currentCompliance(bundle);
-window.fixture.update=(next,bindSelection=true)=>{if(bindSelection)bind(next);setBundle(next)};window.fixture.bundle=bundle;window.fixture.open=()=>setView('alerts');
+window.fixture.update=(next,bindSelection=true)=>{if(bindSelection)bind(next);setBundle(next)};window.fixture.bundle=bundle;window.fixture.listDays=${listAlertDays};window.fixture.open=()=>setView('alerts');
 useEffect(()=>{const sync=()=>bump(v=>v+1);const navigate=e=>setView(e.detail);for(const name of [ALERT_REVIEW_EVENT,GROUND_DISPOSITION_EVENT,'crewcheck:auth-changed','crewcheck:language-change','crewcheck:locale-change'])window.addEventListener(name,sync);window.addEventListener('crewcheck:set-view',navigate);return()=>{for(const name of [ALERT_REVIEW_EVENT,GROUND_DISPOSITION_EVENT,'crewcheck:auth-changed','crewcheck:language-change','crewcheck:locale-change'])window.removeEventListener(name,sync);window.removeEventListener('crewcheck:set-view',navigate)}},[]);
 ${producer.getText(ast)}
 return <main className='cz-app' data-version='synthetic' data-view={view}><InternalHeaderFrame><Brand back={view!=='cockpit'}/></InternalHeaderFrame><Brand back/>{view==='radar'&&<FlightDeckContextUnavailable targetView='radar'/>}<div id='priority-program'>SYNTHETIC PROGRAM</div>{view==='alerts'&&<ReviewedAlerts key={alertAccount()||'unbound'} compliance={compliance} roster={bundle.roster} onImport={()=>window.fixture.imported=true} onChoose={()=>window.fixture.chosen=true}/>}<BottomNav view={view} setView={setView} openMenu={()=>{}} alertCount={actionableComplianceAlerts(reviewableCompliance(compliance,bundle.roster)).length} alertSignature={complianceAlertSignature(reviewableCompliance(compliance,bundle.roster))}/></main>};createRoot(document.getElementById('root')).render(<Harness/>);`;
@@ -131,6 +134,27 @@ try{
   await page.evaluate(()=>{window.groundSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('crewcheck:ground-alert-dispositions:v2:'))throw Error('SYNTHETIC quota');return groundSetItem.call(this,k,v)}});await page.getByRole('button',{name:'Restaurar alertas ignorados',exact:true}).click();await page.getByText('Não foi possível salvar. Tente novamente.',{exact:true}).waitFor();assert.equal(await page.locator('.cc-ground-ignored').count(),1,'failed restore keeps classification');
   await page.evaluate(()=>{Storage.prototype.setItem=groundSetItem;for(const k of Object.keys(localStorage))if(k.startsWith('crewcheck:ground-alert-dispositions:v2:'))localStorage.removeItem(k);localStorage.removeItem('crewcheck_compliance_alert_dispositions_v1');localStorage.removeItem('crewcheck_roster_choice_v1_syn-b');fixture.update(structuredClone(fixture.initial));window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'cockpit'}));window.dispatchEvent(new Event('storage'))});await page.waitForSelector('.cc-pulse-compact-trigger');
 
+ }
+ if (!selected || selected==='list-alerts') {
+  // The list marks a day under the same conditions as the Alerts notice: current source, unreviewed, owned by the account.
+  const days=()=>page.waitForTimeout(60).then(()=>page.evaluate(()=>fixture.listDays??null));
+  await page.evaluate(()=>{window.listBundle=structuredClone(fixture.initial);listBundle.compliance.alerts=[{...fixture.initial.compliance.alerts[0],id:'list-1',code:'LIST',title:'SYNTHETIC critical',severity:'error'}];fixture.update(listBundle)});
+  assert.deepEqual(await days(),{'2032-10-01':'SYNTHETIC critical'},'an unreviewed critical alert marks its day');
+  await page.evaluate(()=>fixture.open());await page.getByRole('button',{name:'Marcar como revisado',exact:true}).first().click();
+  assert.deepEqual(await days(),{},'a reviewed alert leaves the list');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.compliance.alerts[0].description+=' regra revista';fixture.update(next)});
+  assert.deepEqual(await days(),{'2032-10-01':'SYNTHETIC critical'},'a changed rule result needs a new review');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.roster.days[0].date='02/10/2032';next.compliance.alerts[0].date='02/10/2032';fixture.update(next)});
+  assert.deepEqual(await days(),{'2032-10-02':'SYNTHETIC critical'},'a changed roster drops the old day');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.compliance=null;fixture.update(next)});
+  assert.deepEqual(await days(),{},'without a stored result the recalculated one is used');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.roster.days[0].date='03/10/2032';next.compliance.alerts[0].date='03/10/2032';fixture.update(next,false)});
+  assert.equal(await days(),null,'a roster that is not the account selection marks nothing');
+  await page.evaluate(()=>{fixture.update(listBundle);window.dispatchEvent(new Event('crewcheck:auth-will-change'));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-B'}));localStorage.setItem('crewcheck_auth_token','SYN-B');window.dispatchEvent(new Event('crewcheck:auth-changed'))});
+  assert.equal(await days(),null,'another account never sees the previous roster alerts');
+  await page.evaluate(()=>{localStorage.removeItem('crewcheck_auth_token');localStorage.removeItem('crewcheck_auth_user');window.dispatchEvent(new Event('crewcheck:auth-changed'))});
+  assert.equal(await days(),null,'no owner, no alert');
+  await page.evaluate(()=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYNTHETIC_TOKEN');for(const k of Object.keys(localStorage))if(k.startsWith('crewcheck:alert-review:v1:'))localStorage.removeItem(k);fixture.update(structuredClone(fixture.initial));window.dispatchEvent(new Event('crewcheck:auth-changed'));window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'cockpit'}))});await page.waitForSelector('.cc-pulse-compact-trigger');
  }
  if (!selected || selected==='active-brand') {
   await page.waitForSelector('.cc-pulse-compact-trigger');
