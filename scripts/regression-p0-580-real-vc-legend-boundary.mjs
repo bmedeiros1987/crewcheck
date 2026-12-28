@@ -13,6 +13,7 @@ source = source
   .replace("import { getRosterCodeDefinition, isKnownRosterCode } from './rosterCodes';", "const getRosterCodeDefinition = () => null; const isKnownRosterCode = () => false;")
   .replace("import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';", "const pdfWorkerUrl = '';")
   .replace("import { normalizeRosterDays } from './canonicalRoster';", "const normalizeRosterDays = (roster) => roster;")
+  .replace("import { keepPublishedRestWindows } from './freeDayStartEvidence';", 'const keepPublishedRestWindows = roster => roster;')
   .replace('function parseCrewRosterReportRows(', 'export function parseCrewRosterReportRows(');
 
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-580-real-vc-legend-'));

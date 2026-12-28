@@ -53,6 +53,20 @@ try {
     const missing = await read('', '08:30');
     assert.deepEqual(missing['12'].shown, ['—', '—'], label);
     assert.deepEqual(missing['13'].shown, ['08:30', '—'], 'only the printed end of the interval is shown');
+    // Roster Report: the clocks outlive the source text, which the account copy does not keep.
+    const report = await page.evaluate(async base64 => {
+      const { parsePDF } = await import('/src/lib/pdfParser.ts');
+      const { buildCanonicalRosterEvents } = await import('/src/lib/canonicalRoster.ts');
+      const { rosterCardPresentation } = await import('/src/lib/rosterPresentation.ts');
+      const parsed = await parsePDF(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'synthetic.pdf', { type: 'application/pdf' }));
+      const roster = JSON.parse(JSON.stringify({ ...parsed, rawText: '', days: parsed.days.map(day => ({ ...day, rawText: '' })) }));
+      return Object.fromEntries(buildCanonicalRosterEvents(roster).filter(event => /^(DO|VC|DR)$/.test(event.publishedDay?.pairingCode)).map(event => {
+        const card = rosterCardPresentation({ id: event.id, kind: event.kind, title: event.code, day: event.publishedDay, canonical: event });
+        return [event.publishedDay.date.slice(0, 2), [card.start, card.end, card.endDate, event.publishedDay.dutyReport]];
+      }));
+    }, pdfBytes(['Roster Report', '01-Aug-2026 to 31-Aug-2026', 'SYNTHETIC TEST | 99999999 | BSB | CCM', '10-Aug-2026 DO 22:00 BSB 22:00 BSB 21:59(+1) 21:59(+1) 0:00',
+      '12-Aug-2026 VC 00:00 BSB 00:00 BSB 23:59 23:59 0:00', '14-Aug-2026 DR', '15-Aug-2026 HSB 08:00 BSB 08:00 BSB 20:00 20:00 12:00']).toString('base64'));
+    assert.deepEqual(report, { 10: ['22:00', '21:59', 'dia seguinte', null], 12: ['00:00', '23:59', '', null], 14: ['—', '—', '', null] }, `${label} saved Roster Report`);
     await context.close();
   }
   console.log('PASS: printed vacation and day-off times reach the card without becoming duty (2 layouts, 3 time zones)');
