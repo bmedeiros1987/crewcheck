@@ -63,6 +63,12 @@ try {
     Promise.all(Array.from({ length: 6 }, (_, i) => workers[i % 3].reserve(false, true, {}))) ]);
   assert.equal(back.filter(Boolean).length, 12); assert.equal(await total(), 60 - 12 + extra.filter(item => item.ok).length);
 
+  // Admin count under parallel reads, a third of them giving back: it ends equal to the saved one and is never below it.
+  await reset(); const shown = createRadarQuota({ now: () => base, env: {}, pool: main });
+  await Promise.all(Array.from({ length: 30 }, (_, i) => shown.runKeys({ ...identity, flight: `LA${8000 + i}` },
+    [{ provider: 'airlabs', ready: () => true, call: async notSent => i % 3 ? { ok: true } : notSent }])));
+  await sleep(500); assert.equal(await total(), 20); assert.equal(shown.usage('airlabs').today, 20); assert.equal(shown.usage('airlabs').last31Days, 20);
+
   // Day change in Brasilia (03:00 UTC): the unit returns to the day it was taken from.
   await reset(); let clock = Date.parse('2032-10-15T02:59:59.900Z'); const turning = ledgerOn(main, () => clock), before = {};
   await turning.reserve(false, true, before); clock += 3_600_000; await turning.reserve(false, true, {});

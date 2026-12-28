@@ -88,6 +88,50 @@ function fakePool({ broken = false } = {}) {
   await ledger.reserve(false, true, ticket); now += 24 * HOUR;
   assert.deepEqual((await Promise.all([1, 2, 3].map(() => ledger.release(ticket)))).filter(Boolean).length, 1); assert.equal(count(ledgerPool), 0); assert.equal(await ledger.release({}), false);
 }
+// First key without a usable answer and the database away: a recent gate of the second key is shown, with no request and no count.
+{
+  const identity = flight('2026-12-27T17:40:00.000Z');
+  for (const negative of [false, true]) {
+    let down = false, first = 0, second = 0; const db = fakePool(); now = Date.parse('2026-12-27T16:40:00Z');
+    const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (down) throw new Error('offline'); return db; } });
+    const read = (ready, force) => quota.runKeys(identity, [
+      { provider: 'airlabs', ready: () => ready, call: async () => { first++; return { ok: false, tryNext: true }; } },
+      { provider: 'airlabs_2', ready: () => true, call: async () => { second++; return { ok: true, gate: '12' }; } } ], force);
+    if (negative) { await read(true); now += 5 * MIN; second = 0; await read(false, true); assert.equal(second, 1); now += 26 * MIN; } // First key failed 31 min ago, second answered 26 min ago.
+    else { await read(false); now += 26 * MIN; }
+    const saved = JSON.stringify([...db.table]), before = [first, second], receipt = now - 26 * MIN; down = true;
+    for (const force of [false, true]) { const kept = await read(true, force); assert.equal(kept.gate, '12'); assert.equal(kept.cached, true); assert.equal(kept.sourceReceivedAt, receipt, 'the receipt is the original one'); }
+    now += 5 * MIN; const old = await read(true, true);
+    assert.equal(old.ok, false); assert.equal(old.gate, undefined); assert.equal('ledgerDown' in old, false); assert.match(old.message, /franquia/, 'older than 30 minutes is not shown');
+    assert.deepEqual([first, second], before); assert.equal(JSON.stringify([...db.table]), saved, 'nothing was counted');
+  }
+  // The database coming back between the two keys does not turn the reuse into a new request.
+  let tries = 0, reads = 0; const back = fakePool(), flicker = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (++tries === 1) throw new Error('offline'); return back; } });
+  assert.equal((await flicker.runKeys(identity, ['airlabs', 'airlabs_2'].map(provider => ({ provider, ready: () => true, call: async () => { reads++; return { ok: true }; } })))).ok, false); assert.equal(reads, 0);
+}
+// The count shown to the Admin comes from the ledger: a late give-back never lowers a newer count or another day.
+{
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5)), at = n => flight('2026-12-28T04:00:00.000Z', `LA99${n}`);
+  const db = fakePool(); let hold = null, gate = null;
+  const slowRelease = { async getConnection() { const real = await db.getConnection(); let giving = false; return { ...real,
+    async query(sql, args) { if (sql.startsWith('INSERT')) giving = true; return real.query(sql, args); }, async beginTransaction() { if (!giving && gate) await gate; return real.beginTransaction(); } }; } };
+  const quota = createRadarQuota({ now: () => now, env: {}, pool: slowRelease }), saved = day => JSON.parse(db.table.get('radar-quota:v1:airlabs')).days[day];
+  const read = (n, call) => quota.runKeys(at(n), [{ provider: 'airlabs', ready: () => true, call }]), used = async () => ({ ok: true });
+  // Unused reservation, then newer ones before it is given back.
+  now = Date.parse('2026-12-28T02:30:00Z'); gate = new Promise(resolve => { hold = resolve; });
+  await read(10, async notSent => notSent); await Promise.all([11, 12, 13].map(n => read(n, used)));
+  assert.equal(quota.usage('airlabs').today, 4, 'errs upwards until the return is saved'); hold(); await settle();
+  assert.equal(saved('2026-12-27'), 3); assert.deepEqual([quota.usage('airlabs').today, quota.usage('airlabs').last31Days], [3, 3]);
+  // Taken before midnight in Brasilia (03:00 UTC), given back after a new reservation of the next day.
+  now = Date.parse('2026-12-28T02:59:00Z'); gate = new Promise(resolve => { hold = resolve; });
+  await read(14, async notSent => notSent); now += 2 * MIN; assert.equal(quota.usage('airlabs'), null, 'yesterday is never shown as today');
+  await read(15, used); assert.equal(quota.usage('airlabs').today, 1); hold(); await settle();
+  assert.deepEqual([saved('2026-12-27'), saved('2026-12-28')], [3, 1]); assert.deepEqual([quota.usage('airlabs').today, quota.usage('airlabs').last31Days], [1, 4]);
+  // An older answer arriving last does not replace the newer count.
+  const ledger = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool(), now: () => now, env: {} }), ticket = {};
+  const older = await ledger.reserve(false, true, ticket), newer = await ledger.reserve(false, true); await ledger.release(ticket);
+  assert(older.count.order < newer.count.order && newer.count.order < ticket.count.order); assert.deepEqual([older.count.today, newer.count.today, ticket.count.today], [1, 2, 1]);
+}
 // Early copy older than 30 minutes is never presented as current, and costs nothing.
 {
   const guard = setup(), identity = flight('2026-12-27T17:40:00.000Z'); now = Date.parse('2026-12-27T09:00:00Z');
