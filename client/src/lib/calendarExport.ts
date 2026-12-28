@@ -541,9 +541,20 @@ function buildDutyLocation(day: RosterDay): string {
   return `${day.base} · ${cityOnly(day.base)}`;
 }
 
+function publishedRestCode(day: RosterDay): string {
+  if (day.type !== 'DO') return '';
+  const code = String(day.pairingCode || '').trim().toUpperCase();
+  if (code === 'OFF' || code === 'VC') return code;
+  return /^D[A-Z]+$/.test(code) && code !== 'DO' && getRosterCodeDefinition(code)?.category === 'DAY_OFF' ? code : '';
+}
+
 function getRestSummary(day: RosterDay): string {
   if (day.type === 'LAYOVER') return `Inativo / pernoite${day.hotel ? ` · ${day.hotel}` : ''}`;
-  if (day.type === 'OFF') return 'OFF · Extensão do descanso';
+  // The parser keeps the published code and uses DO as the generic type.
+  const code = publishedRestCode(day);
+  if (code === 'VC') return 'VC · Férias';
+  if (day.type === 'OFF' || code === 'OFF') return 'OFF · Extensão do descanso';
+  if (code) return `${code} · Folga`;
   if (day.type === 'DOF') return 'DOF · Folga';
   if (day.type === 'DR') return 'DR · Descanso regulamentar';
   return 'DO · Folga';
@@ -553,7 +564,9 @@ function buildRestDescription(roster: CrewRoster, day: RosterDay): string {
   return [
     day.type === 'LAYOVER'
       ? 'Dia tratado como inativo / pernoite entre programações, sem apontamento automático de irregularidade.'
-      : explainRestType(day.type),
+      : publishedRestCode(day) === 'VC'
+        ? 'Férias registradas na escala (VC).'
+        : explainRestType((publishedRestCode(day) || day.type) as RosterDay['type']),
     '',
     `Data: ${displayDate(day.date)}`,
     day.type === 'LAYOVER' ? `Local: ${day.hotel || cityOnly(day.base)}` : `Base: ${roster.base} · ${cityOnly(roster.base)}`,
