@@ -81,6 +81,7 @@ window.renderCard=()=>app.render(<Card event={selected}/>);
 window.fail=(index,extra={},status=200)=>{const request=window.requests[index];request.resolve(new Response(JSON.stringify({ok:false,configured:true,...extra}),{status,headers:{'content-type':'application/json'}}));return request.completion.then(()=>true)};
 window.unmountRadar=()=>app.render(<p>Unmounted</p>);
 window.key=()=>radarSnapshotKey(selected);
+window.readings=()=>[readRadarSnapshot(selected)?.gate||null,gate.readCachedRadarForFlight(localStorage,selected)?.gate||null];
 window.inspectCache=()=>{const cached=readRadarSnapshot(selected);return {cacheGate:cached?.gate,ownedAdmissionCurrent:Boolean(cached&&readOperationalRadarAdmission(cached,radarSnapshotKey(selected),JSON.stringify(selected.canonical))),owner:manualGateAccountKey(getStoredUser())}};
 window.signal=(key=radarSnapshotKey(selected),snapshot={gate:'FORGED'})=>window.dispatchEvent(new CustomEvent('crewcheck:radar-updated',{detail:{key,snapshot}}));
 window.payload=(index,value,extra={})=>{const u=new URL(window.requests[index].url,location.origin);return {ok:true,configured:true,provider:'aerodatabox',flight:u.searchParams.get('flight'),origin:u.searchParams.get('origin'),destination:u.searchParams.get('destination'),scheduledDepartureUtc:u.searchParams.get('scheduledDepartureUtc'),sourceReceivedAt:Date.now(),gate:value,...extra}};
@@ -184,9 +185,33 @@ try {
    await queryGate('33');await page.evaluate(()=>window.unmountRadar());await settle();await page.clock.fastForward(6*60*1000);
    const n=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,n);await cardIs('33');
    await page.evaluate(([n,e,s])=>window.fail(n,e,s),[n,extra,status]);await cardIs(left);
-   if(left!=='33'){await page.evaluate(()=>window.unmountRadar());await settle();const again=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,again);await page.evaluate(n=>window.fail(n,{},503),again);await cardIs(left);}
+   if(left!=='33'){await page.evaluate(()=>window.unmountRadar());await settle();const again=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,again);await cardIs(left);await page.evaluate(n=>window.fail(n,{},503),again);await cardIs(left);}
    const back=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,back);await reply(back,'34');
   }
+  // A refused reading stays refused on every path: a new mount inside the five-minute window,
+  // before any answer, after another refusal and after a failure. Nothing here calls a source.
+  const readings=()=>page.evaluate(()=>window.readings());
+  for(const [extra,status] of [[{querySuppressed:true,queryReason:'source-other-occurrence'},200],[{},403]]){
+   await queryGate('35');await gateIs('35');assert.deepEqual(await readings(),['35','35']);
+   await press(extra,status);await gateIs('Não confirmado');assert.deepEqual(await readings(),[null,null]);
+   for(const [again,code] of [[extra,status],[{},503]]){
+    await page.evaluate(()=>window.unmountRadar());await settle();await page.clock.fastForward(60*1000);
+    const n=await count();await page.evaluate(()=>window.renderCard());await cardIs('Não confirmado');
+    await page.waitForFunction(n=>window.requests.length===n+1,n);await cardIs('Não confirmado');
+    await page.evaluate(([n,e,s])=>window.fail(n,e,s),[n,again,code]);await cardIs('Não confirmado');assert.deepEqual(await readings(),[null,null]);
+   }
+   const radar=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,radar);await gateIs('Não confirmado');
+   await reply(radar,'36');await gateIs('36');assert.deepEqual(await readings(),['36','36'],'a new accepted answer ends the refusal');
+  }
+  // A card already on screen drops the gate as soon as another read is refused.
+  await page.evaluate(()=>window.unmountRadar());await settle();await page.evaluate(()=>window.renderCard());await cardIs('36');
+  const elsewhere=await start();await page.evaluate(n=>window.fail(n,{querySuppressed:true,queryReason:'source-other-occurrence'}),elsewhere);await cardIs('Não confirmado');
+  const reopened=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,reopened);await reply(reopened,'34');
+  // The refused reading keeps its update watermark and receipt, for the next answer only.
+  await page.evaluate(()=>{const saved=JSON.parse(localStorage.getItem(window.key()));localStorage.setItem(window.key(),JSON.stringify({...saved,refusedAt:Date.now(),gateUpdateWatermark:{sourceUpdatedAtEpochMs:Date.now()-60000,gate:'34',conflicted:false}}))});
+  const marked=await page.evaluate(()=>JSON.parse(localStorage.getItem(window.key())));assert.deepEqual(await readings(),[null,null]);
+  await queryGate('34');assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem(window.key())).gateUpdateWatermark),marked.gateUpdateWatermark);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem(window.key())).refusedAt),undefined);
+  await page.evaluate(()=>window.removeCache());await settle(); // The synthetic watermark must not judge the cases below.
   // A delayed JSON body refutes the old two-RAF-only barrier without changing
   // the production read, timestamps, session/grant or cache. No text-until-pass.
   const delayed=await start();await page.evaluate(()=>{window.holdNextResponseJson=true});

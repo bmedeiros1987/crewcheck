@@ -1771,6 +1771,7 @@ function KpiCard({ icon: Icon, title, value, detail, tone = '' }: { icon: any; t
   return <article className={`cz-kpi ${tone}`}><span><Icon size={24}/></span><div><small>{title}</small><strong><MoneyText value={value}/></strong><p>{detail}</p></div></article>;
 }
 type RadarSnapshot = {
+  refusedAt?: number;
   provider?: string;
   radarRouting?: string;
   sourceStatusUpdatedAt?: string;
@@ -1844,11 +1845,13 @@ function radarSnapshotMatchesEvent(snapshot: RadarSnapshot, event: ZeroLeg): boo
     && String(snapshot.origin || '').trim().toUpperCase() === String(event.origin || '').trim().toUpperCase()
     && String(snapshot.destination || '').trim().toUpperCase() === String(event.destination || '').trim().toUpperCase();
 }
-function readRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
+// A definitive refusal marks the saved reading (`refusedAt`) instead of deleting it: no screen,
+// alert or watch reads it again, and only the saver asks for it, for its update watermark.
+function readRadarSnapshot(event: ZeroLeg, refused = false): RadarSnapshot | null {
   if (event.kind !== 'flight' || event.placeholder) return null;
   try {
     const parsed = JSON.parse(storage.get(radarSnapshotKey(event), 'null')) as RadarSnapshot | null;
-    if (!parsed || !parsed.updatedAt || Date.now() - parsed.updatedAt > RADAR_CARD_CACHE_TTL_MS || !radarSnapshotMatchesEvent(parsed, event)) return null;
+    if (!parsed || !parsed.updatedAt || Boolean(parsed.refusedAt) !== refused || Date.now() - parsed.updatedAt > RADAR_CARD_CACHE_TTL_MS || !radarSnapshotMatchesEvent(parsed, event)) return null;
     return validatedRadarForEvent(event,originalOperationalRadarSnapshot(radarSnapshotKey(event),parsed));
   } catch {
     return null;
@@ -1866,8 +1869,7 @@ type BrowserRadarRecord = {
   signature: string; serial: number; bytes: string; snapshot: RadarSnapshot;
 };
 const browserRadarResponses = new Map<string, BrowserRadarRecord>();
-// `refused`: the saved reading a definitive refusal answered; a later failure never restores it.
-const browserRadarInvalidations = new Map<string, { value: number; refused?: string }>();
+const browserRadarInvalidations = new Map<string, { value: number }>();
 function browserRadarGeneration(key: string) {
   let generation = browserRadarInvalidations.get(key);
   if (!generation) {
@@ -1963,6 +1965,8 @@ function confirmedRadarGate(value?: string): string {
 }
 function saveRadarSnapshot(event: ZeroLeg, payload: RadarSnapshot, readTicket: ReturnType<typeof beginOperationalRadarRead> = null, receipt = "", emitUpdate = true): RadarSnapshot {
   const previous = readRadarSnapshot(event);
+  const refusedWatermark = previous ? null : readRadarSnapshot(event, true)?.gateUpdateWatermark;
+  const history = refusedWatermark ? { gateUpdateWatermark: refusedWatermark } as RadarSnapshot : previous;
   // Âncora da janela de 30 min do portão: o recebimento original da fonte, o mesmo que a
   // admissão conferiu (nunca no futuro do celular; sem ele, agora). Gravar no celular não
   // renova a idade da fonte, e recebimento não é hora observada do portão.
@@ -1972,7 +1976,7 @@ function saveRadarSnapshot(event: ZeroLeg, payload: RadarSnapshot, readTicket: R
   const incoming = { ...payload, sourceReceivedAt: receivedAt, updatedAt: receivedAt };
   // A origem/destino da fonte ficam preservados para recusar portão de outro trecho.
   const evidence = previous?.gateUpdate ? retainLatestGateEvidence(event, previous, incoming) : incoming;
-  const snapshot = { ...evidence, gateUpdateWatermark: (payload.gateUpdate || previous?.gateUpdateWatermark) ? nextGateUpdateWatermark(event, previous, incoming) : null, operationalDeparture: evidence.operationalDeparture ?? evidence.departure, departure: evidence.scheduledDepartureUtc ?? evidence.departure, sourceOrigin: payload.origin, sourceDestination: payload.destination, flight: evidence.flight || event.flightNumber, operationalDate: radarEventOperationalDate(event), origin: event.origin, destination: event.destination, updatedAt: receivedAt };
+  const snapshot = { ...evidence, gateUpdateWatermark: (payload.gateUpdate || history?.gateUpdateWatermark) ? nextGateUpdateWatermark(event, history, incoming) : null, operationalDeparture: evidence.operationalDeparture ?? evidence.departure, departure: evidence.scheduledDepartureUtc ?? evidence.departure, sourceOrigin: payload.origin, sourceDestination: payload.destination, flight: evidence.flight || event.flightNumber, operationalDate: radarEventOperationalDate(event), origin: event.origin, destination: event.destination, updatedAt: receivedAt };
   const key = radarSnapshotKey(event);
   invalidateBrowserRadarResponse(key); // Generic saves revoke; they never create a presentation binding.
   storage.set(key, JSON.stringify(snapshot));
@@ -2054,7 +2058,14 @@ async function fetchRadarSnapshot(event: ZeroLeg, force = false): Promise<RadarS
     || (browserRadarInvalidations.get(browserKey) !== browserGeneration || browserGeneration.value !== browserInvalidation) || storage.get(browserKey, 'null') !== browserBytes)
     return { ...gateQuerySuppressed({ reason: 'response-context-expired' }), httpStatus: payload.httpStatus };
   const refuse = (answer: RadarSnapshot) => {
-    if (!radarFailureKeepsReading(answer)) { browserGeneration.refused = browserBytes; invalidateBrowserRadarResponse(browserKey); }
+    if (radarFailureKeepsReading(answer)) return answer;
+    invalidateBrowserRadarResponse(browserKey);
+    let saved: RadarSnapshot | null = null;
+    try { saved = JSON.parse(browserBytes); } catch { /* An unreadable reading is never shown. */ }
+    if (saved && !saved.refusedAt) {
+      storage.set(browserKey, JSON.stringify({ ...saved, refusedAt: Date.now() }));
+      window.dispatchEvent(new CustomEvent('crewcheck:radar-updated', { detail: { key: browserKey, snapshot: null, refused: true } }));
+    }
     return answer;
   };
   if (payload?.ok !== true || payload?.querySuppressed) return refuse(payload);
@@ -2088,7 +2099,7 @@ function useRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
     };
     window.addEventListener('crewcheck:radar-updated', onRadar as EventListener);
     const needsRefresh = event.kind === 'flight' && !event.placeholder && (!cached?.updatedAt || Date.now() - cached.updatedAt > RADAR_CARD_REFRESH_MS);
-    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) && browserRadarGeneration(key).refused !== storage.get(key, 'null') ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
+    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
     return () => { alive = false; window.removeEventListener('crewcheck:radar-updated', onRadar as EventListener); };
   }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
   return snapshot;
@@ -3699,6 +3710,8 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     setLoading(false);
     const onRadar = (incoming: Event) => {
       if ((incoming as CustomEvent).detail?.key !== key || !sameContext() || !requestState.current.live) return;
+      // A refusal only removes; the read that received it still explains why.
+      if ((incoming as CustomEvent).detail.refused) { setFailure(null); setState(currentCache()); return; }
       requestState.current.serial += 1;
       setFailure(null);
       const cached = currentCache();
