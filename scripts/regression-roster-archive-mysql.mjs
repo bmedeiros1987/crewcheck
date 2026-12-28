@@ -215,10 +215,13 @@ try {
   // Deletion names the account the person confirmed; the session that arrives must be that account.
   const cEmail = 'synthetic-c@example.invalid', dEmail = 'synthetic-d@example.invalid';
   const profiles = async () => (await admin.query('SELECT email FROM crewcheck_platform_profiles ORDER BY email'))[0].map((row) => row.email);
+  const cookie = (headers) => ({ cookie: `crewcheck_auth_token=${headers.authorization.slice(7)}` });
   const erase = (headers, account) => request({ ...headers, 'content-type': 'application/json', ...(account === undefined ? {} : { 'x-crewcheck-expected-account': encodeURIComponent(account) }) }, 'POST', '/api/platform/account/delete', { confirmation: 'EXCLUIR' });
   for (const [name, headers, account, code] of [
     ['the session became D after the app confirmed C', D, cEmail, 'ACCOUNT_OWNER_MISMATCH'],
     ['the session became C after the app confirmed D', C, dEmail, 'ACCOUNT_OWNER_MISMATCH'],
+    ['a cookie alone became D', cookie(D), cEmail, 'ACCOUNT_OWNER_MISMATCH'],
+    ['the bearer became D beside the cookie of C', { ...D, ...cookie(C) }, cEmail, 'ACCOUNT_OWNER_MISMATCH'],
     ['an app that does not name the account', C, undefined, 'ACCOUNT_OWNER_UNCONFIRMED'],
     ['an empty name', C, ' ', 'ACCOUNT_OWNER_UNCONFIRMED'],
   ]) {
@@ -228,11 +231,15 @@ try {
   }
   const anonymous = await erase({}, cEmail);
   assert.ok([401, 403].includes(anonymous.status), 'the route keeps its own login check');
-  const deletion = await erase(C, ` ${cEmail.toUpperCase()} `);
+  // The check and the deletion must read the same session: the bearer of C, never the cookie of D.
+  const deletion = await erase({ ...C, ...cookie(D) }, ` ${cEmail.toUpperCase()} `);
   assert.equal(deletion.status, 200, JSON.stringify(deletion.body));
   const [kept] = await admin.query('SELECT owner_id FROM crewcheck_roster_archive');
   assert.deepEqual(kept.map((row) => row.owner_id), [dEmail], 'account deletion erases only its own archive');
   assert.equal((await profiles()).includes(dEmail), true, 'the other account stays');
+  const cookieOnly = await erase(cookie(D), dEmail);
+  assert.deepEqual([cookieOnly.status, cookieOnly.body.deleted], [200, true], 'a cookie-only session deletes the account it names');
+  assert.equal((await profiles()).includes(dEmail), false);
   await admin.end();
   console.log('PASS roster archive account copy: migration replay, dedupe, concurrency, byte fidelity, isolation, limits, removal, erasure race, platform route and account deletion');
 } finally {
