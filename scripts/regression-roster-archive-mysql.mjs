@@ -91,7 +91,7 @@ try {
   const after = (await call(A, 'GET')).body;
   assert.deepEqual([after.items.length, after.removed], [1, [one]], 'other devices learn about the removal');
   const [[blank]] = await pool.query('SELECT pdf,roster FROM crewcheck_roster_archive WHERE sha256=?', [one]);
-  assert.deepEqual([blank.pdf, blank.roster], [null, null], 'removed contents do not stay in the database');
+  assert.deepEqual([blank.pdf, blank.roster], [null, { removal: after.revisions[one] }], 'removed contents do not stay in the database, only the name of the removal');
   assert.equal((await call(A, 'POST', '', upload('um', { restore: after.revisions[one] }))).status, 201, 'the user can restore it');
   assert.deepEqual((await call(A, 'GET')).body.removed, []);
 
@@ -101,7 +101,7 @@ try {
   const at = (ms) => ({ archivedAt: new Date(Date.now() + ms).toISOString() });
   assert.equal((await call(A, 'POST', '', upload('antigo', at(-50)))).status, 201);
   const first = await removedOne();
-  assert.match(first, /^\d{20}$/);
+  assert.match(first, /^[0-9a-f-]{36}$/);
   for (const [name, extra] of Object.entries({ 'sent before the removal, arrived long after': at(-60), 'clock moved back since': at(3_600_000), 'clock moved forward since': at(-3_600_000), 'a client-made sentAt': { ...at(-10), sentAt: at(9_000_000).archivedAt } })) {
     assert.deepEqual(await call(A, 'POST', '', upload('antigo', extra)), { status: 409, body: { ok: false, code: 'ARCHIVE_REMOVED', revision: first } }, name);
   }
@@ -115,12 +115,33 @@ try {
   const again = await removedOne();
   assert.notEqual(again, first);
   assert.deepEqual((await call(A, 'POST', '', upload('antigo', { restore: first }))).body, { ok: false, code: 'ARCHIVE_REMOVED', revision: again }, 'an old restore does not undo a newer removal');
+  // The database clock may repeat an instant; the name of the removal does not.
+  const instant = '2032-01-01 00:00:00.123', freeze = () => pool.query('UPDATE crewcheck_roster_archive SET deleted_at=? WHERE owner_id=? AND sha256=?', [instant, A, old]);
+  const seen = new Set([first, again]);
+  let current = again;
+  for (let round = 0; round < 3; round += 1) {
+    await freeze();
+    assert.equal((await call(A, 'GET')).body.revisions[old], current, 'the instant is not part of the name');
+    assert.equal((await call(A, 'POST', '', upload('antigo', { restore: current }))).status, 201);
+    const previous = current; current = await removedOne(); await freeze();
+    assert.equal(seen.has(current), false); seen.add(current);
+    assert.deepEqual((await call(A, 'POST', '', upload('antigo', { restore: previous }))).body, { ok: false, code: 'ARCHIVE_REMOVED', revision: current }, 'same instant, replayed restore refused');
+    assert.equal((await call(A, 'DELETE', `/${old}`)).status, 200);
+    assert.equal((await call(A, 'GET')).body.revisions[old], current, 'removing again what is already removed keeps the name');
+  }
+  // A removal made before names existed can be restored once, and its instant is then worthless.
+  await pool.query('UPDATE crewcheck_roster_archive SET roster=NULL WHERE owner_id=? AND sha256=?', [A, old]);
+  const legacy = (await call(A, 'GET')).body.revisions[old];
+  assert.equal(legacy, '20320101000000123000');
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: legacy }))).status, 201);
+  current = await removedOne(); await freeze();
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: legacy }))).status, 409, 'the instant is not accepted again');
   // Uploads held behind the lock are judged by what is true when they get it, not by when they were sent.
-  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: again }))).status, 201);
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: current }))).status, 201);
   const holder = await db.connect();
   await holder.query('BEGIN');
   await holder.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [A]);
-  const delayed = [call(A, 'POST', '', upload('antigo', at(0))), call(A, 'POST', '', upload('antigo', { restore: again }))];
+  const delayed = [call(A, 'POST', '', upload('antigo', at(0))), call(A, 'POST', '', upload('antigo', { restore: current }))];
   await new Promise((resolve) => setTimeout(resolve, 100));
   const latest = await removedOne();
   await holder.query('COMMIT'); holder.release();

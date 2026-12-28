@@ -1,6 +1,6 @@
 // Old rosters kept for reference in the owner's account. This store never reads or writes the
 // active roster, the calendar, Telegram or notices; those have their own tables and routes.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createFinancialLedgerHandler } from './financial-ledger-route.mjs';
 import { ledgerOwner } from './financial-ledger.mjs';
 import { withProfileLocks } from './profile-locks.mjs';
@@ -47,8 +47,10 @@ export function archiveInput(input) {
   return { sha256: createHash('sha256').update(pdf).digest('hex'), fileName, size: pdf.length, year: dated ? year : null, month: dated ? month : null, archivedAt, roster: json, pdf, restore };
 }
 
-// Identifies one removal. Written by the database clock and only ever compared for equality.
-const REVISION = "DATE_FORMAT(deleted_at,'%Y%m%d%H%i%s%f') AS revision";
+// Names one removal, compared only for equality. A removed row has no reading, so its roster column holds
+// a random name instead: an instant could repeat. Rows removed before that existed fall back to deleted_at,
+// which stops being accepted as soon as they are restored, because the next removal gets a random name.
+const REVISION = "IF(deleted_at IS NULL,NULL,COALESCE(JSON_UNQUOTE(JSON_EXTRACT(roster,'$.removal')),DATE_FORMAT(deleted_at,'%Y%m%d%H%i%s%f'))) AS revision";
 const ITEM = 'sha256,file_name,size,roster_year,roster_month,archived_at';
 const item = (row) => ({ sha256: row.sha256, fileName: row.file_name, size: Number(row.size), year: row.roster_year, month: row.roster_month, archivedAt: new Date(row.archived_at).toISOString() });
 
@@ -82,7 +84,7 @@ export function createRosterArchiveStore(db) {
       });
     },
     async remove(owner, sha256) {
-      await db.query('UPDATE crewcheck_roster_archive SET deleted_at=CURRENT_TIMESTAMP(3),roster=NULL,pdf=NULL WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL', [owner, sha256]);
+      await db.query('UPDATE crewcheck_roster_archive SET deleted_at=CURRENT_TIMESTAMP(3),roster=$3,pdf=NULL WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL', [owner, sha256, JSON.stringify({ removal: randomUUID() })]);
     },
   };
 }

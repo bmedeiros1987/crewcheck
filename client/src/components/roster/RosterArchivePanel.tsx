@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Download, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { requestBlobDownload } from '@/lib/blobDownload';
 import { parsePDF, type RosterDay } from '@/lib/pdfParser';
-import { archiveRosterFiles, deleteArchivedRoster, listArchivedRosters, listRemovedRosters, readArchivedPdf, restoreRemovedRoster, syncRosterArchive, type ArchivedRoster, type ArchiveReport, type ArchiveSync } from '@/lib/rosterArchive';
+import { archiveRosterFiles, deleteArchivedRoster, listArchivedRosters, listRemovedRosters, readArchivedPdf, restoreRemovedRoster, retryRefusedRosters, syncRosterArchive, type ArchivedRoster, type ArchiveReport, type ArchiveSync } from '@/lib/rosterArchive';
 import './roster-archive-panel.css';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -86,6 +86,7 @@ export function RosterArchivePanel() {
     await reload();
   });
 
+  const retry = () => run(async () => { try { await retryRefusedRosters(); } finally { await reload(); } });
   const restore = (item: ArchivedRoster) => run(async () => {
     try { await restoreRemovedRoster(item.sha256); } finally { await reload(); }
   });
@@ -94,6 +95,7 @@ export function RosterArchivePanel() {
     <header><Archive aria-hidden="true"/><div><h2 id="cc-roster-archive-title">Escalas antigas</h2><p>Só para consulta. Não muda a escala ativa, o calendário, o Telegram nem os avisos.</p>{sync && <p className="cc-roster-archive-sync" role="status">{syncLabel(sync)}</p>}</div></header>
     <input ref={input} hidden multiple type="file" accept=".pdf,.zip,application/pdf,application/zip" onChange={(event) => { const files = Array.from(event.target.files || []); event.target.value = ''; if (files.length) void add(files); }}/>
     <button type="button" className="primary" disabled={progress !== null} onClick={() => input.current?.click()}><Upload aria-hidden="true"/> {progress || 'Adicionar PDFs ou ZIP'}</button>
+    {sync && sync.refused > 0 && <button type="button" disabled={progress !== null} onClick={() => void retry()}><RotateCcw aria-hidden="true"/> Tentar enviar de novo</button>}
     <div role="status">
       {report && <p>{reportLabel(report)}</p>}
       {report?.rejected.map((entry, index) => <p key={index}>{entry.fileName}: {entry.reason}</p>)}

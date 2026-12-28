@@ -271,6 +271,7 @@ try {
   await syncText(third, '1 escala passa de 4 MB e fica só neste dispositivo');
   await reopen();
   await syncText(third, '1 escala passa de 4 MB e fica só neste dispositivo');
+  assert.equal(await third.getByRole('button', { name: 'Tentar enviar de novo' }).count(), 0, 'retrying a PDF over 4 MB would be pointless');
   await counts(5, 0);
   assert.equal(account.uploads.includes(largeKey), false, 'a file the account always refuses is not sent');
   await third.locator('.cc-roster-archive').screenshot({ path: path.join(out, 'SYNTHETIC-large.png') });
@@ -283,8 +284,20 @@ try {
     await syncText(third, text);
     const label = await third.locator('.cc-roster-archive-sync').innerText();
     assert.match(label, /^1 escala passa de 4 MB/, 'only the large PDF is blamed on 4 MB');
+    // Not sent again by itself, however often the app opens; the user can ask for it.
+    account.uploads.length = 0;
+    for (let opening = 0; opening < 2; opening += 1) { await reopen(); await syncText(third, text); }
+    assert.deepEqual(account.uploads, [], 'a refused file is not sent on every opening');
+    const retry = third.getByRole('button', { name: 'Tentar enviar de novo' });
+    await retry.click();
+    await until(() => account.uploads.length === 1, 'the user can try again');
+    await syncText(third, text);
+    if (index) await third.locator('.cc-roster-archive').screenshot({ path: path.join(out, 'SYNTHETIC-refused.png') });
     account.refuse = '';
     await reopen();
+    await syncText(third, text);
+    assert.equal(account.uploads.length, 1, 'still only at the user\'s request');
+    await retry.click();
     await until(() => account.files.size === 6 + index, 'sent once the account accepts it');
   }
   await third.context().close();

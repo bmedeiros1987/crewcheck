@@ -36,6 +36,8 @@ type StoredRoster = ArchivedRoster & {
    * name for the removal this device last saw; restoring has to send it back.
    */
   removedRevision?: string;
+  /** The account answered 413 to this file. It is not sent again until the user asks (retryRefusedRosters). */
+  refused?: keyof ArchiveBlocked;
 };
 
 export type ArchiveReport = {
@@ -178,9 +180,10 @@ const SYNC_INTERVAL = 5 * 60_000;
  * `account` false: the account copy is unavailable. `pending`: files still only on this device.
  * `blocked`: files that stay here because the account refuses their size: the PDF, what was read
  * from it, or the whole request. Never part of `pending`.
+ * `refused`: how many of those the account itself refused; only the user sends them again.
  * `missing`: files in the account that did not arrive here.
  */
-export type ArchiveSync = { account: boolean; pending: number; blocked: ArchiveBlocked; missing: number };
+export type ArchiveSync = { account: boolean; pending: number; blocked: ArchiveBlocked; refused: number; missing: number };
 export type ArchiveBlocked = { pdf: number; reading: number; request: number };
 const noneBlocked = (): ArchiveBlocked => ({ pdf: 0, reading: 0, request: 0 });
 type AccountItem = Omit<ArchivedRoster, 'owner' | 'roster'>;
@@ -215,12 +218,12 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
   const local = await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll());
   let remote: AccountList;
   try { remote = await authFetch<AccountList>(ROUTE, { cache: 'no-store' }); }
-  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced && item.removedRevision === undefined).length, blocked: noneBlocked(), missing: 0 }; }
+  catch { assertCurrent(session); return { account: false, pending: local.filter((item) => !item.synced && item.removedRevision === undefined).length, blocked: noneBlocked(), refused: 0, missing: 0 }; }
   assertCurrent(session);
-  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length, blocked: noneBlocked(), missing: 0 };
+  if (!Array.isArray(remote?.items) || !Array.isArray(remote.removed)) return { account: false, pending: local.length, blocked: noneBlocked(), refused: 0, missing: 0 };
   const inAccount = new Set(remote.items.map((item) => item.sha256)), removed = new Set(remote.removed);
   const blocked = noneBlocked();
-  let pending = 0;
+  let pending = 0, refused = 0;
   for (const item of local) {
     const { sha256 } = item;
     // Removed on another device after the account had it from here. A copy that never got there is set apart below.
@@ -231,17 +234,21 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
       if (item.removedRevision !== undefined) continue;
       const size = oversize(item);
       if (size) { blocked[size] += 1; continue; }
+      if (item.refused) { blocked[item.refused] += 1; refused += 1; continue; }
       try { await authFetch(ROUTE, { method: 'POST', body: uploadBody(item) }); }
       catch (error) {
         assertCurrent(session);
-        const removal = refusedRemoval(error), refused = refusedSize(error);
+        const removal = refusedRemoval(error), tooLarge = refusedSize(error);
         if (removal !== undefined) await setApart(removal); // removed elsewhere since the list was read
-        else if (refused) blocked[refused] += 1;
+        else if (tooLarge) {
+          await withStore(session, 'readwrite', (store) => store.put({ ...item, refused: tooLarge }));
+          blocked[tooLarge] += 1; refused += 1;
+        }
         else pending += 1;
         continue;
       }
     }
-    if (!item.synced) await withStore(session, 'readwrite', (store) => store.put({ ...item, synced: true, removedRevision: undefined }));
+    if (!item.synced) await withStore(session, 'readwrite', (store) => store.put({ ...item, synced: true, removedRevision: undefined, refused: undefined }));
   }
   const here = new Set(local.map((item) => item.sha256));
   const queue = remote.items.filter((item) => !here.has(item.sha256));
@@ -256,7 +263,7 @@ async function syncSession(session: Session): Promise<ArchiveSync> {
       missing -= 1;
     }
   }));
-  return { account: true, pending, blocked, missing };
+  return { account: true, pending, blocked, refused, missing };
 }
 
 let running: { session: Session; result: Promise<ArchiveSync> } | null = null;
@@ -272,13 +279,22 @@ export function syncRosterArchive(): Promise<ArchiveSync> {
   return started.result;
 }
 
+/** Sends once more, at the user's request, what the account refused for its size. */
+export async function retryRefusedRosters(): Promise<void> {
+  const session = requireSession();
+  await settled();
+  for (const item of await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll())) {
+    if (item.refused) await withStore(session, 'readwrite', (store) => store.put({ ...item, refused: undefined }));
+  }
+}
+
 /** Newest month first; files without a period last. Same month: file name, never a guessed revision order. */
 async function readList(apart = false): Promise<ArchivedRoster[]> {
   const session = requireSession();
   const stored = await withStore<StoredRoster[]>(session, 'readonly', (store) => store.getAll());
   const ordinal = (item: ArchivedRoster) => (item.year && item.month ? item.year * 12 + item.month : 0);
   return stored.filter((item) => item.owner === session.owner && (item.removedRevision !== undefined) === apart)
-    .map(({ pdf: _pdf, synced: _synced, removedRevision: _removed, ...item }) => item)
+    .map(({ pdf: _pdf, synced: _synced, removedRevision: _removed, refused: _refused, ...item }) => item)
     .sort((a, b) => ordinal(b) - ordinal(a) || a.fileName.localeCompare(b.fileName) || a.sha256.localeCompare(b.sha256));
 }
 /** Device and account together. `sync: false` reads only what is already on this device. */
@@ -306,7 +322,7 @@ export async function restoreRemovedRoster(sha256: string): Promise<void> {
     await withStore(session, 'readwrite', (store) => store.put({ ...stored, removedRevision: removal }));
     throw new Error('A escala foi removida de novo em outro dispositivo. A cópia continua aqui; toque em Restaurar se ainda quiser recuperá-la.');
   }
-  await withStore(session, 'readwrite', (store) => store.put({ ...stored, synced: true, removedRevision: undefined }));
+  await withStore(session, 'readwrite', (store) => store.put({ ...stored, synced: true, removedRevision: undefined, refused: undefined }));
 }
 
 /** The archived bytes, checked against the hash they were stored under. */
