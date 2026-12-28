@@ -24,6 +24,7 @@ const canonicalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-cirium-ca
 let buildCanonicalRosterEvents;
 try {
   fs.cpSync('client/src/lib', path.join(canonicalRoot, 'client/src/lib'), { recursive: true });
+  fs.cpSync('shared', path.join(canonicalRoot, 'shared'), { recursive: true });
   prepareConciergeCanonicalBridge(canonicalRoot);
   ({ buildCanonicalRosterEvents } = await import(pathToFileURL(path.join(canonicalRoot, 'server/concierge/generated/canonicalRoster.mjs')).href));
 } finally { fs.rmSync(canonicalRoot, { recursive: true, force: true }); }

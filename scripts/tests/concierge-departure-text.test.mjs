@@ -66,12 +66,17 @@ function realRuntime(now='2099-10-04T09:00:00Z',{routeMode='short',fresh=true}={
   vm.runInContext(declarations.join('\n')+'\nglobalThis.run=conciergeDepartureReply;globalThis.programs=conciergeProgramRecords;',context);
   return{run:roster=>context.run({roster}),programs:roster=>realPrograms(roster,context.programs(roster)),routes:()=>routes};
 }
-function sourceDay(extra={}){return{date:'04/10/2099',dayNumber:4,month:10,year:2099,type:'VOO',pairingCode:'LA0012',dutyReport:'07:00',dutyDebrief:'09:30',dutyReportSource:'published',dutyDebriefSource:'published',base:'AAA',hotel:null,legs:[{flightNumber:'LA0012',origin:'AAA',destination:'BBB',departureTime:'08:00',arrivalTime:'09:00',workType:'OP'}],...extra};}
+function sourceDay(extra={}){return{date:'04/10/2099',dayNumber:4,month:10,year:2099,type:'VOO',pairingCode:'LA0012',dutyReport:'07:00',dutyDebrief:'09:30',dutyReportSource:'published',dutyDebriefSource:'published',clockBasis:'brasilia',base:'AAA',hotel:null,legs:[{flightNumber:'LA0012',origin:'AAA',destination:'BBB',departureTime:'08:00',arrivalTime:'09:00',workType:'OP'}],...extra};}
 const sourceRoster=days=>({month:10,year:2099,base:'AAA',days});
 for(const status of [undefined,'Cancelled','Planned'])test(`real producer ignores loose hotel row ${status??'unknown'}`,async()=>{
   const f=realRuntime(),g=realRuntime();const clean=sourceRoster([sourceDay()]);
   const loose=sourceRoster([sourceDay(),sourceDay({type:'OTHER',pairingCode:'',dutyReport:null,dutyDebrief:null,legs:[],hotel:'SYNTH-LOOSE-HOTEL',status})]);
   const expected=await f.run(clean),actual=await g.run(loose);assert.equal(actual,expected);assert.equal(g.routes(),1);assert.match(actual,/06:05/);assert.doesNotMatch(actual,/pernoite|pickup|SYNTH-LOOSE-HOTEL/);
+});
+// AAA has no reviewed zone and MAO is off Brasilia: without a stated clock the report time is not an instant to leave by.
+for(const [origin,clockBasis,routes] of [['AAA','unknown',0],['MAO','unknown',0],['BSB','unknown',1],['MAO','brasilia',1]])test(`departure from ${origin} with ${clockBasis} clock ${routes?'keeps':'withholds'} the leave time`,async()=>{
+  const source=sourceDay({base:origin,clockBasis});source.legs[0].origin=origin;const f=realRuntime();const result=await f.run({...sourceRoster([source]),base:origin});
+  assert.equal(f.routes(),routes);if(routes)assert.match(result,/06:05/);else{assert.match(result,/apresentação.*não está confirmada/);assert.doesNotMatch(result,/Saída recomendada|06:05/);}
 });
 for(const report of [null,undefined,''])test(`real ASB missing APZ ${String(report)} does not become midnight`,async()=>{
   const f=realRuntime();const roster=sourceRoster([sourceDay({date:'05/10/2099',dayNumber:5,type:'ASB',pairingCode:'ASB',dutyReport:report,dutyDebrief:'06:00',legs:[]})]);

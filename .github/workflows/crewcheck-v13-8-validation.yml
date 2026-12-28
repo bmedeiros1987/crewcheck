@@ -254,8 +254,12 @@ jobs:
         run: |
           node scripts/regression-escala-contact.mjs
           node scripts/regression-escala-contact-preparation.mjs
+      - name: Validate the printed roster clock before preparation
+        run: node --test scripts/regression-roster-clock-basis.mjs
       - name: Prepare current CrewCheck sources
         run: node scripts/v139/apply.mjs 2>&1 | tee "$RUNNER_TEMP/crewcheck-prepare.log"
+      - name: Validate the printed roster clock after preparation
+        run: node --test scripts/regression-roster-clock-basis.mjs
       - name: Validate central Escala contact after preparation
         run: |
           node scripts/regression-escala-contact.mjs

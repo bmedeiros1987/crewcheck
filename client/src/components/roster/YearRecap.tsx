@@ -14,6 +14,7 @@ import { listArchivedRosters } from '@/lib/rosterArchive';
 import { loadStayEditor } from '@/lib/stayEditorStore';
 import { buildYearRecap, countLabel, hoursLabel, monthName, periodLabel, recapChanges, recapDays, recapOpening, recapPeriods, recapTitle, type MonthChange, type MoneyDelta, type Ranking, type RecapPoint, type RosterChanges, type SavedStay, type YearRecap as Recap } from '@/lib/yearRecap';
 import { downloadYearRecap, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
+import { RecapMagnitudeCard } from './RecapMagnitudeCard';
 import './year-recap.css';
 
 type Props = {
@@ -154,6 +155,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
         {totals.extras > 0 && <div><dt>Voos como extra</dt><dd>{totals.extras}</dd></div>}
       </dl>
     </> },
+    { id: 'milestones', body: <RecapMagnitudeCard key={period} km={totals.km} hours={totals.hours} active={card === 1}/> },
     { id: 'map', body: <><h2>Por onde passei</h2>{renderMap(recap.airports, recap.segments)}</> },
     ...recap.rankings.map((ranking) => ({ id: ranking.id, body: <RankingCard key={`${period}-${ranking.id}`} ranking={ranking}/> })),
     ...(recap.records.length ? [{ id: 'records', body: <><h2>Recordes</h2><dl className="cc-recap-records">{recap.records.map((record) => <div key={record.title}><dt>{record.title}</dt><dd>{record.value}<small>{record.detail}</small></dd></div>)}</dl></> }] : []),
