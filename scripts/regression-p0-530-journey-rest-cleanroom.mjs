@@ -157,10 +157,10 @@ const journeyRest = (events) => events.filter((event) => event.kind === 'journey
 // Overnight-length interval inside one published day: the label may say it is
 // away from the base, but the event stays a journey-rest with the same evidence.
 {
-  const intervalAt = (base, departureTime = '23:30', presentationTime = '22:40') => journeyRest(buildCanonicalRosterEvents({
+  const intervalAt = (base, departureTime = '23:30', presentationTime = '22:40', station = 'GRU') => journeyRest(buildCanonicalRosterEvents({
     ...roster([day(syntheticDate, [
-      leg('AWAY-A', 'CNF', 'GRU', '07:20', '08:30'),
-      leg('AWAY-B', 'GRU', 'REC', departureTime, '23:59', { presentationTime }),
+      leg('AWAY-A', 'CNF', station, '07:20', '08:30'),
+      leg('AWAY-B', station, 'REC', departureTime, '23:59', { presentationTime }),
     ], { dutyReport: '06:20', dutyDebrief: null, base })]),
     base,
   }))[0];
@@ -171,6 +171,12 @@ const journeyRest = (events) => events.filter((event) => event.kind === 'journey
   const { awayFromBase, ...evidence } = away;
   assert.deepEqual({ ...evidence, publishedDay: { ...evidence.publishedDay, base: '' } }, { ...intervalAt('GRU'), publishedDay: { ...intervalAt('GRU').publishedDay, base: '' } }, 'only the label differs from the same interval at base');
   assert.equal(intervalAt('GRU').awayFromBase, undefined, 'rest at the published base is not away');
+  const awayAt = (base, station) => intervalAt(base, undefined, undefined, station).awayFromBase;
+  for (const [base, station] of [['SAO', 'CGH'], ['SAO', 'GRU'], ['CGH', 'GRU'], ['GRU', 'CGH'], ['CGH/GRU', 'GRU'], ['SAO', 'VCP'], ['RIO', 'SDU'], ['RIO', 'GIG'], ['GIG', 'SDU'], ['SDU/GIG', 'GIG']]) {
+    assert.equal(awayAt(base, station), undefined, `${station} is not away from the ${base} base`);
+  }
+  for (const [base, station] of [['SAO', 'SDU'], ['RIO', 'CGH'], ['CGH/GRU', 'BSB'], ['BSB', 'CGH']]) assert.equal(awayAt(base, station), true, `${station} is away from the ${base} base`);
+  for (const base of [null, '—', 'N/A', 'BASE', 'A CONFIRMAR']) assert.equal(awayAt(base, 'GRU'), undefined, `unreadable base ${base} claims nothing`);
   assert.equal(intervalAt('').awayFromBase, undefined, 'without a published base nothing is claimed');
   assert.equal(intervalAt('BSB', '15:00', '14:10').awayFromBase, undefined, 'an interval shorter than an overnight keeps its neutral label');
 }

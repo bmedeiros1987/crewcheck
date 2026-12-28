@@ -440,10 +440,16 @@ function legPresentationIsPublished(leg: FlightLeg): boolean {
   return Boolean(presentation) && presentation !== normalizeTime(leg.departureTime);
 }
 
-/** Without a published base there is nothing to compare: the interval keeps its neutral label. */
+const METROPOLITAN_BASES: Record<string, string> = { SAO: 'SAO', GRU: 'SAO', CGH: 'SAO', VCP: 'SAO', RIO: 'RIO', GIG: 'RIO', SDU: 'RIO' };
+
+/**
+ * Airports of one city serve the same base (SAO, RIO, CGH/GRU). VCP is grouped too, so a São Paulo
+ * base never turns it into an overnight. A missing or unreadable base claims nothing: neutral label.
+ */
 function isAwayFromBase(base: string | null | undefined, station: string) {
-  const home = airportCode(base);
-  return /^[A-Z]{3}$/.test(home) && home !== station;
+  const homes = airportCode(base).split('/').map(code => code.trim());
+  const city = (code: string) => METROPOLITAN_BASES[code] || code;
+  return homes.every(code => /^[A-Z]{3}$/.test(code)) && !homes.some(code => city(code) === city(station));
 }
 
 function journeyBoundaryReason(
