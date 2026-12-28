@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const vm=require('node:vm');
 const fs=require('node:fs');
+const ts=require('typescript');
 const {build}=require('esbuild');
 const root=process.cwd();
 const cases=[];
@@ -22,7 +23,7 @@ function locksFixture(){
  const tails=new Map();
  return {names:[],before:null,after:null,request(name,options,callback){
   assert.equal(options.mode,'exclusive');this.names.push(name);
-  const result=(tails.get(name)||Promise.resolve()).then(async()=>{await this.before?.();return callback({name});});
+  const result=(tails.get(name)||Promise.resolve()).then(async()=>{await this.before?.(name);return callback({name});});
   tails.set(name,result.then(()=>undefined,()=>undefined));
   return result.then(value=>{this.after?.();return value;});
  }};
@@ -45,6 +46,25 @@ function fixture(bundle){
 }
 async function test(name,run){await run();cases.push(name);}
 function equalData(actual,expected){assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);}
+function deletionHandlers(){
+ const routes=[
+  ['settings','client/src/pages/Home.tsx',node=>ts.isFunctionDeclaration(node)&&node.name?.text==='deleteAccount'],
+  ['public page','client/src/pages/InfoPage.tsx',(node,ast)=>ts.isArrowFunction(node)&&ts.isJsxExpression(node.parent)&&node.getText(ast).includes("fetch('/api/platform/account/delete'")],
+ ];
+ return routes.map(([route,file,match])=>{
+  const source=fs.readFileSync(file,'utf8');
+  const ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const found=[];
+  function visit(node){
+   if(match(node,ast))found.push(node.getText(ast));
+   ts.forEachChild(node,visit);
+  }
+  visit(ast);
+  assert.equal(found.length,1,file);
+  const script=route==='settings'?found[0]+'\ndeleteAccount()':'('+found[0]+')()';
+  return [route,ts.transpileModule(script,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText];
+ });
+}
 async function main(){
  const result=await build({entryPoints:[path.join(root,'client/src/lib/financialForecastDrafts.ts')],bundle:true,write:false,platform:'node',format:'cjs',logLevel:'silent',plugins:[{name:'synthetic-auth-only',setup(builder){
   builder.onResolve({filter:/^\.\/(authClient|financialStatementLearning)$/},args=>({path:args.path,namespace:'synthetic-auth'}));
@@ -115,7 +135,7 @@ async function main(){
   assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth({amount:'stale'}),second,context)).status,'conflict');
   assert.equal((await f.api.removeForecastDraft('thirteenth','2026',second,context)).status,'conflict');
   assert.equal(f.api.readForecastDraft('thirteenth','2026',context).record.values.amount,'5');
-  assert.ok(f.locks.names.every(name=>name===slot('Account-A','thirteenth','2026')));
+  assert.ok(f.locks.names.every(name=>name===prefix+'Account-A:'));
  });
  await test('save captures caller input before queued lock and does not overwrite another plan',async()=>{
   const f=fixture(bundle),values=thirteenth(),context=f.context();let release;
@@ -246,6 +266,253 @@ async function main(){
   assert.equal((await g.api.saveForecastDraft('thirteenth',thirteenth({amount:'999'}),null,current)).status,'conflict');
   assert.equal(g.api.readForecastDraft('thirteenth','2026',current).record.values.amount,'');
   assert.equal(g.trace.fetch,0);assert.equal(g.trace.events,0);
+ });
+ await test('confirmed erasure waits for in-flight writes of its owner and never blocks another owner',async()=>{
+  const f=fixture(bundle);
+  const ownerA=f.context();
+  const initial=await f.api.saveForecastDraft('thirteenth',thirteenth(),null,ownerA);
+  assert.equal(initial.status,'saved');
+  let release;
+  const hold=new Promise(resolve=>{release=resolve;});
+  f.locks.before=name=>name===prefix+'Account-A:'?hold:undefined;
+  const pending=f.api.saveForecastDraft('vacation',vacation(),null,ownerA);
+  f.switchTo('Account-B');
+  const erase=f.api.eraseDeletedOwnerForecastDrafts('Account-A');
+  assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth({amount:'42'}),null,f.context())).status,'saved');
+  assert.ok(f.storage.data.has(slot('Account-A','thirteenth','2026')));
+  release();
+  assert.equal((await pending).status,'stale');
+  assert.equal(await erase,true);
+  assert.deepEqual([...f.storage.data.keys()],[slot('Account-B','thirteenth','2026')]);
+  assert.equal(await f.api.eraseDeletedOwnerForecastDrafts('Account-A'),true);
+ });
+ await test('erasure handles unavailable storage and never infers an owner',async()=>{
+  const f=fixture(bundle),name=slot('Account-A','vacation','2025-11-01..2026-10-31');
+  f.storage.data.set(name,'malformed synthetic draft');
+  assert.equal(await f.api.eraseDeletedOwnerForecastDrafts(null),false);
+  f.storage.removeFail=true;
+  assert.equal(await f.api.eraseDeletedOwnerForecastDrafts('Account-A'),false);
+  assert.ok(f.storage.data.has(name));
+  f.storage.removeFail=false;f.sandbox.navigator={};
+  assert.equal(await f.api.eraseDeletedOwnerForecastDrafts('Account-A'),true);
+  assert.equal(f.storage.data.has(name),false);
+ });
+ await test('confirmed deletion stops same-document writes even when auth storage keeps the old session',async()=>{
+  const f=fixture(bundle),owner='Account-A',context=f.context();
+  assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth(),null,context)).status,'saved');
+  assert.equal((await f.api.saveForecastDraft('vacation',vacation(),null,context)).status,'saved');
+  let release;
+  const hold=new Promise(resolve=>{release=resolve;});
+  f.locks.before=()=>hold;
+  const queued=f.api.saveForecastDraft('thirteenth',thirteenth({year:'2027'}),null,context);
+  f.storage.onRemove=name=>{if(name===slot(owner,'thirteenth','2026'))throw Error('synthetic partially unavailable storage');};
+  const erased=f.api.eraseDeletedOwnerForecastDrafts(owner);
+  release();
+  assert.equal((await queued).status,'stale');
+  assert.equal(await erased,false);
+  assert.equal(f.storage.data.size,1,'continue erasing other plans of the same owner');
+  assert.equal(f.api.readLatestForecastDraft('thirteenth',context).status,'stale');
+  f.storage.onRemove=null;
+  assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth({year:'2027'}),null,f.context())).status,'stale');
+  assert.equal(await f.api.eraseDeletedOwnerForecastDrafts(owner),true);
+  f.switchTo('Account-B');
+  assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth(),null,f.context())).status,'saved');
+ });
+ const recordsBundle=(await build({entryPoints:[path.join(root,'client/src/lib/deletedAccountRecords.ts')],bundle:true,write:false,format:'cjs',platform:'browser',logLevel:'silent'})).outputFiles[0].text;
+ for(const [route,handler] of deletionHandlers()){
+  await test(route+' erases only the acknowledged owner across response and session changes',async()=>{
+   const scenarios=['success','network','unconfirmed','switch-before','late-success','late-failure','late-return','blocked-cleanup','switch-during-prompt','switch-during-erasure','blocked-auth-read','blocked-auth-after-response','blocked-auth-remove'];
+   scenarios.push('switch-during-records-cleanup','blocked-records-cleanup');
+   scenarios.push('diverged-session','unproven-owner','switch-during-proof','late-partial-login');
+   for(const scenario of scenarios){
+    const f=fixture(bundle),ownerA='Account-A',ownerB='Account-A:other';
+    const tokenKey='crewcheck_auth_token',userKey='crewcheck_auth_user';
+    const store=new Proxy(f.storage,{
+     ownKeys:()=>[...f.storage.data.keys()],
+     getOwnPropertyDescriptor:(_,name)=>f.storage.data.has(name)?{enumerable:true,configurable:true}:undefined,
+    });
+    const login=owner=>{f.switchTo(owner);store.setItem(tokenKey,'fixture-'+owner);store.setItem(userKey,JSON.stringify({id:owner}));};
+    for(const owner of [ownerA,ownerB]){
+     login(owner);
+     const ctx=f.context();
+     assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth(),null,ctx)).status,'saved');
+     assert.equal((await f.api.saveForecastDraft('vacation',vacation(),null,ctx)).status,'saved');
+    }
+    login(ownerA);
+    let logoutObserved;
+    const logout=new Promise(resolve=>{logoutObserved=resolve;});
+    f.storage.afterRemove=name=>{if(name===tokenKey){f.switchTo('', '');logoutObserved();}};
+    const cachePrefix='crewcheck_financial_calculation_cache_v1:';
+    const cacheKey=owner=>cachePrefix+encodeURIComponent(owner)+':2026-12:qa';
+    store.setItem(cacheKey(ownerA),'compute-A');store.setItem(cacheKey(ownerB),'compute-B');
+    const originalDrafts=[...f.storage.data].filter(([name])=>name.startsWith(prefix));
+    const currentUser=()=>JSON.parse(store.getItem(userKey)||'null');
+    const getToken=()=>store.getItem(tokenKey);
+    const captureAuthSession=()=>{
+     const owner=currentUser()?.id,token=store.getItem(tokenKey),generation=f.state.generation;
+     return {token,isCurrent:()=>generation===f.state.generation&&currentUser()?.id===owner&&store.getItem(tokenKey)===token};
+    };
+    // Same contract as the real helper: the answer belongs to the captured credential.
+    const confirmDeletionOwner=async session=>{
+     if(scenario==='switch-during-proof')login(ownerB);
+     if(!session.isCurrent())return {status:'changed'};
+     if(scenario==='unproven-owner')return {status:'unavailable'};
+     const owner=session.token.slice('fixture-'.length);
+     return owner===currentUser()?.id?{status:'confirmed',owner,email:owner+'@example.invalid'}:{status:'mismatch'};
+    };
+    if(scenario==='diverged-session')store.setItem(tokenKey,'fixture-'+ownerB);
+    const messages=[];
+    const location={href:'',assign(url){this.href=url;}};
+    let requests=0,confirmations=0,resume;
+    const request=()=>{
+     requests++;assert.equal(currentUser()?.id,ownerA);
+     if(scenario==='network')return Promise.reject(Error('synthetic network failure'));
+     if(scenario.startsWith('late-'))return new Promise(resolve=>{resume=resolve;});
+     if(scenario==='blocked-auth-after-response')f.storage.onGet=name=>{if(name===tokenKey)throw Error('synthetic authentication storage failure');};
+     return Promise.resolve({ok:true,deleted:scenario!=='unconfirmed',...(scenario==='switch-during-prompt'?{manageGooglePlayUrl:'https://example.invalid/manage'}:{})});
+    };
+    const confirm=()=>{
+     confirmations++;
+     if(scenario==='switch-before'||scenario==='switch-during-prompt'&&confirmations===2)login(ownerB);
+     return true;
+    };
+    const prompt=()=>'EXCLUIR';
+    if(scenario==='blocked-cleanup')f.storage.onRemove=name=>{if(name.startsWith(prefix+ownerA+':'))throw Error('synthetic cleanup failure');};
+    if(scenario==='switch-during-erasure')f.locks.before=()=>login(ownerB);
+    if(scenario==='blocked-auth-read')f.storage.onGet=name=>{if(name===tokenKey)throw Error('synthetic authentication storage failure');};
+    if(scenario==='blocked-auth-remove')f.storage.onRemove=name=>{if(name===tokenKey)throw Error('synthetic authentication storage failure');};
+    const ownRecords=owner=>['crewcheck_duty_choices_v1:'+owner,'crewcheck_financial_settings_v1:'+encodeURIComponent(owner)+':crewcheck_act_fleet',
+     'crewcheck_local_history_v11_'+owner.toLowerCase().replace(/[^a-z0-9_-]+/g,'_'),'crewcheck:text-size:v1:'+encodeURIComponent(owner)];
+    const sharedRecords=['crewcheck_iflight_push_enabled','crewcheck_last_geo','crewcheck_google_calendar_settings','crewcheck_theme_mode'];
+    for(const name of [...ownRecords(ownerA),...ownRecords(ownerB),...sharedRecords])store.setItem(name,'synthetic');
+    const openRoster=['crewcheck_latest_roster_bundle','crewcheck_roster_sync_latest_v108134'];
+    for(const name of openRoster)store.setItem(name,'synthetic');
+    if(scenario==='switch-during-records-cleanup')f.storage.onRemove=name=>{if(name===ownRecords(ownerA)[0])login(ownerB);};
+    if(scenario==='blocked-records-cleanup')f.storage.onRemove=name=>{if(name===ownRecords(ownerA)[0])throw Error('synthetic record cleanup failure');};
+    const recordsModule={exports:{}};
+    vm.runInNewContext(recordsBundle,{module:recordsModule,exports:recordsModule.exports,localStorage:store,sessionStorage:new StorageFixture(),window:{addEventListener(){}}});
+    const {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster}=recordsModule.exports;
+    const archivesErased=[];
+    const execution=vm.runInNewContext(handler,{
+     eraseRosterArchive:async owner=>{if(scenario==='success')assert.equal(store.getItem(tokenKey),null,'the session closes before the archive erasure');archivesErased.push(owner);return true;},
+     deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster,
+     captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT:'synthetic mismatch',DELETION_UNAVAILABLE_TEXT:'synthetic unavailable',financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
+     eraseDeletedOwnerForecastDrafts:f.api.eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX:prefix,
+     FINANCIAL_CACHE_PREFIX:cachePrefix,
+     eraseFinancialCalculationCache:(owner,storage)=>{assert.equal(owner,ownerA);storage.removeItem(cacheKey(owner));return true;},
+
+     window:{localStorage:store,location,confirm,prompt,open:()=>assert.fail('no external links')},localStorage:store,confirm,prompt,
+     alert:text=>messages.push(text),toast:{error:text=>messages.push(text)},
+     expectedAccountHeader:email=>({'x-crewcheck-expected-account':email}),
+     deleteCrewCheckAccount:(confirmation,account)=>{assert.equal(account,ownerA+'@example.invalid');return request();},
+     fetch:async(url,options)=>{
+      assert.equal(url,'/api/platform/account/delete');
+      assert.equal(options.headers.authorization,'Bearer fixture-'+ownerA);
+      assert.equal(options.headers['x-crewcheck-expected-account'],ownerA+'@example.invalid');
+      const payload=await request();
+      return {status:payload.ok?200:503,ok:payload.ok,json:async()=>payload};
+     },
+    });
+    if(scenario.startsWith('late-')){
+     // The deletion request leaves only after the owner is confirmed.
+     await new Promise(resolve=>setImmediate(resolve));
+     assert.equal(typeof resume,'function');
+     // Another tab stored the new credential, but its identity write failed.
+     if(scenario==='late-partial-login'){f.state.generation++;store.setItem(tokenKey,'fixture-'+ownerB);}
+     else login(ownerB);
+     const confirmed=scenario!=='late-failure';
+     if(scenario==='late-return'){
+      login(ownerA);
+      let release;
+      const hold=new Promise(resolve=>{release=resolve;});
+      f.locks.before=()=>hold;
+      const pending=f.api.saveForecastDraft('thirteenth',thirteenth({year:'2027'}),null,f.context());
+      resume({ok:true,deleted:true});
+      let timer;
+      const expired=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1000);});
+      const closed=await Promise.race([logout.then(()=>true),expired]);
+      clearTimeout(timer);
+      release();
+      assert.equal(closed,true,'also close a new session of the deleted owner before waiting for the lock');
+      assert.equal((await pending).status,'stale');
+      assert.equal(store.getItem(slot(ownerA,'thirteenth','2027')),null);
+     }else resume({ok:confirmed,deleted:confirmed,manageGooglePlayUrl:'https://example.invalid/manage'});
+    }
+    await execution;
+    if(scenario.startsWith('blocked-auth-'))f.storage.onGet=null;
+    const deletesOwn=['success','late-partial-login','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup','blocked-records-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
+    if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:[],scenario+': old-roster archive');
+    const erasesRecords=deletesOwn||['blocked-cleanup'].includes(scenario);
+    for(const [i,name] of ownRecords(ownerA).entries())assert.equal(store.getItem(name),erasesRecords&&!(scenario==='blocked-records-cleanup'&&i===0)?null:'synthetic',scenario+': '+name);
+    for(const name of [...ownRecords(ownerB),...sharedRecords])assert.equal(store.getItem(name),'synthetic',scenario+': '+name+' belongs to another account or to nobody provable');
+    if(['success','late-return','blocked-cleanup'].includes(scenario))for(const name of openRoster)assert.equal(store.getItem(name),null,scenario);
+    for(const [name,value] of originalDrafts)assert.equal(store.getItem(name),deletesOwn&&name.startsWith(prefix+ownerA+':')?null:value,scenario);
+    assert.equal(store.getItem(cacheKey(ownerB)),'compute-B',scenario);
+    assert.equal(store.getItem(cacheKey(ownerA)),deletesOwn||scenario==='blocked-cleanup'?null:'compute-A',scenario);
+    assert.equal(requests,['switch-before','blocked-auth-read','diverged-session','switch-during-proof','unproven-owner'].includes(scenario)?0:1);
+    if(scenario==='diverged-session')assert.deepEqual(messages,['synthetic mismatch']);
+    if(['diverged-session','late-partial-login'].includes(scenario)){
+     assert.equal(currentUser().id,ownerA);for(const name of openRoster)assert.equal(store.getItem(name),'synthetic',scenario);
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerB,'the other credential stays');assert.equal(location.href,'');
+    }
+    if(scenario==='unproven-owner'){
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerA);assert.equal(location.href,'');assert.deepEqual(messages,['synthetic unavailable']);
+     for(const name of openRoster)assert.equal(store.getItem(name),'synthetic',scenario);
+    }
+    if(['switch-during-proof','switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup'].includes(scenario)){
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerB);
+     assert.equal(location.href,'');
+     // The second dialog comes after the deletion notice of the account that was still open.
+     if(scenario!=='switch-during-prompt')assert.deepEqual(messages,[]);
+    }
+    if(['network','unconfirmed','blocked-auth-read'].includes(scenario)){
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerA);
+     assert.equal(location.href,'');
+     assert.equal(messages.length,1);
+    }
+    if(['success','blocked-cleanup','late-return','blocked-records-cleanup'].includes(scenario)){
+     assert.equal(store.getItem(tokenKey),null);
+     assert.equal(location.href,'/login');
+    }
+    if(['blocked-auth-after-response','blocked-auth-remove'].includes(scenario)){
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerA);
+     assert.equal(location.href,'');assert.deepEqual(messages,[]);
+     assert.equal(f.api.readLatestForecastDraft('thirteenth',f.context()).status,'stale');
+     assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth({year:'2027'}),null,f.context())).status,'stale');
+     login(ownerB);
+     assert.equal(f.api.readForecastDraft('thirteenth','2026',f.context()).status,'found');
+    }
+    if(scenario==='blocked-cleanup')assert(messages.some(text=>/dados financeiros ficou pendente/.test(text)));
+    if(scenario==='blocked-records-cleanup')assert(messages.some(text=>/dados locais desta conta ficou pendente/.test(text)));
+    if(scenario==='success')assert(messages.some(text=>/sem conta identificada foram mantidos/.test(text)),'never claims a complete cleanup');
+   }
+  });
+ }
+ await test('a cookie-only deletion never assigns local financial data to an unverified owner',async()=>{
+  for(const [route,handler] of deletionHandlers())for(const token of [null,'   ']){
+   const storage=new StorageFixture();
+   const cachedOwners=[],draftOwners=[],archiveOwners=[],recordOwners=[],notices=[];
+   await vm.runInNewContext(handler,{
+    captureAuthSession:()=>({token,isCurrent:()=>true}),confirmDeletionOwner:async()=>({status:'identified',email:'server@example.invalid'}),DELETION_MISMATCH_TEXT:'',DELETION_UNAVAILABLE_TEXT:'',expectedAccountHeader:email=>({'x-crewcheck-expected-account':email}),
+    getStoredUser:()=>({id:'synthetic-local-owner'}),getToken:()=>token,
+    eraseFinancialCalculationCache:owner=>{cachedOwners.push(owner);return true;},
+    eraseDeletedOwnerForecastDrafts:async owner=>{draftOwners.push(owner);return false;},
+    eraseRosterArchive:async owner=>{archiveOwners.push(owner);return false;},
+    eraseDeletedAccountRecords:owner=>{recordOwners.push(owner);return {cleared:false,unidentified:true};},deletedAccountNotice:()=>'pendente',eraseOpenRoster:()=>assert.fail('unproven session'),
+    financialRateOwner:()=>'synthetic-local-owner',localStorage:storage,confirm:()=>true,prompt:()=>'EXCLUIR',deleteCrewCheckAccount:async(_confirmation,account)=>{assert.equal(account,'server@example.invalid');return {ok:true,deleted:true};},toast:{error:assert.fail,message:assert.fail},
+    window:{confirm:()=>true,prompt:()=>'EXCLUIR',localStorage:storage,location:{href:'',assign(){}}},
+    alert:text=>notices.push(text),
+    fetch:async(_url,request)=>{
+     assert.equal(request.credentials,'include');
+     assert.equal(request.headers.authorization,undefined);
+     assert.equal(request.headers['x-crewcheck-expected-account'],'server@example.invalid','the account the server named');
+     return {status:200,ok:true,json:async()=>({ok:true,deleted:true})};
+    },
+   });
+   assert.deepEqual(cachedOwners,[]);assert.deepEqual(recordOwners,[null]);if(!token)assert.match(notices.at(-1),/pendente/);
+   assert.deepEqual(draftOwners,[null]);
+   assert.deepEqual(archiveOwners,handler.includes('eraseRosterArchive')?[null]:[]);
+  }
  });
  const source=fs.readFileSync(path.join(root,'client/src/lib/financialForecastDrafts.ts'),'utf8');
  assert.doesNotMatch(source,/\bfetch\s*\(|dispatchEvent\s*\(|crewcheck:financial-config-changed|crewcheck_financial_month_settings/);

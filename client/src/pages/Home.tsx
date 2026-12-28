@@ -129,7 +129,7 @@ import {
 import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getPublishedDutyLimitSummary, type ComplianceResult } from '@/lib/complianceEngine';
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
 import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
-import { captureAuthSession } from '@/lib/authClient';
+import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT } from '@/lib/authClient';
 import { radarProviderLines } from '@/lib/radarAdminDiagnostics';
 import { exportReport, PdfExportSessionChanged } from '@/lib/pdfExport';
 import { RosterFridgeValidationError } from '@/lib/rosterFridgePdf';
@@ -166,7 +166,9 @@ import ThirteenthForecast from '@/components/finance/ThirteenthForecast';
 import SalaryBreakdownChart, { salaryDeductionEvidence } from '@/components/finance/SalaryBreakdownChart';
 import FinancialScreen, {useFinancialScreen} from '@/components/finance/FinancialScreen';
 import { nextAllowancePayment, type NextPayment } from '@/lib/nextFinancialPayment';
-import {createFinancialCalculationCache,financialInputSignature} from '@/lib/financialCalculationCache';
+import {createFinancialCalculationCache,financialInputSignature,eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
+import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
+import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
 import {readMonthlyFinancialSettings} from '@/lib/financialMonthlySettings';
 import {applyMonthlySalaryInputs} from '@/lib/monthlySalaryInputs';
 import PersonalAllowanceReference from '@/components/finance/PersonalAllowanceReference';
@@ -3598,16 +3600,51 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     reader.readAsDataURL(file);
   }
   async function deleteAccount() {
-    if (!confirm('Excluir permanentemente sua conta, escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.')) return;
-    const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
-    if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
+    let deletionSession:ReturnType<typeof captureAuthSession>|undefined;
     try {
-      const result = await deleteCrewCheckAccount(confirmation);
-      if (result.manageGooglePlayUrl && confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')) window.open(result.manageGooglePlayUrl, '_blank', 'noopener,noreferrer');
-      try { Object.keys(localStorage).filter((key) => key.startsWith('crewcheck_') || key.startsWith('crewcheck:')).forEach((key) => localStorage.removeItem(key)); } catch {}
-      window.location.assign('/login');
-    } catch {
-      toast.error('Não foi possível concluir a exclusão agora. Nenhum dado foi removido.');
+      deletionSession=captureAuthSession();
+      // The server says, now, whose account this session would delete. It comes before the dialogs, because the
+      // person confirms that account by name; the request repeats it and the server refuses any other session.
+      const proof=await confirmDeletionOwner(deletionSession);
+      if(proof.status==='mismatch'){toast.error(DELETION_MISMATCH_TEXT);return;}
+      // Deleting cannot be undone: without the server's answer nothing is requested.
+      if(proof.status==='unavailable'||proof.status==='expired'){toast.error(DELETION_UNAVAILABLE_TEXT);return;}
+      if(proof.status==='changed'||!deletionSession.isCurrent())return;
+      if (!confirm(`Excluir permanentemente a conta ${proof.email}, com escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.`)||!deletionSession.isCurrent()) return;
+      const confirmation = prompt(`Conta que será excluída: ${proof.email}. Para confirmar, digite EXCLUIR`) || '';
+      if(!deletionSession.isCurrent())return;
+      if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
+      const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
+      const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;
+      const result = await deleteCrewCheckAccount(confirmation,proof.email);
+      if(result?.ok!==true||result?.deleted!==true)throw Error('ACCOUNT_DELETION_UNCONFIRMED');
+      let signedOut:ReturnType<typeof captureAuthSession>|undefined;
+      try {
+        const current=captureAuthSession();
+        const initiatedHere=deletionSession.isCurrent();
+        // A return to the deleted session can still have queued draft writes. Another
+        // credential beside the same stored identity may belong to someone else.
+        if((initiatedHere||(deletingOwner&&current.token===deletionSession.token&&financialRateOwner()===deletingOwner))&&current.isCurrent()){
+          if(deletingOwner)eraseOpenRoster();
+          localStorage.removeItem('crewcheck_auth_token');
+          if(!getToken())localStorage.removeItem('crewcheck_auth_user');
+          signedOut=captureAuthSession();
+        }
+      } catch {}
+      const records=eraseDeletedAccountRecords(deletingOwner,deletingEmail,localStorage);
+      let cacheCleared=false;
+      try { cacheCleared=typeof deletingOwner==='string'&&eraseFinancialCalculationCache(deletingOwner,localStorage); } catch {}
+      const cleared=await eraseDeletedOwnerForecastDrafts(deletingOwner);
+      if(!signedOut?.isCurrent()||signedOut.token)return;
+      const notice=deletedAccountNotice(cleared&&cacheCleared,records);
+      if(notice)alert('Conta excluída. '+notice);
+      if(!signedOut.isCurrent())return;
+      if(result.manageGooglePlayUrl&&confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')&&signedOut.isCurrent())window.open(result.manageGooglePlayUrl,'_blank','noopener,noreferrer');
+      if(signedOut.isCurrent())window.location.assign('/login');
+    } catch (error) {
+      try {
+        if(!deletionSession||deletionSession.isCurrent())toast.error((error as {status?:number}|null)?.status===409?DELETION_MISMATCH_TEXT:'Não foi possível confirmar a exclusão agora.');
+      } catch {}
     }
   }
   const profileName = useConfirmedProfileName(String(user?.name || user?.email?.split('@')[0] || 'Tripulante CrewCheck'));
