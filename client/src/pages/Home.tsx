@@ -1867,7 +1867,8 @@ type BrowserRadarRecord = {
   signature: string; serial: number; bytes: string; snapshot: RadarSnapshot;
 };
 const browserRadarResponses = new Map<string, BrowserRadarRecord>();
-const browserRadarInvalidations = new Map<string, { value: number }>();
+// `refused`: the saved reading a definitive refusal answered; a later failure never restores it.
+const browserRadarInvalidations = new Map<string, { value: number; refused?: string }>();
 function browserRadarGeneration(key: string) {
   let generation = browserRadarInvalidations.get(key);
   if (!generation) {
@@ -2053,8 +2054,12 @@ async function fetchRadarSnapshot(event: ZeroLeg, force = false): Promise<RadarS
     || (browserContext.signatures !== null && !browserRadarContextIsCurrent(browserContext)) || browserSignature !== browserRadarSignature(event)
     || (browserRadarInvalidations.get(browserKey) !== browserGeneration || browserGeneration.value !== browserInvalidation) || storage.get(browserKey, 'null') !== browserBytes)
     return { ...gateQuerySuppressed({ reason: 'response-context-expired' }), httpStatus: payload.httpStatus };
-  if (payload?.ok !== true || payload?.querySuppressed) return payload;
-  if (payload?.ok && !radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS).allowed) return gateQuerySuppressed(radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS));
+  const refuse = (answer: RadarSnapshot) => {
+    if (!radarFailureKeepsReading(answer)) { browserGeneration.refused = browserBytes; invalidateBrowserRadarResponse(browserKey); }
+    return answer;
+  };
+  if (payload?.ok !== true || payload?.querySuppressed) return refuse(payload);
+  if (payload?.ok && !radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS).allowed) return refuse(gateQuerySuppressed(radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS)));
   const snapshot = saveRadarSnapshot(event, payload, readTicket, new Date().toISOString(), false);
   const bytes = JSON.stringify(snapshot);
   // Sole writer: neither events, a generic saver nor caller-supplied owners can
@@ -2084,7 +2089,7 @@ function useRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
     };
     window.addEventListener('crewcheck:radar-updated', onRadar as EventListener);
     const needsRefresh = event.kind === 'flight' && !event.placeholder && (!cached?.updatedAt || Date.now() - cached.updatedAt > RADAR_CARD_REFRESH_MS);
-    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
+    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) && browserRadarGeneration(key).refused !== storage.get(key, 'null') ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
     return () => { alive = false; window.removeEventListener('crewcheck:radar-updated', onRadar as EventListener); };
   }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
   return snapshot;

@@ -175,6 +175,8 @@ try {
   await press();await gateIs('29');await page.clock.fastForward(30*60*1000+10);await settle();await gateIs('Não confirmado');assert.equal(await kept.count(),0,'the original receipt still expires');
   for(const [extra,status] of [[{querySuppressed:true,queryReason:'source-other-occurrence'},200],[{querySuppressed:true,queryReason:'occurrence-unverified'},200],[{},403]]){
    await queryGate('31');await gateIs('31');await press(extra,status);await gateIs('Não confirmado');assert.equal(await kept.count(),0);
+   // A later failure cannot bring back what was refused; only a new accepted answer can.
+   await press({},503);await gateIs('Não confirmado');assert.equal(await kept.count(),0);
   }
   // The roster card: a reading older than five minutes is refreshed, and a failure does not erase it.
   const cardIs=async value=>{await settle();assert.equal(await page.locator('[data-card-gate]').innerText(),value)};
@@ -182,6 +184,7 @@ try {
    await queryGate('33');await page.evaluate(()=>window.unmountRadar());await settle();await page.clock.fastForward(6*60*1000);
    const n=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,n);await cardIs('33');
    await page.evaluate(([n,e,s])=>window.fail(n,e,s),[n,extra,status]);await cardIs(left);
+   if(left!=='33'){await page.evaluate(()=>window.unmountRadar());await settle();const again=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,again);await page.evaluate(n=>window.fail(n,{},503),again);await cardIs(left);}
    const back=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,back);await reply(back,'34');
   }
   // A delayed JSON body refutes the old two-RAF-only barrier without changing
