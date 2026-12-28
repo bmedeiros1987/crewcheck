@@ -76,6 +76,23 @@ export function publishedRestWindowInRow(row: unknown, code: unknown): Published
   return match && (match[3].includes('(') || match[3] > match[2]) ? { start: match[2], end: match[3] } : undefined;
 }
 
+/**
+ * The account copy of a roster keeps no source text, so clocks found only in a Roster Report row must become a field
+ * before that text is dropped. Reads nothing new: same reader the card uses, never a duty, never replacing a stored window.
+ */
+export function keepPublishedRestWindows(roster: CrewRoster): CrewRoster {
+  if (!Array.isArray(roster?.days)) return roster;
+  let changed = false;
+  const days = roster.days.map(day => {
+    if (day.publishedRestWindow || day.legs?.length) return day;
+    const window = publishedRestWindowInRow(day.rawText, day.pairingCode || day.type);
+    if (!window) return day;
+    changed = true;
+    return { ...day, publishedRestWindow: window };
+  });
+  return changed ? { ...roster, days } : roster;
+}
+
 export function attachPublishedFreeDayTimeZone(roster: CrewRoster): CrewRoster {
   const offsets = Array.from(String(roster.rawText || '').matchAll(/Timezone\s*([+\-−]\d{1,2})(?::([0-5]\d))?\s*:/gi), match => {
     const hours = Number(match[1].replace('−', '-')), minutes = Number(match[2] || 0);
