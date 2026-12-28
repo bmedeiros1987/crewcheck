@@ -9,7 +9,7 @@ const MIN = 60_000, HOUR = 60 * MIN;
 const flight = (utc, number = 'LA9901') => ({ flight: number, origin: 'GRU', destination: 'REC', scheduledDepartureUtc: utc });
 let now, calls;
 const answer = async () => { calls++; return { ok: true, gate: '12', latencyMs: 5 }; };
-const setup = (options = {}) => { calls = 0; return createRadarQuotaGuard({ provider: 'airlabs', now: () => now, env: {}, ...options }); };
+const setup = (options = {}) => { calls = 0; return createRadarQuotaGuard({ provider: 'airlabs', now: () => now, env: {}, pool: fakePool(), ...options }); };
 function fakePool({ broken = false } = {}) {
   const table = new Map(); let lock = Promise.resolve();
   return { table, async getConnection() {
@@ -85,7 +85,7 @@ function fakePool({ broken = false } = {}) {
   for (const until of [1, 2, 3]) { let asked = 0, left = 0; seen = await once(async () => { left++; return { ok: true }; }, () => ++asked <= until); assert.equal(left, 0); assert.equal(seen.spent, 0, `time ran out at check ${until + 1}`); }
   // Given back once, on the day it was taken from.
   const ledgerPool = fakePool(), ledger = createRadarQuotaLedger({ provider: 'airlabs', pool: ledgerPool, now: () => now, env: {} }), ticket = {};
-  await ledger.reserve(false, true, ticket); now += 24 * HOUR;
+  await ledger.reserve(false, ticket); now += 24 * HOUR;
   assert.deepEqual((await Promise.all([1, 2, 3].map(() => ledger.release(ticket)))).filter(Boolean).length, 1); assert.equal(count(ledgerPool), 0); assert.equal(await ledger.release({}), false);
 }
 // First key without a usable answer and the database away: a recent gate of the second key is shown, with no request and no count.
@@ -129,7 +129,7 @@ function fakePool({ broken = false } = {}) {
   assert.deepEqual([saved('2026-12-27'), saved('2026-12-28')], [3, 1]); assert.deepEqual([quota.usage('airlabs').today, quota.usage('airlabs').last31Days], [1, 4]);
   // An older answer arriving last does not replace the newer count.
   const ledger = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool(), now: () => now, env: {} }), ticket = {};
-  const older = await ledger.reserve(false, true, ticket), newer = await ledger.reserve(false, true); await ledger.release(ticket);
+  const older = await ledger.reserve(false, ticket), newer = await ledger.reserve(false); await ledger.release(ticket);
   assert(older.count.order < newer.count.order && newer.count.order < ticket.count.order); assert.deepEqual([older.count.today, newer.count.today, ticket.count.today], [1, 2, 1]);
 }
 // Early copy older than 30 minutes is never presented as current, and costs nothing.
@@ -173,22 +173,51 @@ function fakePool({ broken = false } = {}) {
   assert.equal(total, 950, 'any 31 days stay under the 1,000 plan');
   assert.equal((await ledger().reserve()).reason, 'monthly-limit');
   now += 24 * HOUR; assert.equal((await ledger().reserve()).ok, true, 'the oldest day leaves the window');
-  const early = createRadarQuotaLedger({ provider: 'airlabs', now: () => now, env: {} }); let used = 0;
+  const early = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool(), now: () => now, env: {} }); let used = 0;
   while ((await early.reserve(true)).ok) used++;
   assert.equal(used, 20, 'early reads leave most of the day for flights near departure');
   assert.equal((await early.reserve(false)).ok, true);
-  const offline = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool({ broken: true }), now: () => now, env: { AIRLABS_DAILY_LIMIT: '2' } });
+  // Sources without a known plan keep their limit per process while the database is away.
+  const offline = createRadarQuotaLedger({ provider: 'aviationstack', pool: fakePool({ broken: true }), now: () => now, env: { AVIATIONSTACK_DAILY_LIMIT: '2' } });
   assert.deepEqual([(await offline.reserve()).ok, (await offline.reserve()).ok, (await offline.reserve()).ok], [true, true, false], 'database outage keeps a limit');
   // Calls made during an outage are added to the saved count when the database returns.
-  const flaky = fakePool(), env = { AIRLABS_DAILY_LIMIT: '3' }; let down = false;
-  const recovering = createRadarQuotaLedger({ provider: 'airlabs', pool: () => { if (down) throw new Error('offline'); return flaky; }, now: () => now, env });
+  const flaky = fakePool(), env = { AVIATIONSTACK_DAILY_LIMIT: '3' }; let down = false;
+  const recovering = createRadarQuotaLedger({ provider: 'aviationstack', pool: () => { if (down) throw new Error('offline'); return flaky; }, now: () => now, env });
   const outcomes = [];
   for (const state of [false, true, false, false]) { down = state; outcomes.push((await recovering.reserve()).ok); }
   assert.deepEqual(outcomes, [true, true, true, false], 'an outage does not forget calls');
   down = true; assert.equal((await recovering.reserve()).ok, false, 'a new outage keeps the known count');
-  const restarted = createRadarQuotaLedger({ provider: 'airlabs', pool: flaky, now: () => now, env });
+  const restarted = createRadarQuotaLedger({ provider: 'aviationstack', pool: flaky, now: () => now, env });
   assert.equal((await restarted.reserve()).ok, false, 'the recovered count was saved');
   assert.deepEqual(radarQuotaLimits('airlabs', { AIRLABS_DAILY_LIMIT: 'x', AIRLABS_MONTHLY_LIMIT: '500' }), { monthly: 500, daily: 60 });
+}
+// Every AirLabs key needs the saved count, also when called directly and whatever the caller passes. Other sources keep their own rule.
+{
+  const identity = flight('2026-12-27T17:40:00.000Z'), away = [undefined, null, {}, fakePool({ broken: true }), async () => { throw new Error('offline'); }];
+  for (const { provider } of AIRLABS_KEYS) {
+    for (const pool of away) {
+      now = Date.parse('2026-12-27T16:40:00Z'); calls = 0;
+      const quota = createRadarQuota({ now: () => now, env: {}, pool }), guard = createRadarQuotaGuard({ provider, now: () => now, env: {}, pool }), ledger = createRadarQuotaLedger({ provider, now: () => now, env: {}, pool });
+      for (const extra of [{}, { force: true }, { requireDurable: false }, { force: true, requireDurable: false }]) {
+        const direct = await quota.run(provider, identity, { call: answer, ...extra });
+        assert.equal(direct.ok, false); assert.equal(direct.gate, undefined); assert.match(direct.message, /franquia/); assert.equal('ledgerDown' in direct, false);
+        assert.equal((await guard.run(identity, { call: answer, ...extra })).ok, false);
+      }
+      for (const args of [[], [false, false], [true, {}]]) assert.equal((await ledger.reserve(...args)).reason, 'ledger-unavailable');
+      assert.equal(calls, 0, `${provider}: nothing leaves without the saved count`); assert.equal(quota.usage(provider), null);
+    }
+    // A direct call still shows its answer of up to 30 minutes, with the original receipt, and reads again when the database returns.
+    now = Date.parse('2026-12-27T16:40:00Z'); calls = 0; let down = false; const db = fakePool();
+    const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (down) throw new Error('offline'); return db; } }), receipt = now;
+    await quota.run(provider, identity, { call: answer }); down = true; now += 26 * MIN;
+    const kept = await quota.run(provider, identity, { call: answer }); assert.equal(kept.gate, '12'); assert.equal(kept.sourceReceivedAt, receipt); assert.equal(calls, 1);
+    now += 5 * MIN; assert.equal((await quota.run(provider, identity, { call: answer })).gate, undefined); assert.equal(calls, 1);
+    down = false; assert.equal((await quota.run(provider, identity, { call: answer })).gate, '12'); assert.equal(calls, 2); assert.equal(quota.usage(provider).today, 2);
+  }
+  for (const provider of ['aviationstack', 'aerodatabox']) {
+    calls = 0; const quota = createRadarQuota({ now: () => now, env: { [`${provider.toUpperCase()}_DAILY_LIMIT`]: '1' }, pool: fakePool({ broken: true }) });
+    assert.equal((await quota.run(provider, identity, { call: answer })).ok, true); assert.match((await quota.run(provider, flight('2026-12-27T17:40:00.000Z', 'LA9902'), { call: answer })).message, /Limite diário/); assert.equal(calls, 1);
+  }
 }
 // The limit message replaces the call, never a gate.
 {

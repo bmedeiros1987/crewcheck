@@ -17,10 +17,12 @@ const FORCE_MIN_AGE = 3 * MINUTE;
 const STATE_KIND = 'radar-quota';
 export const radarQuotaKey = provider => `radar-quota:v1:${provider}`;
 
+// A plan with a known quota. Its count must be saved before any request: a count kept only in memory restarts with the process.
+const durableOnly = provider => provider.startsWith('airlabs');
 const limit = (value, fallback) => /^\d{1,7}$/.test(String(value ?? '').trim()) ? Number(value) : fallback;
 /** <PROVIDER>_MONTHLY_LIMIT / <PROVIDER>_DAILY_LIMIT. Only AirLabs has a known plan, so only it has a default. */
 export function radarQuotaLimits(provider, env = process.env) {
-  const name = provider.toUpperCase(), known = provider.startsWith('airlabs');
+  const name = provider.toUpperCase(), known = durableOnly(provider);
   return { monthly: limit(env[`${name}_MONTHLY_LIMIT`], known ? 950 : Infinity), daily: limit(env[`${name}_DAILY_LIMIT`], known ? 60 : Infinity) };
 }
 
@@ -48,7 +50,7 @@ function spend(days, at, limits, early) {
   return { ok: !reason, reason, days: kept, today: used + (reason ? 0 : 1), month: month + (reason ? 0 : 1) };
 }
 
-/** Counts each call before it leaves. Without a database the same limits apply per process. */
+/** Counts each call before it leaves. Without a database AirLabs keys are refused, whoever calls; for the other sources the same limits apply per process. */
 export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = process.env }) {
   const STATE_KEY = radarQuotaKey(provider);
   let known = {}, unsaved = {}; // Last saved count; calls made while the database was away.
@@ -69,14 +71,14 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
     return { ...result, count: snapshot(result.days, at, ++order) };
   };
   /** `ticket.canCommit` is asked again after each wait: a slow database must not count a request that can no longer leave. */
-  return Object.freeze({ async reserve(early = false, requireDurable = false, ticket = {}) {
+  return Object.freeze({ async reserve(early = false, ticket = {}) {
     const usable = () => typeof ticket.canCommit !== 'function' || ticket.canCommit() === true;
     const expired = { ok: false, reason: 'not-sent', today: null, month: null };
     const closed=()=>({ok:false,reason:'ledger-unavailable',today:null,month:null});
     let connection, recovered = {};
     try {
       const resolved = typeof pool === 'function' ? await pool() : pool;
-      if (!resolved?.getConnection) return requireDurable ? closed() : reserveLocal(early);
+      if (!resolved?.getConnection) return durableOnly(provider) ? closed() : reserveLocal(early);
       connection = await resolved.getConnection();
       if (!usable()) return expired;
       // Own statement, as in the paid ledger: avoids a lock upgrade deadlock between workers.
@@ -101,7 +103,7 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
     } catch {
       unsaved = add(unsaved, recovered);
       try { await connection?.rollback(); } catch {}
-      return requireDurable ? closed() : reserveLocal(early);
+      return durableOnly(provider) ? closed() : reserveLocal(early);
     } finally {
       connection?.release?.();
     }
@@ -150,7 +152,7 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
     : {...structuredClone(entry.value),cached:true};
   return Object.freeze({
     /** `ready` refuses without spending (cooldown); `call` is the single upstream request. */
-    async run(identity, { call, ready = () => true, force = false, requireDurable = false, cacheOnly = false }) {
+    async run(identity, { call, ready = () => true, force = false, cacheOnly = false }) {
       if (!identity || !Number.isFinite(Date.parse(identity.scheduledDepartureUtc))) return null;
       const key = radarOccurrenceKey(provider, identity), entry = entries.get(key);
       if (cacheOnly) return entry?.value.ok === true && now() - entry.at <= RECEIPT_MAX_AGE ? replay(entry) : null;
@@ -164,7 +166,7 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
         const reusable = entry && now() - entry.at <= RECEIPT_MAX_AGE;
         if (!ready()) return reusable ? replay(entry) : null;
         const ticket = { canCommit: ready };
-        const spent = await ledger.reserve(plan.early && !force, requireDurable, ticket);
+        const spent = await ledger.reserve(plan.early && !force, ticket);
         if (spent.reason === 'not-sent') return reusable ? replay(entry) : null;
         observe(spent.count);
         if (!spent.ok) {
@@ -201,15 +203,18 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
 
 export function createRadarQuota(options = {}) {
   const guards = new Map(RADAR_QUOTA_PROVIDERS.map(provider => [provider, createRadarQuotaGuard({ ...options, provider })]));
-  const run = (provider, identity, request) => guards.get(provider).run(identity, request);
+  const read = (provider, identity, request) => guards.get(provider).run(identity, request);
   return Object.freeze({
-    run,
+    async run(provider, identity, request) {
+      const result = await read(provider, identity, request);
+      if (!result?.ledgerDown) return result;
+      const { ledgerDown, ...shown } = result; return shown;
+    },
     /** Keys of one source, in order: the next one is read only when the previous could not answer. */
     async runKeys(identity, keys, force = false) {
       let last = null, cacheOnly = false;
       for (const { provider, ready, call } of keys) {
-        // Without the database the count restarts with the process, so no key of a limited plan is read.
-        const result = await run(provider, identity, { ready, call, force, requireDurable: true, cacheOnly });
+        const result = await read(provider, identity, { ready, call, force, cacheOnly });
         if (result?.ledgerDown) {
           // The next key may still hold a recent answer: show it, without a request or a count.
           const { ledgerDown, ...shown } = result;

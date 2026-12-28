@@ -39,7 +39,7 @@ function route(pool, ms) {
 try {
   await reset();
   const main = open(), warm = ledgerOn(main);
-  assert.equal((await warm.reserve(false, true)).ok, true); assert.equal(await total(), 1);
+  assert.equal((await warm.reserve(false)).ok, true); assert.equal(await total(), 1);
   // Row locked past the deadline: no request and nothing saved, on either key.
   const holder = await admin.getConnection();
   await holder.beginTransaction(); await holder.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [KEYS[0]]);
@@ -55,12 +55,12 @@ try {
 
   // Three workers: 90 reservations for a cap of 60, then 12 tickets given back 4 times at once with new reservations in between.
   await reset(); const workers = [open(), open(), open()].map(pool => ledgerOn(pool)), tickets = Array.from({ length: 90 }, () => ({}));
-  const got = await Promise.all(tickets.map((ticket, i) => workers[i % 3].reserve(false, true, ticket)));
+  const got = await Promise.all(tickets.map((ticket, i) => workers[i % 3].reserve(false, ticket)));
   assert.equal(got.filter(item => item.ok).length, 60); assert.equal(await total(), 60);
   const held = tickets.filter((_, i) => got[i].ok).slice(0, 12);
   const [back, extra] = await Promise.all([
     Promise.all(held.flatMap(ticket => [0, 1, 2, 0].map(i => workers[i].release(ticket)))),
-    Promise.all(Array.from({ length: 6 }, (_, i) => workers[i % 3].reserve(false, true, {}))) ]);
+    Promise.all(Array.from({ length: 6 }, (_, i) => workers[i % 3].reserve(false, {}))) ]);
   assert.equal(back.filter(Boolean).length, 12); assert.equal(await total(), 60 - 12 + extra.filter(item => item.ok).length);
 
   // Admin count under parallel reads, a third of them giving back: it ends equal to the saved one and is never below it.
@@ -71,14 +71,14 @@ try {
 
   // Day change in Brasilia (03:00 UTC): the unit returns to the day it was taken from.
   await reset(); let clock = Date.parse('2032-10-15T02:59:59.900Z'); const turning = ledgerOn(main, () => clock), before = {};
-  await turning.reserve(false, true, before); clock += 3_600_000; await turning.reserve(false, true, {});
+  await turning.reserve(false, before); clock += 3_600_000; await turning.reserve(false, {});
   assert.equal(await turning.release(before), true); assert.deepEqual(await days(), { '2032-10-14': 0, '2032-10-15': 1 });
 
   // Give-back that fails, or is saved without an answer: never repeated.
   for (const [name, commit, left] of [
     ['connection lost before commit', real => { real.destroy(); throw Error('synthetic'); }, 2],
     ['answer lost after commit', async real => { await real.commit(); throw Error('synthetic'); }, 1] ]) {
-    await reset(); const ticket = {}; await warm.reserve(false, true, ticket); await warm.reserve(false, true, {});
+    await reset(); const ticket = {}; await warm.reserve(false, ticket); await warm.reserve(false, {});
     assert.equal(await ledgerOn(hooked(open(), commit)).release(ticket), false, name);
     await sleep(100); assert.equal(await warm.release(ticket), false, name); assert.equal(await total(), left, name);
   }
@@ -86,8 +86,8 @@ try {
   await reset(); const unsure = route(hooked(main, async real => { await real.commit(); throw Error('synthetic'); }), 5000);
   assert.equal((await unsure.read()).ok, false); assert.deepEqual(unsure.sent, []); assert.equal(await total(), 1);
   // Restart keeps the count; an outage reads no key.
-  await reset(); const dying = open(); await ledgerOn(dying).reserve(false, true, {}); await dying.end();
-  assert.equal((await ledgerOn(open()).reserve(false, true)).today, 2);
+  await reset(); const dying = open(); await ledgerOn(dying).reserve(false, {}); await dying.end();
+  assert.equal((await ledgerOn(open()).reserve(false)).today, 2);
   const outage = route({ getConnection: async () => { throw Error('offline'); } }, 5000);
   assert.equal((await outage.read()).ok, false); assert.deepEqual(outage.sent, []);
   console.log('PASS AirLabs count on InnoDB: late lock and commit, single give-back, day change, lost answers, restart and outage');
