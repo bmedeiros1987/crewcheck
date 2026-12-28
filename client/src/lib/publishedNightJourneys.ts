@@ -53,8 +53,12 @@ export function publishedNightJourneySequence(
     });
     const operational = first.kind === 'flight' || (!availability && isOperational(first.publishedDay));
     // Preserve flight-interval eligibility; this change does not add APZ/cut to it.
-    const timingKnown = first.kind === 'flight' || (endpoints.start !== null && endpoints.end !== null);
-    const touched = group.flatMap(e => nightTouches(Date.parse(e.startDateTime), Date.parse(e.endDateTime))).map(touch => touch.day);
+    const nightsIn = (reading: (event: CanonicalRosterEvent) => { startDateTime: string; endDateTime: string }) => group
+      .flatMap(event => nightTouches(Date.parse(reading(event).startDateTime), Date.parse(reading(event).endDateTime))).map(touch => touch.day);
+    const touched = nightsIn(event => event);
+    // Undeclared source clock: the night is known only when both readings touch the same nights.
+    const sameNights = !group.some(event => event.clockUnproven) && [...new Set(touched)].join() === [...new Set(nightsIn(event => event.localReading || event))].join();
+    const timingKnown = first.kind === 'flight' ? sameNights : endpoints.start !== null && endpoints.end !== null;
     const night = operational && (first.kind === 'flight' ? touched.length > 0 : isNightDuty(first.publishedDay));
     const nights = touched.length ? touched : [civilDay(start)];
     return { firstNight: Math.min(...nights), lastNight: Math.max(...nights), journeyId: first.journeyId, date: first.date, start, end, night, operational, availability, measured, timingKnown, startProven: endpoints.start, endProven: endpoints.end,

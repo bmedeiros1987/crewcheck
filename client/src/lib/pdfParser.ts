@@ -85,6 +85,8 @@ export interface RosterDay {
   hotel: string | null;
   base: string;
   rawText?: string;
+  /** Relógio dos horários impressos, conforme a fonte declara. Ausente vale como desconhecido. */
+  clockBasis?: import('./rosterClockBasis').RosterClockBasis;
 }
 
 export interface CrewRoster {

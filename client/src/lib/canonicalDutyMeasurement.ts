@@ -1,4 +1,5 @@
 import type { CanonicalRosterEvent } from './canonicalRoster';
+import { clockSpanProven, endClockProven, sourceClockOffset, startClockProven } from './rosterClockBasis';
 
 export type CanonicalDutyMeasurement = {
   state: 'available' | 'incomplete';
@@ -22,10 +23,12 @@ function clock(value: string | null | undefined): string | null {
   const m = String(value || '').match(/^(\d{1,2}):(\d{2})(?:\(\+\d+\))?$/);
   return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? `${m[1].padStart(2, '0')}:${m[2]}` : null;
 }
-function clockNear(reference: number, value: string, direction: 'before' | 'after'): number {
-  // Same BRT reference as canonicalRoster.dateAt; never device-local setters.
-  const iso = new Date(reference - 3 * 60 * 60_000).toISOString().slice(0, 10);
-  let result = Date.parse(`${iso}T${value}:00-03:00`);
+function clockNear(event: CanonicalRosterEvent, value: string, direction: 'before' | 'after'): number {
+  // Same source clock as canonicalRoster (BRT unless declared local); never device-local setters.
+  const reference = Date.parse(direction === 'before' ? event.startDateTime : event.endDateTime);
+  const offset = sourceClockOffset(direction === 'before' ? event.origin : event.destination, event.publishedDay.clockBasis, reference) * 60_000;
+  const iso = new Date(reference + offset).toISOString().slice(0, 10);
+  let result = Date.parse(`${iso}T${value}:00Z`) - offset;
   if (direction === 'before' && result > reference) result -= 24 * 60 * 60_000;
   if (direction === 'after' && result < reference) result += 24 * 60 * 60_000;
   return result;
@@ -83,8 +86,11 @@ export function measureCanonicalDuty(events: readonly CanonicalRosterEvent[], se
     if (!presentation || !explicitPresentation || result.reportSource !== 'published') result.reasons.push('Apresentação publicada não comprovada.');
     if (!debrief || result.debriefSource !== 'published' || last.legIndex !== last.legCount - 1) result.reasons.push('Liberação publicada não comprovada; corte estimado não confirma jornada.');
     if (result.reasons.length) return result;
-    start = clockNear(start, presentation!, 'before');
-    end = clockNear(end, debrief!, 'after');
+    if (!clockSpanProven(first, last)) {
+      result.reasons.push('A escala não informa se os horários são locais ou de Brasília, e esta jornada começa e termina em fusos diferentes.'); return result;
+    }
+    start = clockNear(first, presentation!, 'before');
+    end = clockNear(last, debrief!, 'after');
     if (!reserveDeclared && Date.parse(first.startDateTime) - start > 180 * 60_000) {
       result.reasons.push('Apresentação incompatível com a primeira etapa publicada.'); return result;
     }
@@ -99,7 +105,7 @@ export function measureCanonicalDuty(events: readonly CanonicalRosterEvent[], se
     if (/ASB|RES/.test(code)) {
       const reserveStart = clock(first.publishedDay.dutyReport);
       if (!reserveStart) { result.reasons.push('Início da reserva acionada não comprovado.'); return result; }
-      start = Math.min(start, clockNear(Date.parse(first.startDateTime), reserveStart, 'before'));
+      start = Math.min(start, clockNear(first, reserveStart, 'before'));
     }
     if (/HSB|SOBREAVISO/.test(code)) {
       result.reasons.push('Acionamento/composição e regra de sobreaviso pendentes.'); return result;
@@ -124,7 +130,10 @@ export function publishedFlightClockBounds(group: readonly CanonicalRosterEvent[
     || !Number.isFinite(Date.parse(e.startDateTime)) || !Number.isFinite(Date.parse(e.endDateTime))
     || Date.parse(e.endDateTime) < Date.parse(e.startDateTime)
     || ((e.publishedDay as any).publishedClockEvidence?.legs || e.publishedDay.legs).some((leg: any) => !clock(leg.departureTime) || !clock(leg.arrivalTime)))) return null;
-  return { latestStart: Math.min(...group.map(e => Date.parse(e.startDateTime))), earliestEnd: Math.max(...group.map(e => Date.parse(e.endDateTime))) };
+  if (group.some(e => e.clockUnproven)) return null;
+  // With an undeclared clock, each bound must hold in both readings.
+  return { latestStart: Math.min(...group.map(e => Math.max(Date.parse(e.startDateTime), Date.parse(e.localReading?.startDateTime || e.startDateTime)))),
+    earliestEnd: Math.max(...group.map(e => Math.min(Date.parse(e.endDateTime), Date.parse(e.localReading?.endDateTime || e.endDateTime)))) };
 }
 
 /** Independent published boundaries for free-time proofs. An incomplete duration
@@ -134,10 +143,12 @@ export function publishedDutyEndpoints(events: readonly CanonicalRosterEvent[], 
   const selected = events.find(e => e.id === selectedId);
   if (!selected || !['flight', 'duty'].includes(selected.kind) || !selected.journeyId) return { start: null, end: null };
   const complete = measureCanonicalDuty(events, selectedId);
-  if (complete?.state === 'available') return { start: Date.parse(complete.start!), end: Date.parse(complete.end!) };
   const group = events.filter(e => e.kind === selected.kind && e.journeyId === selected.journeyId)
     .sort((a,b) => Date.parse(a.startDateTime)-Date.parse(b.startDateTime));
   const first = group[0], last = group.at(-1)!;
+  // A proven duration may still have an unproven clock: both ends in the same other time zone.
+  const startProven = startClockProven(first), endProven = endClockProven(last);
+  if (complete?.state === 'available') return { start: startProven ? Date.parse(complete.start!) : null, end: endProven ? Date.parse(complete.end!) : null };
   const firstInstant = Date.parse(first.startDateTime), lastInstant = Date.parse(last.endDateTime);
   if (!Number.isFinite(firstInstant) || !Number.isFinite(lastInstant)) return { start: null, end: null };
   let start: number | null = null, end: number | null = null;
@@ -149,17 +160,17 @@ export function publishedDutyEndpoints(events: readonly CanonicalRosterEvent[], 
     const presentation = clock(first.leg?.presentationTime) || (first.legIndex === 0 ? clock(first.publishedDay.dutyReport) : null);
     const source = first.leg?.presentationTime ? 'published' : first.publishedDay.dutyReportSource;
     if (presentation && source === 'published' && presentation !== clock(first.departure)) {
-      const value = clockNear(firstInstant, presentation, 'before');
+      const value = clockNear(first, presentation, 'before');
       const reserve = /\b(?:ASB|RES|RESERVA|RSV)\b/.test(`${first.publishedDay.type || ''} ${first.publishedDay.pairingCode || ''}`.toUpperCase());
       if (reserve || firstInstant - value <= 180 * 60_000) start = value;
     }
     const release = clock(last.publishedDay.dutyDebrief);
-    if (release && last.publishedDay.dutyDebriefSource === 'published' && last.legIndex === last.legCount - 1) end = clockNear(lastInstant, release, 'after');
+    if (release && last.publishedDay.dutyDebriefSource === 'published' && last.legIndex === last.legCount - 1) end = clockNear(last, release, 'after');
   } else {
     if (clock(first.publishedDay.dutyReport) && first.publishedDay.dutyReportSource === 'published') start = firstInstant;
     // With no start or explicit date-qualified endpoint, do not accept the
     // canonical midnight fallback as evidence of the release's civil day.
     if (start !== null && clock(last.publishedDay.dutyDebrief) && last.publishedDay.dutyDebriefSource === 'published') end = lastInstant;
   }
-  return { start, end };
+  return { start: startProven ? start : null, end: endProven ? end : null };
 }

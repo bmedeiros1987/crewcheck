@@ -36,3 +36,7 @@ The tests exercise every added origin through the canonical roster and Radar cal
 ### BPS (27 Dec 2026)
 
 Radar-only: BPS / SBPS, Porto Seguro, Bahia. [Airport operator](https://www.portoseguro-aero.com.br/caracteristicas-do-aeroporto/), [DECEA ROTAER](https://aisweb.decea.mil.br/index.cfm?codigo=SBPS&i=aerodromos), [IANA zone1970.tab](https://raw.githubusercontent.com/eggert/tz/main/zone1970.tab) map BR-BA to America/Bahia. Use the IANA location, not a fixed offset or personal base.
+
+## Printed roster clock (2026-12-28)
+
+`client/src/lib/rosterClockBasis.ts` reads these zones for one question only: whether a printed roster clock is the same instant in Brasília time and in airport time. When the source does not declare its clock and the two readings differ, the duty total is withheld; it is never replaced by a guess. The converted airport-time chronology runs only for days marked `airport-local`, and no reader sets that mark today. This does not declare an operation domestic or international and changes no payroll, base, rest or legal rule. A station without a reviewed zone keeps the previous reading, as before.

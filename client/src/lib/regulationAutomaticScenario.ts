@@ -6,6 +6,7 @@ import type {CanonicalRosterEvent} from './canonicalRoster';
 import type {LegalProfileSummary} from './actRules';
 import {explicitInstant} from '../../../shared/regulationTemporalScenario.mjs';
 import {publishedDutyEndpoints} from './canonicalDutyMeasurement';
+import {comparableInBrasiliaClock} from './rosterClockBasis';
 
 export const REGULATION_AUTOMATIC_REFERENCE_VERSION='existing-compliance-B1-PS-conditional-2026-11-09.1';
 const clock=(v:unknown):v is string=>typeof v==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -37,8 +38,8 @@ export function regulationAutomaticContext(day:(RosterDay&{regulationJourney?:Ca
  const postFlight=operation==='domestic'?'30':operation==='international'?'45':'';
  const endpoints=scoped&&program?publishedDutyEndpoints(journey,program.id):null;
  const end=endpoints?.end;
- const last=journey.at(-1),scheduledArrival=last&&clock(last.leg?.arrivalTime)?Date.parse(last.endDateTime):NaN;
- const publishedEnd=typeof end==='number'&&Number.isFinite(end)?civil(end):'';
+ const last=journey.at(-1),scheduledArrival=last&&clock(last.leg?.arrivalTime)&&comparableInBrasiliaClock(journey[0],last)?Date.parse(last.endDateTime):NaN;
+ const publishedEnd=typeof end==='number'&&Number.isFinite(end)&&last&&comparableInBrasiliaClock(journey[0],last)?civil(end):'';
  const plannedEnd=publishedEnd||(Number.isFinite(scheduledArrival)&&postFlight?civil(scheduledArrival+Number(postFlight)*60_000):'');
  const form:AutomaticRegulationForm={presentation:report&&date?date+'T'+report:'',offset:'-03:00',composition:automaticCompositionDefault(legs),acclimatization:'acclimatized',postFlight,tasks:'0',taxi:'',delay:'0',operation,plannedEnd,timingChange:'flight-delay',equipment:legs.map(leg=>leg.aircraftType||''),workTypes:legs.map(leg=>leg.workType||'')};
  return {scoped,journey,legs,aircraft,publicationReport,unverifiedReport,form,plannedEndSource:publishedEnd?'published_release':plannedEnd?'scheduled_arrival_plus_scenario_postflight':'missing',scheduledArrival:Number.isFinite(scheduledArrival)?scheduledArrival:null};

@@ -1,6 +1,7 @@
 import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
 import { aimsSourceDateIso, aimsFlightSourceIdentity, newAimsFlightSourceCoverage, finalizeAimsFlightSourceCoverage, mergeAimsFlightSourceCoverage, type AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
 import { capturePublishedFreeDayStart, capturePublishedRestWindow, continuedRestEnd, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { withRosterClockBasis } from './rosterClockBasis';
 /**
  * Parser for "Escala de Tripulante Convertida para padrão AIMS" PDF format.
  * This format has a column-per-day layout extracted as sequential text blocks.
@@ -915,7 +916,7 @@ function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (Crew
 }
 
 function attachVerifiedFlightRoles(roster: CrewRoster): CrewRoster {
-  return attachPublishedFreeDayTimeZone({ ...roster, days: roster.days.map(day => ({ ...day,
+  return attachPublishedFreeDayTimeZone({ ...roster, days: withRosterClockBasis(roster).days.map(day => ({ ...day,
     legs: day.legs.map(leg => ({ ...leg, workTypeSource: AIMS_FLIGHT_ROLE_SOURCE })),
   })) });
 }

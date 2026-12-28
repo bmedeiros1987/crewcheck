@@ -13,6 +13,7 @@ import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type Le
 import { getRosterCodeDefinition } from './rosterCodes';
 import { buildCanonicalRosterEvents, type CanonicalRosterEvent } from './canonicalRoster';
 import { measureCanonicalDuty } from './canonicalDutyMeasurement';
+import { withRosterClockBasis } from './rosterClockBasis';
 import {
   // Importado sob alias de propósito: no estado preparado, o passo v14.3.95
   // injeta dentro de `analyzeCompliance` um `const competenceKey` que é uma
@@ -1950,6 +1951,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     maxNightOps168h: actRules.nightOps.maxIn168h,
     maxConsecutiveNightOps: actRules.nightOps.maxConsecutive,
   };
+  roster = withRosterClockBasis(roster);
   const sortedDays = sortDays(roster.days);
 
   if (legalProfile.confidence === 'baixa') {
