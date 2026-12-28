@@ -65,11 +65,11 @@ async function verifyCivilRestDays(page,openOptions,choice){
    assert.match(await row.innerText(),/Data publicada; ordem no dia não confirmada/);
   }
   await drawn(page,page.locator('[data-roster-event-id="civil-vacation"]').first());assert.match(await page.locator('[data-roster-event-id="civil-vacation"] h3').innerText(),/Férias/);
-  // List rows carry the same clocks as the cards, without the card's grid around them.
-  const clock=format==='list'?'.cc-roster-list-clock strong':'.cc-roster-flight-grid-v1397 b';
+  // List rows carry the same clocks as the cards, on one line and without the card's grid around them.
+  const list=format==='list',clock=list?'.cc-roster-list-clock':'.cc-roster-flight-grid-v1397 b';
   if(format==='list')assert.equal(await page.locator('.cc-roster-days-v1397 .cc-roster-list-row button[aria-expanded="false"]').count(),await page.locator('.cc-roster-days-v1397 [data-roster-event-id]').count(),'every list row starts closed');
-  await drawn(page,page.locator('[data-roster-event-id="civil-dr"]').first());assert.equal(await page.locator('[data-roster-event-id="civil-dr"] '+clock).first().innerText(),'—');
-  await drawn(page,page.locator('[data-roster-event-id="civil-off"]').first());assert.equal(await page.locator('[data-roster-event-id="civil-off"] '+clock).first().innerText(),'19:45');
+  await drawn(page,page.locator('[data-roster-event-id="civil-dr"]').first());assert.equal(await page.locator('[data-roster-event-id="civil-dr"] '+clock).first().innerText(),list?'Sem horário':'—');
+  await drawn(page,page.locator('[data-roster-event-id="civil-off"]').first());assert.equal(await page.locator('[data-roster-event-id="civil-off"] '+clock).first().innerText(),list?'19:45 → 23:15':'19:45');
   const pending=page.locator('section[aria-label="Programações sem instante confirmado"]');assert.equal(await pending.count(),1);await drawn(page,pending);assert.match(await pending.innerText(),/CRM/);assert.equal(await pending.locator('[data-roster-event-id^="civil-"]').filter({hasText:'Férias'}).count(),0);
   const dates=await page.locator('.cc-roster-days-v1397 > [data-roster-iso]').evaluateAll(es=>es.map(e=>e.dataset.rosterIso));assert.deepEqual(dates,[...dates].sort());
  }

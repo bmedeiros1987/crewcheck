@@ -2,24 +2,24 @@ import { ChevronDown } from 'lucide-react';
 import { rosterClockLabels, type rosterCardPresentation } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 
-/** One activity of the list layout: what the FlightDeck's quick roster shows, nothing else. */
-export function RosterListRow({ card, workType, untimed, open, onToggle }: { card: ReturnType<typeof rosterCardPresentation>; workType?: string; untimed: boolean; open: boolean; onToggle: () => void }) {
+const onDay = (verb: string, date: string) => date && `${verb} ${date === 'dia seguinte' ? 'no' : 'em'} ${date}`;
+
+/** One activity of the list layout: what it is, where and when. Everything else opens on tap. */
+export function RosterListRow({ card, label, untimed, open, onToggle }: { card: ReturnType<typeof rosterCardPresentation>; label: string; untimed: boolean; open: boolean; onToggle: () => void }) {
   const [startLabel, endLabel] = rosterClockLabels[card.mode];
-  const clocks = [
-    ...(card.presentation ? [['Apresentação', card.presentation]] : []),
-    [`${startLabel}${card.startDate && ` · ${card.startDate}`}`, card.start],
-    [`${endLabel}${card.endDate && ` · ${card.endDate}`}`, card.end],
-  ];
-  return <h3 className="cc-roster-list-row"><button type="button" aria-expanded={open} onClick={onToggle}>
+  const clocks = card.start === '—' && card.end === '—' ? 'Sem horário' : `${card.start} → ${card.end}`;
+  // A stay is already titled by its city; rest and stays are titled by what they are.
+  const place = card.mode === 'stay' && card.title.includes(' · ') ? '' : card.context;
+  const facts = [!card.nonOperational && label, card.presentation && `APZ ${card.presentation}`, onDay('começa', card.startDate), onDay('termina', card.endDate), card.hotel].filter(Boolean);
+  const warning = card.datesUnconfirmed ? 'Virada de dia indicada; datas a confirmar.' : untimed ? 'Data publicada; ordem no dia não confirmada.' : '';
+  const spoken = [card.title, !card.nonOperational && label, place, card.presentation && `apresentação ${card.presentation}`,
+    `${startLabel} ${card.start}${card.startDate && ` ${card.startDate}`}`, `${endLabel} ${card.end}${card.endDate && ` ${card.endDate}`}`, card.hotel && `hotel ${card.hotel}`, warning].filter(Boolean).join(', ');
+  return <h3 className="cc-roster-list-row"><button type="button" aria-expanded={open} aria-label={spoken} onClick={onToggle}>
     <span className="cc-roster-list-icon"><RosterActivityIcon mode={card.mode}/></span>
-    <span className="cc-roster-list-copy">
-      <strong>{card.title}{!card.nonOperational && workType && <small> · {workType}</small>}</strong>
-      {card.context && <span>{card.context}</span>}
-      {card.hotel && <small>Hotel · {card.hotel}</small>}
-      {card.datesUnconfirmed && <small>Virada de dia indicada; datas a confirmar.</small>}
-      {untimed && <small>Data publicada; ordem no dia não confirmada.</small>}
-    </span>
-    <span className="cc-roster-list-clock" data-clocks={clocks.length}>{clocks.map(([label, value]) => <span key={label}><small>{label}</small><strong>{value}</strong></span>)}</span>
+    <span className="cc-roster-list-title"><strong>{card.title}</strong>{place && <span>{place}</span>}</span>
+    <strong className="cc-roster-list-clock">{clocks}</strong>
     <ChevronDown aria-hidden="true"/>
+    {facts.length > 0 && <small>{facts.join(' · ')}</small>}
+    {warning && <small className="cc-roster-list-warning">{warning}</small>}
   </button></h3>;
 }
