@@ -1,9 +1,10 @@
 import type { CrewRoster, FlightLeg, RosterDay } from './pdfParser';
-import { sourceClockOffset, sourceWallInstant } from './rosterClockBasis';
+import { printedGapProven, sourceClockOffset, sourceWallInstant } from './rosterClockBasis';
 
 const REST_CODES = new Set(['DO', 'DOF', 'DOP', 'DOPR', 'DR', 'OFF', 'VC']);
 const MONTHS: Record<string, number> = { JAN:1,FEV:2,FEB:2,MAR:3,ABR:4,APR:4,MAI:5,MAY:5,JUN:6,JUL:7,AGO:8,AUG:8,SET:9,SEP:9,OUT:10,OCT:10,NOV:11,DEZ:12,DEC:12 };
 const BRAZIL_UTC_OFFSET_MINUTES = 3 * 60;
+const DAY_MS = 86_400_000;
 
 function pad2(value: number) { return String(value).padStart(2, '0'); }
 function normalizeTime(value?: string | null): string | null {
@@ -59,6 +60,8 @@ function dayEnd(day: RosterDay, roster: CrewRoster) {
   const end = dateAt(day, roster, normalizeTime(day.dutyDebrief) || normalizeTime(last?.arrivalTime), 23, lastLocation(day));
   const start = dayStart(day, roster);
   if (day.isNextDay || crossesMidnight(last) || end.getTime() < start.getTime()) end.setUTCDate(end.getUTCDate() + 1);
+  // Na hora local, um relógio menor na chegada pode ser só troca de fuso: 00:20 BSB → 00:05 MAO são 45 min.
+  if (day.clockBasis === 'airport-local' && end.getTime() - start.getTime() >= DAY_MS) end.setUTCDate(end.getUTCDate() - 1);
   return end;
 }
 function airport(value?: string | null) { return String(value || '').trim().toUpperCase(); }
@@ -69,7 +72,7 @@ function isPublishedRest(day: RosterDay) { return REST_CODES.has(String(day.type
 // One shared formatter: creating one per inferred stay froze the app on multi-month rosters.
 const weekdayLabel = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
 
-function syntheticStay(date: Date, end: Date, start: Date, location: string, gapHours: number, roster: CrewRoster, suffix: string, clockBasis: RosterDay['clockBasis']): RosterDay {
+function syntheticStay(date: Date, end: Date, start: Date, location: string, gapHours: number, roster: CrewRoster, suffix: string, clockBasis: RosterDay['clockBasis'], gapProven: boolean): RosterDay {
   const atBase = location === airport(roster.base);
   const type = atBase ? 'DESCANSO_BASE_CONTINUIDADE' : 'PERNOITE_CONTINUIDADE';
   return {
@@ -83,15 +86,15 @@ function syntheticStay(date: Date, end: Date, start: Date, location: string, gap
     dutyReport: publishedTime(end, location, clockBasis),
     dutyDebrief: publishedTime(start, location, clockBasis),
     legs: [],
-    dutyHours: gapHours,
+    dutyHours: gapProven ? gapHours : null,
     flyingHours: 0,
     isNextDay: operationalDateKey(start) !== operationalDateKey(end),
     hotel: null,
     base: location,
-    rawText: `${atBase ? 'Descanso na base' : 'Pernoite'} inferido por continuidade física em ${location}. Intervalo total ${gapHours.toFixed(2)} h. Não é folga publicada.`,
+    rawText: `${atBase ? 'Descanso na base' : 'Pernoite'} inferido por continuidade física em ${location}. ${gapProven ? `Intervalo total ${gapHours.toFixed(2)} h` : 'Intervalo a confirmar: a escala não prova o relógio dos horários'}. Não é folga publicada.`,
     continuityInferred: true,
     continuityLocation: location,
-    continuityHours: gapHours,
+    continuityHours: gapProven ? gapHours : null,
     continuityAtBase: atBase,
     continuityStart: end.toISOString(),
     continuityEnd: start.toISOString(),
@@ -124,6 +127,7 @@ export function completeContinuityDays(days: RosterDay[], roster: CrewRoster): R
     const start = dayStart(next, roster);
     const gapHours = (start.getTime() - end.getTime()) / 3_600_000;
     if (gapHours < 12 || gapHours > 96) continue;
+    const gapProven = printedGapProven(previous, next);
 
     const nextMidnight = rosterCalendarDate(next, roster);
     let cursor = operationalCalendarDate(end);
@@ -138,7 +142,7 @@ export function completeContinuityDays(days: RosterDay[], roster: CrewRoster): R
       const date = operationalCalendarDate(end);
       const key = `${dateKey(date)}|${location}|${end.toISOString()}|${start.toISOString()}`;
       if (!syntheticKeys.has(key)) {
-        synthetic.push(syntheticStay(date, end, start, location, gapHours, roster, 'ENTRE JORNADAS', previous.clockBasis));
+        synthetic.push(syntheticStay(date, end, start, location, gapHours, roster, 'ENTRE JORNADAS', previous.clockBasis, gapProven));
         syntheticKeys.add(key);
       }
       continue;
@@ -151,7 +155,7 @@ export function completeContinuityDays(days: RosterDay[], roster: CrewRoster): R
       const segmentStart = last ? start : new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1, 2, 59, 0, 0));
       const key = `${dateKey(date)}|${location}|${segmentEnd.toISOString()}|${segmentStart.toISOString()}`;
       if (syntheticKeys.has(key)) return;
-      synthetic.push(syntheticStay(date, segmentEnd, segmentStart, location, gapHours, roster, missing.length > 1 ? `${missingIndex + 1}/${missing.length}` : '', previous.clockBasis));
+      synthetic.push(syntheticStay(date, segmentEnd, segmentStart, location, gapHours, roster, missing.length > 1 ? `${missingIndex + 1}/${missing.length}` : '', previous.clockBasis, gapProven));
       syntheticKeys.add(key);
       explicit.add(dateKey(date));
     });

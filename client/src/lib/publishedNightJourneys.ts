@@ -45,8 +45,8 @@ export function publishedNightJourneySequence(
     const endpoints = publishedDutyEndpoints(events, first.id);
     const flightBounds = publishedFlightClockBounds(group);
     const measured = measure?.state === 'available';
-    const start = measured ? Date.parse(measure.start!) : Math.min(...group.map(e => Date.parse(e.startDateTime)));
-    const end = measured ? Date.parse(measure.end!) : Math.max(...group.map(e => Date.parse(e.endDateTime)));
+    const start = measured && measure.start ? Date.parse(measure.start) : Math.min(...group.map(e => Date.parse(e.startDateTime)));
+    const end = measured && measure.end ? Date.parse(measure.end) : Math.max(...group.map(e => Date.parse(e.endDateTime)));
     const availability = [first.publishedDay.type, first.publishedDay.pairingCode].some(code => {
       const category = getRosterCodeDefinition(code)?.category;
       return category === 'STANDBY' || category === 'RESERVE' || /^(HSB|HSBE|RES|ASB)$/.test(String(code || '').trim().toUpperCase());
@@ -57,7 +57,7 @@ export function publishedNightJourneySequence(
       .flatMap(event => nightTouches(Date.parse(reading(event).startDateTime), Date.parse(reading(event).endDateTime))).map(touch => touch.day);
     const touched = nightsIn(event => event);
     // Undeclared source clock: the night is known only when both readings touch the same nights.
-    const sameNights = !group.some(event => event.clockUnproven) && [...new Set(touched)].join() === [...new Set(nightsIn(event => event.localReading || event))].join();
+    const sameNights = !group.some(event => event.clockUnproven?.length) && [...new Set(touched)].join() === [...new Set(nightsIn(event => event.localReading || event))].join();
     const timingKnown = first.kind === 'flight' ? sameNights : endpoints.start !== null && endpoints.end !== null;
     const night = operational && (first.kind === 'flight' ? touched.length > 0 : isNightDuty(first.publishedDay));
     const nights = touched.length ? touched : [civilDay(start)];

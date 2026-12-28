@@ -5,12 +5,14 @@ import { loadClientModules } from './lib/ts-module-harness.mjs';
 
 const lib = name => `client/src/lib/${name}.ts`;
 const modules = loadClientModules({
-  files: ['rosterClockBasis', 'canonicalRoster', 'canonicalDutyMeasurement', 'publishedNightJourneys', 'rosterIntegrityGuard', 'regulationAutomaticScenario', 'complianceEngine'].map(lib),
+  files: ['rosterClockBasis', 'canonicalRoster', 'canonicalDutyMeasurement', 'publishedNightJourneys', 'rosterIntegrityGuard', 'regulationAutomaticScenario', 'complianceEngine', 'crewWorkLimits', 'calendarExport', 'watchContext', 'rosterContinuity', 'rosterDutySummary'].map(lib),
+  stubs: { blobDownload: 'exports.requestBlobDownload = () => {};' },
   prefix: 'synthetic-clock-basis-',
 });
 after(() => modules.cleanup());
 const clock = modules.load('rosterClockBasis'), canonical = modules.load('canonicalRoster'), duty = modules.load('canonicalDutyMeasurement');
 const nights = modules.load('publishedNightJourneys'), guard = modules.load('rosterIntegrityGuard'), regulation = modules.load('regulationAutomaticScenario'), engine = modules.load('complianceEngine');
+const limits = modules.load('crewWorkLimits'), calendar = modules.load('calendarExport'), watch = modules.load('watchContext');
 
 const AIMS = 'Escala SINTETICA Convertida para padrão AIMS\nTimezone -3: Brasília';
 const REPORT = 'Roster Report SINTETICO 01-Oct-2032 to 31-Oct-2032';
@@ -112,7 +114,7 @@ test('hora do aeroporto: virada da noite e repouso fora da base', () => {
 
 test('hora do aeroporto sem fuso revisado ou em hora repetida não vira instante comprovado', () => {
   const [event] = flights(local([day('10/10/2032', '08:00', [leg(9008, 'BSB', '09:00', 'ZZZ', '10:55')], '11:25')]));
-  assert.equal(event.clockUnproven, true);
+  assert.deepEqual(event.clockUnproven, ['end']);
   assert.equal(measure(local([day('10/10/2032', '08:00', [leg(9008, 'BSB', '09:00', 'ZZZ', '10:55')], '11:25')])).minutes, null);
   assert.equal(clock.airportWallInstant(Date.UTC(2032, 10, 7, 1, 30), 'JFK'), null, 'fim do horário de verão: 01:30 acontece duas vezes');
   assert.equal(clock.airportWallInstant(Date.UTC(2032, 2, 14, 2, 30), 'JFK'), null, 'início do horário de verão: 02:30 não existe');
@@ -154,4 +156,128 @@ test('o motor de alertas não afirma excesso nem margem com relógio desconhecid
   assert.equal(measure(roster([long])).minutes, null);
   assert.equal(measure(local([long])).minutes, 765);
   assert.equal(measure(roster([long], AIMS)).minutes, 825);
+});
+
+// Revisão da #1533: nada sem prova do relógio pode voltar à leitura de Brasília como se fosse comprovado.
+const contextOf = value => { const events = flights(value); return regulation.regulationAutomaticContext({ ...events[0].publishedDay, regulationJourney: events }, events[0]); };
+const alertsOf = value => engine.analyzeCompliance(value).alerts.map(alert => alert.title);
+const restOf = days => canonical.buildCanonicalRosterEvents(days).find(event => event.kind === 'journey-rest');
+
+test('sem relógio e sem fuso revisado: a ponta fica desconhecida, sem duração, fim ou margem', () => {
+  const value = roster([day('10/10/2032', '08:00', [leg(9020, 'BSB', '09:00', 'ZZZ', '10:55')], '11:25')]);
+  const [event] = flights(value), ends = duty.publishedDutyEndpoints([event], event.id);
+  assert.deepEqual(event.clockUnproven, ['end']);
+  assert.equal(measure(value).minutes, null);
+  assert.match(measure(value).reasons.join(' '), /fuso de um dos aeroportos/);
+  assert.deepEqual([ends.start, ends.end], [Date.parse('2032-10-10T11:00:00Z'), null], 'o início em BSB continua comprovado');
+  assert.equal(duty.publishedFlightClockBounds([event]), null);
+  assert.equal(contextOf(value).form.plannedEnd, '');
+  // As duas pontas no mesmo aeroporto desconhecido também não provam a duração: pode haver troca de horário.
+  assert.equal(measure(roster([day('10/10/2032', '08:00', [leg(9021, 'ZZZ', '09:00', 'GRU', '10:00'), leg(9022, 'GRU', '11:00', 'ZZZ', '12:00')], '12:30')])).minutes, null);
+  assert.equal(measure(roster([day('10/10/2032', '08:00', [leg(9020, 'BSB', '09:00', 'ZZZ', '10:55')], '11:25')], AIMS)).minutes, 205, 'com o relógio declarado nada depende do fuso');
+});
+
+test('base impressa como cidade usa o fuso dos aeroportos dela', () => {
+  const reserve = base => { const value = roster([day('10/10/2032', '08:00', [], '14:00', { type: 'ASB', pairingCode: 'ASB', base })], REPORT, base);
+    const events = canonical.buildCanonicalRosterEvents(value); return duty.measureCanonicalDuty(events, events[0].id).minutes; };
+  for (const base of ['SAO', 'RIO', 'CGH/GRU', 'BSB']) assert.equal(reserve(base), 360, base);
+  for (const base of ['ZZZ', 'GRU/MAO', '', undefined]) assert.equal(reserve(base), null, base);
+});
+
+test('as duas pontas em outro fuso: duração comprovada, horário não', () => {
+  const both = day('10/10/2032', '08:00', [leg(9023, 'MAO', '09:00', 'BSB', '12:55'), leg(9024, 'BSB', '14:00', 'MAO', '15:55')], '16:25', { base: 'MAO' });
+  const value = roster([both], REPORT, 'MAO'), measured = measure(value), events = flights(value);
+  assert.deepEqual([measured.state, measured.minutes, measured.start, measured.end], ['available', 505, null, null]);
+  assert.deepEqual(duty.publishedDutyEndpoints(events, events[0].id), { start: null, end: null });
+  const context = contextOf(value), assessment = regulation.regulationAutomaticAssessment(context, context.form, null);
+  assert.deepEqual([context.form.presentation, context.form.plannedEnd, context.scheduledArrival, context.plannedEndSource], ['', '', null, 'missing']);
+  assert.deepEqual([assessment.marginMinutes, assessment.normalDutyEnd, assessment.projectedDutyEnd], [null, null, null]);
+  assert.equal(limits.provenWork(events).duties[0].proven, false);
+  assert.equal(limits.provenWork(events).leftOutBetween(Date.parse('2032-10-01T03:00:00Z'), Date.parse('2032-11-01T03:00:00Z')), 1);
+  const declared = contextOf(roster([both], AIMS, 'MAO'));
+  assert.deepEqual([declared.form.presentation, declared.form.plannedEnd], ['2032-10-10T08:00', '2032-10-10T16:25']);
+});
+
+test('as duas pontas em outro fuso: o excesso só é afirmado com o relógio declarado', () => {
+  const long = day('10/10/2032', '08:00', [leg(9025, 'MAO', '09:00', 'BSB', '12:55'), leg(9026, 'BSB', '19:30', 'MAO', '21:25')], '21:55', { base: 'MAO' });
+  const excess = text => alertsOf(roster([long], text, 'MAO')).filter(title => /^Jornada (?:acima|próxima)/.test(title));
+  assert.equal(measure(roster([long], REPORT, 'MAO')).minutes, 835);
+  assert.deepEqual(excess(REPORT), []);
+  assert.equal(engine.getPublishedDutyLimitSummary(canonical.normalizeRosterDays(roster([long], REPORT, 'MAO')).days.find(item => item.legs.length)), null);
+  assert.notEqual(engine.getPublishedDutyLimitSummary(canonical.normalizeRosterDays(roster([long], AIMS, 'MAO')).days.find(item => item.legs.length)), null);
+});
+
+test('horário de verão: hora repetida ou troca dentro da jornada não prova duração', () => {
+  const arrival = day('06/11/2032', '20:00', [leg(9027, 'BSB', '21:00', 'JFK', '01:30', { isNextDay: true })], '01:50', { isNextDay: true });
+  const [event] = flights(roster([arrival]));
+  assert.deepEqual(event.clockUnproven, ['end']);
+  assert.equal(measure(roster([arrival])).minutes, null);
+  assert.equal(measure(local([arrival])).minutes, null);
+  // Sai antes e volta depois da troca, no mesmo aeroporto.
+  const around = day('06/11/2032', '20:00', [leg(9028, 'JFK', '21:00', 'MIA', '23:59'), leg(9029, 'MIA', '03:30', 'JFK', '06:30', { isNextDay: true })], '07:00', { isNextDay: true, base: 'JFK' });
+  assert.equal(measure(roster([around], REPORT, 'JFK')).minutes, null);
+  // A apresentação cai na hora repetida, ainda que a decolagem não.
+  const report = day('07/11/2032', '01:30', [leg(9030, 'JFK', '03:00', 'BSB', '14:30')], '15:00', { base: 'JFK' });
+  assert.equal(measure(local([report])).minutes, null);
+  assert.equal(duty.publishedDutyEndpoints(flights(local([report])), flights(local([report]))[0].id).start, null);
+});
+
+test('madrugada: 00:20 BSB → 00:05 MAO são 45 min, não um dia a mais', () => {
+  const short = extra => day('10/10/2032', null, [leg(9031, 'BSB', '00:20', 'MAO', '00:05', extra)], null, { dutyReportSource: 'absent', dutyDebriefSource: 'absent', isNextDay: Boolean(extra?.isNextDay) });
+  const back = day('11/10/2032', '08:00', [leg(9032, 'MAO', '09:00', 'BSB', '12:55')], '13:25');
+  for (const extra of [undefined, { isNextDay: true }]) {
+    const events = canonical.buildCanonicalRosterEvents(local([short(extra), back]));
+    assert.equal(span(events[0]), 45);
+    assert.equal(events[0].clockUnproven, undefined);
+    assert.equal(events.find(event => event.kind === 'stay').startDateTime, '2032-10-10T04:05:00.000Z', 'o pernoite começa no mesmo dia');
+  }
+  // (+1) impresso contradiz a leitura local: nada é corrigido nem comprovado.
+  const [marked] = flights(local([short({ arrivalTime: '00:05(+1)', isNextDay: true })]));
+  assert.deepEqual(marked.clockUnproven, ['end']);
+  // Sem relógio declarado, a própria virada de dia é ambígua.
+  const [unknown] = flights(roster([short()]));
+  assert.deepEqual(unknown.clockUnproven, ['end']);
+  const timed = day('10/10/2032', '23:20', [leg(9031, 'BSB', '00:20', 'MAO', '00:05')], '00:35');
+  assert.equal(measure(roster([timed])).minutes, null);
+});
+
+test('junção de meses: o repouso fora da base só é comprovado no mesmo relógio', () => {
+  const out = basis => day('31/10/2032', '08:00', [leg(9033, 'BSB', '09:00', 'MAO', '10:55')], '11:25', basis);
+  const back = (date, basis) => day(date, '20:00', [leg(9034, 'MAO', '21:00', 'BSB', '23:59')], '23:59', basis);
+  const joined = (a, b, date = '31/10/2032') => restOf(roster([out(a), back(date, b)], ''));
+  const at = clockBasis => ({ clockBasis });
+  assert.equal(joined(at('unknown'), at('unknown')).restMinutes, 515, 'mesma fonte, mesmo aeroporto');
+  assert.equal(joined(at('brasilia'), at('unknown')).restMinutes, undefined);
+  assert.equal(joined(at('unknown'), at('brasilia')).restMinutes, undefined);
+  assert.equal(joined({}, at('brasilia')).restMinutes, undefined, 'dia sem origem gravada vale como desconhecido');
+  const early = basis => day('01/11/2032', '05:00', [leg(9034, 'MAO', '06:00', 'BSB', '09:55')], '10:25', basis);
+  const late = basis => day('31/10/2032', '17:00', [leg(9033, 'BSB', '18:00', 'MAO', '19:55')], '20:25', basis);
+  const month = (a, b) => ({ ...roster([late(a), early(b)], ''), month: 11 });
+  assert.equal(restOf(month(at('unknown'), at('unknown'))).restMinutes, undefined, 'dois meses sem origem podem ter relógios diferentes');
+  assert.equal(restOf(month(at('brasilia'), at('brasilia'))).restMinutes, 515);
+  const short = value => alertsOf(value).filter(title => title === 'Repouso mínimo entre jornadas não atingido').length;
+  assert.equal(short(month(at('brasilia'), at('brasilia'))), 1);
+  assert.equal(short(month(at('brasilia'), at('unknown'))), 0);
+  assert.equal(short(month(at('unknown'), at('unknown'))), 0);
+});
+
+test('agenda: início sem relógio comprovado fica provisório e sem lembrete', () => {
+  const back = day('10/10/2032', '08:00', [leg(9035, 'MAO', '09:00', 'BSB', '12:55')], '13:25');
+  const block = (item, text) => calendar.generateICalendar(roster([item], text), [], { mode: 'flights' }).match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/)[0];
+  const unproven = block(back, REPORT);
+  assert.match(unproven, /STATUS:TENTATIVE/); assert.doesNotMatch(unproven, /VALARM/); assert.match(unproven, /Horário a conferir/);
+  for (const item of [block(back, AIMS), block(roundTripLocal, REPORT)]) {
+    assert.match(item, /STATUS:CONFIRMED/); assert.match(item, /VALARM/); assert.doesNotMatch(item, /Horário a conferir/);
+  }
+  const outward = block(oneWayLocal, REPORT);
+  assert.match(outward, /VALARM/, 'o início em BSB é comprovado'); assert.match(outward, /Horário a conferir/);
+});
+
+test('relógio de pulso: não há contagem para uma apresentação sem relógio comprovado', () => {
+  const back = day('10/10/2032', '08:00', [leg(9036, 'MAO', '09:00', 'BSB', '12:55')], '13:25');
+  const snapshot = text => { const [event] = flights(roster([back], text));
+    const ui = { id: event.id, kind: 'flight', flightNumber: event.flightNumber, origin: event.origin, destination: event.destination, presentation: event.presentation, departure: event.departure, arrival: event.arrival, date: new Date(event.startDateTime), day: event.publishedDay, leg: event.leg, canonical: event };
+    return watch.buildCrewCheckWatchSnapshot([ui], ui, null, Date.parse('2032-10-10T10:30:00Z')); };
+  assert.equal(snapshot(AIMS).state, 'REPORTING');
+  assert.notEqual(snapshot(REPORT).state, 'REPORTING');
 });
