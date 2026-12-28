@@ -10,7 +10,7 @@ import { buildCanonicalRosterEvents } from './server/concierge/generated/canonic
 import { customGateSourceUpdate } from './server/gate-source-update.mjs';
 import { selectAeroDataBoxOccurrence } from './server/aerodatabox-occurrence.mjs';
 import { selectAviationstackOccurrence } from './server/aviationstack-occurrence.mjs';
-import { radarOperationalConflicts, radarFieldEvidenceGaps, verifiedRadarFields, radarEvidenceGapLabel, RADAR_FIELD_FRESH_MS, retainAgreeingRadarGateProof } from './shared/radar-field-evidence.mjs';
+import { radarOperationalConflicts, radarFieldEvidenceGaps, verifiedRadarFields, radarEvidenceGapLabel, RADAR_FIELD_FRESH_MS, retainAgreeingRadarGateProof, radarDepartureEvidence } from './shared/radar-field-evidence.mjs';
 import { gateQueryDay, findPublishedGateOccurrence, findPublishedGateLeg, publishedGateDate, gateQuerySuppressed, originFlightDate, radarResultDecision } from './shared/gate-query-day.mjs';
 import { parseManualFlightQuery, matchManualFlightQuery } from './shared/concierge-flight-query.mjs';
 import {verifiedMysqlTls} from './server/mysql-verified-tls.mjs';
@@ -86,6 +86,7 @@ function publicRadarPayload(item = {}, now = Date.now()) {
     gate: firstKnown(item.gate),
     terminal: firstKnown(item.terminal),
     departure: firstKnown(item.departure),
+    departureEvidence: radarDepartureEvidence(item, now),
     // Public key of the answering source, so the app can name a reported gate.
     ...(['flightaware', 'custom', 'aviationstack', 'airlabs', 'aerodatabox', 'cirium-sky', 'cirium-flex', 'oag'].includes(item.provider) ? { provider: item.provider } : {}),
     scheduledDepartureUtc: item.scheduledDepartureUtc,
@@ -233,6 +234,7 @@ function normalizeFlightAwareFlight(row = {}, ctx) {
     terminal: firstKnown(row.terminal_origin, row.departure_terminal),
     scheduledDepartureUtc: firstKnown(row.scheduled_out, row.filed_departure_time),
     departure: firstKnown(row.estimated_out, row.actual_out, row.scheduled_out, row.filed_departure_time),
+    departureReported: firstKnown(row.estimated_out, row.actual_out),
     arrival: firstKnown(row.estimated_in, row.actual_in, row.scheduled_in, row.filed_arrival_time),
     origin: firstKnown(row.origin?.code_iata, row.origin?.code, row.origin?.airport_code),
     destination: firstKnown(row.destination?.code_iata, row.destination?.code, row.destination?.airport_code),
@@ -412,6 +414,7 @@ async function requestAirLabs(ctx, timeoutMs, key, health) {
     terminal: firstKnown(row.dep_terminal),
     scheduledDepartureUtc: firstKnown(scheduledUtc, row.dep_time),
     departure: firstKnown(row.dep_estimated, row.dep_actual, row.dep_time),
+    departureReported: firstKnown(row.dep_estimated, row.dep_actual),
     arrival: firstKnown(row.arr_estimated, row.arr_actual, row.arr_time),
     origin: firstKnown(row.dep_iata, row.dep_icao),
     destination: firstKnown(row.arr_iata, row.arr_icao),
@@ -456,6 +459,7 @@ async function requestAeroDataBox(ctx, timeoutMs, key) {
     terminal: firstKnown(row.departure?.terminal),
     scheduledDepartureUtc: firstKnown(row.departure?.scheduledTime?.utc, row.departure?.scheduledTime?.local),
     departure: firstKnown(row.departure?.revisedTime?.local, row.departure?.predictedTime?.local, row.departure?.scheduledTime?.local),
+    departureReported: firstKnown(row.departure?.revisedTime?.local, row.departure?.predictedTime?.local),
     arrival: firstKnown(row.arrival?.revisedTime?.local, row.arrival?.predictedTime?.local, row.arrival?.scheduledTime?.local),
     origin: firstKnown(row.departure?.airport?.iata, row.departure?.airport?.icao),
     destination: firstKnown(row.arrival?.airport?.iata, row.arrival?.airport?.icao),
