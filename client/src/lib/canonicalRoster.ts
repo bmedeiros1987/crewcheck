@@ -440,16 +440,16 @@ function legPresentationIsPublished(leg: FlightLeg): boolean {
   return Boolean(presentation) && presentation !== normalizeTime(leg.departureTime);
 }
 
-const METROPOLITAN_BASES: Record<string, string> = { SAO: 'SAO', GRU: 'SAO', CGH: 'SAO', VCP: 'SAO', RIO: 'RIO', GIG: 'RIO', SDU: 'RIO' };
+// A city code as base does not say which of its airports is the base.
+const CITY_CODE_AIRPORTS: Record<string, readonly string[]> = { SAO: ['GRU', 'CGH', 'VCP'], RIO: ['GIG', 'SDU'] };
 
 /**
- * Airports of one city serve the same base (SAO, RIO, CGH/GRU). VCP is grouped too, so a São Paulo
- * base never turns it into an overnight. A missing or unreadable base claims nothing: neutral label.
+ * A published airport, or list (CGH/GRU), is compared as printed: another airport of the same city is
+ * still another airport. A city code against one of its airports, or an unreadable base, claims nothing.
  */
 function isAwayFromBase(base: string | null | undefined, station: string) {
   const homes = airportCode(base).split('/').map(code => code.trim());
-  const city = (code: string) => METROPOLITAN_BASES[code] || code;
-  return homes.every(code => /^[A-Z]{3}$/.test(code)) && !homes.some(code => city(code) === city(station));
+  return homes.every(code => /^[A-Z]{3}$/.test(code) && code !== station && !CITY_CODE_AIRPORTS[code]?.includes(station));
 }
 
 function journeyBoundaryReason(

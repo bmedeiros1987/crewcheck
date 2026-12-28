@@ -159,7 +159,7 @@ const journeyRest = (events) => events.filter((event) => event.kind === 'journey
 {
   const intervalAt = (base, departureTime = '23:30', presentationTime = '22:40', station = 'GRU') => journeyRest(buildCanonicalRosterEvents({
     ...roster([day(syntheticDate, [
-      leg('AWAY-A', 'CNF', station, '07:20', '08:30'),
+      leg('AWAY-A', 'FLN', station, '07:20', '08:30'),
       leg('AWAY-B', station, 'REC', departureTime, '23:59', { presentationTime }),
     ], { dutyReport: '06:20', dutyDebrief: null, base })]),
     base,
@@ -172,10 +172,15 @@ const journeyRest = (events) => events.filter((event) => event.kind === 'journey
   assert.deepEqual({ ...evidence, publishedDay: { ...evidence.publishedDay, base: '' } }, { ...intervalAt('GRU'), publishedDay: { ...intervalAt('GRU').publishedDay, base: '' } }, 'only the label differs from the same interval at base');
   assert.equal(intervalAt('GRU').awayFromBase, undefined, 'rest at the published base is not away');
   const awayAt = (base, station) => intervalAt(base, undefined, undefined, station).awayFromBase;
-  for (const [base, station] of [['SAO', 'CGH'], ['SAO', 'GRU'], ['CGH', 'GRU'], ['GRU', 'CGH'], ['CGH/GRU', 'GRU'], ['SAO', 'VCP'], ['RIO', 'SDU'], ['RIO', 'GIG'], ['GIG', 'SDU'], ['SDU/GIG', 'GIG']]) {
-    assert.equal(awayAt(base, station), undefined, `${station} is not away from the ${base} base`);
+  for (const [base, station] of [['GRU', 'GRU'], ['CGH/GRU', 'GRU'], ['CGH/GRU', 'CGH'], ['SDU/GIG', 'GIG']]) {
+    assert.equal(awayAt(base, station), undefined, `${station} is a published base in ${base}`);
   }
-  for (const [base, station] of [['SAO', 'SDU'], ['RIO', 'CGH'], ['CGH/GRU', 'BSB'], ['BSB', 'CGH']]) assert.equal(awayAt(base, station), true, `${station} is away from the ${base} base`);
+  for (const [base, station] of [['SAO', 'GRU'], ['SAO', 'CGH'], ['SAO', 'VCP'], ['RIO', 'GIG'], ['RIO', 'SDU']]) {
+    assert.equal(awayAt(base, station), undefined, `city code ${base} does not say whether ${station} is the base`);
+  }
+  for (const [base, station] of [['BSB', 'GRU'], ['BSB', 'CNF'], ['GRU', 'VCP'], ['GRU', 'CGH'], ['CGH/GRU', 'VCP'], ['GIG', 'SDU'], ['SAO', 'SDU'], ['RIO', 'CGH']]) {
+    assert.equal(awayAt(base, station), true, `${station} is not the published base ${base}`);
+  }
   for (const base of [null, '—', 'N/A', 'BASE', 'A CONFIRMAR']) assert.equal(awayAt(base, 'GRU'), undefined, `unreadable base ${base} claims nothing`);
   assert.equal(intervalAt('').awayFromBase, undefined, 'without a published base nothing is claimed');
   assert.equal(intervalAt('BSB', '15:00', '14:10').awayFromBase, undefined, 'an interval shorter than an overnight keeps its neutral label');
