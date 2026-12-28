@@ -128,3 +128,30 @@ export function retainAgreeingRadarGateProof(selected, results, identity, now = 
   }
   return selected;
 }
+
+// Sources whose departure clock has a documented meaning. AviationStack can
+// label a local clock as UTC and the custom source has no departure-time contract, so neither states a
+// time here. OAG is in private evaluation and Cirium Sky is off.
+const DEPARTURE_SOURCES = Object.freeze(['cirium-flex', 'flightaware', 'airlabs', 'aerodatabox']);
+/**
+ * Who stated each departure field, for which published departure and when it was received.
+ * `departure` is present only when the source reported a new time (`departureReported`),
+ * never for a copy of the schedule. This says where a value came from, not that it is
+ * licensed or true: the app keeps its own list of admitted sources.
+ */
+export function radarDepartureEvidence(item, now = Date.now()) {
+  const scheduled = radarSourceEpoch(item?.scheduledDepartureUtc);
+  if (item?.ok !== true || !DEPARTURE_SOURCES.includes(item.provider) || !Number.isFinite(scheduled) || !Number.isFinite(now)) return null;
+  const proof = (value, provider, receivedAt) => {
+    const at = typeof receivedAt === 'number' ? receivedAt : radarSourceEpoch(receivedAt);
+    return typeof value === 'string' && value && DEPARTURE_SOURCES.includes(provider) && Number.isFinite(at) && at > 0 && at <= now
+      ? { value, provider, receivedAt: new Date(at).toISOString(), scheduledDepartureUtc: new Date(scheduled).toISOString() } : null;
+  };
+  // A status kept from the other source of the sequence carries its own source and receipt.
+  const kept = item.provenance?.fields?.status, conflict = Array.isArray(item.operationalConflicts) && item.operationalConflicts.includes('status');
+  const status = conflict || !cleanStatus(item.status) || (kept && kept.value !== item.status) ? null
+    : proof(item.status, kept ? kept.provider : item.provider, kept ? kept.receivedAt : item.sourceReceivedAt);
+  const departure = item.departureReported === item.departure ? proof(item.departure, item.provider, item.sourceReceivedAt) : null;
+  const actualDeparture = item.provider === 'cirium-flex' ? proof(item.actualDepartureUtc, item.provider, item.sourceReceivedAt) : null;
+  return status || departure || actualDeparture ? { ...(status ? { status } : {}), ...(departure ? { departure } : {}), ...(actualDeparture ? { actualDeparture } : {}) } : null;
+}
