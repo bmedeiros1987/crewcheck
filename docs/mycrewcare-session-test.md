@@ -1,6 +1,7 @@
 # Teste de sessão real: MyCrewCare e iFlight
 
 Aplicativo separado (`com.crewcheck.app.mcctest`, somente source set `debug`), com dois atalhos: **Teste MyCrewCare** e **Teste iFlight**.
+O diagnóstico antigo ficou sem ícone, para não ser confundido com eles.
 Não substitui o CrewCheck instalado e não é publicado. Os gates `RELEASE_ENABLED` e `MYCREWCARE_UI_ENABLED` continuam desligados.
 
 ## Decisão que autoriza a sessão no celular

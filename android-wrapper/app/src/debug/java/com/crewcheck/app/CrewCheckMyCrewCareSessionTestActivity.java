@@ -47,7 +47,7 @@ import static com.crewcheck.app.CrewCheckMyCrewCarePortalV3.*;
 @WebViewBuilder.Experimental
 public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
     private static final String CONNECTED_AT = "connectedAt", CONFIRMED_AT = "confirmedAt";
-    private static final long RECHECK_MS = 10 * 60_000, READ_LIMIT_MS = 90_000;
+    private static final long RECHECK_MS = 10 * 60_000, READ_LIMIT_MS = 90_000, OPEN_LIMIT_MS = 30_000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final CrewCheckMyCrewCareProfile profiles = new CrewCheckMyCrewCareProfile();
@@ -63,6 +63,7 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
     private String employeeId, username, blockedHost, readStep = "";
     private boolean reading, leaving;
     private long checkedAt;
+    private final Runnable openingLate = this::openingLate;
 
     Portal portal() { return Portal.MYCREWCARE; }
     private boolean readsStays() { return portal() == Portal.MYCREWCARE; }
@@ -104,7 +105,6 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
         if (!profiles.isSupported()) {
             show("Este celular ainda não suporta a sessão isolada",
                 "Atualize o Android System WebView e o Chrome na Play Store e abra este teste de novo.");
-            connect.setEnabled(false); leave.setEnabled(false);
         } else if (times.getLong(CONNECTED_AT, 0) > 0) check();
         refreshButtons();
     }
@@ -130,21 +130,30 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
     // ---- sessão
 
     private void check() {
-        if (reading || leaving || !profiles.isSupported()) return;
+        if (reading || leaving) return;
+        if (!profiles.isSupported()) { trace("toque sem suporte"); fail("MCC-PROFILE-SUPPORT", "Atualize o Android System WebView e o Chrome na Play Store e tente de novo."); return; }
         checkedAt = SystemClock.elapsedRealtime();
         blockedHost = null;
         flow.checking();
         trace("abrir");
-        show("Conferindo a sessão…", null);
+        show("Abrindo o " + portal().label + "…", "Aguarde. A página aparece logo abaixo.");
+        main.removeCallbacks(openingLate);
+        main.postDelayed(openingLate, OPEN_LIMIT_MS);
         try {
             if (page == null) page = createPage();
-            page.setVisibility(View.GONE);
+            page.setVisibility(View.VISIBLE); // Visível desde o toque: uma página lenta não parece um botão parado.
             page.loadUrl(portal().entry());
         } catch (RuntimeException error) {
             closePage();
             fail("MCC-WEBVIEW", "Não foi possível abrir a página neste celular.");
         }
         refreshButtons();
+    }
+
+    private void openingLate() {
+        if (flow.state() != State.CHECKING || blockedHost != null) return;
+        trace("MCC-SLOW em " + (page == null ? 0 : page.getProgress()) + "%");
+        show("O portal está demorando para abrir", "Se a página abaixo continuar em branco, toque em Copiar diagnóstico e envie na conversa.");
     }
 
     private WebView createPage() {
@@ -158,6 +167,10 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSupportMultipleWindows(false);
         view.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView v, int percent) {
+                if (v == page && flow.state() == State.CHECKING && blockedHost == null && percent < 100)
+                    status.setText("Abrindo o " + portal().label + "… " + percent + "%");
+            }
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
         });
         view.setDownloadListener((url, agent, disposition, type, length) -> downloadSeen(url, type));
@@ -208,6 +221,7 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
         if (before == State.CONFIRMING && flow.place(url) == CrewCheckMyCrewCareSessionFlow.Place.PROFILE) { confirmIdentity(); return; }
         State now = flow.finished(url);
         flow.trace(elapsed(), "página", url);
+        main.removeCallbacks(openingLate);
         if (CrewCheckMyCrewCareSessionFlow.refusedByGoogle(url)) {
             page.setVisibility(View.GONE);
             fail("GOOGLE-WEBVIEW", "O Google recusou o login dentro do aplicativo.");
@@ -390,7 +404,7 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
     private void copyDiagnostics() {
         PackageInfo webView = WebView.getCurrentWebViewPackage();
         String text = "Teste " + portal().label + "\nVersão: " + buildCommit() + "\nAndroid " + Build.VERSION.RELEASE + ", WebView "
-            + (webView == null ? "ausente" : webView.versionName) + "\nEstado: " + flow.state() + "\n" + flow.diagnostics();
+            + (webView == null ? "ausente" : webView.versionName) + "\nPerfil isolado: " + (profiles.isSupported() ? "sim" : "não") + "\nEstado: " + flow.state() + "\n" + flow.diagnostics();
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Diagnóstico", text));
         copy.setText("Diagnóstico copiado");
         main.postDelayed(() -> copy.setText("Copiar diagnóstico"), 3000);
@@ -420,7 +434,7 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
     private void refreshButtons() {
         boolean busy = reading || leaving, visible = page != null && page.getVisibility() == View.VISIBLE;
         connect.setText(flow.state() == State.IDLE ? "Entrar no " + portal().label : "Conferir sessão");
-        connect.setEnabled(!busy && profiles.isSupported());
+        connect.setEnabled(!busy);
         read.setEnabled(!busy && flow.state() == State.CONNECTED);
         leave.setEnabled(!leaving && profiles.isSupported());
         address.setVisibility(visible ? View.VISIBLE : View.GONE);

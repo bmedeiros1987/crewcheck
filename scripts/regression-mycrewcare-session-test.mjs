@@ -35,3 +35,13 @@ test('a sessão fica no perfil isolado, pode ser apagada e o pacote não faz bac
   // Só horários são gravados pelo app de teste.
   assert.deepEqual([...new Set([...activity.matchAll(/\.put\w+\((\w+)/g)].map((match) => match[1]))].sort(), ['CONFIRMED_AT', 'CONNECTED_AT']);
 });
+
+test('o toque sempre responde: página visível desde o início, prazo e motivo quando não há suporte', () => {
+  const check = activity.slice(activity.indexOf('private void check()'), activity.indexOf('private void openingLate()'));
+  assert.match(check, /page\.setVisibility\(View\.VISIBLE\)/);
+  assert.match(check, /postDelayed\(openingLate/);
+  assert.match(check, /!profiles\.isSupported\(\)\) \{[^}]*fail\(/);
+  assert.doesNotMatch(activity, /connect\.setEnabled\([^)]*isSupported/);
+  const manifest = readFileSync('android-wrapper/app/src/debug/AndroidManifest.xml', 'utf8');
+  assert.equal(manifest.match(/category\.LAUNCHER/g).length, 2, 'só os dois testes têm ícone');
+});

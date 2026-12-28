@@ -7,6 +7,7 @@ import android.webkit.WebView;
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewBuilder;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.nio.charset.StandardCharsets;
@@ -27,14 +28,19 @@ public final class CrewCheckMyCrewCareProfile {
     private static final int MAX_ACCOUNT_ID_LENGTH = 240;
 
     public boolean isSupported() {
-        return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-                && WebViewFeature.isFeatureSupported(WebViewFeature.WEBVIEW_BUILDER_EXPERIMENTAL_V1);
+        return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
     }
 
     @WebViewBuilder.Experimental
     public WebView create(Activity activity, String accountId) {
         if (activity == null) throw new IllegalArgumentException("activity-required");
         if (!isSupported()) throw new UnsupportedOperationException("isolated-webview-profile-unavailable");
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEBVIEW_BUILDER_EXPERIMENTAL_V1)) {
+            // Same isolated profile through the stable API; must run before any other use of the view.
+            WebView view = new WebView(activity);
+            WebViewCompat.setProfile(view, profileName(accountId));
+            return view;
+        }
         return new WebViewBuilder(WebViewBuilder.PRESET_LEGACY)
                 .setProfile(profileName(accountId))
                 .restrictJavaScriptInterfaces()
