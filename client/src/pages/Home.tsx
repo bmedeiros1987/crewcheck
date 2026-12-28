@@ -26,7 +26,7 @@ import { AlertCenter } from '@/components/alerts/AlertCenter';
 import { alertAccount, alertDigest, alertIsReviewed, complianceAlertIdentity, ALERT_REVIEW_EVENT } from '@/lib/alertReviewStore';
 import { alertLocale, alertText } from '@/lib/alertExperienceText';
 import { reconcileCrewCheckPulse } from '@/components/pulse/pulseRuntime';
-import { radarFailurePayload, radarAvailabilityLabel } from '@/lib/radarAvailability';
+import { radarFailurePayload, radarAvailabilityLabel, radarFailureKeepsReading } from '@/lib/radarAvailability';
 import { gateQueryDay, gateQuerySuppressed, originFlightDate, radarResultDecision, publishedGateDate, radarSourceEpoch } from '../../../shared/gate-query-day.mjs';
 import { evaluateWeatherObservation, weatherFlightWindow } from '../../../server/weather/critical-observation.mjs';
 import {NotificationCenter,openNotificationSettings} from '@/components/notifications/NotificationCenter';
@@ -2084,7 +2084,7 @@ function useRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
     };
     window.addEventListener('crewcheck:radar-updated', onRadar as EventListener);
     const needsRefresh = event.kind === 'flight' && !event.placeholder && (!cached?.updatedAt || Date.now() - cached.updatedAt > RADAR_CARD_REFRESH_MS);
-    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(next); }).catch(() => undefined);
+    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
     return () => { alive = false; window.removeEventListener('crewcheck:radar-updated', onRadar as EventListener); };
   }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
   return snapshot;
@@ -3647,6 +3647,7 @@ function FeatureHub({ bundle, events, setBundle, setView, actions }: { bundle: B
 function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry?: boolean }) {
   const [snapshot, setState] = useState<RadarSnapshot | null>(() => readBrowserRadarSnapshot(event));
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<RadarSnapshot | null>(null);
   const [displayTick, setDisplayTick] = useState(0);
   const [gateInfoOpenFor, setGateInfoOpenFor] = useState<string | null>(null);
   const flight = safe(event.flightNumber, '');
@@ -3666,6 +3667,11 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     if (!requestState.current.live || !sameContext()) return null;
     return readBrowserRadarSnapshot(event);
   }
+  function settle(payload: RadarSnapshot) {
+    const cached = payload.ok || radarFailureKeepsReading(payload) ? currentCache() : null;
+    setState(payload.ok ? cached : cached || payload);
+    setFailure(!payload.ok && cached ? payload : null);
+  }
   async function refresh(force = false) {
     if (!sameContext() || !token || owner === 'local' || (!requestState.current.live && !force)) return;
     requestState.current.live = true;
@@ -3674,9 +3680,9 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     setLoading(true);
     try {
       const payload = await fetchRadarSnapshot(event, force);
-      if (current()) setState(payload?.ok ? currentCache() : payload || { ok: false, message: 'Radar indisponível.' });
+      if (current()) settle(payload || { ok: false, message: 'Radar indisponível.' });
     } catch (error) {
-      if (current()) setState(radarFailurePayload(error));
+      if (current()) settle(radarFailurePayload(error));
     } finally {
       if (current()) setLoading(false);
     }
@@ -3689,6 +3695,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     const onRadar = (incoming: Event) => {
       if ((incoming as CustomEvent).detail?.key !== key || !sameContext() || !requestState.current.live) return;
       requestState.current.serial += 1;
+      setFailure(null);
       const cached = currentCache();
       if (!cached) invalidateBrowserRadarResponse(key); // Removal/replacement also revokes a pending read when no binding exists yet.
       setState(cached); // The signal cannot supply or admit a snapshot.
@@ -3752,7 +3759,9 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
     : reportedGate ? ''
     : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
-  const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
+  // The last refresh brought no answer: the reading shown is the earlier one, with its own receipt.
+  const keptGate = failure && verified && (operationalGate || reportedGate) && !loading ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(Number(verified.updatedAt)) : '';
+  const queryDetail = (verified && failure?.message) || (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
     || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
   return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>Voo da sua escala</p></section>
     <section className="cz-radar-screen" style={{gridTemplateColumns:'minmax(0,1fr)'}}>
@@ -3791,6 +3800,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
       </div>
       {queryStatus && <p role="status">{queryStatus}</p>}
+      {keptGate && <p role="status">Não foi possível atualizar agora. Portão recebido às {keptGate} (Brasília).</p>}
       <details>
         <summary>Detalhes do voo e da consulta</summary>
         <p>{radarFlightDateLabel(event)}</p>
