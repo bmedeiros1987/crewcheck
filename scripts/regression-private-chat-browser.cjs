@@ -3,16 +3,16 @@
 const assert=require('node:assert/strict'),http=require('node:http'),path=require('node:path'),fs=require('node:fs');
 const {createRequire}=require('node:module');
 const {chromium}=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||__filename)('playwright');
-const entry=`import React from 'react';import {createRoot} from 'react-dom/client';
+const entry=`import React from 'react';import {createRoot} from 'react-dom/client';import {Toaster} from 'sonner';
 import PlatformCenter from './client/src/components/platform/PlatformCenter';import VisitorAccessPage from './client/src/pages/VisitorAccessPage';
-if(location.pathname==='/visitante')createRoot(document.getElementById('root')).render(<VisitorAccessPage/>);
+if(location.pathname==='/visitante')createRoot(document.getElementById('root')).render(<><Toaster/><VisitorAccessPage/></>);
 else{localStorage.setItem('crewcheck_auth_token','synthetic');localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'titular',email:'titular@example.invalid'}));
 createRoot(document.getElementById('root')).render(<PlatformCenter mode="community" rosterKey="2026-12" onBack={()=>{}}/>);}`;
 (async()=>{
  const bundle=await require('esbuild').build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outdir:'out',jsx:'automatic',format:'iife',alias:{'@':path.resolve('client/src'),'@shared':path.resolve('shared')},define:{'import.meta.env':'{}'},loader:{'.png':'dataurl','.svg':'dataurl','.webp':'dataurl'},logLevel:'error'});
  const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css'))?.contents||'';
  const names={ana:'Ana Sintética',bia:'Bia Sintética'},sent=[],held=[],threads={};
- let hold=()=>false,fail=()=>false,visitorNow='a',logoutHold=false,logoutFail=false,logoutHeld=[];
+ let hold=()=>false,fail=()=>false,visitorNow='a',logoutHold=false,logoutFail=false,logoutHeld=[],beforeBound=()=>{},keyless=false,helped=[],sameName=false;
  const thread=id=>({ok:true,person:{displayName:names[id]||'Titular'},messages:threads[id]||=[]});
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
@@ -25,7 +25,11 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
   if(url.pathname.startsWith('/api/platform/visitor/')){
    if(url.pathname.endsWith('/login')){visitorNow=body.email.split('@')[0];return reply({ok:true});}
    if(url.pathname.endsWith('/logout')){if(logoutHold)await new Promise(resolve=>logoutHeld.push(resolve));if(logoutFail)return reply({ok:false,message:'Falha sintética.'},503);visitorNow='';return reply({ok:true});}
+   const bound=/\/(chat|emergency)$/.test(url.pathname);if(bound)beforeBound();
    if(!visitorNow)return reply({ok:false,message:'Acesso de visitante expirado.'},401);
+   if(!bound){if(!keyless)res.setHeader('x-crewcheck-visitor-access','key-'+visitorNow);}
+   else if(req.headers['x-crewcheck-visitor-access']!=='key-'+visitorNow)return reply({ok:false,code:'VISITOR_ACCESS_CHANGED',message:'O acesso de visitante mudou neste aparelho. Nada foi enviado.'},409);
+   if(url.pathname.endsWith('/emergency')){helped.push([visitorNow,body]);const who=visitorNow;if(hold({method:'POST',id:'ajuda-'+who}))await new Promise(resolve=>held.push(resolve));return reply({ok:true,message:'Pedido sintético de '+who});}
   }
   if(isChat){
    const id=visitor?.[1]||body.publicId||url.searchParams.get('publicId')||'visitante-'+visitorNow,call={method:req.method,id};
@@ -37,14 +41,14 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
   }
   if(url.pathname==='/api/platform/connections')return reply({ok:true,connections:Object.keys(names).map(id=>({id,status:'accepted',direction:'incoming',person:{publicId:id,displayName:names[id]}}))});
   if(url.pathname==='/api/platform/visitors')return reply({ok:true,visitors:Object.keys(names).map(id=>({id,display_name:names[id],email:id+'@example.invalid',status:'active',permissions:{chat:true}}))});
-  if(url.pathname==='/api/platform/visitor/data')return reply({ok:true,visitor:{id:visitorNow,displayName:'Visitante '+visitorNow,permissions:{chat:true}},owner:{display_name:'Titular'}});
+  if(url.pathname==='/api/platform/visitor/data')return reply({ok:true,visitor:{id:visitorNow,displayName:sameName?'Mesmo Nome':'Visitante '+visitorNow,permissions:{chat:true,emergency:true}},owner:{display_name:'Titular'}});
   if(url.pathname==='/api/platform/profile')return reply({ok:true,profile:{email:'titular@example.invalid',publicId:'CC-TEST',displayName:'Titular',locale:'pt-BR',timezone:'UTC',plan:'free'},billing:{}});
   return reply({ok:true});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({args:['--no-sandbox']});
  const until=async(test,label)=>{for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,20));}throw new Error('timeout: '+label);};
- const reset=()=>{sent.length=0;held.length=0;for(const id of Object.keys(threads))delete threads[id];hold=()=>false;fail=()=>false;visitorNow='a';logoutHold=logoutFail=false;logoutHeld.length=0;};
+ const reset=()=>{sent.length=0;held.length=0;for(const id of Object.keys(threads))delete threads[id];hold=()=>false;fail=()=>false;visitorNow='a';logoutHold=logoutFail=keyless=sameName=false;logoutHeld.length=0;helped.length=0;beforeBound=()=>{};};
  const release=()=>{hold=()=>false;held.splice(0).forEach(resolve=>resolve());};
  const failures=[];
  const check=async(name,run)=>{reset();const context=await browser.newContext({viewport:{width:390,height:844},locale:'pt-BR',serviceWorkers:'block'});
@@ -126,6 +130,26 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
   await check('portal: another visitor signed in from another tab never receives the text',async page=>{
    const input=await talk(page);visitorNow='b';await input.press('Enter');await portal(page).getByText('Visitante b',{exact:true}).waitFor();
    await page.waitForTimeout(150);assert.equal(sent.length,1);await clean(page,'mensagem de A');});
+  const swap=()=>{beforeBound=()=>{beforeBound=()=>{};visitorNow='b';};};
+  await check('portal: a cookie changed between the data and the message sends nothing',async page=>{
+   sameName=true;const input=await talk(page);swap();await input.press('Enter');await page.getByText(/O acesso de visitante mudou/).waitFor();
+   await portal(page).waitFor();await page.waitForTimeout(150);assert.deepEqual(sent,[['visitante-a','mensagem de A']]);await clean(page,'mensagem de A');});
+  await check('portal: a cookie changed between the data and opening the chat shows nothing of the other access',async page=>{
+   sameName=true;threads['visitante-b']=[{id:'1',body:'conversa de B',mine:false,createdAt:'2026-12-28T12:00:00Z'}];
+   await page.goto(origin+'/visitante');await portal(page).waitFor();swap();await page.getByRole('button',{name:'Chat',exact:true}).first().click();
+   await page.getByText(/O acesso de visitante mudou/).waitFor();await page.waitForTimeout(150);assert.equal(await page.getByText('conversa de B',{exact:true}).count(),0);});
+  const askHelp=async page=>{page.on('dialog',dialog=>dialog.accept());await page.addInitScript(()=>Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition:done=>done({coords:{latitude:1,longitude:2}})}}));
+   await page.goto(origin+'/visitante');await portal(page).waitFor();await page.getByRole('button',{name:'Pedir ajuda'}).first().click();await page.locator('.cv-emergency textarea').fill('ajuda de A');};
+  await check('portal: a cookie changed before the help request sends no request and no place',async page=>{
+   await askHelp(page);swap();await page.getByRole('button',{name:'Enviar pedido de ajuda'}).click();await page.getByText(/O acesso de visitante mudou/).waitFor();
+   await page.waitForTimeout(150);assert.deepEqual(helped,[]);await clean(page,'ajuda de A');});
+  await check('portal: the help request goes once to the access shown, and its late notice never reaches the next',async page=>{
+   await askHelp(page);hold=call=>call.id==='ajuda-a';await page.getByRole('button',{name:'Enviar pedido de ajuda'}).click();await until(()=>held.length===1,'help');
+   assert.deepEqual(helped,[['a',{message:'ajuda de A',latitude:1,longitude:2}]]);
+   await leave(page);await enter(page,'b');release();await page.waitForTimeout(300);assert.equal(await page.getByText('Pedido sintético de a',{exact:true}).count(),0);});
+  await check('portal: without the name of the access nothing leaves the page',async page=>{
+   keyless=true;await askHelp(page);await page.getByRole('button',{name:'Enviar pedido de ajuda'}).click();await page.getByText(/Não foi possível confirmar este acesso/).waitFor();
+   await page.getByRole('button',{name:'Chat',exact:true}).first().click();await page.waitForTimeout(200);assert.deepEqual([helped,sent],[[],[]]);assert.equal(await page.locator('.cv-chat-compose').count(),0);});
  }finally{await browser.close();server.close();}
  assert.deepEqual(failures,[],'private chat');
 })().catch(error=>{console.error(error);process.exit(1);});

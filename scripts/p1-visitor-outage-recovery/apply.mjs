@@ -74,9 +74,10 @@ update('client/src/pages/VisitorAccessPage.tsx', (source) => {
 `  async function loadPortal() {
     const session = visitorSession.current;
     try {
-      const result = await visitorRequest('/api/platform/visitor/data');
+      let key = '';
+      const result = await visitorRequest('/api/platform/visitor/data', undefined, (value) => { key = value; });
       if (!isCurrent(session)) return true;
-      setData(result);
+      accessKey.current = key; setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
@@ -86,9 +87,10 @@ update('client/src/pages/VisitorAccessPage.tsx', (source) => {
 `  async function loadPortal() {
     const session = visitorSession.current;
     try {
-      const result = await visitorRequest('/api/platform/visitor/data');
+      let key = '';
+      const result = await visitorRequest('/api/platform/visitor/data', undefined, (value) => { key = value; });
       if (!isCurrent(session)) return true;
-      setData(result);
+      accessKey.current = key; setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;

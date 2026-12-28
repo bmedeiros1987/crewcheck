@@ -7,6 +7,12 @@ on:
       - 'client/src/hooks/usePrivateChat.ts'
       - 'client/src/lib/platformClient.ts'
       - 'scripts/regression-private-chat-browser.cjs'
+      - 'server/platform.mjs'
+      - 'server/visitor-access-key.mjs'
+      - 'scripts/visitor-access-key/**'
+      - 'scripts/p1-visitor-outage-recovery/**'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-visitor-access-key-mysql.mjs'
       - '.github/workflows/private-chat.yml'
       - 'scripts/ci/prefer-ubuntu-archive.py'
       - 'scripts/ci/test-prefer-ubuntu-archive.py'
@@ -44,3 +50,8 @@ jobs:
         run: |
           node scripts/v139/apply.mjs
           node scripts/regression-private-chat-browser.cjs
+      - name: Real visitor route on a disposable MySQL
+        run: |
+          # A copy outside /usr/sbin, because the packaged AppArmor profile only allows /var/lib/mysql.
+          cp /usr/sbin/mysqld "$RUNNER_TEMP/mysqld"
+          VISITOR_ACCESS_TEST_MYSQLD="$RUNNER_TEMP/mysqld" node scripts/regression-visitor-access-key-mysql.mjs

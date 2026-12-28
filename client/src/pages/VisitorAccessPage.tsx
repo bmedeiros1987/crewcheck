@@ -13,19 +13,17 @@ type VisitorData = {
   stays?: any[];
 };
 
-async function visitorRequest(path: string, init?: RequestInit) {
+const ACCESS_HEADER = 'x-crewcheck-visitor-access';
+
+async function visitorRequest(path: string, init?: RequestInit, onAccess?: (key: string) => void) {
   const response = await fetch(path, { credentials: 'include', cache: 'no-store', ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok) {
     const error = Object.assign(new Error(payload?.message || 'Não foi possível concluir.'), { status: response.status, payload });
     throw error;
   }
+  onAccess?.(response.headers.get(ACCESS_HEADER) || '');
   return payload;
-}
-
-function visitorIdentity(value: any): string {
-  const visitor = value?.visitor || {}, owner = value?.owner || {};
-  return JSON.stringify([visitor.id || visitor.email || visitor.displayName, owner.id || owner.publicId || owner.public_id || owner.displayName || owner.display_name].map((item) => String(item ?? '')));
 }
 
 function browserLocale() {
@@ -65,12 +63,14 @@ export default function VisitorAccessPage() {
   const [chatMessage, setChatMessage] = useState('');
   const chatPending = useRef(false);
   const visitorSession = useRef(0);
+  /** Names the visitor and owner on screen. The server gives it with the data and checks it in each request. */
+  const accessKey = useRef('');
   const t = copy[browserLocale()];
 
   /** Every way in or out of an access starts here: nothing of the previous one, nor its late answers, survives. */
   function beginSession() {
     visitorSession.current += 1;
-    chatPending.current = false;
+    chatPending.current = false; accessKey.current = '';
     setChat(null); setChatMessage(''); setHelpMessage(''); setData(null); setBusy(false);
     return visitorSession.current;
   }
@@ -81,23 +81,28 @@ export default function VisitorAccessPage() {
     setError('Seu acesso de visitante expirou. Entre novamente.');
   }
 
-  /** The cookie is shared by every tab: confirm it is still this visitor before reading or writing the chat. */
-  async function sameVisitor(session: number) {
-    const shown = visitorIdentity(data), result = await visitorRequest('/api/platform/visitor/data');
-    if (!isCurrent(session)) return false;
-    if (visitorIdentity(result) === shown) return true;
-    beginSession(); setMode('loading');
-    toast.error('O acesso de visitante mudou neste aparelho. Nada foi enviado.');
-    if (!await loadPortal()) setMode('login');
-    return false;
+  /** The cookie is shared by every tab: the server refuses the request if it now belongs to another access. */
+  async function boundRequest(path: string, init: RequestInit = {}) {
+    if (!accessKey.current) throw Object.assign(new Error('Não foi possível confirmar este acesso. Atualize a página. Nada foi enviado.'), { status: 409 });
+    return visitorRequest(path, { ...init, headers: { [ACCESS_HEADER]: accessKey.current } });
+  }
+
+  async function requestFailed(session: number, reason: any, fallback: string) {
+    if (!isCurrent(session)) return;
+    if (reason?.status === 401) { expireSession(); return; }
+    toast.error(reason instanceof Error ? reason.message : fallback);
+    if (reason?.payload?.code !== 'VISITOR_ACCESS_CHANGED') return;
+    const next = beginSession(); setMode('loading');
+    if (!await loadPortal() && isCurrent(next)) setMode('login');
   }
 
   async function loadPortal() {
     const session = visitorSession.current;
     try {
-      const result = await visitorRequest('/api/platform/visitor/data');
+      let key = '';
+      const result = await visitorRequest('/api/platform/visitor/data', undefined, (value) => { key = value; });
       if (!isCurrent(session)) return true;
-      setData(result);
+      accessKey.current = key; setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
@@ -175,26 +180,20 @@ export default function VisitorAccessPage() {
     // The person confirmed the request as this visitor, not as whoever enters next.
     if (!isCurrent(session)) return;
     try {
-      const result = await visitorRequest('/api/platform/visitor/emergency', { method: 'POST', body: JSON.stringify({ message: helpMessage, ...location }) });
-      toast.success(result.message); if (isCurrent(session)) setHelpMessage('');
-    } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível enviar.'); }
+      const result = await boundRequest('/api/platform/visitor/emergency', { method: 'POST', body: JSON.stringify({ message: helpMessage, ...location }) });
+      if (!isCurrent(session)) return;
+      toast.success(result.message); setHelpMessage('');
+    } catch (reason) { await requestFailed(session, reason, 'Não foi possível enviar.'); }
     finally { if (isCurrent(session)) setBusy(false); }
-  }
-
-  function chatFailed(session: number, reason: any, fallback: string) {
-    if (!isCurrent(session)) return;
-    if (reason?.status === 401) expireSession();
-    else toast.error(reason instanceof Error ? reason.message : fallback);
   }
 
   async function openChat() {
     setTab('chat');
     const session = visitorSession.current;
     try {
-      if (!await sameVisitor(session)) return;
-      const result = await visitorRequest('/api/platform/visitor/chat');
+      const result = await boundRequest('/api/platform/visitor/chat');
       if (isCurrent(session)) setChat(result);
-    } catch (reason) { chatFailed(session, reason, 'Não foi possível abrir o chat.'); }
+    } catch (reason) { await requestFailed(session, reason, 'Não foi possível abrir o chat.'); }
   }
 
   async function sendChatMessage() {
@@ -202,13 +201,12 @@ export default function VisitorAccessPage() {
     const sent = chatMessage, session = visitorSession.current;
     chatPending.current = true; setBusy(true);
     try {
-      if (!await sameVisitor(session)) return;
-      const result = await visitorRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: sent }) });
+      const result = await boundRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: sent }) });
       if (!isCurrent(session)) return;
       setChat(result);
       // Text typed while this message was leaving is a new draft: keep it.
       setChatMessage((current) => current === sent ? '' : current);
-    } catch (reason) { chatFailed(session, reason, 'Não foi possível enviar.'); }
+    } catch (reason) { await requestFailed(session, reason, 'Não foi possível enviar.'); }
     finally { if (isCurrent(session)) { chatPending.current = false; setBusy(false); } }
   }
 
