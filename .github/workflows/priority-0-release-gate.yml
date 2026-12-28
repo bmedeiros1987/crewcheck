@@ -16,8 +16,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: crewcheck-priority-0-release-gate
-  cancel-in-progress: true
+  # Every run is recorded on the current main commit, even when a pull request
+  # started it. A cancelled one counts there as a check that did not pass, and
+  # Render publishes main only when all its checks do. One group per Android run.
+  group: crewcheck-priority-0-release-gate-${{ github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   verify-signed-release:
