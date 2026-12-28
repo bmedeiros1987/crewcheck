@@ -23,8 +23,7 @@ export function airportTimeZone(airport) {
   return reviewedAirportTimeZones[code]?.zone || baseTimeZone(code);
 }
 
-// Additional origin zones verified for Radar, also used to label published
-// airport clocks in the calendar export. Do not feed a timezone
+// Additional origin zones verified for Radar only. Do not feed a timezone
 // lookup into Watch domestic classification, rest, payroll or base choices.
 // See docs/airport-timezones-reviewed.md for airport and tzdb sources.
 export const reviewedRadarAirportTimeZones = Object.freeze({
