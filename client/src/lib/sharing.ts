@@ -85,7 +85,8 @@ export type ShareableExportFile = {
   blob: Blob;
   sizeKb?: number;
   open?: () => void;
-  /** False when nothing was saved; the person was already told why. */
+  /** False when nothing was saved; the person was already told why. A download that reports nothing counts as
+   * requested; without a download there is no file on the device, and no text may say there is. */
   download?: () => Promise<boolean> | void;
   /** Throws once the account that made the file is no longer the open one. */
   assertCurrent?: () => void;
@@ -108,7 +109,8 @@ async function offerShareSheet(file: ShareableExportFile, text: string): Promise
 /** Saves the file and only then copies its message. False: nothing was saved and nothing was copied. */
 async function saveAndCopyMessage(file: ShareableExportFile, text: string): Promise<boolean> {
   file.assertCurrent?.();
-  const saved = await file.download?.();
+  if (!file.download) return false;
+  const saved = await file.download();
   // The account can change while the phone saves the file: its name must not reach the next clipboard.
   file.assertCurrent?.();
   if (saved === false) return false;
@@ -137,6 +139,8 @@ async function shareOrSave(file: ShareableExportFile, text: string): Promise<'sh
 export async function shareExportedPdfToWhatsApp(file: ShareableExportFile): Promise<'shared' | 'opened' | 'cancelled'> {
   const result = await shareOrSave(file, `${CREWCHECK_BRAND.name} · segue meu relatório Premium em PDF: ${file.fileName}`);
   if (result !== 'saved') return result;
+  // Next to the effect: the account can still change while the result above comes back.
+  file.assertCurrent?.();
   const message = encodeURIComponent(`✈️ CrewCheck · Relatório Premium\nPDF: ${file.fileName}\n\nO arquivo foi salvo em Downloads/Arquivos do dispositivo. Anexe o PDF nesta conversa.`);
   window.open(`https://wa.me/?text=${message}`, '_blank', 'noopener,noreferrer');
   return 'opened';
@@ -145,6 +149,8 @@ export async function shareExportedPdfToWhatsApp(file: ShareableExportFile): Pro
 export async function shareExportedPdfByEmail(file: ShareableExportFile, to?: string): Promise<'shared' | 'opened' | 'cancelled'> {
   const result = await shareOrSave(file, `${CREWCHECK_BRAND.name} · relatório Premium em PDF: ${file.fileName}`);
   if (result !== 'saved') return result;
+  // Next to the effect: the account can still change while the result above comes back.
+  file.assertCurrent?.();
   const subject = encodeURIComponent(`${CREWCHECK_BRAND.name} · Relatório Premium · ${file.fileName}`);
   const body = encodeURIComponent(`Olá,\n\nSegue o relatório Premium ${file.fileName}, gerado no CrewCheck com a identidade visual oficial do sistema.\n\nO arquivo foi salvo em Downloads/Arquivos do dispositivo. Anexe o PDF a este e-mail antes de enviar.\n\nCrewCheck · Roster Intelligence`);
   window.location.href = `mailto:${to || ''}?subject=${subject}&body=${body}`;

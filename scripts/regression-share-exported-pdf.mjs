@@ -55,7 +55,11 @@ function fixture({ share, save = 'ok', legacy, during } = {}) {
   const api = module.exports, session = api.captureAuthSession(), blob = new Blob(['%PDF-synthetic'], { type: 'application/pdf' });
   const file = legacy ? { fileName: NAME, blob, ...legacy } : {
     fileName: NAME, blob,
-    assertCurrent: () => { if (!session.isCurrent()) throw new SessionChanged(); },
+    assertCurrent: () => {
+      if (!session.isCurrent()) throw new SessionChanged();
+      // Right after the helper's last check, before its caller continues.
+      if (during === 'return' && seen.copied.length) queueMicrotask(() => signIn('B'));
+    },
     download: async () => {
       const pending = api.requestBlobDownload(blob, NAME, { isCurrent: session.isCurrent });
       at('delivery');
@@ -102,14 +106,21 @@ for (const [name, { run, done }] of Object.entries(actions)) {
     const f = fixture({ share: 'ok' });
     assert.equal(await run(f), 'shared'); assert.equal(f.seen.shared, 1); quiet(f.seen, name + '/shared');
   }
-  // Same session, and callers from before the guard: void download, or none.
-  for (const legacy of [undefined, { download: () => {} }, {}]) {
+  // Same session, and callers from before the guard whose download reports nothing.
+  for (const legacy of [undefined, { download: () => {} }]) {
     const f = fixture({ legacy });
     assert.equal(await run(f), done); assert.equal(f.seen.copied.length, 1);
     assert.equal(f.seen.opened.length, name === 'whatsapp' ? 1 : 0); assert.equal(f.seen.href.startsWith('mailto:synthetic@example.invalid'), name === 'email');
   }
 }
+for (const [name, { run }] of Object.entries(actions)) {
+  const f = fixture({ legacy: {} });
+  assert.equal(await run(f), 'cancelled', name + ': without a download nothing says the file was saved'); quiet(f.seen, name + '/no download');
+}
 for (const name of ['whatsapp', 'email']) {
+  const h = fixture({ during: 'return' });
+  await assert.rejects(actions[name].run(h), SessionChanged, name + ': account changed while the result came back');
+  assert.deepEqual([h.seen.opened, h.seen.href, h.seen.saved], [[], '', 1], name + ': no other app opens with the file name of A');
   // The browser refused the share sheet: save first, only then say that it was saved.
   const f = fixture({ share: 'NotAllowedError' });
   assert.equal(await actions[name].run(f), 'opened'); assert.equal(f.seen.saved, 1);
