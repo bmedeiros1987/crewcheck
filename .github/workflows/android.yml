@@ -196,6 +196,31 @@ jobs:
         if: always()
         run: rm -f "$CREWCHECK_STORE_FILE" "$RUNNER_TEMP/upload-cert.der"
 
+  # The Priority 0 gate for a pull request, recorded on the pull request itself.
+  # On main the same evidence is checked by priority-0-release-gate.yml.
+  verify-pull-request-bundles:
+    name: Verify three signed AABs and manifest evidence (pull request)
+    needs: build
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RESULT: ${{ needs.build.result }}
+    steps:
+      - name: Confirm the signed build and its complete bundle set
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$BUILD_RESULT" != 'success' ]]; then
+            echo "::error title=Build Android bloqueado::O build desta PR terminou como '${BUILD_RESULT}'. Corrija a primeira etapa vermelha."
+            exit 1
+          fi
+          artifacts_json="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")"
+          for artifact in CrewCheck-mobile-AAB CrewCheck-WearOS-AAB CrewCheck-WatchFace-AAB CrewCheck-verified-play-bundles; do
+            jq -e --arg name "$artifact" '[.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes > 0)] | length == 1' <<< "$artifacts_json"
+          done
+
   publish-internal-drafts:
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_internal_drafts

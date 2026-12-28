@@ -83,3 +83,24 @@ for (const step of ['Install Play API client', 'Allocate live Companion version'
 }
 assert.throws(() => assertCompanionAllocationGuard("github.ref == 'refs/heads/main' && env.SAMSUNG_SDK_READY == 'true'"));
 console.log('PASS: Companion Play imports/allocation excluded from push/PR and build-only dispatch');
+
+// A pull request is verified on its own commit; only main's Android runs speak for main.
+const gate = fs.readFileSync('.github/workflows/priority-0-release-gate.yml', 'utf8');
+assert.match(gate, /\n  workflow_run:\n(?:    .*\n)*    branches: \[main\]\n/, 'the main gate listens only to runs of main');
+const gateCondition = gate.match(/\n  verify-signed-release:\n[\s\S]*?\n    if: ([^\n]+)/)?.[1];
+const pullRequestCondition = publishCondition(android, 'verify-pull-request-bundles');
+const holds = (condition, github) => new Function('github', 'always', `return Boolean(${condition});`)(github, () => true);
+const fromRun = event => ({ event_name: 'workflow_run', event: { workflow_run: { event } } });
+assert.equal(holds(gateCondition, fromRun('push')), true, 'main stays blocked by its own Android run');
+assert.equal(holds(gateCondition, fromRun('workflow_dispatch')), true);
+assert.equal(holds(gateCondition, { event_name: 'workflow_dispatch', event: {} }), true, 'manual verification stays');
+assert.equal(holds(gateCondition, fromRun('pull_request')), false, 'a fork branch named main does not speak for main');
+const pullRequest = (event_name, source) => ({ event_name, repository: 'owner/app', event: { pull_request: { head: { repo: { full_name: source } } } } });
+assert.equal(holds(pullRequestCondition, pullRequest('pull_request', 'owner/app')), true);
+assert.equal(holds(pullRequestCondition, pullRequest('pull_request', 'fork/app')), false, 'a fork has no signed build to verify');
+assert.equal(holds(pullRequestCondition, pullRequest('push', 'owner/app')), false);
+assert.match(pullRequestCondition, /^always\(\) && /, 'a failed or skipped build must fail this check, not skip it');
+const evidence = source => source.match(/for artifact in ([^;]+); do\n\s+jq -e [^\n]+/)?.[0].replace(/\s+/g, ' ');
+assert.ok(evidence(gate));
+assert.equal(evidence(android), evidence(gate), 'both checks require the same bundles');
+console.log('PASS: Priority 0 evidence is required on main and on each pull request, each on its own commit');

@@ -4,6 +4,9 @@ on:
   workflow_run:
     workflows: ["Android signed store bundles"]
     types: [completed]
+    # Every workflow_run check lands on main's current commit. Pull requests are
+    # verified on their own commit, by verify-pull-request-bundles in android.yml.
+    branches: [main]
   workflow_dispatch:
     inputs:
       run_id:
@@ -16,8 +19,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Every run is recorded on the current main commit, even when a pull request
-  # started it. A cancelled one counts there as a check that did not pass, and
+  # Every run is recorded on the current main commit, even one started by an older
+  # commit. A cancelled one counts there as a check that did not pass, and
   # Render publishes main only when all its checks do. One group per Android run.
   group: crewcheck-priority-0-release-gate-${{ github.event.workflow_run.id || github.run_id }}
   cancel-in-progress: false
@@ -25,6 +28,8 @@ concurrency:
 jobs:
   verify-signed-release:
     name: Verify three signed AABs and manifest evidence
+    # A fork can name its branch main; its pull request still does not speak for main.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
