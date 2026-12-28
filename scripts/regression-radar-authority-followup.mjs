@@ -71,7 +71,7 @@ client.CustomEvent ||= class {};
 const presentationSource=fs.readFileSync(process.env.RADAR_HELD_HOME || 'client/src/pages/Home.tsx','utf8'),presentationAst=ts.createSourceFile('Home.tsx',presentationSource,99,true,ts.ScriptKind.TSX);
 if(presentationSource.includes('let browserRadarContext')) {
 const presentationDeclarations=['browserRadarContext','browserRadarResponses','browserRadarInvalidations'].map(name=>{const n=presentationAst.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(presentationAst)===name));assert(n,name);return n.getText(presentationAst)}).join('\n');
-const presentationFunctions=['browserRadarGeneration','browserRadarContextIsCurrent','browserRadarSignature'].map(name=>{const n=presentationAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(n,name);return n.getText(presentationAst)}).join('\n');
+const presentationFunctions=['browserRadarGeneration','invalidateBrowserRadarResponse','browserRadarContextIsCurrent','browserRadarSignature'].map(name=>{const n=presentationAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(n,name);return n.getText(presentationAst)}).join('\n');
 vm.runInContext(ts.transpileModule(presentationDeclarations+'\n'+presentationFunctions,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,client);
 }
 vm.runInContext(extract(process.env.RADAR_HELD_HOME || 'client/src/pages/Home.tsx',['fetchRadarSnapshot']),client);

@@ -1,6 +1,7 @@
 // Old rosters kept for reference in the owner's account. This store never reads or writes the
 // active roster, the calendar, Telegram or notices; those have their own tables and routes.
 import { createHash, randomUUID } from 'node:crypto';
+import { createAccountDeletionOwnerGuard } from './account-deletion-owner.mjs';
 import { createFinancialLedgerHandler } from './financial-ledger-route.mjs';
 import { ledgerOwner } from './financial-ledger.mjs';
 import { withProfileLocks } from './profile-locks.mjs';
@@ -121,9 +122,11 @@ export function createRosterArchiveHandler({ identityProvider, poolProvider, ena
   };
 }
 
-/** Same identity and pool as the financial ledger, whose handler keeps every other path. */
+/** Same identity and pool as the financial ledger, whose handler keeps every other path.
+ *  The platform calls this before deleting an account: the guard answers only to refuse. */
 export function createOwnerRecordHandlers(options) {
   const archive = createRosterArchiveHandler({ identityProvider: options.identityProvider, poolProvider: options.poolProvider });
   const ledger = createFinancialLedgerHandler(options);
-  return async (req, res, url) => await archive(req, res, url) || ledger(req, res, url);
+  const deletionOwner = createAccountDeletionOwnerGuard({ identityProvider: options.identityProvider });
+  return async (req, res, url) => await deletionOwner(req, res, url) || await archive(req, res, url) || ledger(req, res, url);
 }
