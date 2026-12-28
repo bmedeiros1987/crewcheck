@@ -170,3 +170,19 @@ test('actual canonical overnight constructor keeps plain and parenthesized +1 cl
         }
     } finally {modules.cleanup();}
 });
+
+test('actual canonical clock evidence limits the arrival tail to what every reading proves',async()=>{
+    const modules=loadClientModules({files:['client/src/lib/canonicalRoster.ts'],stubs:TYPE_ONLY_PDF_PARSER_STUB,prefix:'weather-clock-basis-'});
+    try {
+        const {buildCanonicalRosterEvents}=modules.load('canonicalRoster');
+        const make=(destination,clockBasis)=>buildCanonicalRosterEvents({month:10,year:2032,base:'BSB',crewName:'SYNTHETIC CLOCK QA',days:[{date:'20/10/2032',type:'FLIGHT',pairingCode:'QA',clockBasis,dutyReport:'11:00',dutyReportSource:'published',legs:[{flightNumber:'QA8002',origin:'BSB',destination,departureTime:'12:00',arrivalTime:'15:00',workType:'OP'}]}]}).find(e=>e.kind==='flight');
+        const watched=async(canonical,minutes)=>{const h=harness({now:Date.parse(canonical.endDateTime)+minutes*60000});h.start(nextDay(),[event({id:canonical.id,destination:canonical.leg.destination,canonical}),nextDay()]);await h.settle();return h.calls.length;};
+        const manaus=make('MAO');
+        assert.equal(Date.parse(manaus.localReading.endDateTime)-Date.parse(manaus.endDateTime),3600000,'undeclared clock: Manaus may be one hour later');
+        assert.equal(await watched(manaus,20),1,'open under both readings');
+        assert.equal(await watched(manaus,46),0,'closed under one reading');
+        assert.equal(await watched(make('MAO','brasilia'),20),1,'declared Brasilia clock');
+        assert.equal(await watched(make('CGH'),20),1,'same zone: nothing changes');
+        const unknown=make('ATM');assert.ok(unknown.clockUnproven.includes('end'));assert.equal(await watched(unknown,20),0,'airport without a reviewed zone');
+    } finally {modules.cleanup();}
+});

@@ -2681,7 +2681,7 @@ function weatherEventWindow(event: ZeroLeg, role: 'origin' | 'destination', now:
   if (!publishedClock(event.canonical.leg?.departureTime) || !publishedClock(event.canonical.leg?.arrivalTime)) return { eligible: false };
   // A roster whose clock the source did not prove: the window only counts when it is
   // open under every reading of the printed times, and never around an unproven endpoint.
-  const { clockUnproven, localReading } = event.canonical as { clockUnproven?: readonly string[]; localReading?: { startDateTime: string; endDateTime: string } };
+  const { clockUnproven, localReading } = event.canonical;
   if (clockUnproven?.includes(role === 'origin' ? 'start' : 'end')) return { eligible: false };
   const windowOf = (reading: { startDateTime: string; endDateTime: string }) => weatherFlightWindow({ departure: reading.startDateTime, arrival: reading.endDateTime, role, now });
   if (localReading && !windowOf(localReading).eligible) return { eligible: false };
