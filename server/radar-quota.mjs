@@ -6,7 +6,8 @@ import { radarOccurrenceKey } from './radar-paid-sources.mjs';
 // Spare AirLabs keys, in order of use: AIRLABS_API_KEY, then AIRLABS_API_KEY_2 to _4.
 export const AIRLABS_KEYS = Object.freeze([['airlabs', 'AIRLABS_API_KEY'], ['airlabs_2', 'AIRLABS_API_KEY_2'], ['airlabs_3', 'AIRLABS_API_KEY_3'], ['airlabs_4', 'AIRLABS_API_KEY_4']]
   .map(([provider, env]) => Object.freeze({ provider, env })));
-const SPARE_KEYS = new Set(AIRLABS_KEYS.slice(1).map(item => item.provider));
+// What `call` returns when it stopped before any request started.
+const NOT_SENT = Symbol('radar-not-sent');
 export const RADAR_QUOTA_PROVIDERS = Object.freeze([...AIRLABS_KEYS.map(item => item.provider), 'aviationstack', 'aerodatabox']);
 export const RADAR_QUOTA_WINDOW_DAYS = 31; // Any billing month fits, whatever its start day.
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -61,13 +62,17 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
     if (result.ok) unsaved = add(unsaved, { [brtDay(at)]: 1 });
     return result;
   };
-  return Object.freeze({ async reserve(early = false, requireDurable = false) {
+  /** `ticket.canCommit` is asked again after each wait: a slow database must not count a request that can no longer leave. */
+  return Object.freeze({ async reserve(early = false, requireDurable = false, ticket = {}) {
+    const usable = () => typeof ticket.canCommit !== 'function' || ticket.canCommit() === true;
+    const expired = { ok: false, reason: 'not-sent', today: null, month: null };
     const closed=()=>({ok:false,reason:'ledger-unavailable',today:null,month:null});
     let connection, recovered = {};
     try {
       const resolved = typeof pool === 'function' ? await pool() : pool;
       if (!resolved?.getConnection) return requireDurable ? closed() : reserveLocal(early);
       connection = await resolved.getConnection();
+      if (!usable()) return expired;
       // Own statement, as in the paid ledger: avoids a lock upgrade deadlock between workers.
       await connection.query('INSERT IGNORE INTO crewcheck_telegram_state (state_key, payload) VALUES (?, ?)',
         [STATE_KEY, JSON.stringify({ kind: STATE_KIND, days: {} })]);
@@ -75,18 +80,47 @@ export function createRadarQuotaLedger({ provider, pool, now = Date.now, env = p
       const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [STATE_KEY]);
       const raw = rows?.[0]?.payload, state = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (state?.kind !== STATE_KIND || !validDays(state.days)) throw new Error('radar quota unreadable');
+      if (!usable()) { await connection.rollback(); return expired; }
       recovered = unsaved; unsaved = {}; // Claimed here, so parallel reads never add it twice.
       const late = Object.keys(recovered).length > 0;
-      const result = spend(add(state.days, recovered), now(), radarQuotaLimits(provider, env), early);
+      const at = now(), result = spend(add(state.days, recovered), at, radarQuotaLimits(provider, env), early);
       if (result.ok || late) await connection.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',
         [JSON.stringify({ kind: STATE_KIND, days: result.days }), STATE_KEY]);
+      if (!usable()) { unsaved = add(unsaved, recovered); recovered = {}; await connection.rollback(); return expired; }
       await connection.commit();
       known = result.days;
+      if (result.ok) ticket.day = brtDay(at);
       return result;
     } catch {
       unsaved = add(unsaved, recovered);
       try { await connection?.rollback(); } catch {}
       return requireDurable ? closed() : reserveLocal(early);
+    } finally {
+      connection?.release?.();
+    }
+  },
+  /** Gives back one saved reservation, once. Only for a caller that knows no request left; on any error the count stays. */
+  async release(ticket) {
+    const day = ticket?.day;
+    if (!day) return false;
+    ticket.day = '';
+    let connection;
+    try {
+      const resolved = typeof pool === 'function' ? await pool() : pool;
+      if (!resolved?.getConnection) return false;
+      connection = await resolved.getConnection();
+      await connection.beginTransaction();
+      const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [STATE_KEY]);
+      const raw = rows?.[0]?.payload, state = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (state?.kind !== STATE_KIND || !validDays(state.days) || !state.days[day]) { await connection.rollback(); return false; }
+      const days = { ...state.days, [day]: state.days[day] - 1 };
+      await connection.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?', [JSON.stringify({ kind: STATE_KIND, days }), STATE_KEY]);
+      await connection.commit();
+      known = days;
+      return true;
+    } catch {
+      try { await connection?.rollback(); } catch {}
+      return false;
     } finally {
       connection?.release?.();
     }
@@ -118,7 +152,9 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
       const work = (async () => {
         const reusable = entry && now() - entry.at <= RECEIPT_MAX_AGE;
         if (!ready()) return reusable ? replay(entry) : null;
-        const spent = await ledger.reserve(plan.early && !force,requireDurable);
+        const ticket = { canCommit: ready };
+        const spent = await ledger.reserve(plan.early && !force, requireDurable, ticket);
+        if (spent.reason === 'not-sent') return reusable ? replay(entry) : null;
         const limits = radarQuotaLimits(provider, env);
         usage = { today: spent.today, last31Days: spent.month, dailyLimit: Number.isFinite(limits.daily) ? limits.daily : null, monthlyLimit: Number.isFinite(limits.monthly) ? limits.monthly : null };
         if (!spent.ok) {
@@ -127,7 +163,12 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
             : notice(`Limite ${spent.reason === 'monthly-limit' ? 'mensal' : 'diário'} de consultas do radar atingido. Use o portão manual ou o painel do aeroporto.`, spent.reason === 'monthly-limit' || force || !plan.early);
         }
         let value;
-        try { value = await call(); } catch { value = notice('Fonte operacional sem resposta agora.', true); }
+        try { value = await call(NOT_SENT); } catch { value = notice('Fonte operacional sem resposta agora.', true); }
+        if (value === NOT_SENT) {
+          // Not awaited: it must not delay the answer. Until it is saved, the count only errs upwards.
+          ledger.release(ticket).then(back => { if (back && usage) usage = { ...usage, today: Math.max(0, usage.today - 1), last31Days: Math.max(0, usage.last31Days - 1) }; });
+          return reusable ? replay(entry) : null;
+        }
         if (!value) return null;
         const at = now();
         value = { ...value, sourceReceivedAt: at, cached:false };
@@ -149,11 +190,11 @@ export function createRadarQuota(options = {}) {
   return Object.freeze({
     run,
     /** Keys of one source, in order: the next one is read only when the previous could not answer. */
-    async runKeys(identity, keys, force = false, requireDurable = false) {
+    async runKeys(identity, keys, force = false) {
       let last = null;
       for (const { provider, ready, call } of keys) {
-        // Without the database the count restarts with the process, so a spare key stays closed.
-        const result = await run(provider, identity, { ready, call, force, requireDurable: requireDurable || SPARE_KEYS.has(provider) });
+        // Without the database the count restarts with the process, so no key of a limited plan is read.
+        const result = await run(provider, identity, { ready, call, force, requireDurable: true });
         if (result && result.tryNext !== true) return result;
         last = result || last;
       }

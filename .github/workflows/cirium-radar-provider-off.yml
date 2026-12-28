@@ -15,6 +15,8 @@ on:
       - 'scripts/regression-radar-flightaware-off.mjs'
       - 'scripts/regression-radar-paid-ledger-mysql.mjs'
       - 'server/oag-radar.mjs'
+      - 'server/radar-quota.mjs'
+      - 'scripts/regression-radar-quota-mysql.mjs'
       - 'scripts/regression-oag-ledger-mysql.mjs'
       - 'docs/radar-cirium-flightaware-sequential.md'
       - 'shared/radar-field-evidence.mjs'
@@ -105,6 +107,11 @@ jobs:
           RADAR_LEDGER_QA: isolated-mysql
           RADAR_LEDGER_QA_SOCKET: /tmp/crewcheck-radar-sql-qa-ci/mysqld.sock
         run: node scripts/regression-oag-ledger-mysql.mjs
+      - name: AirLabs count on real InnoDB (late lock and commit, give back, day change, restart, outage)
+        env:
+          RADAR_LEDGER_QA: isolated-mysql
+          RADAR_LEDGER_QA_SOCKET: /tmp/crewcheck-radar-sql-qa-ci/mysqld.sock
+        run: node scripts/regression-radar-quota-mysql.mjs
       - name: Remove disposable SQL
         if: always()
         run: docker rm --force crewcheck-radar-sql-qa || true
