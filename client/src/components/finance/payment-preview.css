@@ -238,3 +238,51 @@ html body #root .cz-app[data-version] .cc-absence-impact select {width:auto!impo
 .cc-absence-impact dl>div {display:flex;justify-content:space-between;gap:12px;padding:4px 0}
 .cc-absence-impact dd {display:flex;flex-wrap:wrap;flex:0 0 auto;max-width:60%;justify-content:flex-end;gap:0 12px;margin:0;font-weight:700}
 .cc-absence-impact dd span {white-space:nowrap}
+
+/* The financial overview and details use the same theme-owned palette. The
+ * older navy hero must not keep white amounts when a light detail card opens. */
+html body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero {
+  --cc-payment-surface:#102b43;
+  --cc-payment-ink:#f4f7fa;
+  --cc-payment-muted:#d5e4ee;
+  --cc-payment-border:#66849c;
+  --cc-payment-control:#173b55;
+  background:var(--cc-payment-surface)!important;
+  color:var(--cc-payment-ink)!important;
+  border-color:var(--cc-payment-border)!important;
+}
+html[data-crew-theme="light"] body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero {
+  --cc-payment-surface:#f6f9fc;
+  --cc-payment-ink:#102b43;
+  --cc-payment-muted:#435c70;
+  --cc-payment-border:#8ca3b5;
+  --cc-payment-control:#e7eff5;
+}
+html body #root .cz-app[data-version] .cc-payment-overview[data-financial-screen="payment"] .cc-payment-hero {
+  --cc-payment-surface:var(--cc-review-surface);
+  --cc-payment-ink:var(--cc-review-text);
+  --cc-payment-muted:var(--cc-review-muted);
+  --cc-payment-border:var(--cc-review-border);
+  --cc-payment-control:var(--cc-review-subtle);
+  background:var(--cc-payment-surface)!important;
+}
+html body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero :is(h2,h3,strong,b,span,p,button,summary,dt,dd,small) {
+  color:var(--cc-payment-ink)!important;
+}
+html body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero :is(small,.cc-payment-caption,.cc-payment-period,.cc-payment-disclaimer) {
+  color:var(--cc-payment-muted)!important;
+  opacity:1!important;
+}
+html body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero :is(.cc-financial-privacy-toggle,.cc-financial-calculator-shortcut,.cc-forecast-currency-controls button) {
+  color:var(--cc-payment-ink)!important;
+  background:var(--cc-payment-control)!important;
+  border-color:var(--cc-payment-border)!important;
+}
+html body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero .cc-payment-period {
+  border-color:var(--cc-payment-border);
+}
+/* The on-demand help has its own surface, including when opened over a
+ * different-colored overview. Do not recolor any other financial panels. */
+html body #root .cz-app[data-version] .cc-payment-overview .cc-payment-hero .cc-payment-help>div :is(p,li,span,small,strong,b) {
+  color:var(--cc-review-text)!important;
+}

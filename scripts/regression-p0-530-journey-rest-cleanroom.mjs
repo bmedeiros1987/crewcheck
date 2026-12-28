@@ -53,6 +53,8 @@ const day = (date, legs, extra = {}) => ({
   flyingHours: 0,
   isNextDay: false,
   hotel: null,
+  // Invented airports have no reviewed zone: the source declares its clock.
+  clockBasis: 'brasilia',
   base: stations.base,
   rawText: '',
   ...extra,

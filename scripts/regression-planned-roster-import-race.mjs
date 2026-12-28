@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import * as startupShared from '../shared/rosterStartup.mjs';
 import {loadClientModules} from './lib/ts-module-harness.mjs';
+const clockModules=loadClientModules({files:['client/src/lib/rosterClockBasis.ts'],prefix:'synthetic-import-clock-'}),{withImportedDocument}=clockModules.load('rosterClockBasis');clockModules.cleanup();
 const values=new Map();globalThis.localStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};
 globalThis.sessionStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};globalThis.window=new EventTarget();window.setTimeout=setTimeout;
 const modules=loadClientModules({files:['client/src/lib/plannedRosterStore.ts'],prefix:'synthetic-import-race-'});
@@ -21,7 +22,7 @@ try{
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
  const scope=vm.createContext({...store,...auth,...comparison,console,Date,Intl,window,localStorage,sessionStorage,Event,CustomEvent,setTimeout,
   bundle:captured,publicationOwner:()=>auth.financialRateOwner(),currentPublicationReview:()=>null,...startupScope.exports,
-  parsePDFResilient:()=>new Promise(r=>parseResolve=r),confirmRosterImport:()=>({ok:true,hasFuture:true}),
+  parsePDFResilient:()=>new Promise(r=>parseResolve=r),withImportedDocument,confirmRosterImport:()=>({ok:true,hasFuture:true}),
   setBusy:()=>{},toast:new Proxy({}, {get:()=>()=>{}}),saveRoster:()=>{writes.push('roster');return{};},
   storage:{set:()=>writes.push('storage')},setBundle:()=>writes.push('bundle'),recordPublication:async()=>{writes.push('publication');return true;},
   buildCanonicalRosterEvents:()=>[],normalizeRosterDays:x=>x,recomputeComplianceWithRegulatoryHistory:async()=>({compliance:{}}),getGymRecommendations:()=>[],
