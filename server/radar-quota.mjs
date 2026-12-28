@@ -6,6 +6,7 @@ import { radarOccurrenceKey } from './radar-paid-sources.mjs';
 // Spare AirLabs keys, in order of use: AIRLABS_API_KEY, then AIRLABS_API_KEY_2 to _4.
 export const AIRLABS_KEYS = Object.freeze([['airlabs', 'AIRLABS_API_KEY'], ['airlabs_2', 'AIRLABS_API_KEY_2'], ['airlabs_3', 'AIRLABS_API_KEY_3'], ['airlabs_4', 'AIRLABS_API_KEY_4']]
   .map(([provider, env]) => Object.freeze({ provider, env })));
+const SPARE_KEYS = new Set(AIRLABS_KEYS.slice(1).map(item => item.provider));
 export const RADAR_QUOTA_PROVIDERS = Object.freeze([...AIRLABS_KEYS.map(item => item.provider), 'aviationstack', 'aerodatabox']);
 export const RADAR_QUOTA_WINDOW_DAYS = 31; // Any billing month fits, whatever its start day.
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -121,7 +122,7 @@ export function createRadarQuotaGuard({ provider, pool, now = Date.now, env = pr
         const limits = radarQuotaLimits(provider, env);
         usage = { today: spent.today, last31Days: spent.month, dailyLimit: Number.isFinite(limits.daily) ? limits.daily : null, monthlyLimit: Number.isFinite(limits.monthly) ? limits.monthly : null };
         if (!spent.ok) {
-          if(spent.reason==='ledger-unavailable')return notice('Controle de franquia indisponível. Nenhuma nova consulta enviada.');
+          if(spent.reason==='ledger-unavailable')return reusable ? replay(entry) : notice('Controle de franquia indisponível. Nenhuma nova consulta enviada.');
           return reusable ? replay(entry)
             : notice(`Limite ${spent.reason === 'monthly-limit' ? 'mensal' : 'diário'} de consultas do radar atingido. Use o portão manual ou o painel do aeroporto.`, spent.reason === 'monthly-limit' || force || !plan.early);
         }
@@ -151,7 +152,8 @@ export function createRadarQuota(options = {}) {
     async runKeys(identity, keys, force = false, requireDurable = false) {
       let last = null;
       for (const { provider, ready, call } of keys) {
-        const result = await run(provider, identity, { ready, call, force, requireDurable });
+        // Without the database the count restarts with the process, so a spare key stays closed.
+        const result = await run(provider, identity, { ready, call, force, requireDurable: requireDurable || SPARE_KEYS.has(provider) });
         if (result && result.tryNext !== true) return result;
         last = result || last;
       }
