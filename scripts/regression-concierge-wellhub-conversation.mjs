@@ -17,6 +17,7 @@ import {
 import { stayMenuReply } from '../server/concierge/stay-menu.mjs';
 import { replyToRestQuestion } from '../server/concierge/rest-questions.mjs';
 import * as radarEvidence from '../shared/radar-field-evidence.mjs';
+import { parseManualFlightQuery, matchManualFlightQuery } from '../shared/concierge-flight-query.mjs';
 import { ciriumRadarInjectionEnabled } from '../server/cirium-radar-injection.mjs';
 import { ciriumFlexRadarOptions } from '../server/radar-paid-sources.mjs';
 import * as wellhub from '../server/v14407/wellhub.mjs';
@@ -90,6 +91,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
     replyToRestQuestion,
     restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly,
     ...radarEvidence,
+    parseManualFlightQuery, matchManualFlightQuery,
     crewcheckMenu: createTelegramMenu({}),
     requestedWeatherAirport,
     normalizeConciergeNaturalTextV14338, interpretConciergeNaturalTextV14338, buildConciergeContextV14338, isConciergeContextFreshV14338,
@@ -290,7 +292,7 @@ test('preserving gym text also preserves location and prevents negated/third-par
 
 test('prepared full handler preserves explicit flight/station and weather kind through normalizer, semantics and actual producers', { skip: !materialized }, async () => {
   const cases = [
-    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'],
+    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'], ['portão do voo LA1234', 'radar', 'LA1234'],
     ['/metar SBGR raw', 'weather', 'SBGR', 'metar'], ['/taf SBGR raw', 'weather', 'SBGR', 'taf'],
     ['/atis SBGR', 'atis', 'SBGR'], ['radar do voo LA1234', 'radar', 'LA1234'], ['ATIS de SBGR', 'atis', 'SBGR'],
     ['/metar KJFK raw', 'weather', 'KJFK', 'metar'], ['/taf SCEL raw', 'weather', 'SCEL', 'taf'],
@@ -317,7 +319,9 @@ test('prepared Telegram slash and guided buttons call the same actual producers,
     const guided = harness({ operationalProbe: true });
     await guided.openInline(); await guided.tap(['radar', 'portao'].includes(command) ? 'Programação' : 'Mais');
     if (['metar', 'taf', 'atis'].includes(command)) await guided.tap('Meteorologia');
-    await guided.tap(label); await guided.send('telegram', input);
+    await guided.tap(label);
+    if (command === 'portao') await guided.tap('Digitar outro voo');
+    await guided.send('telegram', input);
     assert.deepEqual(guided.trace.search.filter(item => item.boundary), slash.trace.search.filter(item => item.boundary), `${command} IO-boundary arguments`);
     assert.equal(guided.trace.output.at(-1), slash.trace.output.at(-1), `${command} actual formatted response`);
     assert.deepEqual(guided.trace.voices, slash.trace.voices, `${command} deterministic voice effect parity`);

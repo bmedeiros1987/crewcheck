@@ -15,7 +15,8 @@ export type OwnedPlannedRoster = {
 export const plannedRosterKey = (owner: string) => 'crewcheck_planned_roster_snapshot_v2:' + encodeURIComponent(owner);
 
 // Uma publicada por mês. A chave acima aponta para a do mês em comparação.
-const KEPT_MONTHS = 6;
+// Treze cobrem o ano da retrospectiva e o mês em curso.
+const KEPT_MONTHS = 13;
 const monthlyPrefix = (owner: string) => plannedRosterKey(owner) + ':';
 const monthlyKey = (owner: string, period: { year: number; month: number }) => monthlyPrefix(owner) + period.year + '-' + String(period.month).padStart(2, '0');
 function readSnapshot(key: string): OwnedPlannedRoster | null {
@@ -81,6 +82,21 @@ export function saveOwnedPlannedRoster(roster: CrewRoster, source: string, expec
     window.dispatchEvent(new CustomEvent('crewcheck:planned-roster-updated'));
     return snapshot;
   } catch { return null; }
+}
+
+/** Todas as publicadas guardadas neste aparelho para a conta, uma por mês. Só leitura. */
+export function listOwnedPlannedRosters(): OwnedPlannedRoster[] {
+  try {
+    const owner = financialRateOwner();
+    if (!owner) return [];
+    const prefix = monthlyPrefix(owner), keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)!).filter((key) => key?.startsWith(prefix));
+    const months = new Map<string, OwnedPlannedRoster>();
+    for (const key of [...keys, plannedRosterKey(owner)]) {
+      const item = readSnapshot(key);
+      if (item) months.set(monthlyKey(owner, item.period), item);
+    }
+    return [...months.values()];
+  } catch { return []; }
 }
 
 /** Publicada já guardada para o mês da escala informada; passa a ser a referência da comparação. */

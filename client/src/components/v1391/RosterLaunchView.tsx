@@ -1,3 +1,4 @@
+import { allowanceRowMark } from '@/lib/latamAllowanceCatalog';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
 import { filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
 import { carePresentationForScheduleActivity } from '@/lib/scheduleActivityClassification';
@@ -76,6 +77,7 @@ type RosterEvent = {
 type ProgramMode = RosterMode;
 
 type PerDiemItem = {
+  rateVersion?: string;
   partial?: boolean;
   eventId?: string;
   iso: string;
@@ -114,7 +116,7 @@ type RosterFinance = {
     kmTotal?: number;
     production?: number;
     configured?: boolean;
-    config?: { pendingTariff?: { productionMonth: string; rateMonth: string; reason: string } };
+    config?: { tariffEstimate?: { km: boolean }; pendingTariff?: { productionMonth: string; rateMonth: string; reason: string } };
   };
 };
 
@@ -137,6 +139,12 @@ function monthOf(event: RosterEvent) {
 function monthLabel(value: string) {
   const [year, month] = value.split('-').map(Number);
   return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(year, month - 1, 1));
+}
+
+/** Same month in another year or, where the roster has a gap, the closest published one. */
+export function monthInYear(months: readonly string[], current: string, year: string): string {
+  const distance = (month: string) => Math.abs(Number(month.slice(5)) - Number(current.slice(5)));
+  return months.filter((month) => month.startsWith(`${year}-`)).reduce((best, month) => !best || distance(month) < distance(best) ? month : best, '') || current;
 }
 
 const longDate = new Intl.DateTimeFormat('pt-BR', { timeZone: ROSTER_DISPLAY_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long' });
@@ -211,6 +219,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const months = useMemo(() => Array.from(new Set(allOrdered.map(monthOf).filter(Boolean))).sort(), [allOrdered]);
   const currentMonth = isoFromDate(new Date()).slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(() => months.includes(currentMonth) ? currentMonth : months[0] || currentMonth);
+  const years = Array.from(new Set(months.map((month) => month.slice(0, 4))));
+  const selectedYear = selectedMonth.slice(0, 4);
   const [selectedDay, setSelectedDay] = useState('');
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const [focusedEventId,setFocusedEventId] = useState<string>();
@@ -360,7 +370,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
 
     <section className="cc-roster-period-v1399" aria-label="Período da escala">
 
-      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, ' $1')}</option>)}</select></label>
+      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
+      {years.length > 1 && <label><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
       <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
       <p className="cc-roster-period-count" role="status">{periodEvents.length} {periodEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
@@ -469,17 +480,18 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 {['reserve', 'standby', 'training', 'duty'].includes(mode) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}
 
                 {['operating','extra'].includes(mode) && <FlightCrewDetails leg={event.leg}/> }
-                <details className="cc-roster-source-code"><summary>Dados da fonte</summary><small className="cc-roster-published-code">Código da fonte: {card.code}</small></details>
+                {!card.codeIsTitle && <details className="cc-roster-source-code"><summary>Dados da fonte</summary><small className="cc-roster-published-code">Código da fonte: {card.code}</small></details>}
 
                 {(eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
                   {eventPerDiems.length > 0 && <div className="cc-roster-meals-v1397">
                     <small><WalletCards/> Diárias desta programação</small>
-                    <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
+                    <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}{allowanceRowMark(row) && ' · ' + allowanceRowMark(row)}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
                   </div>}
                   {earning && <div className="cc-roster-km-gain-v1397">
                     <small><Route/> Ganho por KM</small>
                     <strong>{awaitingDecemberTariff ? 'Tarifa de dezembro/2026 pendente' : scopedFinance?.salary?.configured ? money(salaryRowsTotal([earning])) : 'Tarifa pendente'}</strong>
                     {awaitingDecemberTariff ? <p>Produção novembro/2026 · mês tarifário dezembro/2026. Aguardando INPC completo · ACT 3.2.8.{(!earning.timeKnown || !earning.distanceKnown) && ' Horários ou distância também pendentes.'}</p> : salaryRowsTotal([earning]) === null ? <p>Horários, distância ou parcelas pendentes; valor não calculável.</p> : <p>{earning.km} km · {earning.dayKm} diurnos × {money(earning.dayRateApplied)}/km · {earning.nightKm} noturnos × {money(earning.nightRateApplied)}/km</p>}
+                    {scopedFinance?.salary?.configured && scopedFinance.salary.config?.tariffEstimate?.km && salaryRowsTotal([earning]) !== null && <p data-tariff-estimate>Tarifa estimada pelo INPC de dezembro/2026. Confira com a folha.</p>}
                     {earning.payRule && <em>{earning.payRule}</em>}
                   </div>}
                 </section>}

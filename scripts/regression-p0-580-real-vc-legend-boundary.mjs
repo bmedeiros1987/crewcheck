@@ -105,5 +105,47 @@ if (source.includes('leadingCrewVisualRecords')) {
   assert(Array.isArray(crewScope.rows), 'visual crew reader must receive the bounded rows');
   assert(!crewScope.rows.some(row => row.page === 4), 'post-legend visual crew rows must be excluded');
 }
+// A legenda pode vir acima da palavra LEGEND, uma sigla por coluna: nada disso é programação do dia 31.
+{
+  const dates=Array.from({length:31},(_,i)=>`${String(i+1).padStart(2,'0')}-Dec-2026`),pages=[dates.slice(0,16),dates.slice(16)];
+  const legendRows=pages.flatMap((list,n)=>{
+    const p=n+1;
+    return [horizontalRow(p,40,list),horizontalRow(p,212,list.map((_,i)=>n===0&&i===2?'HSB':'DO')),
+      ...(n===0?[{page:p,key:594,text:'BSB 10:00',items:[item('BSB 10:00',120,594,p)]},{page:p,key:664,text:'BSB 22:00',items:[item('BSB 22:00',120,664,p)]}]:[])];
+  });
+  legendRows.push({page:2,key:52,text:'ASB HSBE HSB DO',items:['ASB','HSBE','HSB','DO'].map((code,i)=>item(code,540+i*30,52,2))});
+  legendRows.push({page:2,key:30,text:'LEGEND',items:[item('LEGEND',515,30,2)]});
+  const parsed=parseCrewRosterReportRows(legendRows,['Roster Report 01-Dec-2026 to 31-Dec-2026',...legendRows.map(row=>row.text)].join('\n'));
+  assert.deepEqual(parsed.days.filter(day=>day.date==='31/12/2026').map(day=>day.pairingCode),['DO'],'legend codes are not duties of the last day');
+  assert.equal(parsed.days.find(day=>day.date==='03/12/2026')?.pairingCode,'HSB','a dated standby stays');
+}
+// Sobreaviso e folga sem horário na linha das programações ficam no dia; a legenda, em outra linha, continua fora.
+for(const lastDay of [false,true]){
+  const dates=Array.from({length:31},(_,i)=>`${String(i+1).padStart(2,'0')}-Dec-2026`),busy=lastDay?31:12;
+  const untimedRows=[dates.slice(0,16),dates.slice(16)].flatMap((list,n)=>{
+    const p=n+1,has=list.includes(dates[busy-1]);
+    // Duas colunas sem data entram logo depois da coluna do dia, como o PDF faz com mais de uma programação.
+    const x=index=>60+index*30+(has&&index>(busy-1)-n*16?60:0),at=(busy-1)-n*16;
+    const codes=list.map((_,i)=>item(has&&i===at?'MT':'DO',x(i),212,p));
+    if(has)codes.push(item('HSB',x(at)+30,212,p),item('DR',x(at)+60,212,p));
+    return [{page:p,key:40,text:list.join(' '),items:list.map((value,i)=>item(value,x(i),40,p))},{page:p,key:212,text:codes.map(code=>code.str).join(' '),items:codes},
+      ...(has?[{page:p,key:594,text:'BSB 09:10',items:[item('BSB 09:10',x(at),594,p)]},{page:p,key:664,text:'BSB 12:20',items:[item('BSB 12:20',x(at),664,p)]}]:[])];
+  });
+  untimedRows.push({page:2,key:52,text:'ASB HSBE CRM',items:['ASB','HSBE','CRM'].map((code,i)=>item(code,640+i*30,52,2))},{page:2,key:30,text:'LEGEND',items:[item('LEGEND',615,30,2)]});
+  const parsed=parseCrewRosterReportRows(untimedRows,['Roster Report 01-Dec-2026 to 31-Dec-2026',...untimedRows.map(row=>row.text)].join('\n'));
+  const on=date=>parsed.days.filter(day=>day.date===date);
+  assert.deepEqual(on(`${busy}/12/2026`).map(day=>[day.pairingCode,day.dutyReport]).sort(),[['DR',null],['HSB',null],['MT','09:10']],'untimed standby and day off stay on day '+busy);
+  if(!lastDay)assert.deepEqual(on('31/12/2026').map(day=>day.pairingCode),['DO'],'the legend still leaves the last day');
+}
+// NS, DM e equivalentes continuam na escala lida por colunas: com a sigla e sem horário de jornada.
+for(const code of ['NS','NSJ','DM','SICK','IJ']){
+  const dates=Array.from({length:31},(_,i)=>`${String(i+1).padStart(2,'0')}-Dec-2026`);
+  const absenceRows=[dates.slice(0,16),dates.slice(16)].flatMap((list,n)=>[horizontalRow(n+1,40,list),horizontalRow(n+1,212,list.map((_,i)=>n===0&&i===2?code:'DO'))]);
+  absenceRows.push({page:1,key:594,text:'BSB 00:00',items:[item('BSB 00:00',120,594,1)]},{page:1,key:664,text:'BSB 23:59',items:[item('BSB 23:59',120,664,1)]});
+  const parsed=parseCrewRosterReportRows(absenceRows,['Roster Report 01-Dec-2026 to 31-Dec-2026',...absenceRows.map(row=>row.text)].join('\n'));
+  const found=parsed.days.filter(day=>day.date==='03/12/2026');
+  assert.deepEqual(found.map(day=>[day.pairingCode,day.dutyReport,day.dutyDebrief]),[[code,null,null]],code+' stays as a day without duty');
+  assert.equal(new Set(parsed.days.map(day=>day.date)).size,31,'no day disappears');
+}
 console.log('PASS regression-p0-580-real-vc-legend-boundary');
 fs.rmSync(outDir, { recursive: true, force: true });

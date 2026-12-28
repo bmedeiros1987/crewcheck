@@ -1,4 +1,4 @@
-import type {PayrollPage,PayrollGeometryRow,PayrollField,PayrollSource,PrivatePayrollExtraction,PayrollItem} from './privatePayrollExtraction';
+import type {PayrollPage,PayrollGeometryRow,PayrollField,PayrollSource,PrivatePayrollExtraction,PayrollItem,SpecialReceipt} from './privatePayrollExtraction';
 // Ephemeral column reader. Labels identify the schema; only measured PDF cells
 // associate values. No whitespace column guessing, rate inference or persistence.
 const norm=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ');
@@ -8,6 +8,17 @@ function put<T>(f:PayrollField<T>,v:T,s:PayrollSource){const c=f.candidates.find
 const money=(s:string)=>{if(!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+),\d{2}$/.test(s))return null;const v=Number(s.replace(/[.,]/g,''));return Number.isSafeInteger(v)&&Math.round(v/100*100)===v?v/100:null;};
 function date(s:string){const m=/^(\d{2})[./](\d{2})[./](\d{4})$/.exec(s);if(!m)return null;const iso=`${m[3]}-${m[2]}-${m[1]}`,v=Date.parse(iso+'T00:00:00Z');return Number.isFinite(v)&&new Date(v).toISOString().slice(0,10)===iso?iso:null;}
 const ready=(f:PayrollField<unknown>)=>f.state==='candidate'||f.state==='zero';
+// Printed payment types of receipts that are not the monthly payslip.
+function specialType(raw:string):SpecialReceipt['type']|undefined{
+ const v=norm(raw);return /^13[Oº°]?\.? SALARIO$/.test(v)?'thirteenth':/^PPR\b/.test(v)?'profit_sharing':v==='ADIANTAMENTO'?'advance':undefined;
+}
+/** Lines, printed totals and net agree to the cent; anything missing or ambiguous is not balanced. */
+export function receiptBalanced(result:PrivatePayrollExtraction):boolean{
+ const {gross,deductions,net}=result.totals;
+ if(![gross,deductions,net].every(ready)||!result.items.length||result.items.some(i=>!ready(i.amount)||i.direction==='unknown'||i.amount.candidates[0].value<0))return false;
+ const cents=(f:PayrollField<number>)=>Math.round(f.candidates[0].value*100),sum=(d:string)=>result.items.filter(i=>i.direction===d).reduce((n,i)=>n+cents(i.amount),0);
+ return sum('credit')===cents(gross)&&sum('debit')===cents(deductions)&&cents(gross)-cents(deductions)===cents(net);
+}
 const columns=['RUBRICA','QTDE','RAZAO','DESCRICAO','PROVENTOS','DESCONTOS'];
 const header=(s:string)=>norm(s).replace(/\.$/,'');
 const metadataCaption=(s:string)=>header(s).replace(/\./g,'').replace(/\s+/g,' ').trim();
@@ -47,7 +58,7 @@ function headingCellsFor(row:PayrollGeometryRow):Cell[]{
 }
 export function extractPositionedPayroll(pages:readonly PayrollPage[]):PrivatePayrollExtraction|null{
  if(!pages.some(p=>p.geometry?.version===1&&Array.isArray(p.geometry.rows)&&p.geometry.rows.some(r=>columns.every(name=>r.cells.some(c=>header(c.text)===name)))))return null;
- let monthlyPaymentTypeSeen=false;
+ let monthlyPaymentTypeSeen=false;const specialTypes=new Set<SpecialReceipt['type']|undefined>();
  const result:PrivatePayrollExtraction={version:1,competence:empty(),creditDate:empty(),monthlyBase:empty(),items:[],totals:{gross:empty(),deductions:empty(),net:empty()},layout:'positioned-table',incomplete:false,unresolvedSources:[],reconciliation:'unavailable',itemReconciliation:'unavailable',requiresReview:true,warnings:[]};
  const fail=(s:PayrollSource,message:string)=>{result.incomplete=true;result.unresolvedSources.push(s);result.warnings.push(message);};
  const conflict=<T>(f:PayrollField<T>,s:PayrollSource,message:string)=>{f.unresolvedSources.push(s);refresh(f);fail(s,message);};
@@ -113,7 +124,7 @@ export function extractPositionedPayroll(pages:readonly PayrollPage[]):PrivatePa
     for(const h of meta){const raw=grouped.values[headingCells.indexOf(h)],s=source(valuesRow,h.text);
      if(!grouped.valid){fail(s,'Células atravessam colunas; vínculo indisponível.');continue;}
      if(h.text==='COMPETENCIA'){const m=/^(\d{2})[/.](\d{4})$/.exec(raw);if(m&&+m[1]>=1&&+m[1]<=12)put(result.competence,`${m[2]}-${m[1]}`,s);else conflict(result.competence,s,'Competência tabular inválida ou ausente.');}
-     else if(h.text==='TIPO DE PAGAMENTO'){if(['MENSAL','FOLHA MENSAL'].includes(norm(raw)))monthlyPaymentTypeSeen=true;else fail(s,'Tipo de pagamento não comprova folha mensal; benefício, adiantamento ou ausência exigem revisão separada.');}
+     else if(h.text==='TIPO DE PAGAMENTO'){if(['MENSAL','FOLHA MENSAL'].includes(norm(raw)))monthlyPaymentTypeSeen=true;else{specialTypes.add(specialType(raw));fail(s,'Tipo de pagamento não comprova folha mensal; benefício, adiantamento ou ausência exigem revisão separada.');}}
      else if(h.text==='SALARIO BASE')readNumber(result.monthlyBase,raw,s);
      else if(h.text==='DATA DO DEPOSITO'){const v=date(raw);if(v)put(result.creditDate,v,s);else conflict(result.creditDate,s,'Data de depósito inválida ou ausente.');}
      else readNumber(result.totals.net,raw,s);
@@ -150,6 +161,13 @@ export function extractPositionedPayroll(pages:readonly PayrollPage[]):PrivatePa
  }
  if(!monthlyPaymentTypeSeen)fail({page:pages[0]?.page??1,origin:pages[0]?.origin??'document-logical',line:1,field:'paymentType',text:''},'Tipo de pagamento mensal não identificado; não promover base mensal.');
  for(const item of result.items)if(ready(result.competence))item.competence=result.competence.candidates[0].value;
+ const [special]=specialTypes;
+ if(special&&specialTypes.size===1&&!monthlyPaymentTypeSeen){
+  // The payment type itself is the only accepted pending field; any other doubt keeps the receipt unbalanced.
+  const onlyType=result.unresolvedSources.every(s=>s.field==='TIPO DE PAGAMENTO'||s.field==='paymentType');
+  const advance=result.items.find(i=>i.code==='/344'&&i.direction==='debit'&&ready(i.amount));
+  result.special={type:special,balanced:onlyType&&ready(result.competence)&&ready(result.creditDate)&&receiptBalanced(result),...(special==='thirteenth'&&advance?{thirteenthAdvance:advance.amount.candidates[0].value}:{})};
+ }
  const fields=[result.competence,result.creditDate,result.monthlyBase,...Object.values(result.totals)];
  if(fields.some(f=>!ready(f))){result.incomplete=true;result.warnings.push('Metadados/totais ausentes ou conflitantes; revisão obrigatória.');}
  if(!result.incomplete&&result.items.every(i=>ready(i.amount)&&i.direction!=='unknown')){

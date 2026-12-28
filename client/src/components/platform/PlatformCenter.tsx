@@ -81,7 +81,9 @@ function platformLabel() {
 }
 
 function PageHead({ title, subtitle, onBack }: { title: string; subtitle: string; onBack: () => void }) {
-  return <header className="cp-page-head"><button onClick={onBack} aria-label="Voltar"><ArrowLeft/></button><div><span>CrewCheck 13.8</span><h1>{title}</h1><p>{subtitle}</p></div></header>;
+  // The running build's own version, set at startup; without it, only the name is shown.
+  const version = window.__CREWCHECK_BUILD__?.version;
+  return <header className="cp-page-head"><button onClick={onBack} aria-label="Voltar"><ArrowLeft/></button><div><span>CrewCheck{version && version !== 'unknown' && ` ${version}`}</span><h1>{title}</h1><p>{subtitle}</p></div></header>;
 }
 
 function LoadingCard({ text = 'Carregando dados seguros...' }: { text?: string }) {

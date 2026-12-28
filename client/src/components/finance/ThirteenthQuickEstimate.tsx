@@ -19,6 +19,6 @@ export default function ThirteenthQuickEstimate({snapshots,year}:{snapshots:read
    <label>Meses trabalhados<select value={months} onChange={event=>setMonths(Number(event.target.value))}>{Array.from({length:12},(_,index)=>12-index).map(value=><option key={value} value={value}>{value}</option>)}</select></label>
   </div>}
   {typed!==null&&base?<button type="button" onClick={()=>setTyped(null)}>Usar o valor da escala</button>
-   :base&&<small>{base.baseSource==='act_floor'?'Piso da CCT':'Seu salário-base'} + média de {base.months} {base.months===1?'escala':'escalas'}, com DSR.</small>}
+   :base&&<small>{base.baseSource==='act_floor'?'Salário-base da ACT':'Seu salário-base'} + média de {base.months} {base.months===1?'escala':'escalas'}, com DSR.</small>}
  </section>;
 }

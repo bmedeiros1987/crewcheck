@@ -1,5 +1,123 @@
 [
  {
+  "id": "2026-12-27-retrospectiva-mensal",
+  "date": "27/12/2026",
+  "title": "Retrospectiva também por mês",
+  "items": [
+   "Em Menu, Retrospectiva, escolha Ano ou Mês. Em dezembro e janeiro ela abre no ano; no resto do tempo, no mês.",
+   "Novos cartões: hotéis, quartos e academias, licenças e faltas, e o que mudou da escala publicada para a executada.",
+   "Quartos, licenças, faltas e dinheiro ficam só na sua tela: não vão no Telegram, no e-mail nem no PDF."
+  ],
+  "technical": [
+   "Academias: cada check-in fica guardado por conta neste aparelho. Escala publicada: guardada por até 13 meses por conta neste aparelho."
+  ]
+ },
+ {
+  "id": "2026-12-27-retrospectiva",
+  "date": "27/12/2026",
+  "title": "Retrospectiva do ano",
+  "items": [
+   "Seu ano em cartões: onde mais pernoitou, cidades mais visitadas, voos mais frequentes, mapa e recordes. Abra em Menu, Retrospectiva do ano.",
+   "Receba o resumo no seu Telegram ou e-mail, ou baixe em PDF.",
+   "Para completar os meses que faltam, adicione as escalas antigas em Histórico."
+  ],
+  "technical": [
+   "Só leitura: junta o histórico da conta e o arquivo de escalas antigas, com uma escala por mês (archivedRosterByMonth)."
+  ]
+ },
+ {
+  "id": "2026-12-27-telas-limpas",
+  "date": "27/12/2026",
+  "title": "Cartão da jornada e Menu mais limpos",
+  "items": [
+   "As observações do cálculo agora ficam em Como foi calculado, dentro do cartão da jornada.",
+   "No Menu, Relatórios de Bordo e CreWallet aparecem com o nome da tela que abrem. A conformidade que ficava em Relatórios está em Carga de trabalho."
+  ],
+  "technical": [
+   "A tela Relatórios continua abrindo por link; saiu só do índice do Menu."
+  ]
+ },
+ {
+  "id": "2026-12-27-chefe-na-jornada",
+  "date": "27/12/2026",
+  "title": "Função no perfil e chefe em um toque",
+  "items": [
+   "Em Configurações, diga se você é CCM ou CMS. Para CCM, todos os voos já contam como chefe na previsão do salário.",
+   "No FlightDeck, logo abaixo dos horários da jornada, CMS marca quando foi chefe e CCM marca quando não foi. Dá para escolher só um dos voos.",
+   "Na busca do Menu, chefe também leva até lá."
+  ],
+  "technical": [
+   "DutyRoleToggle grava as mesmas respostas do Extrato; flightRole é a regra única para o cartão e para calculateSalary."
+  ]
+ },
+ {
+  "id": "2026-12-25-chefe-mes",
+  "date": "25/12/2026",
+  "title": "Voou como chefe no mês? Marque tudo de uma vez",
+  "items": [
+   "No extrato do salário, toque em \"Sou chefe em\" no mês desejado: os voos daquele mês já aparecem marcados. Os outros meses não mudam.",
+   "Desmarque só os voos em que você não foi chefe. O que você já tinha marcado continua igual."
+  ],
+  "technical": [
+   "Voo extra (PS/DFS) ou cancelado não é pré-marcado. A resposta por trecho vence o perfil; o perfil vale só no mês escolhido e nunca é deduzido.",
+   "\"Marcar todos\" grava a resposta apenas dos voos do período na tela."
+  ]
+ },
+ {
+  "id": "2026-12-25-diarias-arquivo",
+  "date": "25/12/2026",
+  "title": "Escalas antigas e diárias de dezembro",
+  "items": [
+   "Guarde suas escalas antigas em Histórico de escalas, sem trocar a escala atual.",
+   "A refeição de dezembro está confirmada. O que ainda é estimativa aparece marcado."
+  ],
+  "technical": [
+   "#1445: arquivo local por conta (IndexedDB), PDFs ou ZIP, sem duplicar.",
+   "#1442: tarifas de dezembro/2026 pelo INPC marcadas como estimativa; pilotos com reajuste de 2,09% desde 12/2025."
+  ]
+ },
+ {
+  "id": "2026-12-25-chefe",
+  "date": "25/12/2026",
+  "title": "Voou como chefe? Marque a estrela",
+  "items": [
+   "No extrato do salário, toque em Chefe nos voos em que você exerceu a função.",
+   "O app estima a gratificação; desmarcar tira só ela, sem mexer em KM ou diárias."
+  ],
+  "technical": [
+   "Estimativa: 40% do salário-base ÷ 30 por jornada + 10% do valor dos KM do trecho. Divisor e arredondamento da rubrica 1037 ainda não confirmados.",
+   "Valor manual por trecho continua com prioridade."
+  ]
+ },
+ {
+  "id": "2026-12-25-km-noturno",
+  "date": "25/12/2026",
+  "title": "Previsão de salário mais próxima do real",
+  "items": [
+   "KM noturno agora conta das 18h às 6h, como a empresa paga.",
+   "Voo que vira para domingo ou feriado é dividido no minuto certo.",
+   "Voos para Sinop, Juazeiro do Norte, Campina Grande e outros destinos agora entram na previsão."
+  ],
+  "technical": [
+   "Tarifa majorada dividida por minuto às 06:00, 18:00 e meia-noite; antes era 22:00–05:00 e pelo dia da partida.",
+   "Coordenadas de 66 aeroportos da América do Sul e do Caribe acrescentadas; a distância segue geográfica."
+  ]
+ },
+ {
+  "id": "2026-12-25-ferias-13",
+  "date": "25/12/2026",
+  "title": "Férias, 13º e PPR em recibos separados",
+  "items": [
+   "Envie o PDF e veja líquido, depósito e descontos num quadro simples.",
+   "O adiantamento do 13º aparece destacado, sem contar duas vezes.",
+   "Esses pagamentos não se misturam com o salário do mês."
+  ],
+  "technical": [
+   "Recibo de férias lido pelas colunas; o desdobramento por mês só confere o líquido.",
+   "Diárias: aceita a linha final do dia que traz só o total."
+  ]
+ },
+ {
   "id": "2026-12-25-holerite-diarias",
   "date": "25/12/2026",
   "title": "Holerite e diárias lidos direto do PDF",

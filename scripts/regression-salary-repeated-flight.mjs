@@ -14,13 +14,14 @@ const modules = new Set([
   'authClient', 'brazilNationalHolidays', 'canonicalRoster', 'cabinSalaryRateReference', 'financialJourneyGrouping',
   'financialMonthlySettings', 'financialReserveCredits', 'financialRules', 'financialSettingStore',
   'financialStatementLearning', 'monthlySalaryInputs', 'notificationPreferences', 'rosterComparison',
-  'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer',
+  'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer', 'salaryKmClock', 'airportDistancePoints', 'chiefGratification',
+  'personalFixedPay', 'cabinFunction',
 ]);
 const names = new Set([
   'AIRPORT_MAP_POINTS', 'storage', 'pad2', 'safe', 'dateChip', 'airportPoint', 'routeDistanceKm',
   'flightDistanceKmFromEvent', 'buildLegs', 'dedupeProjectedLegs', 'projectedFlightQuality',
   'eventStartDateTime', 'eventEndDateTime', 'durationHours', 'isOperationalEvent', 'flightWorkType',
-  'financialFlightRule', 'financialEventCode', 'nightHoursInsideWindow', 'isSundayOrConfiguredHoliday',
+  'financialFlightRule', 'financialEventCode', 'nightHoursInsideWindow', 'isSundayOrConfiguredHoliday','isSpecialSalaryDate',
   'normalizeCrewNameForFinance', 'currentUserNameTokens', 'firstCrewListed', 'userIsFirstCcm',
   'readNumberSetting', 'readOptionalNumberSetting', 'rosterFinancialDate', 'loadActCompensationConfig',
   'calculateSalary',
@@ -39,8 +40,9 @@ const built = await build({
   },
   alias: { '@': path.resolve('client/src') }, platform: 'node', format: 'cjs', bundle: true, write: false,
 });
+let saved = () => null;
 const sandbox = {
-  Date, Intl, localStorage: { getItem: () => null },
+  Date, Intl, localStorage: { getItem: key => saved(key) },
   applyPresentationManagement: event => event, addMinutesToTime: () => '',
   city: code => code, normalizedAirlineCode: () => 'QA', airlineNameFor: () => 'Synthetic',
 };
@@ -196,3 +198,60 @@ try {
   if (originalTZ === undefined) delete process.env.TZ;
   else process.env.TZ = originalTZ;
 }
+
+// Chief profile on the real calculation: regular legs only, exceptions kept, KM untouched.
+const settings = {};
+saved = key => key === 'crewcheck_auth_token' ? 'synthetic' : key === 'crewcheck_auth_user' ? '{"id":"synthetic-qa"}'
+  : settings[key.split(':').pop()] ?? null;
+const chiefRoster = {...repeatedRoute, days:[
+  {...baseDay, date:'20/01/2026', dutyReport:'07:00', dutyDebrief:'12:30', legs:[
+    leg('QA1000','POA','GRU','08:00','09:00'), leg('QA1001','GRU','POA','09:30','10:30'),
+    {...leg('QA1002','POA','GRU','11:00','12:00'), workType:'PS'}]},
+  {...baseDay, type:'CANCEL', date:'22/01/2026', dutyReport:'07:00', dutyDebrief:'09:30', legs:[leg('QA1003','POA','GRU','08:00','09:00')]},
+]};
+const estimate = () => { const result = calculateSalary(buildLegs(chiefRoster), chiefRoster); return {result, marks:Array.from(result.rows, row => row.chiefEligible)}; };
+// One ACT salary per function (3.013,65 x 1,0209): the chief needs only the mark.
+settings.crewcheck_act_chief_months = '["2026-01"]';
+const actPay = over => { const roster = {...chiefRoster, airline:'LA', ...over}; const {config, chief} = calculateSalary(buildLegs(roster), roster); return {base: config.baseConfigured ? config.basePay : null, act: config.baseFromAct, chief}; };
+assert.equal(actPay().base, 3076.64); assert.equal(actPay().act, true); assert.ok(actPay().chief > 3076.64 * .4 / 30);
+for (const over of [{airline:'QA'}, {airline:undefined}, {rank:undefined}, {rank:'QA?'}]) assert.equal(actPay(over).base, null, 'unknown company or function presumes nothing');
+settings.crewcheck_salary_base_brl = '3000';
+assert.equal(actPay().base, 3000); assert.equal(actPay().act, false, 'the typed amount wins');
+delete settings.crewcheck_act_chief_months;
+const plain = estimate();
+assert.deepEqual(plain.marks, [false,false,false,false], 'no profile, nothing is marked');
+settings.crewcheck_act_chief_profile = '1';
+assert.deepEqual(estimate().marks, plain.marks, 'the earlier all-months switch marks nothing');
+settings.crewcheck_act_chief_months = '["2025-12","2026-02"]';
+assert.deepEqual(estimate().marks, plain.marks, 'a month the user did not choose is never presumed');
+settings.crewcheck_act_chief_months = '["2026-01"]';
+const profile = estimate();
+assert.deepEqual(profile.marks, [true,true,false,false], 'extra and cancelled flights are not pre-marked');
+const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-6, value + ' != ' + expected);
+near(profile.result.chief, 40 + (profile.result.rows[0].production + profile.result.rows[1].production) * .1);
+for (const key of ['kmTotal','production','reserve','standby']) assert.equal(profile.result[key], plain.result[key], key + ' does not depend on the chief mark');
+settings.crewcheck_act_chief_legs = JSON.stringify({[profile.result.rows[0].chiefKey]:false});
+const exception = estimate();
+assert.deepEqual(exception.marks, [false,true,false,false], 'the unmarked flight stays out');
+near(exception.result.chief, 40 + exception.result.rows[1].production * .1);
+// CCM in the profile needs no month: same amounts, and the exception above still wins.
+delete settings.crewcheck_act_chief_months; settings.crewcheck_act_cabin_function = 'ccm';
+near(estimate().result.chief, exception.result.chief);
+delete settings.crewcheck_act_chief_legs; near(estimate().result.chief, profile.result.chief);
+settings.crewcheck_act_cabin_function = 'cms'; assert.equal(estimate().result.chief, plain.result.chief);
+delete settings.crewcheck_act_cabin_function; settings.crewcheck_act_chief_months = '["2026-01"]';
+console.log('PASS chief profile pre-marks regular flights and keeps exceptions');
+
+// Instruction: the switch alone pays nothing; marked legs pay one share per duty and move nothing else.
+settings.crewcheck_instructor = '1';
+const switched = estimate();
+assert.equal(switched.result.instructorPay, 0, 'the switch does not add every flight');
+settings.crewcheck_act_instruction_legs = JSON.stringify(Object.fromEntries(switched.result.rows.slice(0, 2).map(row => [row.legKey, true])));
+const taught = estimate();
+near(taught.result.instructorPay, 20);
+for (const key of ['kmTotal','production','chief','reserve','standby']) assert.equal(taught.result[key], switched.result[key], key + ' does not depend on instruction');
+settings.crewcheck_act_instructor_sector_brl = '7';
+near(estimate().result.instructorPay, 14);
+settings.crewcheck_instructor = '0';
+assert.equal(estimate().result.instructorPay, 0, 'switched off, marks are kept but not paid');
+console.log('PASS instruction counts only marked flights, once per duty');

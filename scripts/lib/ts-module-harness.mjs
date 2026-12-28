@@ -53,7 +53,20 @@ export function loadClientModules({ files, stubs = {}, expose = {}, prefix = 'cr
     const name = pending.pop();
     const compiledPath = path.join(dir, `${name}.js`);
     if (!fs.existsSync(compiledPath)) continue;
-    const body = fs.readFileSync(compiledPath, 'utf8');
+    // Regras compartilhadas com o servidor (`shared/*.mjs`) entram no mesmo grafo, com o código real.
+    const body = fs.readFileSync(compiledPath, 'utf8').replace(/require\("\.\.\/\.\.\/\.\.\/shared\/([A-Za-z0-9_-]+)\.mjs"\)/g, (original, shared) => {
+      const sourcePath = path.join(ROOT, 'shared', `${shared}.mjs`);
+      if (!fs.existsSync(sourcePath)) return original;
+      if (!emitted.has(shared)) {
+        fs.writeFileSync(path.join(dir, `${shared}.js`), ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
+          compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+        }).outputText);
+        emitted.add(shared);
+        pending.push(shared);
+      }
+      return `require("./${shared}")`;
+    });
+    fs.writeFileSync(compiledPath, body);
     for (const match of body.matchAll(/require\("\.\/([A-Za-z0-9_.-]+)"\)/g)) {
       const dependency = match[1];
       if (emitted.has(dependency)) continue;

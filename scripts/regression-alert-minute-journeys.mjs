@@ -61,7 +61,7 @@ try {
         assert.equal(measurement.measureCanonicalDuty(events,events[0].id).state,'incomplete');
         assert.equal(measurement.publishedDutyEndpoints(events,events[0].id).end,null);
         const estimated = structuredClone(next); estimated.legs[0].presentationTime = undefined; estimated.dutyReportSource = 'estimated';
-        assert.equal(engine.analyzeCompliance(roster([prior,estimated])).metrics.maxConsecutiveNightsPending,true,'unverified next presentation keeps the preceding gap indeterminate');
+        assert.equal(engine.analyzeCompliance(roster([prior,estimated])).metrics.maxConsecutiveNightsPending,false,'nights without work in between separate the flights even when the presentation is unverified');
       }
       if (!selected || selected === 'availability') {
         const hsb = {...day('02/10/2032','12:00',null,'',''),type:'HSB',pairingCode:'HSB',legs:[]};
@@ -70,13 +70,13 @@ try {
         console.log(JSON.stringify({timezone,case:'open-availability-observed',actual}));
         assert.equal(actual,1,'only the proven consecutive lower bound is asserted');
         const assessed = engine.analyzeCompliance(roster([prior,hsb,knownNext]));
-        assert.equal(assessed.metrics.maxConsecutiveNightsPossible,2);assert.equal(assessed.metrics.maxConsecutiveNightsPending,true);
+        assert.equal(assessed.metrics.maxConsecutiveNightsPossible,1);assert.equal(assessed.metrics.maxConsecutiveNightsPending,false);
         const sequence = inspect([prior,hsb,knownNext]);
         assert.equal(sequence.journeys.length,3); assert.equal(sequence.resets.length,0); assert.equal(sequence.uncertainEnds.length,1);
         const closed = {...hsb,dutyDebrief:'23:00',dutyDebriefSource:'published'};
         assert.equal(engine.analyzeCompliance(roster([prior,closed,knownNext])).metrics.maxConsecutiveNights,1);
         closed.dutyDebriefSource='estimated';
-        assert.equal(engine.analyzeCompliance(roster([prior,closed,knownNext])).metrics.maxConsecutiveNightsPending,true);
+        assert.equal(engine.analyzeCompliance(roster([prior,closed,knownNext])).metrics.maxConsecutiveNightsPending,false);
       }
     }
     if (!selected || selected === 'uncertainty-boundary') {
@@ -98,7 +98,7 @@ try {
       const openHsb = {...day('02/10/2032','12:00',null,'',''),type:'HSB',pairingCode:'HSB',legs:[]};
       const shortNext = day('03/10/2032','20:10','01:00','20:50','00:30');
       const later = day('10/10/2032','02:10','10:30','02:50','10:00');
-      assert.equal(engine.analyzeCompliance(roster([openHsb,shortNext,later])).metrics.maxConsecutiveNightsPending,true,'a later night release alone never closes an unknown HSB');
+      assert.equal(engine.analyzeCompliance(roster([openHsb,shortNext,later])).metrics.maxConsecutiveNights,1,'an unknown HSB does not join nights that are not adjacent');
     }
     if (!selected || selected === 'hsb-indeterminate') {
       const hsb = {...day('01/10/2032','12:00',null,'',''),type:'HSB',pairingCode:'HSB',legs:[]};
@@ -107,12 +107,12 @@ try {
       const assessed = engine.analyzeCompliance(roster([hsb,daytime,...nights]));
       console.log(JSON.stringify({timezone,case:'hsb-indeterminate-observed',proven:assessed.metrics.maxConsecutiveNights,possible:assessed.metrics.maxConsecutiveNightsPossible,pending:assessed.metrics.maxConsecutiveNightsPending}));
       assert.equal(assessed.metrics.maxConsecutiveNights,2);
-      assert.equal(assessed.metrics.maxConsecutiveNightsPossible,3);assert.equal(assessed.metrics.maxConsecutiveNightsPending,true);
-      const pending = assessed.alerts.find(alert => alert.code === 'night-sequence-pending');assert.ok(pending);assert.equal(pending.actionable,false);assert.equal(pending.classification,'dados_insuficientes');
+      assert.equal(assessed.metrics.maxConsecutiveNightsPossible,2,'nights 10, 11 and 20 are not in a row');assert.equal(assessed.metrics.maxConsecutiveNightsPending,false);
+      assert.ok(!assessed.alerts.some(alert => alert.code === 'night-sequence-pending'));
       assert.ok(!assessed.alerts.some(alert => /3 madrugada.*detectada/.test(alert.description)));
       const events=canonical.buildCanonicalRosterEvents(roster([hsb,daytime,...nights]));
       const sequence=modules.load('publishedNightJourneys').publishedNightJourneySequence(events,()=>true,48,()=>false);
-      assert.equal(sequence.indeterminate,true);assert.equal(sequence.blockingEnds.length,1);assert.equal(sequence.resets.length,0,'no free gap is fabricated');
+      assert.equal(sequence.indeterminate,false);assert.equal(sequence.blockingEnds.length,1);assert.equal(sequence.resets.length,0,'no free gap is fabricated');
       const closed={...hsb,dutyDebrief:'23:00',dutyDebriefSource:'published'};
       const proven=engine.analyzeCompliance(roster([closed,daytime,...nights]));assert.equal(proven.metrics.maxConsecutiveNights,2);assert.equal(proven.metrics.maxConsecutiveNightsPossible,2);assert.equal(proven.metrics.maxConsecutiveNightsPending,false);
       const three=nights.map((item,i)=>({...item,date:`${10+i}/10/2032`}));
@@ -138,10 +138,10 @@ try {
         for (const type of ['OTHER', code]) {
           const standby = {...day('05/10/2032','12:00','18:00','',''), type, pairingCode:code, legs:[]};
           const result = engine.analyzeCompliance(roster([nights[0],standby,...nights.slice(1)]));
-          assert.equal(result.metrics.maxConsecutiveNights,3,`${type}/${code}: availability must not interrupt three night journeys`);
-          assert.equal(result.metrics.maxConsecutiveNightsPossible,3);
+          assert.equal(result.metrics.maxConsecutiveNights,2,`${type}/${code}: the night of 05/10 was not worked, so the streak restarts`);
+          assert.equal(result.metrics.maxConsecutiveNightsPossible,2);
           assert.equal(result.metrics.maxConsecutiveNightsPending,false);
-          assert.ok(result.alerts.some(a=>/consecutivas.*revisar sequência/.test(a.title)),`${type}/${code}: existing consecutive-night warning preserved`);
+          assert.ok(!result.alerts.some(a=>/consecutivas.*revisar sequência/.test(a.title)),`${type}/${code}: no warning for nights that are not in a row`);
           const activated = {...day('05/10/2032','12:00','18:00','12:40','17:30'),type,pairingCode:code};
           assert.equal(engine.analyzeCompliance(roster([nights[0],activated,...nights.slice(1)])).metrics.maxConsecutiveNights,2,`${type}/${code}: actual daytime flight remains a worked interruption`);
           const open = {...standby,date:'02/10/2032',dutyDebrief:null,dutyDebriefSource:undefined};
@@ -149,8 +149,8 @@ try {
           const later = day('09/10/2032','20:10','01:00','20:50','00:30');
           const pending = engine.analyzeCompliance(roster([prior,open,later]));
           assert.equal(pending.metrics.maxConsecutiveNights,1,`${type}/${code}: missing release cannot prove continuity`);
-          assert.equal(pending.metrics.maxConsecutiveNightsPossible,2);
-          assert.equal(pending.metrics.maxConsecutiveNightsPending,true);
+          assert.equal(pending.metrics.maxConsecutiveNightsPossible,1);
+          assert.equal(pending.metrics.maxConsecutiveNightsPending,false);
 
         }
       }
@@ -198,6 +198,7 @@ try {
       assert.ok(evidenceRows.every(row => !row.description.includes('Atividade')), 'flight-only sequence must not label its linked rest as activity');
       // Anonymized midnight pattern: four night journeys and four nights, but
       // the 25th is free from 00:00 to 06:00 and the inactive gap is under 48h.
+      // Product rule (user, 2026-12-25): the night without work separates the pairs.
       const twoPairs = roster([
         day('22/10/2032','18:35','02:05','22:40','01:35','GRU','REC','LA9902'),
         day('24/10/2032','03:40','11:15','04:15','07:00','REC','GRU','LA9903'),
@@ -206,18 +207,15 @@ try {
       ]);
       const separated = engine.analyzeCompliance(twoPairs);
       const sequenceAlert = separated.alerts.find(a => a.code === 'NIGHT_WORKED_SEQUENCE');
-      assert.ok(sequenceAlert, 'the operational journey warning is not suppressed');
+      assert.equal(sequenceAlert, undefined, 'two pairs of nights are not four in a row');
       assert.equal(separated.metrics.maxNightOps168hCount, 4);
-      assert.equal(separated.metrics.maxConsecutiveNights, 4);
-      assert.match(sequenceAlert.description, /23\/10\/2032, 24\/10\/2032, 26\/10\/2032, 27\/10\/2032/);
-      assert.match(sequenceAlert.description, /Máximo de noites seguidas: 2/);
-      assert.match(sequenceAlert.description, /janela de 168h na escala: 4/);
+      assert.equal(separated.metrics.maxConsecutiveNights, 2);
       const availability={...day('05/10/2032','20:00','23:00','',''),type:'HSB',pairingCode:'HSB',legs:[]};
-      assert.equal(engine.analyzeCompliance(roster([first,availability,fourth])).metrics.maxConsecutiveNights,2,'availability blocks a 48h-free reset but is not a night journey');
+      assert.equal(engine.analyzeCompliance(roster([first,availability,fourth])).metrics.maxConsecutiveNights,1,'availability is not a night journey and nights 05 and 07 are not adjacent');
       const longBreak = day('10/10/2032','02:10','10:30','02:50','10:00');
       assert.equal(engine.analyzeCompliance(roster([first,longBreak])).metrics.maxConsecutiveNights,1,'existing 48h free reset retained');
       const unknownEnd={...first,dutyDebrief:null};
-      assert.equal(engine.analyzeCompliance(roster([unknownEnd,longBreak])).metrics.maxConsecutiveNightsPending,true,'missing release cannot prove48h free or confirmed continuity');
+      assert.equal(engine.analyzeCompliance(roster([unknownEnd,longBreak])).metrics.maxConsecutiveNightsPending,false,'a missing release does not join nights that are not adjacent');
       console.log(JSON.stringify({timezone,case:'journey',interrupted:interrupted.metrics.maxConsecutiveNights,splitJourneyCount:1,actualUserSequenceVerified:false}));
     }
   }

@@ -6,6 +6,7 @@ import ts from 'typescript';
 import {pathToFileURL} from 'node:url';
 import {prepareConciergeCanonicalBridge} from './p1-concierge-journey/bridge.mjs';
 import * as current from '../shared/gate-query-day.mjs';
+import {parseManualFlightQuery,matchManualFlightQuery} from '../shared/concierge-flight-query.mjs';
 import * as radarEvidence from '../shared/radar-field-evidence.mjs';
 prepareConciergeCanonicalBridge();
 const {buildCanonicalRosterEvents}=await import('../server/concierge/generated/canonicalRoster.mjs');
@@ -39,7 +40,7 @@ const r=roster(),snapshot={email:'fictional-a',roster:r};const profile={email:'f
 let proven=true;const gateProof=()=>({version:1,provider:'custom',kind:'departure-gate-update',sourceUpdatedAt:new Date(now-60000).toISOString(),gate:'46',flight:'LA100',origin:'GRU',destination:'REC',scheduledDepartureUtc:'2032-10-14T12:00:00.000Z'});
 const fake=async()=>{calls++;return {ok:true,gate:'46',flight:'LA100',origin:'GRU',destination:'REC',scheduledDepartureUtc:'2032-10-14T12:00:00Z',departure:'2032-10-14T12:00:00Z',...(proven?{gateUpdate:gateProof()}:{})};};
 const records=[{day:r.days[0],legs:r.days[0].legs}];
-const scope=vm.createContext({...policy,...radarEvidence,buildCanonicalRosterEvents,gateQueryDay:(i,t)=>policy.gateQueryDay(i,t??now),Date:class extends Date{static now(){return now;}},process:{env:{}},setTimeout:()=>1,clearTimeout:()=>{},
+const scope=vm.createContext({...policy,...radarEvidence,parseManualFlightQuery,matchManualFlightQuery,buildCanonicalRosterEvents,gateQueryDay:(i,t)=>policy.gateQueryDay(i,t??now),Date:class extends Date{static now(){return now;}},process:{env:{}},setTimeout:()=>1,clearTimeout:()=>{},
  ciriumRadarInjectionEnabled:()=>false,defaultCiriumRadarOptions:()=>undefined,ciriumRadarProjection:()=>({}),scoreRadar:()=>95,configuredProviders:()=>[],
  providerFlightAware:fake,providerCustom:fake,providerAviationstack:fake,providerAirLabs:fake,providerAeroDataBox:fake,
  buildFlightContext:raw=>({raw}),telegramRequestUser:()=>({email:account,authenticated:true}),telegramAppRequestAllowed:()=>true,conciergeSafeKey:x=>x,
@@ -50,6 +51,14 @@ const scope=vm.createContext({...policy,...radarEvidence,buildCanonicalRosterEve
 vm.runInContext(functions(held?heldRoot+'/server.mjs':'server.mjs',['firstKnown','publicRadarPayload','runRadarRace','handleRadar','conciergeRadarReply']),scope);
 if(!selected||selected==='concierge'){
  const reply=await scope.conciergeRadarReply('/radar LA100',profile,snapshot);assert(calls>0,'today Concierge must derive UTC from authorized real canonical roster');assert.match(reply,/Portão: 46/);assert.equal(writes,1);const keptWrites=writes;proven=false;const unproven=await scope.conciergeRadarReply('/radar LA100',profile,snapshot);assert.match(unproven,/Portão: indisponível \(fonte sem horário de observação deste campo\)/);assert.doesNotMatch(unproven,/Portão: 46/);assert.equal(writes,keptWrites+1,'unproven reply still records the radar response (raw values plus gaps), never as proof');proven=true;writes=keptWrites;console.log('PASS actual today Concierge derives canonical UTC and queries fictional providers');
+}
+if(!held && (!selected||selected==='concierge')){
+ const before=calls, saved=writes;
+ for(const cmd of ['/portao LA100 REC 14/10/2032','/portao LA100 GRU 15/10/2032','/portao LA100 GRU 14/10','/portao LA100 GRU 31/02/2032']){
+   const result=await scope.conciergeRadarReply(cmd,profile,snapshot);assert.match(result,/Portão não confirmado aqui/);assert.equal(calls,before);assert.equal(writes,saved);
+ }
+ const exact=await scope.conciergeRadarReply('/portao LA100 GRU 14/10/2032',profile,snapshot);
+ assert.match(exact,/Portão: 46/);assert(calls>before);assert(writes>saved);console.log('PASS actual producer preserves contextual origin/date before provider admission');
 }
 if(!selected||selected==='last-await'){
  calls=0;writes=0;reads=0;now=Date.parse('2032-10-14T12:00:00Z');expireOnSecondRead=true;

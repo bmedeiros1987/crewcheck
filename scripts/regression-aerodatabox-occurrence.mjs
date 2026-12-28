@@ -13,10 +13,10 @@ assert.equal(selectAeroDataBoxOccurrence([{...row,number:'QA124'},row],occurrenc
 assert.equal(selectAeroDataBoxOccurrence([row,row],occurrence),null);
 for(const other of [{...occurrence,flight:'QA124'},{...occurrence,origin:'GRU'},{...occurrence,destination:'REC'},{...occurrence,scheduledDepartureUtc:'2032-10-22T09:35:00Z'}])assert.equal(selectAeroDataBoxOccurrence([row],other),null);
 const ast=ts.createSourceFile('server.mjs',fs.readFileSync('server.mjs','utf8'),99,true,ts.ScriptKind.JS);
-const names=['firstKnown','providerAeroDataBox','publicRadarPayload'];
+const names=['firstKnown','providerAeroDataBox','requestAeroDataBox','publicRadarPayload'];
 const functions=names.map(name=>{const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(fn,name);return fn.getText(ast)}).join('\n');
 let payload=[row],calls=0;
-const scope=vm.createContext({...radarEvidence,selectAeroDataBoxOccurrence,Date:class extends Date{static now(){return now;}},envAny:keys=>keys.includes('AERODATABOX_API_KEY')?'synthetic-only':'',providerAvailable:()=>true,markProvider:()=>{},jsonFetch:async()=>{calls++;return{response:{ok:true},payload};},ciriumRadarProjection:()=>({}),gateQuerySuppressed:()=>({ok:false})});
+const scope=vm.createContext({radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null},...radarEvidence,selectAeroDataBoxOccurrence,Date:class extends Date{static now(){return now;}},envAny:keys=>keys.includes('AERODATABOX_API_KEY')?'synthetic-only':'',providerAvailable:()=>true,markProvider:()=>{},jsonFetch:async()=>{calls++;return{response:{ok:true},payload};},ciriumRadarProjection:()=>({}),gateQuerySuppressed:()=>({ok:false})});
 vm.runInContext(functions,scope);
 const compiled=await build({stdin:{contents:"export {resolveNextFlightGate} from './client/src/lib/nextFlightGate';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'cjs',write:false});
 const mod={exports:{}};Function('module','exports','require',compiled.outputFiles[0].text)(mod,mod.exports,createRequire(import.meta.url));
@@ -51,10 +51,10 @@ assert.equal(calls,5);console.log('PASS actual AeroDataBox adapter → public pr
 // occurrence is not a provider failure, so other flights keep querying it; an HTTP
 // failure still opens the 30 s back-off.
 {
-  const names=['providerAvailable','markProvider','providerAeroDataBox'];
+  const names=['providerAvailable','markProvider','providerAeroDataBox','requestAeroDataBox'];
   const health=names.map(name=>{const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(fn,name);return fn.getText(ast)}).join('\n');
   let body=[{...row,number:'QA999'}],ok=true,fetches=0;
-  const fresh=()=>vm.createContext({selectAeroDataBoxOccurrence,radarHealth:new Map(),process:{env:{AERODATABOX_API_KEY:'synthetic-only'}},Date:class extends Date{static now(){return now;}},
+  const fresh=()=>vm.createContext({radarQuota:{run:async(_provider,_identity,{call,ready})=>ready()?call():null,usage:()=>null},selectAeroDataBoxOccurrence,radarHealth:new Map(),process:{env:{AERODATABOX_API_KEY:'synthetic-only'}},Date:class extends Date{static now(){return now;}},
     envAny:keys=>keys.includes('AERODATABOX_API_KEY')?'synthetic-only':'',jsonFetch:async()=>{fetches++;return{response:{ok},payload:body};},firstKnown:(...values)=>values.find(value=>value!==undefined&&value!==null&&value!=='')});
   const query=(ctx,flight)=>ctx.providerAeroDataBox({iata:flight,gateQueryEvidence:{...occurrence,flight}},1000);
   const valid=fresh();vm.runInContext(health,valid);

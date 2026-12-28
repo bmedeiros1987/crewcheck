@@ -85,7 +85,7 @@ export type ShareableExportFile = {
   blob: Blob;
   sizeKb?: number;
   open?: () => void;
-  download?: () => void;
+  download?: () => Promise<boolean> | void;
 };
 
 function exportedFileMessage(file: ShareableExportFile) {
@@ -100,7 +100,7 @@ export async function shareExportedPdfNative(file: ShareableExportFile, text?: s
     await navigator.share({ title: `${CREWCHECK_BRAND.name} · Relatório Premium`, text: message, files: [pdfFile] });
     return 'shared';
   }
-  file.download?.();
+  await file.download?.();
   await copyTextSafe(message);
   return 'downloaded';
 }

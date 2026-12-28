@@ -4,7 +4,8 @@ import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-web
 import { checkAsaas } from './asaas-check.mjs';
 import { requestPeerConnection } from './peer-connection.mjs';
 import {createFinancialFxHandler,FINANCIAL_FX_PATH} from './financial-fx.mjs';
-import {createFinancialLedgerHandler, FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
+import {FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
+import {createOwnerRecordHandlers, rosterArchiveErasureStatements, ROSTER_ARCHIVE_PATH} from './roster-archive.mjs';
 import {financialLedgerErasureStatements} from './financial-ledger-erasure.mjs';
 import {verifiedMysqlTls} from './mysql-verified-tls.mjs';
 import {eraseWhatsAppAccountState} from './whatsapp-lifecycle.mjs';
@@ -2491,7 +2492,7 @@ async function handleAccountDeletion(req, res) {
     await client.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN ($1,$2,$3,$4)', [`link-email:${context.identity.email}`, `snapshot:${context.identity.email}`, `profile:${context.identity.email}`, `weather-consent:${context.identity.email}`]);
     // Perfil médico de emergência, preferências, sessões com localização, alertas e cartões
     // Guardian são dados de saúde do titular: a exclusão da conta precisa alcançá-los.
-    for (const [sql, params] of accountHealthDeletionStatements(context.identity.email)) {
+    for (const [sql, params] of [...accountHealthDeletionStatements(context.identity.email), ...rosterArchiveErasureStatements(context.identity.email)]) {
       await deleteIfTableExists(client, sql, params);
     }
     await client.query('COMMIT');
@@ -2542,7 +2543,7 @@ export async function deleteIfTableExists(client, sql, params) {
 
 // Financial storage stays off until a separately operated additive migration.
 // Unlike legacy development routes, this path never accepts an email header/body.
-const financialLedgerRoute = createFinancialLedgerHandler({
+const financialLedgerRoute = createOwnerRecordHandlers({
   enabled: () => env('CREWCHECK_FINANCIAL_LEDGER_ENABLED', 'false') === 'true',
   identityProvider: (req) => {
     const claims = verifyJwt(requestToken(req));
@@ -2570,7 +2571,7 @@ export async function handlePlatformRoute(req, res, url) {
     if (legacy) { await handleLegacyDatabase(req, res, url); return true; }
     if(url.pathname===RELEASE_JOURNAL_PATH)return releaseJournalRoute(req,res,url);
     if(url.pathname===FINANCIAL_FX_PATH)return financialFxRoute(req,res,url);
-    if ([FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH].includes(url.pathname)) return financialLedgerRoute(req, res, url);
+    if ([FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH, ROSTER_ARCHIVE_PATH].includes(url.pathname) || url.pathname.startsWith(`${ROSTER_ARCHIVE_PATH}/`)) return financialLedgerRoute(req, res, url);
     if (url.pathname === '/api/platform/catalog') { await handleCatalog(req, res); return true; }
     if (url.pathname === '/api/platform/terms/current') { await handleTermsCurrent(req, res); return true; }
     if (url.pathname === '/api/platform/terms/accept') { await handleTermsAccept(req, res); return true; }

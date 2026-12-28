@@ -91,6 +91,10 @@ on:
       - 'scripts/v14344/**'
       - 'scripts/v14394/**'
       - 'scripts/regression-menu-responsive-browser.mjs'
+      - 'scripts/regression-concierge-premium-browser.mjs'
+      - 'client/src/components/concierge/ConciergeFlightDashboard.tsx'
+      - 'client/src/components/concierge/concierge-flight-dashboard.css'
+      - 'shared/concierge-flight-query.*'
       - 'scripts/regression-menu-5s.mjs'
       - 'scripts/regression-menu-role-favorites.mjs'
       - 'scripts/regression-menu-favorites-interaction.mjs'
@@ -190,6 +194,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
         run: node scripts/regression-menu-responsive-browser.mjs
+      - name: Verify CrewCierge premium dashboard in isolated browser
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/regression-concierge-premium-browser.mjs
       - name: Exercise favorites, account isolation and keyboard interaction
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json

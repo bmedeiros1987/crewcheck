@@ -1,4 +1,4 @@
-import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { rosterCardPresentation, rosterMemoSignature, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 import { RotateCcw } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
@@ -68,8 +68,11 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
     const all = Array.from({ length: new Date(Date.UTC(year, m, 0)).getUTCDate() }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
     return day ? (all.includes(day) ? [day] : []) : all;
   }, [month, day]);
-  const sourceSignature = rosterSourceSignature(events);
-  const groups = useMemo(() => dates.map(iso => ({ iso, entries: events.map((event, index) => ({ event, index })).filter(({ event }) => rosterDisplayIso(event) === iso) })), [dates, events, sourceSignature]);
+  const sourceSignature = rosterMemoSignature(events);
+  const groups = useMemo(() => {
+    const entries = events.map((event, index) => ({ event, index, iso: rosterDisplayIso(event) }));
+    return dates.map(iso => ({ iso, entries: entries.filter(entry => entry.iso === iso) }));
+  }, [dates, events, sourceSignature]);
   const zones = [...new Set(events.map(event => event.operationalTimeZone || 'não informado'))];
   const selectedDayEvents = selected ? events.filter(event => rosterDisplayIso(event) === rosterDisplayIso(selected)) : [];
   const outside = events.filter(event => !dates.includes(rosterDisplayIso(event) || ''));

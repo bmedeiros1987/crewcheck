@@ -1,6 +1,7 @@
 // Planning-only domestic LATAM simple/acclimatized scope. No actual rest or
 // operational authorization follows from a forecast or from this calculation.
 import {explicitInstant} from './regulationTemporalScenario.mjs';
+import {minimumRestMinutes} from './minimumRest.mjs';
 const MIN=60000, HOUR=60*MIN, DAY=24*HOUR;
 const iso=t=>new Date(t).toISOString();
 
@@ -13,9 +14,8 @@ export function regulationDelayRest(input={}){
  // Law 13.475, art. 48; ACT 3.5.3 depends on *planned* time, not the delay.
  // Above 12h this is only a lower bound; the full applicable rule needs
  // review, including how the ACT addition combines with the higher floor.
- const statutory=(duration<=12*HOUR?12:duration<=15*HOUR?16:24)*HOUR;
- const b117=duration<=12*HOUR?12*HOUR:12*HOUR+2*(duration-12*HOUR);
- const lowerBound=Math.max(statutory,b117)+(duration<=12*HOUR&&planEnd-start>10*HOUR?HOUR:0);
+ const {statutory,extended}=minimumRestMinutes(duration/MIN);
+ const lowerBound=Math.max(statutory,extended)*MIN+(duration<=12*HOUR&&planEnd-start>10*HOUR?HOUR:0);
  const transport=transportMode==='at_release'?end:transportMode==='at_time'?explicitInstant(transportReadyAt):null;
  // A transport timestamp before release may mean it left before the crew was
  // released. Require explicit confirmation that it was available at release.

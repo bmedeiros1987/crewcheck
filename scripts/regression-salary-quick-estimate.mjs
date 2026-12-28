@@ -14,11 +14,12 @@ const m=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFil
  const full=estimateSalary([snapshot('2026-12',{base:400000,additions:10000,reserve:11000,standby:6600,chief:5000})],'2026-12');
  assert.equal(full.dsrMinor,86400);assert.equal(full.grossMinor,400000+10000+237600+5000+86400);assert.equal(full.baseSource,'informed');assert.deepEqual(full.notes,[]);
  assert.equal(full.lines.reduce((sum,line)=>sum+line.amountMinor,0),full.grossMinor,'lines close the total');
+ assert.equal(full.lines.find(line=>line.key==='chief').label,'Chefe','company term for CCM');
  // Fuselagem larga usa 9/21; tipo desconhecido não muda o regime padrão.
  assert.equal(estimateSalary([snapshot('2026-12',{base:1,aircraft:['789','789','32N']})],'2026-12').dsrMinor,Math.round(220000*9/21));
  assert.equal(estimatedCabinRegime([]),'NB');assert.equal(estimatedCabinRegime(['XYZ',undefined]),'NB');
  // Sem salário informado: piso da CCT de dezembro, sempre avisado.
- const floor=estimateSalary([snapshot('2026-12')],'2026-12');assert.equal(floor.lines[0].amountMinor,322709);assert.equal(floor.baseSource,'act_floor');assert.match(floor.notes[0],/piso da CCT/);
+ const floor=estimateSalary([snapshot('2026-12')],'2026-12');assert.equal(floor.lines[0].amountMinor,322709);assert.equal(floor.baseSource,'act_floor');assert.match(floor.notes[0],/salário-base da ACT/);
  const carried=estimateSalary([snapshot('2026-11',{base:390000}),snapshot('2026-12')],'2026-12');assert.equal(carried.lines[0].amountMinor,390000);assert.equal(carried.baseSource,'other_month');
  assert.equal(estimateSalary([snapshot('2026-12'),snapshot('2027-02',{base:390000})],'2026-12').baseSource,'act_floor','a later month is not applied backwards');
  assert.match(estimateSalary([snapshot('2026-12',{days:['2026-12-01']})],'2026-12').notes.join(' '),/Faltam 30 dia/);

@@ -21,6 +21,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.Looper;
 import android.util.Base64;
 import android.view.Gravity;
@@ -41,6 +42,7 @@ import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.GeolocationPermissions;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -76,6 +78,8 @@ public class MainActivity extends Activity {
     private static final long LIFE_COMPANION_REFRESH_SETTLE_MS = 1800L;
 
     private FrameLayout rootLayout;
+    private static final long RENDERER_REOPEN_GUARD_MS = 30_000L;
+    private static long lastRendererGoneAt = 0L;
     private WebView webView;
     private StayAlarmHostAndroid stayAlarmHost;
     private WebView portalWebView;
@@ -132,6 +136,23 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    /**
+     * Android can end the page process to free memory. Without an answer here the whole app
+     * closes. Reopen the screen instead; the saved session and roster stay on the device.
+     * A second loss right after reopening is left to the system, so this never loops.
+     */
+    private boolean reopenAfterRendererGone(WebView view) {
+        if (view == null || view != webView) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (lastRendererGoneAt > 0 && now - lastRendererGoneAt < RENDERER_REOPEN_GUARD_MS) return false;
+        lastRendererGoneAt = now;
+        if (rootLayout != null) rootLayout.removeView(view);
+        // A shared PDF already delivered must not be imported again by the new screen.
+        setIntent(new Intent(this, MainActivity.class));
+        recreate();
+        return true;
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,6 +182,10 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 super.onPageStarted(view, url, icon);
                 if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
+            }
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return reopenAfterRendererGone(view);
             }
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -1011,6 +1036,20 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean openExternal(final String url) {
             runOnUiThread(() -> openExternalUrl(url));
+            return true;
+        }
+
+        @JavascriptInterface
+        public String saveDownload(final String fileName, final String mimeType, final String base64) {
+            return CrewCheckDownloads.save(MainActivity.this, fileName, mimeType, base64);
+        }
+
+        @JavascriptInterface
+        public boolean openDownload(final String uri) {
+            runOnUiThread(() -> {
+                try { CrewCheckDownloads.open(MainActivity.this, uri); }
+                catch (Exception ex) { Toast.makeText(MainActivity.this, "Nenhum app encontrado para abrir este arquivo.", Toast.LENGTH_LONG).show(); }
+            });
             return true;
         }
 

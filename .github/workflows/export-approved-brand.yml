@@ -8,6 +8,13 @@ on:
       - 'client/src/lib/brand.ts'
       - 'client/src/lib/pdfExport.ts'
       - 'client/src/lib/blobDownload.ts'
+      - 'client/src/lib/androidAppDownload.ts'
+      - 'client/src/lib/simplePdf.ts'
+      - 'client/src/components/health/HealthLockscreenCard.tsx'
+      - 'client/src/components/v14316/GuardianCenterView.tsx'
+      - 'client/src/components/v139/BidsWindowsView.tsx'
+      - 'server/download-relay.mjs'
+      - 'scripts/regression-android-app-download.mjs'
       - 'client/src/lib/calendarExport.ts'
       - 'client/src/components/v139/api.ts'
       - 'client/src/components/v1435/CrewLockerView.tsx'
@@ -55,6 +62,7 @@ jobs:
         run: |
           node scripts/regression-blob-download.mjs
           node scripts/regression-blob-download-browser.mjs
+          node scripts/regression-android-app-download.mjs
           git worktree add --detach "$RUNNER_TEMP/export-base" "$BASE_SHA"
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/export-base/node_modules"
           cp scripts/regression-export-approved-brand.mjs "$RUNNER_TEMP/export-base/scripts/"
@@ -71,6 +79,7 @@ jobs:
           npx tsc --noEmit
           node scripts/regression-blob-download.mjs
           node scripts/regression-blob-download-browser.mjs
+          node scripts/regression-android-app-download.mjs
           (cd "$RUNNER_TEMP/export-base" && node scripts/v139/apply.mjs && EXPORT_BASELINE=1 node scripts/regression-export-approved-brand.mjs)
           node scripts/regression-export-approved-brand.mjs
           python scripts/verify-export-brand-pdfs.py artifacts/export-brand --baseline "$RUNNER_TEMP/export-base/artifacts/export-brand"

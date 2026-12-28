@@ -547,12 +547,31 @@ export function repairDurationAsRelease(day: RosterDay): RosterDay {
   return { ...day, dutyDebrief, dutyDebriefSource: 'estimated', dutyHours: report ? Math.round(forward(report, dutyDebrief) / 60 * 100) / 100 : day.dutyHours };
 }
 
+const LEGEND_CODE = /^(?:ASB|RES|HSBE?|DO[FPR]?|DOPR|DR|VC|OFF|MT|CRM[A-Z]*|EMER|CBF)$/;
+/**
+ * Escalas salvas antes da correção do leitor guardaram as siglas da legenda do PDF como
+ * atividades do último dia. Elas não têm data nem horário no texto de origem e dividem o
+ * dia com uma linha que tem a data publicada. Uma sigla isolada nunca é descartada, nem a de
+ * outro dia, a que traz a base impressa ou a que o leitor achou na linha das programações.
+ */
+export function withoutLegendLeftovers(days: RosterDay[]): RosterDay[] {
+  const raw = (day: RosterDay) => String(day.rawText || '');
+  const time = (date: string) => { const { day, month, year } = parseRosterDate(date, 1, 1970); return Date.UTC(year, month - 1, day); };
+  const leftover = (day: RosterDay) => Boolean(raw(day).trim()) && !/\d/.test(raw(day)) && !day.legs?.length && !day.publishedWithoutClock
+    && !(day.base && raw(day).toUpperCase().split(/[^A-Z]+/).includes(day.base.toUpperCase()))
+    && !day.dutyReport && !day.dutyDebrief && LEGEND_CODE.test(String(day.pairingCode || day.type || '').toUpperCase());
+  const dated = days.filter(day => /\b\d{2}-[A-Za-z]{3}-\d{4}\b/.test(raw(day)));
+  const last = Math.max(...dated.map(day => time(day.date)));
+  const suspects = days.filter(day => leftover(day) && time(day.date) === last);
+  return new Set(suspects.map(day => String(day.pairingCode || day.type))).size > 1 ? days.filter(day => !suspects.includes(day)) : days;
+}
+
 export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
   const byActivity = new Map<string, RosterDay>();
   const defaultMonth = roster.month || new Date().getMonth() + 1;
   const defaultYear = roster.year || new Date().getFullYear();
 
-  for (const sourceDay of Array.isArray(roster.days) ? roster.days : []) {
+  for (const sourceDay of withoutLegendLeftovers(Array.isArray(roster.days) ? roster.days : [])) {
     const parsed = parseRosterDate(sourceDay.date, sourceDay.month || defaultMonth, sourceDay.year || defaultYear);
     const date = formatDate(parsed.day, parsed.month, parsed.year);
     const publishedClockEvidence = (sourceDay as any).publishedClockEvidence || {

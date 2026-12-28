@@ -87,7 +87,7 @@ if (!home.includes('setPlaceResults(isConciergePlaceResults(payload.placeResults
   home = home.replace("    setBusy('ask');", "    setBusy('ask');\n    setPlaceResults(null);");
 }
 const oldAnswer = `{answer && <article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Wifi/></span><div className="cz-roster-copy"><h3>Resposta do Concierge</h3><p style={{ whiteSpace: 'pre-wrap' }}>{answer}</p></div></div></article>}`;
-const newAnswer = `{placeResults ? <ConciergePlaceResults results={placeResults} onMore={() => ask(placeResults.moreQuery)} busy={busy === 'ask'}/> : ${oldAnswer.slice(1, -1)}}`;
+const newAnswer = `{answer && placeResults ? <ConciergePlaceResults results={placeResults} onMore={() => ask(placeResults.moreQuery)} busy={busy === 'ask'}/> : ${oldAnswer.slice(1, -1)}}`;
 if (!home.includes('<ConciergePlaceResults results={placeResults}')) {
   if (!home.includes(oldAnswer)) throw new Error('[concierge-poi] Concierge answer view missing');
   home = home.replace(oldAnswer, newAnswer);
