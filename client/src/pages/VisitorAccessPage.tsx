@@ -23,6 +23,11 @@ async function visitorRequest(path: string, init?: RequestInit) {
   return payload;
 }
 
+function visitorIdentity(value: any): string {
+  const visitor = value?.visitor || {}, owner = value?.owner || {};
+  return JSON.stringify([visitor.id || visitor.email || visitor.displayName, owner.id || owner.publicId || owner.public_id || owner.displayName || owner.display_name].map((item) => String(item ?? '')));
+}
+
 function browserLocale() {
   const value = String(navigator.language || 'pt-BR').toLowerCase();
   return value.startsWith('en') ? 'en' : value.startsWith('es') ? 'es' : 'pt';
@@ -62,82 +67,134 @@ export default function VisitorAccessPage() {
   const visitorSession = useRef(0);
   const t = copy[browserLocale()];
 
+  /** Every way in or out of an access starts here: nothing of the previous one, nor its late answers, survives. */
+  function beginSession() {
+    visitorSession.current += 1;
+    chatPending.current = false;
+    setChat(null); setChatMessage(''); setHelpMessage(''); setData(null); setBusy(false);
+    return visitorSession.current;
+  }
+  const isCurrent = (session: number) => session === visitorSession.current;
+
+  function expireSession() {
+    beginSession(); setMode('login');
+    setError('Seu acesso de visitante expirou. Entre novamente.');
+  }
+
+  /** The cookie is shared by every tab: confirm it is still this visitor before reading or writing the chat. */
+  async function sameVisitor(session: number) {
+    const shown = visitorIdentity(data), result = await visitorRequest('/api/platform/visitor/data');
+    if (!isCurrent(session)) return false;
+    if (visitorIdentity(result) === shown) return true;
+    beginSession(); setMode('loading');
+    toast.error('O acesso de visitante mudou neste aparelho. Nada foi enviado.');
+    if (!await loadPortal()) setMode('login');
+    return false;
+  }
+
   async function loadPortal() {
+    const session = visitorSession.current;
     try {
       const result = await visitorRequest('/api/platform/visitor/data');
+      if (!isCurrent(session)) return true;
       setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
     }
-    catch { return false; }
+    catch { return !isCurrent(session); }
   }
 
   useEffect(() => {
+    const session = beginSession();
     loadPortal().then(async (active) => {
-      if (active) return;
+      if (active || !isCurrent(session)) return;
       if (!token) { setMode('login'); return; }
       try {
         const info = await visitorRequest(`/api/platform/visitor/invite?token=${encodeURIComponent(token)}`);
+        if (!isCurrent(session)) return;
         setInvite(info.visitor); setEmail(info.visitor.email || ''); setMode('accept');
       } catch (reason) {
+        if (!isCurrent(session)) return;
         setError(reason instanceof Error ? reason.message : 'Convite inválido.'); setMode('login');
       }
     });
+    return () => { visitorSession.current += 1; };
   }, [token]);
 
   async function accept() {
     if (accessPending.current) return;
     if (newPassword.length < VISITOR_PASSWORD_MIN || newPassword.length > VISITOR_PASSWORD_MAX) { setError('Use de 10 a 256 caracteres na nova senha.'); return; }
+    const session = beginSession();
     accessPending.current = true; setBusy(true); setError('');
     try {
       await visitorRequest('/api/platform/visitor/accept', { method: 'POST', body: JSON.stringify({ token, email, temporaryPassword, newPassword }) });
+      if (!isCurrent(session)) return;
       setTemporaryPassword(''); setNewPassword('');
       if (!await loadPortal()) setError('Convite aceito. Entre novamente para abrir os dados compartilhados.');
-    } catch (reason) { setError(visitorAccessError(reason)); }
-    finally { accessPending.current = false; setBusy(false); }
+    } catch (reason) { if (isCurrent(session)) setError(visitorAccessError(reason)); }
+    finally { accessPending.current = false; if (isCurrent(session)) setBusy(false); }
   }
 
   async function login() {
     if (accessPending.current) return;
+    const session = beginSession();
     accessPending.current = true; setBusy(true); setError('');
     try {
       await visitorRequest('/api/platform/visitor/login', { method: 'POST', body: JSON.stringify({ email, password, ownerPublicId }) });
+      if (!isCurrent(session)) return;
       setPassword('');
       if (!await loadPortal()) setError('Sessão iniciada. Tente abrir novamente os dados compartilhados.');
     } catch (reason: any) {
+      if (!isCurrent(session)) return;
       if (reason?.payload?.code === 'OWNER_SELECTION_REQUIRED') setOwners(reason.payload.owners || []);
       setError(visitorAccessError(reason));
-    } finally { accessPending.current = false; setBusy(false); }
+    } finally { accessPending.current = false; if (isCurrent(session)) setBusy(false); }
   }
 
   async function logout() {
-    await visitorRequest('/api/platform/visitor/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
-    // The next visitor on this device must not find this conversation or draft.
-    visitorSession.current += 1;
-    setChat(null); setChatMessage('');
-    setData(null); setMode('login');
+    if (accessPending.current) return;
+    const session = beginSession();
+    setMode('login'); setError('');
+    // Hold the next login until the server answers: a late sign-out would end it.
+    accessPending.current = true; setBusy(true);
+    const controller = new AbortController(), timer = window.setTimeout(() => controller.abort(), 10_000);
+    try { await visitorRequest('/api/platform/visitor/logout', { method: 'POST', body: '{}', signal: controller.signal }); }
+    catch { if (isCurrent(session)) setError('Não foi possível confirmar a saída no servidor. Neste aparelho, abra a página e saia de novo quando houver conexão.'); }
+    finally { window.clearTimeout(timer); accessPending.current = false; if (isCurrent(session)) setBusy(false); }
   }
 
   async function emergency() {
     if (!confirm('Enviar um pedido de ajuda ao titular agora?')) return;
+    const session = visitorSession.current;
     setBusy(true);
     const location = await new Promise<{ latitude?: number; longitude?: number }>((resolve) => {
       if (!navigator.geolocation) return resolve({});
       navigator.geolocation.getCurrentPosition((position) => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }), () => resolve({}), { timeout: 8000, maximumAge: 60_000 });
     });
+    // The person confirmed the request as this visitor, not as whoever enters next.
+    if (!isCurrent(session)) return;
     try {
       const result = await visitorRequest('/api/platform/visitor/emergency', { method: 'POST', body: JSON.stringify({ message: helpMessage, ...location }) });
-      toast.success(result.message); setHelpMessage('');
+      toast.success(result.message); if (isCurrent(session)) setHelpMessage('');
     } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível enviar.'); }
-    finally { setBusy(false); }
+    finally { if (isCurrent(session)) setBusy(false); }
+  }
+
+  function chatFailed(session: number, reason: any, fallback: string) {
+    if (!isCurrent(session)) return;
+    if (reason?.status === 401) expireSession();
+    else toast.error(reason instanceof Error ? reason.message : fallback);
   }
 
   async function openChat() {
     setTab('chat');
     const session = visitorSession.current;
-    try { const result = await visitorRequest('/api/platform/visitor/chat'); if (session === visitorSession.current) setChat(result); }
-    catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível abrir o chat.'); }
+    try {
+      if (!await sameVisitor(session)) return;
+      const result = await visitorRequest('/api/platform/visitor/chat');
+      if (isCurrent(session)) setChat(result);
+    } catch (reason) { chatFailed(session, reason, 'Não foi possível abrir o chat.'); }
   }
 
   async function sendChatMessage() {
@@ -145,13 +202,14 @@ export default function VisitorAccessPage() {
     const sent = chatMessage, session = visitorSession.current;
     chatPending.current = true; setBusy(true);
     try {
+      if (!await sameVisitor(session)) return;
       const result = await visitorRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: sent }) });
-      if (session !== visitorSession.current) return;
+      if (!isCurrent(session)) return;
       setChat(result);
       // Text typed while this message was leaving is a new draft: keep it.
       setChatMessage((current) => current === sent ? '' : current);
-    } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível enviar.'); }
-    finally { chatPending.current = false; setBusy(false); }
+    } catch (reason) { chatFailed(session, reason, 'Não foi possível enviar.'); }
+    finally { if (isCurrent(session)) { chatPending.current = false; setBusy(false); } }
   }
 
   if (mode === 'loading') return <main className="cv-public"><section className="cv-state"><Loader2 className="cv-spin"/><h1>CrewCheck</h1></section></main>;

@@ -12,7 +12,7 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
  const bundle=await require('esbuild').build({stdin:{contents:entry,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,outdir:'out',jsx:'automatic',format:'iife',alias:{'@':path.resolve('client/src'),'@shared':path.resolve('shared')},define:{'import.meta.env':'{}'},loader:{'.png':'dataurl','.svg':'dataurl','.webp':'dataurl'},logLevel:'error'});
  const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).contents,css=bundle.outputFiles.find(f=>f.path.endsWith('.css'))?.contents||'';
  const names={ana:'Ana Sintética',bia:'Bia Sintética'},sent=[],held=[],threads={};
- let hold=()=>false,fail=()=>false;
+ let hold=()=>false,fail=()=>false,visitorNow='a',logoutHold=false,logoutFail=false,logoutHeld=[];
  const thread=id=>({ok:true,person:{displayName:names[id]||'Titular'},messages:threads[id]||=[]});
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost');
@@ -22,8 +22,13 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
   let raw='';for await(const chunk of req)raw+=chunk;
   const body=raw?JSON.parse(raw):{},reply=(value,status=200)=>{res.statusCode=status;res.setHeader('content-type','application/json');res.end(JSON.stringify(value));};
   const visitor=url.pathname.match(/^\/api\/platform\/visitors\/([^/]+)\/chat$/),isChat=visitor||/\/chat$/.test(url.pathname);
+  if(url.pathname.startsWith('/api/platform/visitor/')){
+   if(url.pathname.endsWith('/login')){visitorNow=body.email.split('@')[0];return reply({ok:true});}
+   if(url.pathname.endsWith('/logout')){if(logoutHold)await new Promise(resolve=>logoutHeld.push(resolve));if(logoutFail)return reply({ok:false,message:'Falha sintética.'},503);visitorNow='';return reply({ok:true});}
+   if(!visitorNow)return reply({ok:false,message:'Acesso de visitante expirado.'},401);
+  }
   if(isChat){
-   const id=visitor?.[1]||body.publicId||url.searchParams.get('publicId')||'titular',call={method:req.method,id};
+   const id=visitor?.[1]||body.publicId||url.searchParams.get('publicId')||'visitante-'+visitorNow,call={method:req.method,id};
    if(fail(call))return reply({ok:false,message:'Falha sintética.'},500);
    if(req.method==='POST'){sent.push([id,body.message]);(threads[id]||=[]).push({id:String(sent.length),body:body.message,mine:true,createdAt:'2026-12-28T12:00:00Z'});}
    const answer=JSON.parse(JSON.stringify(thread(id)));
@@ -32,14 +37,14 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
   }
   if(url.pathname==='/api/platform/connections')return reply({ok:true,connections:Object.keys(names).map(id=>({id,status:'accepted',direction:'incoming',person:{publicId:id,displayName:names[id]}}))});
   if(url.pathname==='/api/platform/visitors')return reply({ok:true,visitors:Object.keys(names).map(id=>({id,display_name:names[id],email:id+'@example.invalid',status:'active',permissions:{chat:true}}))});
-  if(url.pathname==='/api/platform/visitor/data')return reply({ok:true,visitor:{displayName:'Visitante',permissions:{chat:true}},owner:{display_name:'Titular'}});
+  if(url.pathname==='/api/platform/visitor/data')return reply({ok:true,visitor:{id:visitorNow,displayName:'Visitante '+visitorNow,permissions:{chat:true}},owner:{display_name:'Titular'}});
   if(url.pathname==='/api/platform/profile')return reply({ok:true,profile:{email:'titular@example.invalid',publicId:'CC-TEST',displayName:'Titular',locale:'pt-BR',timezone:'UTC',plan:'free'},billing:{}});
   return reply({ok:true});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({args:['--no-sandbox']});
  const until=async(test,label)=>{for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,20));}throw new Error('timeout: '+label);};
- const reset=()=>{sent.length=0;held.length=0;for(const id of Object.keys(threads))delete threads[id];hold=()=>false;fail=()=>false;};
+ const reset=()=>{sent.length=0;held.length=0;for(const id of Object.keys(threads))delete threads[id];hold=()=>false;fail=()=>false;visitorNow='a';logoutHold=logoutFail=false;logoutHeld.length=0;};
  const release=()=>{hold=()=>false;held.splice(0).forEach(resolve=>resolve());};
  const failures=[];
  const check=async(name,run)=>{reset();const context=await browser.newContext({viewport:{width:390,height:844},locale:'pt-BR',serviceWorkers:'block'});
@@ -85,15 +90,42 @@ createRoot(document.getElementById('root')).render(<PlatformCenter mode="communi
   }
   const openPortal=async page=>{await page.goto(origin+'/visitante');await page.getByRole('button',{name:'Chat',exact:true}).first().click();const input=page.getByPlaceholder('Mensagem',{exact:true});
    if(!await input.waitFor({timeout:1500}).then(()=>true,()=>false)){await page.getByRole('button',{name:/chat/i}).last().click();await input.waitFor();}return input;};
+  const openPortal2=async page=>{await page.getByRole('button',{name:'Chat',exact:true}).first().click();const input=page.getByPlaceholder('Mensagem',{exact:true});await input.waitFor();return input;};
   await check('portal: one send at a time and text typed meanwhile stays',async page=>{
    const input=await openPortal(page);await input.fill('primeira');hold=call=>call.method==='POST';await input.press('Enter');await input.press('Enter');await until(()=>held.length>=1,'send');
    await input.fill('segunda');await page.waitForTimeout(150);release();await page.getByText('primeira',{exact:true}).waitFor();
-   assert.deepEqual(sent,[['titular','primeira']]);assert.equal(await input.inputValue(),'segunda');});
+   assert.deepEqual(sent,[['visitante-a','primeira']]);assert.equal(await input.inputValue(),'segunda');});
+  const portal=page=>page.locator('.cv-portal'),leave=page=>page.getByRole('button',{name:'Sair'}).click();
+  const enter=async(page,who)=>{await page.locator('input[type=email]').fill(who+'@example.invalid');await page.locator('#visitor-password').fill('synthetic-password');await page.locator('form button[type=submit]').click();await portal(page).getByText('Visitante '+who,{exact:true}).waitFor();};
+  const clean=async(page,...texts)=>{for(const text of texts)assert.equal(await page.getByText(text,{exact:true}).count(),0,'text left on screen: '+text);
+   assert.deepEqual(await page.locator('.cv-portal input,.cv-portal textarea').evaluateAll(all=>all.map(i=>i.value).filter(Boolean)),[],'draft left on screen');};
+  const talk=async page=>{const input=await openPortal(page);await input.fill('mensagem de A');await input.press('Enter');await page.getByText('mensagem de A',{exact:true}).waitFor();await input.fill('rascunho de A');return input;};
   await check('portal: leaving clears the conversation for the next visitor',async page=>{
-   const input=await openPortal(page);await input.fill('primeira');await input.press('Enter');await page.getByText('primeira',{exact:true}).waitFor();await input.fill('rascunho');
-   await page.getByRole('button',{name:'Sair'}).click();await page.locator('input[type=email]').first().fill('outra@example.invalid');await page.locator('input[type=password]').first().fill('synthetic-password');
-   delete threads.titular;hold=call=>call.method==='GET';await page.locator('form button[type=submit]').click();await page.locator('.cv-portal').waitFor();await page.waitForTimeout(150);
-   assert.equal(await page.getByText('primeira',{exact:true}).count(),0);assert.equal(await page.locator('input').evaluateAll(all=>all.some(i=>i.value==='rascunho')),false);});
+   await talk(page);await leave(page);await enter(page,'b');await clean(page,'mensagem de A');});
+  await check('portal: an expired access asks for a new sign-in and leaves nothing behind',async page=>{
+   const input=await talk(page);visitorNow='';await input.press('Enter');await page.getByText('Seu acesso de visitante expirou. Entre novamente.').waitFor();
+   assert.equal(sent.length,1);await enter(page,'b');await clean(page,'mensagem de A');});
+  await check('portal: late read and send answers of one visitor never reach the next',async page=>{
+   const input=await talk(page);await input.fill('envio atrasado');hold=call=>call.id==='visitante-a';await input.press('Enter');await until(()=>held.length===1,'late send');
+   await leave(page);await enter(page,'b');const next=await openPortal2(page);await next.fill('texto de B');
+   // The unfinished send of A must not block B either.
+   await next.press('Enter');await page.getByText('texto de B',{exact:true}).waitFor();await next.fill('rascunho de B');
+   release();await page.waitForTimeout(250);assert.equal(await page.getByText('envio atrasado',{exact:true}).count(),0);assert.equal(await page.getByText('mensagem de A',{exact:true}).count(),0);
+   assert.equal(await next.inputValue(),'rascunho de B');assert.deepEqual(sent.at(-1),['visitante-b','texto de B']);});
+  await check('portal: a late read does not open the previous conversation',async page=>{
+   threads['visitante-a']=[{id:'1',body:'lida tarde',mine:false,createdAt:'2026-12-28T12:00:00Z'}];hold=call=>call.id==='visitante-a';
+   await page.goto(origin+'/visitante');await portal(page).waitFor();await page.getByRole('button',{name:'Chat',exact:true}).first().click();await until(()=>held.length===1,'late read');
+   await leave(page);await enter(page,'b');release();await page.waitForTimeout(250);await clean(page,'lida tarde');});
+  await check('portal: a slow sign-out hides everything at once and holds the next sign-in',async page=>{
+   await talk(page);logoutHold=true;await leave(page);await page.locator('input[type=email]').waitFor({timeout:1500});await clean(page,'mensagem de A');
+   await page.locator('input[type=email]').fill('b@example.invalid');await page.locator('#visitor-password').fill('synthetic-password');
+   assert.equal(await page.locator('form button[type=submit]').isDisabled(),true);
+   logoutHold=false;logoutHeld.splice(0).forEach(resolve=>resolve());await enter(page,'b');await clean(page,'mensagem de A');assert.equal(visitorNow,'b');});
+  await check('portal: a refused sign-out is told and still leaves nothing on screen',async page=>{
+   await talk(page);logoutFail=true;await leave(page);await page.getByText(/Não foi possível confirmar a saída/).waitFor();await enter(page,'b');await clean(page,'mensagem de A');});
+  await check('portal: another visitor signed in from another tab never receives the text',async page=>{
+   const input=await talk(page);visitorNow='b';await input.press('Enter');await portal(page).getByText('Visitante b',{exact:true}).waitFor();
+   await page.waitForTimeout(150);assert.equal(sent.length,1);await clean(page,'mensagem de A');});
  }finally{await browser.close();server.close();}
  assert.deepEqual(failures,[],'private chat');
 })().catch(error=>{console.error(error);process.exit(1);});

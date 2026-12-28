@@ -38,14 +38,16 @@ const clientFixture = `function VisitorAccessPage() {
   const [mode, setMode] = useState<'loading' | 'accept' | 'login' | 'portal'>('loading');
   const [error, setError] = useState('');
   async function loadPortal() {
+    const session = visitorSession.current;
     try {
       const result = await visitorRequest('/api/platform/visitor/data');
+      if (!isCurrent(session)) return true;
       setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
     }
-    catch { return false; }
+    catch { return !isCurrent(session); }
   }
   if (mode === 'loading') return <main className="cv-public"><section className="cv-state"><Loader2 className="cv-spin"/><h1>CrewCheck</h1></section></main>;
 }
