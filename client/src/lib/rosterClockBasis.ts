@@ -120,15 +120,19 @@ export function sameClock(first: ClockPoint, last: ClockPoint): boolean {
   return shift !== null && shift === clockShift(last) && (shift === 0 || first.source === last.source);
 }
 
-/** Relógio desconhecido: a leitura na hora de cada aeroporto e as pontas que ela não resolve. `unread`: pontas que a hora local declarada já não resolveu. */
+/** Relógio desconhecido: a leitura na hora de cada aeroporto e as pontas que ela não resolve (nestas, `localReading` repete a leitura do app). `unread`: pontas que a hora local declarada já não resolveu. */
 export function clockEvidence(event: ClockReading & { origin: string; destination: string }, basis?: RosterClockBasis, unread: readonly ClockSide[] = []): Pick<ClockedEvent, 'localReading' | 'clockUnproven'> {
   const start = Date.parse(event.startDateTime), end = Date.parse(event.endDateTime);
   const startShift = clockShift({ at: start, station: event.origin, basis }), endShift = clockShift({ at: end, station: event.destination, basis });
   const unproven: ClockSide[] = startShift === null || unread.includes('start') ? ['start'] : [];
   // Na outra leitura a etapa duraria um dia ou mais: a virada de dia também não está comprovada.
   if (endShift === null || unread.includes('end') || end + endShift - start - (startShift ?? 0) >= DAY) unproven.push('end');
-  if (unproven.length) return { clockUnproven: unproven };
-  return startShift || endShift ? { localReading: { startDateTime: new Date(start + startShift!).toISOString(), endDateTime: new Date(end + endShift!).toISOString() } } : {};
+  // Cada ponta responde por si: a que se resolve guarda a outra leitura mesmo quando a outra ponta não tem prova.
+  const startMove = unproven.includes('start') ? 0 : startShift!, endMove = unproven.includes('end') ? 0 : endShift!;
+  return {
+    ...(startMove || endMove ? { localReading: { startDateTime: new Date(start + startMove).toISOString(), endDateTime: new Date(end + endMove).toISOString() } } : {}),
+    ...(unproven.length ? { clockUnproven: unproven } : {}),
+  };
 }
 
 const proven = (event: ClockedEvent, side: ClockSide, key: keyof ClockReading) => !event.clockUnproven?.includes(side) && (!event.localReading || event.localReading[key] === event[key]);
