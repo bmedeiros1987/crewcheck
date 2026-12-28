@@ -314,13 +314,15 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const activeDay = selectedDay.startsWith(`${selectedMonth}-`) ? selectedDay : groups[0]?.iso || `${selectedMonth}-01`;
   const periodEvents = zoom === 'day' ? ordered.filter(event => isoOf(event) === activeDay) : ordered;
   // The inferred gap between duties is not a row of its own; it opens with the duty before it, and its legend filter still lists it.
-  const inLayout = (event: RosterEvent) => !listed || categoryFilter.filter !== 'all' || event.canonical?.kind !== 'journey-rest';
+  // An interval shown as an overnight away from base is a row, like every other stay.
+  const gapOnly = (event: RosterEvent) => event.canonical?.kind === 'journey-rest' && workMode(event) === 'journey-rest';
+  const inLayout = (event: RosterEvent) => !listed || categoryFilter.filter !== 'all' || !gapOnly(event);
   const visibleEvents = filterRosterEvents(periodEvents, categoryFilter.filter).filter(inLayout);
   const restAfter = new Map<RosterEvent, RosterEvent>();
   if (listed) {
     let duty: RosterEvent | undefined;
     for (const event of allOrdered) {
-      if (event.canonical?.kind === 'journey-rest') { if (duty) restAfter.set(duty, event); }
+      if (gapOnly(event)) { if (duty) restAfter.set(duty, event); }
       else if (!['stay', 'rest', 'journey-rest'].includes(workMode(event))) duty = event;
     }
   }

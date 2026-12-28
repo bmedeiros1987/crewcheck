@@ -1,6 +1,6 @@
 import type { CrewRoster, FlightLeg, RosterDay } from './pdfParser';
-import { completeContinuityDays } from './rosterContinuity';
-import { BRASILIA_OFFSET_MINUTES, clockEvidence, clockSource, sameClock, sourceWallInstant, withRosterClockBasis, type ClockReading, type ClockSide } from './rosterClockBasis';
+import { baseRelation, completeContinuityDays } from './rosterContinuity';
+import { BRASILIA_OFFSET_MINUTES, clockEvidence, clockShift, clockSource, sameClock, sourceWallInstant, withRosterClockBasis, type ClockPoint, type ClockReading, type ClockSide } from './rosterClockBasis';
 
 // `journey-rest` is the interval between real journeys. It is neither
 // intra-journey ground time nor a stay/overnight and therefore cannot be an
@@ -456,16 +456,15 @@ function legPresentationIsPublished(leg: FlightLeg): boolean {
   return Boolean(presentation) && presentation !== normalizeTime(leg.departureTime);
 }
 
-// A city code as base does not say which of its airports is the base.
-const CITY_CODE_AIRPORTS: Record<string, readonly string[]> = { SAO: ['GRU', 'CGH', 'VCP'], RIO: ['GIG', 'SDU'] };
-
-/**
- * A published airport, or list (CGH/GRU), is compared as printed: another airport of the same city is
- * still another airport. A city code against one of its airports, or an unreadable base, claims nothing.
- */
-function isAwayFromBase(base: string | null | undefined, station: string) {
-  const homes = airportCode(base).split('/').map(code => code.trim());
-  return homes.every(code => /^[A-Z]{3}$/.test(code) && code !== station && !CITY_CODE_AIRPORTS[code]?.includes(station));
+/** As duas pontas podem vir de fontes com relógios diferentes: a duração precisa caber no pernoite em qualquer combinação possível. */
+function isOvernightInAnyClock(first: ClockPoint, last: ClockPoint) {
+  const firstShift = clockShift(first), lastShift = clockShift(last);
+  if (firstShift === null || lastShift === null) return false;
+  const shifts = first.source === last.source ? [0, lastShift - firstShift] : [0, -firstShift, lastShift, lastShift - firstShift];
+  return shifts.every(shift => {
+    const gap = (last.at + shift - first.at) / 60_000;
+    return gap >= MIN_REST_BETWEEN_JOURNEYS_MINUTES && gap <= MAX_INFERRED_STAY_MINUTES;
+  });
 }
 
 function journeyBoundaryReason(
@@ -799,6 +798,9 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
             const restClockProved = Boolean(journeyPreviousDay) && !journeyPreviousEndUnproven && sameClock(
               { at: restStart.getTime(), station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!) },
               { at: restEnd.getTime(), station, basis: day.clockBasis, source: clockSource(day) });
+            const intervalLooksOvernight = Boolean(journeyPreviousDay) && !journeyPreviousEndUnproven && startReading.proven && isOvernightInAnyClock(
+              { at: journeyPreviousEndMs, station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!) },
+              { at: start.getTime(), station, basis: day.clockBasis, source: clockSource(day) });
             const provedRestMinutes = restStartProved && restEndProved && restClockProved
               ? Math.round((restEndProved.getTime() - restStartProved.getTime()) / 60_000)
               : undefined;
@@ -839,7 +841,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
               showPresentation: false,
               groundBeforeMinutes: null,
               restMinutes,
-              ...(isAwayFromBase(roster.base, station) && gapMinutes >= MIN_REST_BETWEEN_JOURNEYS_MINUTES && gapMinutes <= MAX_INFERRED_STAY_MINUTES ? { awayFromBase: true } : {}),
+              ...(baseRelation(roster.base, station) === 'away' && intervalLooksOvernight ? { awayFromBase: true } : {}),
               journeyId: currentJourneyId,
               journeyBoundary: boundary,
             });
@@ -939,6 +941,12 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
       ...(kind === 'duty' ? clockEvidence({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), origin: operationalAirport, destination: operationalAirport }, day.clockBasis, unreadSides(startReading, endReading)) : {}),
     });
   });
+
+  // Pernoite, hotel ou folga já publicados no período são a informação da escala: o intervalo não vira um segundo pernoite.
+  const shown = events.filter(event => event.kind === 'stay' || event.kind === 'rest');
+  for (const event of events) {
+    if (event.awayFromBase && shown.some(item => item.startDateTime < event.endDateTime && item.endDateTime > event.startDateTime)) delete event.awayFromBase;
+  }
 
   return events.sort((a, b) => new Date(a.startDateTime).getTime() - new Date(b.startDateTime).getTime());
 }
