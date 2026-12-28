@@ -15,7 +15,7 @@ try{
  const proof=(value,receivedAt,provider='synthetic-a',scheduledDepartureUtc=leg.startDateTime)=>({provider,value,receivedAt:new Date(receivedAt).toISOString(),scheduledDepartureUtc});
  // Every field carries its own evidence, as the margin requires; a test can replace or remove one.
  const read=(status,updated,departure,extra={},fields={})=>{const s={...(status.length===1?{statusCode:status}:{status}),updatedAt:at(updated),operationalDeparture:departure,...extra};
-  return {...s,provenance:{fields:{status:proof(status,s.updatedAt),...(departure?{departure:proof(departure,s.updatedAt)}:{}),...(s.actualDepartureUtc?{actualDeparture:proof(s.actualDepartureUtc,s.updatedAt)}:{}),...fields}}};};
+  return {...s,departureEvidence:{status:proof(status,s.updatedAt),...(departure?{departure:proof(departure,s.updatedAt)}:{}),...(s.actualDepartureUtc?{actualDeparture:proof(s.actualDepartureUtc,s.updatedAt)}:{}),...fields}};};
  const pick=d=>d&&[d.minutes,d.kind];
  for(const zone of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
   process.env.TZ=zone;
@@ -34,7 +34,7 @@ try{
  // A status kept from another source counts from its own receipt.
  assert.equal(m.legDelay(leg,0,read('Programado','10:40',undefined,{},{status:proof('Programado',at('10:20'))}),at('10:42')).minutes,20);
  // Journey: a later flight inherits, a real departure replaces, a missing reading keeps, an echoed schedule does not erase.
- const legs=[leg,{startDateTime:'2026-10-21T14:00:00.000Z',origin:'GRU'}],only=(i,s)=>j=>j===i?{...s,provenance:{fields:Object.fromEntries(Object.entries(s.provenance.fields).map(([k,v])=>[k,{...v,scheduledDepartureUtc:v.scheduledDepartureUtc===leg.startDateTime?legs[i].startDateTime:v.scheduledDepartureUtc}]))}}:null;
+ const legs=[leg,{startDateTime:'2026-10-21T14:00:00.000Z',origin:'GRU'}],only=(i,s)=>j=>j===i?{...s,departureEvidence:Object.fromEntries(Object.entries(s.departureEvidence).map(([k,v])=>[k,{...v,scheduledDepartureUtc:v.scheduledDepartureUtc===leg.startDateTime?legs[i].startDateTime:v.scheduledDepartureUtc}]))}:null;
  const waiting=m.journeyDelay(legs,only(0,read('S','10:40')),at('10:41'));assert.equal(waiting.minutes,40);
  assert.deepEqual(m.journeyDelay(legs,()=>null,at('13:00'),waiting),waiting);
  assert.equal(m.journeyDelay(legs,only(0,read('Em voo','11:00','2026-10-21T07:00:00.000')),at('11:01'),waiting).minutes,40);
