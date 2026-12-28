@@ -1,0 +1,13 @@
+/* Conexão do iFlight: aviso compacto na Home/escala e resumo da última leitura. Cores herdadas do tema. */
+.cc-iflight-status{display:flex;align-items:center;gap:12px;margin:12px 0;padding:12px 12px 12px 16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:18px;text-align:left}
+.cc-iflight-status p{flex:1;min-width:0;margin:0;font-size:14px;line-height:1.4}
+.cc-iflight-status strong{display:block}
+.cc-iflight-status button{display:inline-flex;align-items:center;gap:8px;flex:none;min-height:48px;padding:0 14px;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:14px;background:color-mix(in srgb,currentColor 6%,transparent);color:inherit;font:inherit;font-size:14px;font-weight:700}
+.cc-iflight-status button:disabled{opacity:.5}
+.cc-iflight-status svg{width:18px;height:18px}
+.cc-iflight-facts{margin:16px 0;padding:16px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:18px;text-align:left;font-size:14px;line-height:1.5}
+.cc-iflight-facts dl{display:grid;gap:8px;margin:0 0 12px}
+.cc-iflight-facts dl>div{display:flex;justify-content:space-between;gap:16px}
+.cc-iflight-facts dt{font-weight:700}
+.cc-iflight-facts dd{margin:0;text-align:right}
+.cc-iflight-facts p{margin:8px 0 0}
