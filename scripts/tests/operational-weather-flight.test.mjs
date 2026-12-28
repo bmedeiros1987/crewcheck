@@ -92,6 +92,13 @@ test('response that arrives after the tail closes, and the opt-out, publish noth
     h.setNow(ARRIVAL + 45 * 60000 + 1); resolve({ json: async () => packet(ARRIVAL + 45 * 60000) }); await h.settle(); assert.equal(h.notices.length, 0);
     const off = harness({ now: LATE, disabled: true }); off.start(nextDay(), [event(), nextDay()]); await off.settle(); assert.equal(off.calls.length, 0);
 });
+test('a roster or account that changes while the answer is on its way publishes nothing about the previous flight', async () => {
+    for (const [selected, roster] of [[nextDay(), [nextDay()]], [event({ id: 'signed-out', placeholder: true, kind: 'duty', canonical: undefined }), []]]) {
+        let resolve; const h = harness({ now: LATE, response: () => new Promise(r => { resolve = r; }) }); h.start(nextDay(), [event(), nextDay()]);
+        assert.equal(h.calls.length, 1); h.start(selected, roster); resolve({ json: async () => packet(LATE) }); await h.settle();
+        assert.equal(h.notices.length, 0); assert.equal(h.calls.length, 1);
+    }
+});
 test('expired flight does not fetch even if provider would return fresh severity3', async () => { const h = harness({ now: ARRIVAL + 45 * 60000 + 1 }); h.start(event()); await h.settle(); assert.equal(h.calls.length, 0); assert.equal(h.notices.length, 0); });
 test('canonical clock correction on same id changes eligibility without changing flight selection', async () => { const h = harness(); h.start(event({ canonical: { kind: 'flight', startDateTime: '2032-10-28T15:00:00Z', endDateTime: '2032-10-28T16:30:00Z' } })); await h.settle(); assert.equal(h.calls.length, 0); });
 test('UTC year rollover and APZ/presentation are not substituted for departure', () => { const e = event({ presentation: '23:00', date: new Date('2032-12-31T23:00:00Z'), canonical: { kind: 'flight', startDateTime: '2033-01-01T03:05:00Z', endDateTime: '2033-01-01T05:05:00Z', leg: { departureTime: '00:05', arrivalTime: '02:05' } } }); const h = harness({ now: Date.parse('2032-12-31T23:00:00Z') }); h.start(e); assert.equal(h.calls.length, 0); assert.equal(weatherFlightWindow({ departure: e.canonical.startDateTime, arrival: e.canonical.endDateTime, role: 'origin', now: Date.parse('2033-01-01T00:05:00Z') }).eligible, true); });
