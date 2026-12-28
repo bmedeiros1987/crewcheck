@@ -11,6 +11,7 @@ on:
       - 'client/src/lib/financialHistorySources.ts'
       - 'client/src/components/finance/FinancialHistoryExplorer.tsx'
       - 'server/roster-archive.mjs'
+      - 'server/account-deletion-owner.mjs'
       - 'migrations/*_roster_archive_mysql.sql'
       - 'client/src/lib/pdfParser.ts'
       - 'client/src/lib/authClient.ts'
@@ -22,6 +23,7 @@ on:
       - 'scripts/v139/apply.mjs'
       - 'scripts/regression-roster-archive-browser.mjs'
       - 'scripts/regression-roster-archive-mysql.mjs'
+      - 'scripts/regression-account-deletion-owner.mjs'
       - 'scripts/regression-financial-history-sources.mjs'
       - '.github/workflows/roster-archive.yml'
   workflow_dispatch:
@@ -40,6 +42,7 @@ jobs:
       - run: node scripts/v139/apply.mjs
       - run: npx tsc --noEmit
       - run: node scripts/regression-financial-history-sources.mjs
+      - run: node scripts/regression-account-deletion-owner.mjs
       - name: Verify the account copy on a disposable MySQL
         run: |
           # A copy outside /usr/sbin, because the packaged AppArmor profile only allows /var/lib/mysql.

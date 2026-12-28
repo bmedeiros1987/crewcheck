@@ -12,13 +12,15 @@ function edit(file, marker, replacements) {
 }
 const IMPORT = "import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';";
 const EMPTY = '<h2>Nenhuma escala salva</h2><p>Importe uma escala oficial. Cada mês ficará identificado pelo período e pela data de importação.</p></article>}\n    </section>\n';
+// Both handlers close the deleted session first, then erase what this device kept for that owner.
+const HOME_DRAFTS = '      const cleared=await eraseDeletedOwnerForecastDrafts(deletingOwner);\n';
 edit('client/src/pages/Home.tsx', '<RosterArchivePanel/>', [
   [IMPORT, `${IMPORT}\nimport { RosterArchivePanel } from '@/components/roster/RosterArchivePanel';\nimport { eraseRosterArchive } from '@/lib/rosterArchive';`],
   [EMPTY, `${EMPTY}    <RosterArchivePanel/>\n`],
-  ['      const result = await deleteCrewCheckAccount(confirmation);\n', "      const archiveOwner = getStoredUser()?.id || getStoredUser()?.email;\n      const result = await deleteCrewCheckAccount(confirmation);\n      await eraseRosterArchive(archiveOwner);\n"],
+  [HOME_DRAFTS, `      const archiveErasure=eraseRosterArchive(deletingOwner);\n${HOME_DRAFTS}      await archiveErasure;\n`],
 ]);
-const FINANCIAL = '                    try { localFinancialCleared=';
+const INFO_DRAFTS = '                    const localDraftsCleared=await eraseDeletedOwnerForecastDrafts(confirmedLocalOwner);\n';
 edit('client/src/pages/InfoPage.tsx', 'eraseRosterArchive', [
   ["import {captureAuthSession", "import { eraseRosterArchive } from '@/lib/rosterArchive';\nimport {captureAuthSession"],
-  [FINANCIAL, `                    await eraseRosterArchive(deletingOwner);\n${FINANCIAL}`],
+  [INFO_DRAFTS, `                    const archiveErasure=eraseRosterArchive(confirmedLocalOwner);\n${INFO_DRAFTS}                    await archiveErasure;\n`],
 ]);
