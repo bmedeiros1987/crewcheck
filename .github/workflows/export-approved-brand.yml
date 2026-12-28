@@ -12,6 +12,7 @@ on:
       - 'client/src/lib/blobDownload.ts'
       - 'client/src/lib/androidAppDownload.ts'
       - 'client/src/lib/simplePdf.ts'
+      - 'client/src/lib/sharing.ts'
       - 'client/src/components/health/HealthLockscreenCard.tsx'
       - 'client/src/components/v14316/GuardianCenterView.tsx'
       - 'client/src/components/v139/BidsWindowsView.tsx'
@@ -27,6 +28,7 @@ on:
       - 'scripts/regression-blob-download-browser.mjs'
       - 'scripts/verify-export-brand-pdfs.py'
       - 'scripts/regression-roster-pdf-modes.mjs'
+      - 'scripts/regression-share-exported-pdf.mjs'
       - 'scripts/verify-roster-pdf-modes.py'
       - '.github/workflows/export-approved-brand.yml'
   workflow_dispatch:
@@ -67,6 +69,7 @@ jobs:
           node scripts/regression-blob-download.mjs
           node scripts/regression-blob-download-browser.mjs
           node scripts/regression-android-app-download.mjs
+          node scripts/regression-share-exported-pdf.mjs
           git worktree add --detach "$RUNNER_TEMP/export-base" "$BASE_SHA"
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/export-base/node_modules"
           cp scripts/regression-export-approved-brand.mjs "$RUNNER_TEMP/export-base/scripts/"
@@ -86,6 +89,7 @@ jobs:
           node scripts/regression-blob-download.mjs
           node scripts/regression-blob-download-browser.mjs
           node scripts/regression-android-app-download.mjs
+          node scripts/regression-share-exported-pdf.mjs
           (cd "$RUNNER_TEMP/export-base" && node scripts/v139/apply.mjs && EXPORT_BASELINE=1 node scripts/regression-export-approved-brand.mjs)
           node scripts/regression-export-approved-brand.mjs
           python scripts/verify-export-brand-pdfs.py artifacts/export-brand --baseline "$RUNNER_TEMP/export-base/artifacts/export-brand"
