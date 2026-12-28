@@ -7,6 +7,7 @@ import { createRadarSourceCache, radarOccurrenceKey } from './radar-paid-sources
 
 const MIN = 60_000, DAY = 24 * 60 * MIN, FRESH = 15 * MIN;
 const STATE_KEY = 'radar-oag-status:v1';
+const MIN_TRANSPORT_MS = 100; // Below this no request leaves, so no reservation is taken either.
 const KEY_NAMES = ['OAG_FLIGHT_INFO_PRIMARY_KEY', 'OAG_FLIGHT_INFO_SECONDARY_KEY'];
 const limit = value => /^\d{1,6}$/.test(String(value ?? '').trim()) ? Number(value) : 0;
 const utcDay = ms => new Date(ms).toISOString().slice(0, 10);
@@ -94,6 +95,8 @@ export function normalizeOagStatus(payload, identity, now = Date.now()) {
 
 // One shared, fail-closed counter for BOTH keys: no assumption that quotas are independent.
 // Use the existing state table. Do not fall back to a process counter on database errors.
+const validState = (state, day) => state?.v === 1 && state.kind === 'radar-oag-status' && state.days && typeof state.days === 'object' && !Array.isArray(state.days) &&
+  !Object.entries(state.days).some(([key, count]) => !/^\d{4}-\d{2}-\d{2}$/.test(key) || key > day || !Number.isSafeInteger(count) || count < 0);
 export function createOagQuotaLedger({ pool, now = Date.now } = {}) {
   return { async usage() {
     let connection;
@@ -111,21 +114,23 @@ export function createOagQuotaLedger({ pool, now = Date.now } = {}) {
         Object.entries(state.days).some(([k,v])=>!/^\d{4}-\d{2}-\d{2}$/.test(k)||k>day||!Number.isSafeInteger(v)||v<0))return null;
       return {today:state.days[day]||0,last33Days:Object.entries(state.days).filter(([k])=>k>=oldest).reduce((sum,[,v])=>sum+v,0)};
     } catch {return null;} finally {connection?.release?.();}
-  }, async reserve(policy) {
+  }, /** `ticket.canCommit` is asked again after each wait: a slow database must not count a request that can no longer leave. */
+  async reserve(policy, ticket = {}) {
     if (!policy || !policy.daily || !policy.monthly) return false;
+    const usable = () => typeof ticket.canCommit !== 'function' || ticket.canCommit() === true;
     let connection;
     try {
       const db = typeof pool === 'function' ? await pool() : pool;
       if (!db?.getConnection) return false;
       connection = await db.getConnection();
+      if (!usable()) return false;
       await connection.query('INSERT IGNORE INTO crewcheck_telegram_state (state_key, payload) VALUES (?, ?)',
         [STATE_KEY, JSON.stringify({ v: 1, kind: 'radar-oag-status', days: {} })]);
       await connection.beginTransaction();
       const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [STATE_KEY]);
       const state = typeof rows?.[0]?.payload === 'string' ? JSON.parse(rows[0].payload) : rows?.[0]?.payload;
       const at = now(), day = utcDay(at), oldest = utcDay(at - 32 * DAY);
-      if (state?.v !== 1 || state.kind !== 'radar-oag-status' || !state.days || typeof state.days !== 'object' || Array.isArray(state.days) ||
-          Object.entries(state.days).some(([key, count]) => !/^\d{4}-\d{2}-\d{2}$/.test(key) || key > day || !Number.isSafeInteger(count) || count < 0)) {
+      if (!validState(state, day) || !usable()) {
         await connection.rollback(); return false;
       }
       const days = Object.fromEntries(Object.entries(state.days).filter(([key]) => key >= oldest));
@@ -133,6 +138,28 @@ export function createOagQuotaLedger({ pool, now = Date.now } = {}) {
         await connection.rollback(); return false;
       }
       days[day] = (days[day] || 0) + 1;
+      await connection.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?', [JSON.stringify({ ...state, days }), STATE_KEY]);
+      if (!usable()) { await connection.rollback(); return false; }
+      await connection.commit(); ticket.day = day; return true;
+    } catch {
+      try { await connection?.rollback(); } catch {}
+      return false;
+    } finally { connection?.release?.(); }
+  }, /** Gives back one confirmed reservation, once. Only for a caller that knows no request left; on any error the count stays. */
+  async release(ticket) {
+    const day = ticket?.day;
+    if (!day) return false;
+    ticket.day = '';
+    let connection;
+    try {
+      const db = typeof pool === 'function' ? await pool() : pool;
+      if (!db?.getConnection) return false;
+      connection = await db.getConnection();
+      await connection.beginTransaction();
+      const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [STATE_KEY]);
+      const state = typeof rows?.[0]?.payload === 'string' ? JSON.parse(rows[0].payload) : rows?.[0]?.payload;
+      if (!validState(state, utcDay(now())) || !state.days[day]) { await connection.rollback(); return false; }
+      const days = { ...state.days, [day]: state.days[day] - 1 };
       await connection.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?', [JSON.stringify({ ...state, days }), STATE_KEY]);
       await connection.commit(); return true;
     } catch {
@@ -145,6 +172,8 @@ export function createOagQuotaLedger({ pool, now = Date.now } = {}) {
 export function createOagRadarSource({ env = process.env, now = Date.now, ledger, pool, fetchImpl = globalThis.fetch,
   diagnostics = radarAttemptDiagnostics, cache = createRadarSourceCache({ now, okTtlMs: FRESH, missTtlMs: 10 * MIN }), maxTimeoutMs = 2200 } = {}) {
   const quota = ledger ?? createOagQuotaLedger({ pool, now });
+  // Never awaited: it must not extend the response. Until it is saved, the count only errs upwards.
+  const giveBack = ticket => { if (typeof quota.release === 'function') Promise.resolve().then(() => quota.release(ticket)).catch(() => {}); };
   return { async adminUsage() {
     const policy=oagStatusPolicy(env);
     const configured=KEY_NAMES.some(name=>String(env[name]||'').trim());
@@ -168,11 +197,21 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
         // Give the primary at most half the remaining clock when a reserve exists.
         const remaining = Math.min(deadline - now(), maxTimeoutMs);
         const timeout = i === 0 && policy.keys.length > 1 ? Math.floor(remaining / 2) : remaining;
-        if (timeout < 100 || !await admitted()) return failed('deadline-or-authority', { cacheable: false });
-        if (await beforeRadarDeadline(() => quota.reserve(policy), deadline, now) !== true) return failed('quota-or-ledger-unavailable', { cacheable: false });
+        if (timeout < MIN_TRANSPORT_MS || !await admitted()) return failed('deadline-or-authority', { cacheable: false });
+        const ticket = { canCommit: () => deadline - now() >= MIN_TRANSPORT_MS };
+        let reserving;
+        const reserved = await beforeRadarDeadline(() => (reserving = Promise.resolve(quota.reserve(policy, ticket))), deadline, now);
+        if (reserved !== true) {
+          // This read is over, so a reservation that still lands late has no request behind it.
+          if (reserved === RADAR_DEADLINE) reserving?.then(late => { if (late === true) giveBack(ticket); }, () => {});
+          return failed('quota-or-ledger-unavailable', { cacheable: false });
+        }
         // No new transport after expiry or authority loss during reservation.
         const left = Math.min(timeout, deadline - now());
-        if (left < 100 || !await admitted() || deadline <= now()) return failed('deadline-or-authority', { cacheable: false });
+        if (left < MIN_TRANSPORT_MS || !await admitted() || deadline <= now()) {
+          giveBack(ticket); // Nothing left yet. From fetchImpl on, the reservation is never given back.
+          return failed('deadline-or-authority', { cacheable: false });
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), Math.min(left, deadline - now()));
         try {
