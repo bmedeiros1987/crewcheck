@@ -2,6 +2,7 @@ import { requestBlobDownload } from './blobDownload';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
 import type { GymRecommendation } from './complianceEngine';
 import type { RoutineSuggestion } from './routinePlanner';
+import { radarAirportTimeZone } from '../../../shared/airport-timezones.mjs';
 import { findRosterCodes, getRosterCodeDefinition, rosterCodeTitle } from './rosterCodes';
 
 export type CalendarExportMode = 'all' | 'flights' | 'flights-rest' | 'duties' | 'rest' | 'gym' | 'routine';
@@ -197,6 +198,8 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         now,
         start: formatDateTimeForIcal(day.date, pairingStartTime(day)),
         end: formatDateTimeForIcal(day.date, pairingEndTime(day), pairingEndNextDay ? 1 : 0),
+        startAirport: day.legs[0].origin,
+        endAirport: day.legs[day.legs.length - 1].destination,
         summary: buildPairingSummary(day),
         description: buildPairingDescription(roster, day, pairingEndNextDay) + financialCalendarNote(day, cfg.includeFinancialNotes),
         location: buildPairingLocation(day),
@@ -215,6 +218,8 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           now,
           start: formatDateTimeForIcal(day.date, leg.departureTime),
           end: formatDateTimeForIcal(day.date, leg.arrivalTime, endNextDay ? 1 : 0),
+          startAirport: leg.origin,
+          endAirport: leg.destination,
           summary: buildFlightSummary(leg, cfg.titleFormat, legIndex === 0 ? pairingStartTime(day) : ''),
           description: buildFlightDescription(roster, day, leg, endNextDay) + financialCalendarNote(day, cfg.includeFinancialNotes),
           location: buildFlightLocation(leg),
@@ -232,6 +237,7 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           now,
           start: formatDateTimeForIcal(day.date, checkinStart),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(checkinStart, 15)),
+          startAirport: day.legs[0].origin,
           summary: 'Check-in escala',
           description: buildCheckinDescription(roster, day),
           location: `${roster.base || day.legs?.[0]?.origin || 'Base'} · Formulário de Check-in da escala`,
@@ -251,6 +257,7 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         now,
         start: formatDateTimeForIcal(day.date, day.dutyReport),
         end: formatDateTimeForIcal(day.date, day.dutyDebrief, endNextDay ? 1 : 0),
+        startAirport: day.base,
         summary: buildDutyCalendarSummary(day),
         description: buildDutyDescription(roster, day, endNextDay) + financialCalendarNote(day, cfg.includeFinancialNotes),
         location: buildDutyLocation(day),
@@ -266,6 +273,7 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           now,
           start: formatDateTimeForIcal(day.date, day.dutyReport),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(day.dutyReport, 15)),
+          startAirport: day.base,
           summary: 'Check-in escala',
           description: buildCheckinDescription(roster, day),
           location: `${roster.base || day.base || 'Base'} · Formulário de Check-in da escala`,
@@ -381,6 +389,22 @@ function calendarColorForDay(day: RosterDay): string {
   return CREWCONNECT_COLORS.routine;
 }
 
+const DEFAULT_TIME_ZONE = 'America/Sao_Paulo';
+
+function publishedTimeZone(airport?: string): string {
+  return radarAirportTimeZone(airport);
+}
+
+/** A calendar event needs some zone; an unreviewed airport is said in the description. */
+function eventTimeZone(airport?: string): string {
+  return publishedTimeZone(airport) || DEFAULT_TIME_ZONE;
+}
+
+function timeZoneLine(time: string, airport: string): string {
+  const zone = publishedTimeZone(airport);
+  return zone ? `  ${time} ${zone}` : `  ${time} hora local publicada · fuso de ${airport || 'aeroporto não informado'} não confirmado`;
+}
+
 function buildEvent(args: {
   uid: string;
   now: string;
@@ -393,10 +417,13 @@ function buildEvent(args: {
   transparency: 'OPAQUE' | 'TRANSPARENT';
   alarms?: number[];
   color?: string;
+  /** Airports whose local clocks were published for the start and the end. */
+  startAirport?: string;
+  endAirport?: string;
 }): string {
   const alarmBlock = (args.alarms || []).map((minutes) => buildAlarm(minutes)).join('');
   const colorLine = args.color ? `COLOR:${args.color}\nX-APPLE-CALENDAR-COLOR:${args.color}\n` : '';
-  return `BEGIN:VEVENT\nUID:${args.uid}\nDTSTAMP:${args.now}\n${colorLine}DTSTART;TZID=America/Sao_Paulo:${args.start}\nDTEND;TZID=America/Sao_Paulo:${args.end}\nSUMMARY:${escapeIcal(args.summary)}\nDESCRIPTION:${escapeIcal(args.description)}\nLOCATION:${escapeIcal(args.location || '')}\nCATEGORIES:${escapeIcal(args.categories)}\nSTATUS:CONFIRMED\nTRANSP:${args.transparency}\nX-MICROSOFT-CDO-BUSYSTATUS:${args.transparency === 'OPAQUE' ? 'BUSY' : 'FREE'}\n${alarmBlock}END:VEVENT\n`;
+  return `BEGIN:VEVENT\nUID:${args.uid}\nDTSTAMP:${args.now}\n${colorLine}DTSTART;TZID=${eventTimeZone(args.startAirport)}:${args.start}\nDTEND;TZID=${eventTimeZone(args.endAirport || args.startAirport)}:${args.end}\nSUMMARY:${escapeIcal(args.summary)}\nDESCRIPTION:${escapeIcal(args.description)}\nLOCATION:${escapeIcal(args.location || '')}\nCATEGORIES:${escapeIcal(args.categories)}\nSTATUS:CONFIRMED\nTRANSP:${args.transparency}\nX-MICROSOFT-CDO-BUSYSTATUS:${args.transparency === 'OPAQUE' ? 'BUSY' : 'FREE'}\n${alarmBlock}END:VEVENT\n`;
 }
 
 function buildAlarm(minutesBefore: number): string {
@@ -424,17 +451,18 @@ function buildAllDayEvent(args: {
 function buildPairingDescription(roster: CrewRoster, day: RosterDay, endNextDay: boolean): string {
   const route = pairingRoute(day);
   const legs = day.legs || [];
+  const origin = legs[0]?.origin || '', destination = legs[legs.length - 1]?.destination || '';
   return [
     route,
     '',
     `Apresentação: ${pairingStartTime(day)} LOCAL`,
     '',
     'C/I:',
-    `  ${toUtcLabel(day.date, pairingStartTime(day))} (${pairingStartTime(day)} LOCAL)`,
-    `  ${pairingStartTime(day)} America/Sao_Paulo`,
+    `  ${toUtcLabel(day.date, pairingStartTime(day), origin)} (${pairingStartTime(day)} LOCAL)`,
+    timeZoneLine(pairingStartTime(day), origin),
     'C/O:',
-    `  ${toUtcLabel(day.date, pairingEndTime(day), endNextDay ? 1 : 0)} (${pairingEndTime(day)} LOCAL${endNextDay ? ' +1' : ''})`,
-    `  ${pairingEndTime(day)} America/Sao_Paulo`,
+    `  ${toUtcLabel(day.date, pairingEndTime(day), destination, endNextDay ? 1 : 0)} (${pairingEndTime(day)} LOCAL${endNextDay ? ' +1' : ''})`,
+    timeZoneLine(pairingEndTime(day), destination),
     '-----------',
     '',
     'Voos:',
@@ -470,11 +498,11 @@ function buildFlightDescription(roster: CrewRoster, day: RosterDay, leg: FlightL
     day.dutyReport ? `Apresentação da jornada: ${day.dutyReport} LOCAL` : '',
     '',
     `${leg.origin}:`,
-    `  ${toUtcLabel(day.date, leg.departureTime)} (${leg.departureTime} LOCAL)`,
-    `  ${leg.departureTime} America/Sao_Paulo`,
+    `  ${toUtcLabel(day.date, leg.departureTime, leg.origin)} (${leg.departureTime} LOCAL)`,
+    timeZoneLine(leg.departureTime, leg.origin),
     `${leg.destination}:`,
-    `  ${toUtcLabel(day.date, leg.arrivalTime, endNextDay ? 1 : 0)} (${leg.arrivalTime} LOCAL${endNextDay ? ' +1' : ''})`,
-    `  ${leg.arrivalTime} America/Sao_Paulo`,
+    `  ${toUtcLabel(day.date, leg.arrivalTime, leg.destination, endNextDay ? 1 : 0)} (${leg.arrivalTime} LOCAL${endNextDay ? ' +1' : ''})`,
+    timeZoneLine(leg.arrivalTime, leg.destination),
     '',
     ...buildCrewDescriptionLines(roster, leg),
     '',
@@ -541,9 +569,20 @@ function buildDutyLocation(day: RosterDay): string {
   return `${day.base} · ${cityOnly(day.base)}`;
 }
 
+function publishedRestCode(day: RosterDay): string {
+  if (day.type !== 'DO') return '';
+  const code = String(day.pairingCode || '').trim().toUpperCase();
+  if (code === 'OFF' || code === 'VC') return code;
+  return /^D[A-Z]+$/.test(code) && code !== 'DO' && getRosterCodeDefinition(code)?.category === 'DAY_OFF' ? code : '';
+}
+
 function getRestSummary(day: RosterDay): string {
   if (day.type === 'LAYOVER') return `Inativo / pernoite${day.hotel ? ` · ${day.hotel}` : ''}`;
-  if (day.type === 'OFF') return 'OFF · Extensão do descanso';
+  // The parser keeps the published code and uses DO as the generic type.
+  const code = publishedRestCode(day);
+  if (code === 'VC') return 'VC · Férias';
+  if (day.type === 'OFF' || code === 'OFF') return 'OFF · Extensão do descanso';
+  if (code) return `${code} · Folga`;
   if (day.type === 'DOF') return 'DOF · Folga';
   if (day.type === 'DR') return 'DR · Descanso regulamentar';
   return 'DO · Folga';
@@ -553,7 +592,9 @@ function buildRestDescription(roster: CrewRoster, day: RosterDay): string {
   return [
     day.type === 'LAYOVER'
       ? 'Dia tratado como inativo / pernoite entre programações, sem apontamento automático de irregularidade.'
-      : explainRestType(day.type),
+      : publishedRestCode(day) === 'VC'
+        ? 'Férias registradas na escala (VC).'
+        : explainRestType((publishedRestCode(day) || day.type) as RosterDay['type']),
     '',
     `Data: ${displayDate(day.date)}`,
     day.type === 'LAYOVER' ? `Local: ${day.hotel || cityOnly(day.base)}` : `Base: ${roster.base} · ${cityOnly(roster.base)}`,
@@ -730,17 +771,19 @@ function displayDate(dateStr: string): string {
   return date.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 }
 
-function toUtcLabel(dateStr: string, timeStr: string, addDays = 0): string {
+function toUtcLabel(dateStr: string, timeStr: string, airport: string, addDays = 0): string {
+  const zone = publishedTimeZone(airport);
+  const match = String(timeStr || '').match(/^(\d{1,2}):(\d{2})/);
+  if (!zone || !match) return 'UTC não confirmado';
+  // The published clock belongs to the airport, never to the device's zone.
   const date = parseDate(dateStr);
-  date.setDate(date.getDate() + addDays);
-  const [hours, minutes] = timeStr.replace('(+1)', '').split(':').map(Number);
-  date.setHours(Number.isFinite(hours) ? hours : 0, Number.isFinite(minutes) ? minutes : 0, 0, 0);
-  return new Intl.DateTimeFormat('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'UTC',
-    hour12: false,
-  }).format(date) + ' UTC';
+  const wall = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate() + addDays, Number(match[1]), Number(match[2]));
+  const offset = (instant: number) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(instant).map((part) => [part.type, Number(part.value)]));
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) - instant;
+  };
+  const instant = wall - offset(wall - offset(wall));
+  return `${new Date(instant).toISOString().slice(11, 16)} UTC`;
 }
 
 function formatDecimalHours(value: number): string {
