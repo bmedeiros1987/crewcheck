@@ -195,7 +195,8 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
   roster.days.forEach((day, dayIndex) => {
     // Uma ponta sem relógio comprovado deixa o compromisso provisório; o lembrete depende só do início dele.
     const startProven = dayClockProven(day, 'start');
-    const dayProven = startProven && dayClockProven(day, 'end');
+    const endProven = dayClockProven(day, 'end');
+    const dayProven = startProven && endProven;
     const legArrivesNextDay = (leg: FlightLeg) => Boolean(leg.isNextDay) || arrivesNextDay(leg.departureTime, leg.arrivalTime);
     const legProven = (leg: FlightLeg, side: 'start' | 'end') => legClockProven(day, leg, side, legArrivesNextDay(leg));
     const clockNote = (proven: boolean) => proven ? '' : UNPROVEN_CLOCK_NOTE;

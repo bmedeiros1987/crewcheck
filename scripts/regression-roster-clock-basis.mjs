@@ -324,30 +324,34 @@ const googleEvents = async () => {
 test('agenda: nota, estado e lembrete por etapa, no ICS e no evento do Google', async () => {
   const back = day('10/10/2032', '08:00', [leg(9035, 'MAO', '09:00', 'BSB', '12:55')], '13:25');
   const google = await googleEvents();
-  const read = (item, text, mode = 'flights') => {
+  const prepared = fs.readFileSync(lib('calendarExport'), 'utf8').includes('verify-scale-'), sure = [true, false, true];
+  const read = (item, text, endProven, mode = 'flights') => {
     const ical = calendar.generateICalendar(roster([item], text), [], { mode }), blocks = ical.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g), events = google(ical, 'SINTETICO');
     assert.equal(events.length, blocks.length);
-    return blocks.map((block, index) => {
+    const states = blocks.map((block, index) => {
       const event = events[index], state = { confirmed: /STATUS:CONFIRMED/.test(block), note: /Horário a conferir/.test(block), reminder: /VALARM/.test(block) };
       assert.equal(event.status, state.confirmed ? undefined : 'tentative');
       assert.equal(/Horário a conferir/.test(event.description), state.note);
       assert.equal(event.reminders.useDefault, false); assert.equal(event.reminders.overrides.length > 0, state.reminder);
       return [state.confirmed, state.note, state.reminder];
     });
+    // Só na fonte preparada: o aviso "Verificar escala oficial" começa no fim da jornada e depende só dele.
+    const isCheck = blocks.map(block => /^UID:.*-verify-scale-/m.test(block)), checks = states.filter((_, index) => isCheck[index]);
+    if (prepared) assert.deepEqual(checks, [endProven ? sure : [false, true, false]]); else assert.equal(checks.length, 0);
+    return states.filter((_, index) => !isCheck[index]);
   };
-  const sure = [true, false, true];
   // Ida e volta: jornada com as pontas em BSB; cada etapa tem uma ponta em MAO.
-  assert.deepEqual(read(roundTripLocal, REPORT), [
+  assert.deepEqual(read(roundTripLocal, REPORT, true), [
     [true, true, true],    // a jornada: pontas comprovadas, mas a descrição lista horários em MAO
     [false, true, true],   // BSB-MAO: a decolagem é certa, a chegada não
     [false, true, false],  // MAO-BSB: a decolagem não é certa
   ]);
-  assert.deepEqual(read(roundTripLocal, AIMS), [sure, sure, sure]);
-  assert.deepEqual(read(day('10/10/2032', '08:00', [leg(9003, 'BSB', '09:00', 'GRU', '10:45')], '11:15'), REPORT), [sure, sure]);
-  assert.deepEqual(read(oneWayLocal, REPORT), [[false, true, true], [false, true, true]]);
-  assert.deepEqual(read(back, REPORT), [[false, true, false], [false, true, false]]);
-  assert.deepEqual(read(back, AIMS), [sure, sure]);
-  assert.deepEqual(read(day('10/10/2032', '08:00', [], '14:00', { type: 'ASB', pairingCode: 'ASB', base: 'MAO' }), REPORT, 'duties'), [[false, true, false]]);
+  assert.deepEqual(read(roundTripLocal, AIMS, true), [sure, sure, sure]);
+  assert.deepEqual(read(day('10/10/2032', '08:00', [leg(9003, 'BSB', '09:00', 'GRU', '10:45')], '11:15'), REPORT, true), [sure, sure]);
+  assert.deepEqual(read(oneWayLocal, REPORT, false), [[false, true, true], [false, true, true]]);
+  assert.deepEqual(read(back, REPORT, true), [[false, true, false], [false, true, false]]);
+  assert.deepEqual(read(back, AIMS, true), [sure, sure]);
+  assert.deepEqual(read(day('10/10/2032', '08:00', [], '14:00', { type: 'ASB', pairingCode: 'ASB', base: 'MAO' }), REPORT, false, 'duties'), [[false, true, false]]);
   // Identificador e horários publicados não mudam com o relógio.
   const fixed = text => calendar.generateICalendar(roster([roundTripLocal], text), [], { mode: 'flights' }).match(/^(?:UID|DTSTART|DTEND|SUMMARY).*$/gm);
   assert.deepEqual(fixed(REPORT), fixed(AIMS));
