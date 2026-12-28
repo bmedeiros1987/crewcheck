@@ -1,5 +1,5 @@
 import type { CrewRoster, RosterDay } from './pdfParser';
-import { radarAirportTimeZone } from '../../../shared/airport-timezones.mjs';
+import { rosterClockTimeZone } from '../../../shared/airport-timezones.mjs';
 
 /**
  * Relógio em que a fonte imprimiu os horários.
@@ -41,7 +41,7 @@ export function withRosterClockBasis<T extends Pick<CrewRoster, 'days' | 'rawTex
 const CITY_AIRPORTS: Record<string, string> = { SAO: 'CGH/GRU', RIO: 'GIG/SDU' };
 function stationZone(station?: string | null): string {
   const code = String(station || '').trim().toUpperCase();
-  const zones = new Set((CITY_AIRPORTS[code] || code).split('/').map(airport => radarAirportTimeZone(airport)));
+  const zones = new Set((CITY_AIRPORTS[code] || code).split('/').map(airport => rosterClockTimeZone(airport)));
   return zones.size === 1 ? [...zones][0] || '' : '';
 }
 

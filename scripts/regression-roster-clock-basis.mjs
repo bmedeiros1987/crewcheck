@@ -184,6 +184,21 @@ test('base impressa como cidade usa o fuso dos aeroportos dela', () => {
   for (const base of ['ZZZ', 'GRU/MAO', '', undefined]) assert.equal(reserve(base), null, base);
 });
 
+test('destinos domésticos revisados para o relógio: medem a jornada e não ampliam o Radar', async () => {
+  const zones = await import('../shared/airport-timezones.mjs'), added = Object.entries(zones.reviewedRosterClockTimeZones);
+  assert.equal(added.length, 46);
+  // Estados com um só fuso IANA. AM e PA têm dois e ficam de fora.
+  const byState = { BA: 'Bahia', CE: 'Fortaleza', GO: 'Sao_Paulo', MA: 'Fortaleza', MG: 'Sao_Paulo', MS: 'Campo_Grande', MT: 'Cuiaba', PE: 'Recife', PR: 'Sao_Paulo', RJ: 'Sao_Paulo', RO: 'Porto_Velho', RS: 'Sao_Paulo', SC: 'Sao_Paulo', SP: 'Sao_Paulo' };
+  for (const [code, item] of added) {
+    assert.equal(item.zone, `America/${byState[item.region.slice(3)]}`, code);
+    assert.equal(zones.rosterClockTimeZone(code), item.zone);
+    assert.equal(zones.radarAirportTimeZone(code), '', `${code} não entra no Radar`);
+  }
+  const out = station => measure(roster([day('10/10/2032', '08:00', [leg(9040, 'BSB', '09:00', station, '10:25')], '10:55')])).minutes;
+  for (const station of ['UDI', 'NVT', 'JOI', 'IOS', 'LDB', 'PNZ', 'JDO']) assert.equal(out(station), 175, station);
+  for (const station of ['CMG', 'AFL', 'BVH', 'TBT', 'ATM', 'DOU']) assert.equal(out(station), null, `${station}: outro fuso ou sem revisão`);
+});
+
 test('as duas pontas em outro fuso: duração comprovada, horário não', () => {
   const both = day('10/10/2032', '08:00', [leg(9023, 'MAO', '09:00', 'BSB', '12:55'), leg(9024, 'BSB', '14:00', 'MAO', '15:55')], '16:25', { base: 'MAO' });
   const value = roster([both], REPORT, 'MAO'), measured = measure(value), events = flights(value);
