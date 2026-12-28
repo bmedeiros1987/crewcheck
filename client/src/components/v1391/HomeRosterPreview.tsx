@@ -51,6 +51,8 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
   const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? '' : ` · ${iso === shiftDay(selected, 1) ? 'dia seguinte' : dayLabel(iso, { day: 'numeric', month: 'long' })}`; };
   const [editing, setEditing] = useState(false), editorId = useId();
   const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null, night = Boolean(duty?.nightLimit), expired = delayExpired(duty?.delayEvidence) || Boolean(duty?.unverifiedDelay);
+  // A delay still to be checked may use up this margin, so it is never shown as comfortable.
+  const level = margin === null ? 'unknown' : margin < 0 ? 'over' : margin < LOW_MARGIN_MINUTES ? 'tight' : expired ? 'check' : 'ok';
   return <div className="cc-home-roster-journey" role="group" aria-label="Resumo da jornada">
     <div className="cc-home-roster-journey-times">
       <span className="cc-home-roster-report"><small>Apresentação{suffix(report)}</small><strong>{report.slice(11) || presentation || '—'}</strong></span>
@@ -58,10 +60,10 @@ function JourneySummary({ duty, presentation, selected, choice, onChoice }: { ch
     </div>
     {duty?.delayEvidence && <small role="status">{delayReason(duty)}</small>}
     {duty?.unverifiedDelay && <small role="status">{unverifiedDelayReason(duty)}</small>}
-    {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < LOW_MARGIN_MINUTES ? 'tight' : 'ok'}>
+    {duty && <div className="cc-home-roster-limit" data-margin={level}>
       <small>{night ? 'Limite de madrugadas' : 'Limite de regulamentação'}</small>
       {duty.engineStopLimit && <span className="cc-home-roster-cut"><small>Corte dos motores até{suffix(duty.engineStopLimit)}</small><strong>{duty.engineStopLimit.slice(11)}</strong></span>}
-      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><span><strong>{margin === null ? 'Margem a confirmar' : marginText(margin, !expired && (night || duty.confirmed && !duty.presentationUnverified))}</strong>{margin !== null && <span className="cc-home-roster-level">{margin < 0 ? <OctagonAlert aria-hidden="true"/> : margin < LOW_MARGIN_MINUTES ? <TriangleAlert aria-hidden="true"/> : <CircleCheck aria-hidden="true"/>}{margin < 0 ? 'Acima do limite' : margin < LOW_MARGIN_MINUTES ? 'Lastro baixo' : 'Lastro confortável'}</span>}</span><small>{editing ? 'Fechar' : night || duty.confirmed ? 'Ajustar' : 'Confirmar'}</small></button>
+      <button type="button" className="cc-home-roster-margin" aria-expanded={editing} aria-controls={editorId} onClick={() => setEditing(value => !value)}><span><strong>{margin === null ? 'Margem a confirmar' : marginText(margin, !expired && (night || duty.confirmed && !duty.presentationUnverified))}</strong>{margin !== null && <span className="cc-home-roster-level">{level === 'over' ? <OctagonAlert aria-hidden="true"/> : level === 'ok' ? <CircleCheck aria-hidden="true"/> : <TriangleAlert aria-hidden="true"/>}{level === 'over' ? 'Acima do limite' : level === 'tight' ? 'Lastro baixo' : level === 'check' ? 'Conferir atraso' : 'Lastro confortável'}</span>}</span><small>{editing ? 'Fechar' : night || duty.confirmed ? 'Ajustar' : 'Confirmar'}</small></button>
       {night && <span>Fim da jornada até: {duty.limitEnd.slice(11)}{suffix(duty.limitEnd)}</span>}
       {night && <details className="cc-home-roster-why"><summary>Por que 23:59</summary>{nightLimitReason(duty).map(line => <p key={line}>{line}</p>)}<p>Lei 13.475/2017, art. 42; ACT, cláusula 3.3.14. Horário de Brasília. Referência, não autorização.</p></details>}
       {editing && <div id={editorId} className="cc-home-roster-choices">

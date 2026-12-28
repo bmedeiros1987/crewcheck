@@ -65,7 +65,8 @@ export function legDelay(leg: Leg, index: number, snapshot: FlightStatusSnapshot
   if (!snapshot) return null;
   const reading = Number(snapshot.updatedAt), scheduled = Date.parse(leg.startDateTime), state = flightState(snapshot);
   if (!state || !Number.isFinite(scheduled) || !Number.isFinite(reading) || reading > now || now - reading > MAX_AGE_MS) return null;
-  const status = fieldEvidence(snapshot, 'status', [snapshot.statusCode, snapshot.status], scheduled, now);
+  // The proof must be of the value flightState read: the code when there is one, never the label beside it.
+  const status = fieldEvidence(snapshot, 'status', [snapshot.statusCode || snapshot.status], scheduled, now);
   if (!status) return null;
   // Every time used comes from the source that declared the status, and is as old as the oldest receipt.
   const from = (field: 'departure' | 'actualDeparture', value: unknown) => { const evidence = fieldEvidence(snapshot, field, [value], scheduled, now); return evidence?.source === status.source ? evidence.at : NaN; };

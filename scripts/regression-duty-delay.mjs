@@ -78,6 +78,7 @@ try{
  const loose=m.marginNotice({...stated,presentationUnverified:true});assert.match(loose.title,/\(provisório\)$/);assert.match(loose.detail,/Confira a apresentação \d\d:\d\d, lida na importação/);assert.doesNotMatch(m.marginNotice(stated).detail,/lida na importação/);
  assert.equal(m.marginNotice(duty(waiting,{composition:'relief'})),null);assert.match(m.marginNotice(stated).title,/passa 5 min do limite/);
  // Source: each field used needs its own admitted source, value, occurrence and receipt. The source of the answer proves nothing.
+ const coded=(statusCode,status,value)=>m.legDelay(leg,0,read('Em voo','10:56','2026-10-21T10:50:00Z',{statusCode,status,actualDepartureUtc:'2026-10-21T10:50:00Z'},{status:proof(value,at('10:56'))}),at('10:56'));
  const now=at('10:56'),utc='2026-10-21T10:50:00Z',good=proof('Em voo',now),seen=(fields,extra={})=>m.legDelay(leg,0,{...read('Em voo','10:56',utc,{actualDepartureUtc:utc,...extra},fields)},now);
  assert.deepEqual([seen({}).proven,seen({}).minutes,seen({}).source],[true,50,'synthetic-a']);
  for(const provider of ['oag','unknown','',null,'synthetic-unproven','custom','flightaware','airlabs'])for(const general of [undefined,'synthetic-a','oag']){
@@ -90,6 +91,9 @@ try{
  for(const bad of [undefined,proof(utc,now,'synthetic-b'),proof('2026-10-21T10:40:00Z',now),proof(utc,now,'synthetic-a','2026-10-22T10:00:00.000Z'),{...proof(utc,now),scheduledDepartureUtc:undefined},proof(utc,at('10:20')),proof(utc,at('11:30')),{...proof(utc,now),receivedAt:undefined}]){
   assert.equal(seen({actualDeparture:bad})?.proven,undefined);assert.equal(seen({actualDeparture:bad,departure:bad}),null);}
  for(const bad of [undefined,proof('Programado',now),proof('Em voo',now,'synthetic-a','2026-10-22T10:00:00.000Z'),proof('Em voo',at('10:20')),proof('Em voo',at('11:30'))])assert.equal(seen({status:bad}),null);
+ // The proof must be of the value that was read: a code without proof is refused even when the label beside it has one, and the reverse.
+ for(const [statusCode,status,value,ok] of [['A','Programado','Programado',false],['S','Em voo','Em voo',false],['A','Em voo','Em voo',false],['A','Programado','A',true],['','Em voo','Em voo',true],['','Em voo','A',false]])
+  assert.equal(Boolean(coded(statusCode,status,value)),ok,`${statusCode}/${status}/${value}`);
  // The oldest receipt dates the reading; a time after its own receipt is not a fact.
  assert.equal(seen({actualDeparture:proof(utc,at('10:52'))}).at,at('10:52'));assert.equal(seen({actualDeparture:proof(utc,at('10:45')),departure:undefined}),null);
  // On the ground, an unproven estimate is ignored and only the elapsed time counts.

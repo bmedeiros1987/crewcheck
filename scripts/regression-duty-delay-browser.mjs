@@ -64,6 +64,19 @@ try{
   // A delay saved without its source leaves the numbers, says so on both screens and warns only about the published margin.
   await at('10:41');await mount([{},{}]);await reading('10:41',{status:'Programado'});await page.evaluate(()=>{const key='crewcheck_duty_delays_v1:synthetic',saved=JSON.parse(localStorage.getItem(key));for(const item of Object.values(saved))delete item.source;localStorage.setItem(key,JSON.stringify(saved));localStorage.removeItem('crewcheck_duty_margin_notices_v1:synthetic');});
   await mount([{},{}],null,true);await expectBoth(45,'saved without source');assert.match(await notice(),/Margem de 45 min/);for(const id of ['#home','#rules'])assert.match(await page.locator(id).innerText(),/Leitura sem origem confirmada: às 07:41/);
+  // Published margin 70, old delay of 90 min that needs checking: the roster number stays, never as comfortable. A stated delay settles it.
+  const level=()=>page.locator('#home .cc-home-roster-limit').first().evaluate(el=>[el.dataset.margin,el.querySelector('.cc-home-roster-level').innerText.trim()]);
+  const roomy=(choice,keep)=>page.evaluate(([c,k])=>window.mount([{},{}],c,k,'15:50'),[choice,keep]),crew={composition:'simple',acclimatization:'acclimatized'};
+  const old=source=>page.evaluate(value=>{const key='crewcheck_duty_delays_v1:synthetic',saved=JSON.parse(localStorage.getItem(key));for(const item of Object.values(saved)){item.minutes=90;if(value)item.source=value;else delete item.source;}localStorage.setItem(key,JSON.stringify(saved));},source);
+  await at('10:05');await roomy(crew,false);await expectBoth(70,'published margin of 70');assert.deepEqual(await level(),['ok','Lastro confortável']);
+  for(const source of [null,'oag','custom']){
+   await at('10:05');await roomy(crew,false);await reading('10:05',{status:'Programado'});await old(source);await roomy(crew,true);await expectBoth(70,'old 90 min delay from '+source);
+   assert.deepEqual(await level(),['check','Conferir atraso']);assert.deepEqual(await marks(),[true,true]);assert.match(await page.locator('#home').innerText(),/QA1234 indicava 90 min de atraso/);assert.match(await page.locator('#rules .cc-reg-margin').innerText(),/conferir atraso/i);
+  }
+  await roomy({...crew,delay:'100'},true);await expectBoth(-30,'stated delay above the old one');assert.deepEqual(await level(),['over','Acima do limite']);
+  // An expired reading from an admitted source: 65 min left, still to be checked.
+  await at('10:05');await roomy(crew,false);await reading('10:05',{status:'Programado'});await expectBoth(65,'waiting 5 min');assert.deepEqual(await level(),['ok','Lastro confortável']);
+  await at('10:40');await page.locator('#home [data-margin="check"]').waitFor();await expectBoth(65,'expired with room');assert.deepEqual(await level(),['check','Conferir atraso']);
   await page.evaluate(()=>{delete window.CrewCheckNative;delete document.visibilityState;});await at('09:30');
   // Same inputs and hypotheses on both screens.
   for(const [legs,choice,value,label] of [[[{aircraftType:'320'}],null,45,'fleet code from the PDF'],[[{aircraftType:'39R'}],null,45,'A320 family code'],[[{aircraftType:'B789'}],null,null,'crew unknown'],[[{aircraftType:'B789'}],{composition:'simple'},45,'crew stated'],
