@@ -212,10 +212,27 @@ try {
   assert.equal((await request(C, 'GET', '/api/platform/finance/history')).body.code, 'FINANCIAL_LEDGER_NOT_ENABLED', 'the financial ledger keeps its own switch');
   const [[active]] = await admin.query('SELECT COUNT(*) AS total FROM crewcheck_platform_rosters');
   assert.equal(active.total, 0, 'the archive never reaches the active rosters');
-  const deletion = await request(C, 'POST', '/api/platform/account/delete', { confirmation: 'EXCLUIR' });
+  // Deletion names the account the person confirmed; the session that arrives must be that account.
+  const cEmail = 'synthetic-c@example.invalid', dEmail = 'synthetic-d@example.invalid';
+  const profiles = async () => (await admin.query('SELECT email FROM crewcheck_platform_profiles ORDER BY email'))[0].map((row) => row.email);
+  const erase = (headers, account) => request({ ...headers, 'content-type': 'application/json', ...(account === undefined ? {} : { 'x-crewcheck-expected-account': encodeURIComponent(account) }) }, 'POST', '/api/platform/account/delete', { confirmation: 'EXCLUIR' });
+  for (const [name, headers, account, code] of [
+    ['the session became D after the app confirmed C', D, cEmail, 'ACCOUNT_OWNER_MISMATCH'],
+    ['the session became C after the app confirmed D', C, dEmail, 'ACCOUNT_OWNER_MISMATCH'],
+    ['an app that does not name the account', C, undefined, 'ACCOUNT_OWNER_UNCONFIRMED'],
+    ['an empty name', C, ' ', 'ACCOUNT_OWNER_UNCONFIRMED'],
+  ]) {
+    const refused = await erase(headers, account);
+    assert.deepEqual([refused.status, refused.body.code, refused.body.deleted], [409, code, false], name);
+    assert.deepEqual(await profiles(), [cEmail, dEmail], `${name}: nothing is deleted`);
+  }
+  const anonymous = await erase({}, cEmail);
+  assert.ok([401, 403].includes(anonymous.status), 'the route keeps its own login check');
+  const deletion = await erase(C, ` ${cEmail.toUpperCase()} `);
   assert.equal(deletion.status, 200, JSON.stringify(deletion.body));
   const [kept] = await admin.query('SELECT owner_id FROM crewcheck_roster_archive');
-  assert.deepEqual(kept.map((row) => row.owner_id), ['synthetic-d@example.invalid'], 'account deletion erases only its own archive');
+  assert.deepEqual(kept.map((row) => row.owner_id), [dEmail], 'account deletion erases only its own archive');
+  assert.equal((await profiles()).includes(dEmail), true, 'the other account stays');
   await admin.end();
   console.log('PASS roster archive account copy: migration replay, dedupe, concurrency, byte fidelity, isolation, limits, removal, erasure race, platform route and account deletion');
 } finally {

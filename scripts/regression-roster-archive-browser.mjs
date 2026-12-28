@@ -335,7 +335,7 @@ try {
   // The erasure needs the server to confirm whose credential this is.
   await page.context().route('**/api/auth/me', (route) => {
     assert.equal(route.request().headers().authorization, 'Bearer synthetic-a');
-    return route.fulfill({ json: { ok: true, authenticated: true, user: { id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', role: 'user' } } });
+    return route.fulfill({ json: { ok: true, authenticated: true, user: { id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', email: 'synthetic-a@example.invalid', role: 'user' } } });
   });
   await page.goto(`${origin}/delete-account`);
   page.on('dialog', (dialog) => dialog.accept('EXCLUIR'));

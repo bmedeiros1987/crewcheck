@@ -3613,7 +3613,7 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
       if(proof.status==='changed'||!deletionSession.isCurrent())return;
       const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
       const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;
-      const result = await deleteCrewCheckAccount(confirmation);
+      const result = await deleteCrewCheckAccount(confirmation,proof.email);
       if(result?.ok!==true||result?.deleted!==true)throw Error('ACCOUNT_DELETION_UNCONFIRMED');
       let signedOut:ReturnType<typeof captureAuthSession>|undefined;
       try {
@@ -3638,9 +3638,9 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
       if(!signedOut.isCurrent())return;
       if(result.manageGooglePlayUrl&&confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')&&signedOut.isCurrent())window.open(result.manageGooglePlayUrl,'_blank','noopener,noreferrer');
       if(signedOut.isCurrent())window.location.assign('/login');
-    } catch {
+    } catch (error) {
       try {
-        if(!deletionSession||deletionSession.isCurrent())toast.error('Não foi possível confirmar a exclusão agora.');
+        if(!deletionSession||deletionSession.isCurrent())toast.error((error as {status?:number}|null)?.status===409?DELETION_MISMATCH_TEXT:'Não foi possível confirmar a exclusão agora.');
       } catch {}
     }
   }

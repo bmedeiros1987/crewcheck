@@ -395,11 +395,13 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
  * confirmed: the server names the stored owner for the credential being sent; its local data may go.
  * identified: the server names the account and nothing here contradicts it, but no local owner is proven
  *   (cookie-only session, or an identity stored without an id): the account may go, local data stays.
+ * Both carry the account's e-mail, which the request repeats (expectedAccountHeader) for the server to compare.
  * Every other answer stops the deletion: it cannot be undone.
  */
 export type DeletionOwner =
-  | { status: 'confirmed'; owner: string; email: string | null }
-  | { status: 'identified' | 'mismatch' | 'changed' | 'expired' | 'unavailable' };
+  | { status: 'confirmed'; owner: string; email: string }
+  | { status: 'identified'; email: string }
+  | { status: 'mismatch' } | { status: 'changed' } | { status: 'expired' } | { status: 'unavailable' };
 
 /**
  * Who the server says the captured session belongs to, asked right before an
@@ -418,16 +420,16 @@ export async function confirmDeletionOwner(session: ReturnType<typeof captureAut
     if (!current()) return { status: 'changed' };
     const user = payload?.ok === true && payload.authenticated === true ? payload.user : null;
     const id = typeof user?.id === 'string' ? user.id.trim() : '', email = typeof user?.email === 'string' ? user.email.trim() : '';
-    if (!user || !(id || email)) return { status: 'unavailable' };
+    if (!user || !email) return { status: 'unavailable' };
     const stored = getStoredUser();
     if (stored?.id && id) {
       if (stored.id !== user.id) return { status: 'mismatch' };
-      return session.token?.trim() ? { status: 'confirmed', owner: stored.id, email: email || null } : { status: 'identified' };
+      return session.token?.trim() ? { status: 'confirmed', owner: stored.id, email } : { status: 'identified', email };
     }
     // Without two ids to compare, the e-mail shown to the person must be the server's.
-    if (stored?.id || stored?.email) return { status: email && String(stored.email || '').trim().toLowerCase() === email.toLowerCase() ? 'identified' : 'mismatch' };
+    if (stored?.id || stored?.email) return String(stored.email || '').trim().toLowerCase() === email.toLowerCase() ? { status: 'identified', email } : { status: 'mismatch' };
     // No stored identity at all: with a bearer nothing says whose it is; a cookie-only visit shows no account to contradict.
-    return { status: session.token?.trim() ? 'unavailable' : 'identified' };
+    return session.token?.trim() ? { status: 'unavailable' } : { status: 'identified', email };
   } catch (error) {
     if ((error as AuthClientError)?.status === 401) { try { if (!getToken()) return { status: 'expired' }; } catch {} }
     return { status: current() ? 'unavailable' : 'changed' };
@@ -435,6 +437,9 @@ export async function confirmDeletionOwner(session: ReturnType<typeof captureAut
     clearTimeout(timer);
   }
 }
+
+/** The shared cookie can change after the question above. The server refuses unless its session is this account. */
+export const expectedAccountHeader = (email: string) => ({ 'x-crewcheck-expected-account': encodeURIComponent(email) });
 
 export const DELETION_MISMATCH_TEXT = 'O login deste dispositivo não corresponde à conta exibida. Nada foi excluído. Saia, entre novamente e tente outra vez.';
 export const DELETION_UNAVAILABLE_TEXT = 'Não foi possível confirmar de quem é este login. Nada foi excluído. Tente de novo em instantes ou entre novamente.';

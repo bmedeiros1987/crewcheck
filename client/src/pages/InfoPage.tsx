@@ -1,4 +1,4 @@
-import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,DELETION_UNAVAILABLE_TEXT,getStoredUser,getToken} from '@/lib/authClient';
+import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,DELETION_UNAVAILABLE_TEXT,expectedAccountHeader,getStoredUser,getToken} from '@/lib/authClient';
 import {eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
 import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
 import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
@@ -264,7 +264,7 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     const deletingEmail=proof.status==='confirmed'?proof.email:null;
                     let response:Response;
                     try {
-                      response=await fetch('/api/platform/account/delete', { method: 'POST', credentials: 'include', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify({ confirmation }) });
+                      response=await fetch('/api/platform/account/delete', { method: 'POST', credentials: 'include', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json', ...expectedAccountHeader(proof.email) }, body: JSON.stringify({ confirmation }) });
                     } catch {
                       if(isCurrent())alert('Não foi possível confirmar a exclusão agora.');
                       return;

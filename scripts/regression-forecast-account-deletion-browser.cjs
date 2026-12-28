@@ -44,7 +44,7 @@ async function bundleBrowserFixture() {
       resolveDir: root,
       loader: 'ts',
       contents: `
-        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
+        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT, expectedAccountHeader, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
         import { deleteCrewCheckAccount } from './client/src/lib/platformClient';
         import { financialRateOwner, financialRateSession } from './client/src/lib/financialStatementLearning';
         import { eraseFinancialCalculationCache, FINANCIAL_CACHE_PREFIX } from './client/src/lib/financialCalculationCache';
@@ -96,7 +96,16 @@ const readJson = async request => {
   return JSON.parse(input);
 };
 
-function createFixtureServer(bundle) {
+async function createFixtureServer(bundle) {
+  // The server's own check, in front of the fixture's deletion as in the platform.
+  const { createAccountDeletionOwnerGuard } = await import('../server/account-deletion-owner.mjs');
+  const sessionOwner = request => [ownerA, ownerB].find(owner => request.headers.authorization === 'Bearer ' + tokenFor(owner))
+    || [ownerA, ownerB].find(owner => request.headers.cookie?.split(/;\s*/).includes(`${cookieName}=${owner}`));
+  const deletionOwner = createAccountDeletionOwnerGuard({ identityProvider: request => {
+    const owner = sessionOwner(request);
+    state.deletionSessions.push(owner);
+    return owner ? { authenticated: true, role: 'owner', ownerId: userFor(owner).email } : { authenticated: false };
+  } });
   let state;
   const cookie = (value, expiry = '') => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax${expiry}`;
   const send = (response, status, value, headers = {}) => {
@@ -128,7 +137,10 @@ function createFixtureServer(bundle) {
         const cookieOwner = [ownerA, ownerB].find(owner => request.headers.cookie?.split(/;\s*/).includes(`${cookieName}=${owner}`));
         if (['owner-unavailable', 'diverged-unavailable', 'cookie-unavailable'].includes(state.mode)) send(response, 503, { ok: false, code: 'BACKEND_UNAVAILABLE' });
         else if (state.mode === 'credential-refused') send(response, 401, { ok: false, code: 'AUTH_REQUIRED' });
-        else send(response, 200, { ok: true, authenticated: true, user: userFor(bearer || cookieOwner) });
+        // cookie-changed: another tab signs in as B after this answer and before the deletion request.
+        else send(response, 200, { ok: true, authenticated: true, user: userFor(bearer || cookieOwner) }, state.mode === 'cookie-changed' ? { 'set-cookie': cookie(ownerB) } : {});
+      } else if (await deletionOwner(request, response, url)) {
+        // refused before the deletion
       } else if (request.method === 'POST' && url.pathname === '/api/platform/account/delete') {
         const body = await readJson(request);
         const bearer = [ownerA, ownerB].find(owner => request.headers.authorization === 'Bearer ' + tokenFor(owner));
@@ -136,7 +148,7 @@ function createFixtureServer(bundle) {
         assert.equal(body.confirmation, 'EXCLUIR');
         assert.equal(cookieOwner, ownerA, 'only fixture A may request deletion');
         assert.ok(!state.deleted.has(ownerA), 'no replay of a confirmed deletion');
-        assert.equal(bearer, state.mode === 'cookie-only' ? undefined : ownerA);
+        assert.equal(bearer, state.mode.startsWith('cookie-') ? undefined : ownerA);
         if (!bearer) assert.equal(request.headers.authorization, undefined);
         state.requests.push({ bearer: Boolean(bearer), cookie: Boolean(cookieOwner) });
         if (state.mode === 'unconfirmed') {
@@ -156,7 +168,7 @@ function createFixtureServer(bundle) {
   return {
     server,
     reset(mode) {
-      state = { mode, identityReads: 0, requests: [], deleted: new Set(), errors: [] };
+      state = { mode, identityReads: 0, requests: [], deletionSessions: [], deleted: new Set(), errors: [] };
       return state;
     },
   };
@@ -297,19 +309,20 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       return dialog.type() === 'prompt' ? dialog.accept(mode === 'missing-confirmation' ? 'MANTER' : 'EXCLUIR') : dialog.accept();
     });
     await page.locator('#delete-account').click();
-    if (['diverged-session', 'credential-refused', 'owner-unavailable', 'diverged-unavailable', 'cookie-unavailable', 'cookie-diverged'].includes(mode)) {
+    if (['diverged-session', 'credential-refused', 'owner-unavailable', 'diverged-unavailable', 'cookie-unavailable', 'cookie-diverged', 'cookie-changed'].includes(mode)) {
       const refused = mode === 'credential-refused';
       if (refused && endpoint === '/info') await page.waitForURL(origin + '/login');
       else await page.waitForFunction(() => window.forecastQA.done);
       assert.equal(state.identityReads, 1);
+      assert.deepEqual(state.deletionSessions, mode === 'cookie-changed' ? [ownerB] : [], 'only a session that changed after the question reaches the server');
       assert.deepEqual(state.requests, [], 'the account of the credential is not deleted either');
       assert.equal(state.deleted.size, 0);
       if (!refused || endpoint === '/settings') {
         const message = endpoint === '/info' ? dialogs.at(-1).text : await page.evaluate(() => window.forecastQA.messages.at(-1));
-        assert.match(message, ['diverged-session', 'cookie-diverged'].includes(mode) ? /não corresponde à conta exibida. Nada foi excluído/ : /confirmar de quem é este login. Nada foi excluído/);
+        assert.match(message, mode === 'cookie-changed' && endpoint === '/info' ? /mudou durante o pedido. Nada foi excluído/ : ['diverged-session', 'cookie-diverged', 'cookie-changed'].includes(mode) ? /não corresponde à conta exibida. Nada foi excluído/ : /confirmar de quem é este login. Nada foi excluído/);
       }
       await checkAuth(page, mode === 'cookie-diverged' ? ownerB : ownerA, !refused && !cookieOnly);
-      await checkCookie(context, page, origin, ownerA);
+      await checkCookie(context, page, origin, mode === 'cookie-changed' ? ownerB : ownerA);
       const kept = [...recordKeys(ownerA), ...recordKeys(ownerB), ...sharedKeys];
       assert.deepEqual(await presentKeys(page, kept), kept);
       assert.deepEqual(await inspectDrafts(page, ownerA), beforeA);
@@ -397,7 +410,7 @@ async function main() {
     return;
   }
   const { chromium } = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || __filename)('playwright');
-  const fixture = createFixtureServer(bundle);
+  const fixture = await createFixtureServer(bundle);
   await new Promise((resolve, reject) => {
     fixture.server.once('error', reject);
     fixture.server.listen(0, '127.0.0.1', resolve);
@@ -411,12 +424,12 @@ async function main() {
       channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || undefined,
     });
     for (const endpoint of ['/settings', '/info']) {
-      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'diverged-unavailable', 'credential-refused', 'partial-login', 'cookie-unavailable', 'cookie-diverged']) {
+      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'diverged-unavailable', 'credential-refused', 'partial-login', 'cookie-unavailable', 'cookie-diverged', 'cookie-changed']) {
         await runCase(browser, origin, fixture, endpoint, mode);
       }
     }
     for (const endpoint of ['/settings', '/info']) await runCase(browser, origin, fixture, endpoint, 'cookie-only');
-    console.log('PASS 26 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
+    console.log('PASS 28 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
   } finally {
     try { await browser?.close(); }
     finally { await new Promise(resolve => fixture.server.close(resolve)); }
