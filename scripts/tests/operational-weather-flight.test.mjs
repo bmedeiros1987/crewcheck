@@ -87,6 +87,40 @@ test('connection at the same airport makes one request and one notice', async ()
     const h = harness({ now: LATE }); h.start(connection, [event(), connection]); await h.settle();
     assert.equal(h.calls.length, 1); assert.match(h.calls[0], /airports=CGH&/); assert.equal(h.notices.length, 1); assert.equal(h.notices[0].action.context.programId, 'synthetic-connection');
 });
+const connectionFlight = () => nextDay({ id: 'synthetic-connection', origin: 'CGH', canonical: { kind: 'flight', leg: { departureTime: '14:30', arrivalTime: '17:30' }, startDateTime: '2032-10-20T17:30:00Z', endDateTime: '2032-10-20T20:30:00Z' } });
+test('connection: a report shown for the arriving flight is not repeated for the departing one, a new report is', async () => {
+    const before = ARRIVAL - 60000, first = packet(before), roster = [event(), connectionFlight()];
+    const h = harness({ now: before, payload: first }); h.start(event(), roster); await h.settle();
+    const cgh = () => h.notices.filter(n => n.title.includes('CGH')).length;
+    assert.equal(cgh(), 1);
+    h.setNow(ARRIVAL + 1); h.start(connectionFlight(), roster); await h.settle();
+    assert.equal(cgh(), 1, 'same METAR one minute later'); const calls = h.calls.length;
+    h.setNow(ARRIVAL + 46 * 60000); h.timers.at(-1).cb(); await h.settle();
+    assert.equal(cgh(), 1, 'same METAR after the arriving flight window closed'); assert.equal(h.calls.length, calls + 1);
+    first.stations.CGH = packet(ARRIVAL + 46 * 60000).stations.CGH; h.timers.at(-1).cb(); await h.settle();
+    assert.equal(cgh(), 2, 'a new METAR still notifies'); assert.equal(h.notices.at(-1).action.context.programId, 'synthetic-connection');
+});
+test('the same report still notifies when only a flight of another roster had shown it', async () => {
+    const h = harness({ now: ARRIVAL - 60000 }); h.start(event(), [event()]); await h.settle(); const shown = h.notices.length;
+    h.setNow(ARRIVAL + 1); h.start(connectionFlight(), [connectionFlight()]); await h.settle(); assert.equal(h.notices.length, shown + 1);
+});
+test('turning the notice off stops a pending answer and the next interval; turning it on resumes', async () => {
+    let resolve; const h = harness({ now: LATE, response: () => new Promise(r => { resolve = r; }) }); h.start(nextDay(), [event(), nextDay()]);
+    h.values.set('crewcheck_weather_hourly', '0'); resolve({ json: async () => packet(LATE) }); await h.settle();
+    assert.equal(h.notices.length, 0); h.timers[0].cb(); await h.settle(); assert.equal(h.calls.length, 1, 'no request while off');
+    h.values.set('crewcheck_weather_hourly', '1'); h.timers[0].cb(); resolve({ json: async () => packet(LATE) }); await h.settle();
+    assert.equal(h.calls.length, 2); assert.equal(h.notices.length, 1);
+});
+test('unproven source clock: no window from an unproven endpoint, and only the hours every reading agrees on', async () => {
+    const withClock = fields => event({ canonical: { ...event().canonical, ...fields } });
+    const watched = async (flight, now) => { const h = harness({ now }); h.start(nextDay(), [flight, nextDay()]); await h.settle(); return h.calls.length; };
+    assert.equal(await watched(withClock({ clockUnproven: ['end'] }), LATE), 0);
+    assert.equal(await watched(withClock({ clockUnproven: ['start'] }), LATE), 1, 'the arrival itself is proven');
+    const shifted = hours => ({ localReading: { startDateTime: event().canonical.startDateTime, endDateTime: new Date(ARRIVAL + hours * 3600000).toISOString() } });
+    assert.equal(await watched(withClock(shifted(1)), LATE), 1, 'open under both readings');
+    assert.equal(await watched(withClock(shifted(-1)), LATE), 0, 'already closed under the local reading');
+    assert.equal(await watched(withClock(shifted(3)), LATE), 0, 'not open yet under the local reading');
+});
 test('response that arrives after the tail closes, and the opt-out, publish nothing', async () => {
     let resolve; const h = harness({ now: LATE, response: () => new Promise(r => { resolve = r; }) }); h.start(nextDay(), [event(), nextDay()]);
     h.setNow(ARRIVAL + 45 * 60000 + 1); resolve({ json: async () => packet(ARRIVAL + 45 * 60000) }); await h.settle(); assert.equal(h.notices.length, 0);

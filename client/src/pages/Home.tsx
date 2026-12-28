@@ -2678,7 +2678,13 @@ function weatherEventWindow(event: ZeroLeg, role: 'origin' | 'destination', now:
     return Boolean(match && ((Number(match[1]) < 24 && Number(match[2]) < 60) || (Number(match[1]) === 24 && Number(match[2]) === 0)));
   };
   if (!publishedClock(event.canonical.leg?.departureTime) || !publishedClock(event.canonical.leg?.arrivalTime)) return { eligible: false };
-  return weatherFlightWindow({ departure: event.canonical.startDateTime, arrival: event.canonical.endDateTime, role, now });
+  // A roster whose clock the source did not prove: the window only counts when it is
+  // open under every reading of the printed times, and never around an unproven endpoint.
+  const { clockUnproven, localReading } = event.canonical as { clockUnproven?: readonly string[]; localReading?: { startDateTime: string; endDateTime: string } };
+  if (clockUnproven?.includes(role === 'origin' ? 'start' : 'end')) return { eligible: false };
+  const windowOf = (reading: { startDateTime: string; endDateTime: string }) => weatherFlightWindow({ departure: reading.startDateTime, arrival: reading.endDateTime, role, now });
+  if (localReading && !windowOf(localReading).eligible) return { eligible: false };
+  return windowOf(event.canonical);
 }
 
 function useWeatherLandingMonitor(event: ZeroLeg) {
@@ -2758,11 +2764,12 @@ function useOperationalWeatherPulse(selected: ZeroLeg, events: readonly ZeroLeg[
   roster.current = events;
   const tailId = weatherArrivalTail(events, Date.now())?.id || '';
   useEffect(() => {
-    if (storage.get('crewcheck_weather_hourly', '1') === '0') return;
     const selectedIsFlight = Boolean(selected && !selected.placeholder && selected.kind === 'flight');
     if (!selectedIsFlight && !roster.current.length) return;
     // Selected flight first: an airport it already covers is never watched twice.
+    // Read on every use: turning the notice off also stops the timer and an answer on its way.
     const eligibleTargets = () => {
+      if (storage.get('crewcheck_weather_hourly', '1') === '0') return [];
       const now = Date.now();
       const tail = weatherArrivalTail(roster.current, now);
       const targets = [
@@ -2800,9 +2807,12 @@ function useOperationalWeatherPulse(selected: ZeroLeg, events: readonly ZeroLeg[
           const hazards = Array.isArray(station.monitoring?.hazards) ? station.monitoring.hazards : [];
           const hazardText = hazards.map((item: any) => String(item?.label || item?.code || '').trim()).filter(Boolean).slice(0, 3).join(' · ');
           const signature = [severity, station.metar || '', hazardText].join('|');
-          const signatureKey = `crewcheck_weather_pulse_signature_${event.id}_${airport}`;
-          if (storage.get(signatureKey, '') === signature) continue;
-          storage.set(signatureKey, signature);
+          const signatureKey = (flight: ZeroLeg) => `crewcheck_weather_pulse_signature_${flight.id}_${airport}`;
+          // On a connection two flights share this airport: the same report is shown once, a new one still shows.
+          const sharing = roster.current.filter(flight => [flight?.origin, flight?.destination].some(code => String(code || '').trim().toUpperCase() === airport));
+          const alreadyShown = [event, ...sharing].some(flight => storage.get(signatureKey(flight), '') === signature);
+          storage.set(signatureKey(event), signature);
+          if (alreadyShown) continue;
 
           publishCrewCheckNotice({
             id: `weather:${event.id}:${airport}:${signature}`,
