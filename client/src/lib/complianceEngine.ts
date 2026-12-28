@@ -1163,6 +1163,27 @@ type TimingConfidence = {
   evidence: string;
 };
 
+const MAX_RELEASE_AFTER_ARRIVAL_MINUTES = 120;
+
+/**
+ * Jornada longa que começa e termina no mesmo dia, comprovada pelos horários publicados: uma só jornada,
+ * etapas ligadas e liberação logo após o último pouso. Fora disso, a duração alta ainda pode ser coluna trocada.
+ */
+function isProvenSameDayDuty(day: RosterDay): boolean {
+  const breakdown = getRegulatoryDutyBreakdown(day);
+  if (day.type !== 'VOO' || breakdown.mode !== 'canonico_publicado' || breakdown.dutyMinutes === null) return false;
+  const flights = buildCanonicalRosterEvents({ days: [day], year: Number(day.date.split('/')[2]), month: Number(day.date.split('/')[1]), base: day.base } as CrewRoster)
+    .filter(event => event.kind === 'flight');
+  // Todas as etapas publicadas precisam estar na jornada medida; nenhuma pode ter sido descartada ou separada.
+  if (flights.length !== day.legs.length || new Set(flights.map(event => event.journeyId)).size !== 1) return false;
+  const measured = measureCanonicalDuty(flights, flights[0].id);
+  const release = (Date.parse(measured?.end || '') - Date.parse(flights[flights.length - 1].endDateTime)) / 60_000;
+  if (!(release >= 0 && release <= MAX_RELEASE_AFTER_ARRIVAL_MINUTES)) return false;
+  // Mesmos sinais de blocos colados que o motor já usa para uma ou duas etapas.
+  const hours = breakdown.dutyMinutes / 60, airHours = getAirTravelHours(day);
+  return !(day.legs.length <= 2 && hours > 14 && airHours <= 7) && !(hours > 13 && airHours <= 8 && /\.\.\.|CONTINUA/i.test(String(day.rawText || '')));
+}
+
 function getDayTimingConfidence(day: RosterDay): TimingConfidence {
   const notes: string[] = [];
   const active = isActiveDuty(day);
@@ -1194,7 +1215,7 @@ function getDayTimingConfidence(day: RosterDay): TimingConfidence {
     if (report === null || debrief === null) notes.push('horário de apresentação ou corte inválido');
     if (dutyHours <= 0) notes.push('jornada calculada zerada/negativa para atividade operacional');
     if (dutyHours > 18) notes.push(`jornada calculada muito alta (${dutyHours.toFixed(1)}h), possível inversão de coluna/horário`);
-    if (dutyHours > 12 && !day.isNextDay && debrief !== null && report !== null && debrief > report && !/\(\+1\)/.test(raw)) {
+    if (dutyHours > 12 && !day.isNextDay && debrief !== null && report !== null && debrief > report && !/\(\+1\)/.test(raw) && !isProvenSameDayDuty(day)) {
       notes.push('jornada longa sem marcação clara de virada (+1); revisar leitura das colunas');
     }
   }
