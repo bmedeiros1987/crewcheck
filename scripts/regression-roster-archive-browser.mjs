@@ -176,6 +176,7 @@ try {
   await second.reload();
   await openHistory(second);
   await syncText(second, 'Salvas na sua conta');
+  await secondRows.nth(3).waitFor(); // the label can come before the last row
   assert.deepEqual(await secondRows.locator('summary').allInnerTexts(), await rows.locator('summary').allInnerTexts());
   assert.equal(await second.evaluate(() => sessionStorage.getItem('crewcheck_roster')), null, 'the second device gets no active roster from the archive');
   await secondRows.nth(2).locator('summary').click();
