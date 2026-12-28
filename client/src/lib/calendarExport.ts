@@ -1,6 +1,6 @@
 import { requestBlobDownload } from './blobDownload';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
-import { dayClockProven, withRosterClockBasis } from './rosterClockBasis';
+import { dayClockProven, legClockProven, withRosterClockBasis } from './rosterClockBasis';
 import type { GymRecommendation } from './complianceEngine';
 import type { RoutineSuggestion } from './routinePlanner';
 import { findRosterCodes, getRosterCodeDefinition, rosterCodeTitle } from './rosterCodes';
@@ -78,7 +78,7 @@ const CREWCONNECT_COLORS = {
   routine: '#0e7490',
 };
 
-const UNPROVEN_CLOCK_NOTE = '\n\nHorário a conferir: a escala não informa se os horários são locais ou de Brasília.';
+const UNPROVEN_CLOCK_NOTE = '\n\nHorário a conferir: a escala não informa se os horários são locais ou de Brasília. Data, UTC e America/Sao_Paulo só valem se forem de Brasília.';
 
 function pairingRoute(day: RosterDay): string {
   const legs = day.legs || [];
@@ -193,10 +193,13 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
   ].join('\n') + '\n';
 
   roster.days.forEach((day, dayIndex) => {
-    // Sem relógio comprovado no início, o compromisso fica provisório e sem lembrete na hora errada.
+    // Uma ponta sem relógio comprovado deixa o compromisso provisório; o lembrete depende só do início dele.
     const startProven = dayClockProven(day, 'start');
-    const clockNote = startProven && dayClockProven(day, 'end') ? '' : UNPROVEN_CLOCK_NOTE;
-    const reminders = (minutes: number[]) => cfg.includeReminders && startProven ? minutes : [];
+    const dayProven = startProven && dayClockProven(day, 'end');
+    const legArrivesNextDay = (leg: FlightLeg) => Boolean(leg.isNextDay) || arrivesNextDay(leg.departureTime, leg.arrivalTime);
+    const legProven = (leg: FlightLeg, side: 'start' | 'end') => legClockProven(day, leg, side, legArrivesNextDay(leg));
+    const clockNote = (proven: boolean) => proven ? '' : UNPROVEN_CLOCK_NOTE;
+    const reminders = (minutes: number[], proven = startProven) => cfg.includeReminders && proven ? minutes : [];
     if (shouldExportFlights(cfg.mode) && day.legs && day.legs.length > 0) {
       const pairingUid = `${uidBase}-pairing-${dayIndex}`;
       const pairingEndNextDay = pairingArrivesNextDay(day);
@@ -206,19 +209,21 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         start: formatDateTimeForIcal(day.date, pairingStartTime(day)),
         end: formatDateTimeForIcal(day.date, pairingEndTime(day), pairingEndNextDay ? 1 : 0),
         summary: buildPairingSummary(day),
-        description: buildPairingDescription(roster, day, pairingEndNextDay) + clockNote + financialCalendarNote(day, cfg.includeFinancialNotes),
+        description: buildPairingDescription(roster, day, pairingEndNextDay)
+          // A descrição lista os horários de todas as etapas.
+          + clockNote(dayProven && day.legs.every(leg => legProven(leg, 'start') && legProven(leg, 'end'))) + financialCalendarNote(day, cfg.includeFinancialNotes),
         location: buildPairingLocation(day),
         categories: dayHasPositioning(day) ? 'CrewCheck,Pairing,Positioning' : 'CrewCheck,Pairing',
         transparency: 'OPAQUE',
-        tentative: !startProven,
+        tentative: !dayProven,
         alarms: reminders(cfg.flightReminderMinutes),
         color: dayHasPositioning(day) ? CREWCONNECT_COLORS.positioning : CREWCONNECT_COLORS.pairing,
       });
 
       if (shouldExportDetailedLegs(cfg.mode, cfg.calendarStyle)) day.legs.forEach((leg, legIndex) => {
         const uid = `${uidBase}-flight-${dayIndex}-${legIndex}`;
-        const endNextDay = Boolean(leg.isNextDay) || arrivesNextDay(leg.departureTime, leg.arrivalTime);
-        const legProven = dayClockProven({ ...day, legs: [leg], dutyReport: null, dutyDebrief: null }, 'start');
+        const endNextDay = legArrivesNextDay(leg);
+        const departureProven = legProven(leg, 'start'), bothProven = departureProven && legProven(leg, 'end');
 
         ical += buildEvent({
           uid,
@@ -226,12 +231,12 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           start: formatDateTimeForIcal(day.date, leg.departureTime),
           end: formatDateTimeForIcal(day.date, leg.arrivalTime, endNextDay ? 1 : 0),
           summary: buildFlightSummary(leg, cfg.titleFormat, legIndex === 0 ? pairingStartTime(day) : ''),
-          description: buildFlightDescription(roster, day, leg, endNextDay) + clockNote + financialCalendarNote(day, cfg.includeFinancialNotes),
+          description: buildFlightDescription(roster, day, leg, endNextDay) + clockNote(bothProven) + financialCalendarNote(day, cfg.includeFinancialNotes),
           location: buildFlightLocation(leg),
           categories: isPositioningLeg(leg) ? 'CrewCheck,Flight,Positioning' : 'CrewCheck,Flight',
           transparency: 'OPAQUE',
-          tentative: !legProven,
-          alarms: legProven ? reminders(cfg.flightReminderMinutes) : [],
+          tentative: !bothProven,
+          alarms: reminders(cfg.flightReminderMinutes, departureProven),
           color: calendarColorForFlightLeg(leg),
         });
       });
@@ -244,7 +249,7 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           start: formatDateTimeForIcal(day.date, checkinStart),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(checkinStart, 15)),
           summary: 'Check-in escala',
-          description: buildCheckinDescription(roster, day) + clockNote,
+          description: buildCheckinDescription(roster, day) + clockNote(startProven),
           location: `${roster.base || day.legs?.[0]?.origin || 'Base'} · Formulário de Check-in da escala`,
           categories: 'CrewCheck,Checkin,Form',
           transparency: 'TRANSPARENT',
@@ -264,11 +269,11 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         start: formatDateTimeForIcal(day.date, day.dutyReport),
         end: formatDateTimeForIcal(day.date, day.dutyDebrief, endNextDay ? 1 : 0),
         summary: buildDutyCalendarSummary(day),
-        description: buildDutyDescription(roster, day, endNextDay) + clockNote + financialCalendarNote(day, cfg.includeFinancialNotes),
+        description: buildDutyDescription(roster, day, endNextDay) + clockNote(dayProven) + financialCalendarNote(day, cfg.includeFinancialNotes),
         location: buildDutyLocation(day),
         categories: 'CrewCheck,Duty',
         transparency: 'OPAQUE',
-        tentative: !startProven,
+        tentative: !dayProven,
         alarms: reminders(cfg.dutyReminderMinutes),
         color: calendarColorForDay(day),
       });
@@ -280,7 +285,7 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           start: formatDateTimeForIcal(day.date, day.dutyReport),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(day.dutyReport, 15)),
           summary: 'Check-in escala',
-          description: buildCheckinDescription(roster, day) + clockNote,
+          description: buildCheckinDescription(roster, day) + clockNote(startProven),
           location: `${roster.base || day.base || 'Base'} · Formulário de Check-in da escala`,
           categories: 'CrewCheck,Checkin,Form',
           transparency: 'TRANSPARENT',

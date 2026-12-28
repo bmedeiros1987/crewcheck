@@ -781,8 +781,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
             const restEnd = restEndProved || new Date(start.getTime());
             // O repouso junta duas programações, que podem vir de fontes com relógios diferentes.
             const restClockProved = Boolean(journeyPreviousDay) && !journeyPreviousEndUnproven && sameClock(
-              { at: restStart.getTime(), station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!.date) },
-              { at: restEnd.getTime(), station, basis: day.clockBasis, source: clockSource(day.date) });
+              { at: restStart.getTime(), station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!) },
+              { at: restEnd.getTime(), station, basis: day.clockBasis, source: clockSource(day) });
             const provedRestMinutes = restStartProved && restEndProved && restClockProved
               ? Math.round((restEndProved.getTime() - restStartProved.getTime()) / 60_000)
               : undefined;

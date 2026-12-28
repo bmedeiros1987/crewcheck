@@ -1,6 +1,8 @@
 // Relógio dos horários impressos por fonte. Só dados sintéticos; roda na base e na fonte preparada.
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
+import fs from 'node:fs';
+import { build } from 'esbuild';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
 
 const lib = name => `client/src/lib/${name}.ts`;
@@ -272,36 +274,83 @@ test('madrugada: 00:20 BSB → 00:05 MAO são 45 min, não um dia a mais', () =>
   assert.equal(measure(roster([timed])).minutes, null);
 });
 
-test('junção de meses: o repouso fora da base só é comprovado no mesmo relógio', () => {
-  const out = basis => day('31/10/2032', '08:00', [leg(9033, 'BSB', '09:00', 'MAO', '10:55')], '11:25', basis);
-  const back = (date, basis) => day(date, '20:00', [leg(9034, 'MAO', '21:00', 'BSB', '23:59')], '23:59', basis);
-  const joined = (a, b, date = '31/10/2032') => restOf(roster([out(a), back(date, b)], ''));
-  const at = clockBasis => ({ clockBasis });
-  assert.equal(joined(at('unknown'), at('unknown')).restMinutes, 515, 'mesma fonte, mesmo aeroporto');
-  assert.equal(joined(at('brasilia'), at('unknown')).restMinutes, undefined);
-  assert.equal(joined(at('unknown'), at('brasilia')).restMinutes, undefined);
-  assert.equal(joined({}, at('brasilia')).restMinutes, undefined, 'dia sem origem gravada vale como desconhecido');
-  const early = basis => day('01/11/2032', '05:00', [leg(9034, 'MAO', '06:00', 'BSB', '09:55')], '10:25', basis);
-  const late = basis => day('31/10/2032', '17:00', [leg(9033, 'BSB', '18:00', 'MAO', '19:55')], '20:25', basis);
-  const month = (a, b) => ({ ...roster([late(a), early(b)], ''), month: 11 });
-  assert.equal(restOf(month(at('unknown'), at('unknown'))).restMinutes, undefined, 'dois meses sem origem podem ter relógios diferentes');
-  assert.equal(restOf(month(at('brasilia'), at('brasilia'))).restMinutes, 515);
-  const short = value => alertsOf(value).filter(title => title === 'Repouso mínimo entre jornadas não atingido').length;
-  assert.equal(short(month(at('brasilia'), at('brasilia'))), 1);
-  assert.equal(short(month(at('brasilia'), at('unknown'))), 0);
-  assert.equal(short(month(at('unknown'), at('unknown'))), 0);
+test('repouso fora da base: só é comprovado no mesmo arquivo importado ou com o relógio declarado', () => {
+  const out = (date = '10/10/2032') => day(date, '17:00', [leg(9033, 'BSB', '18:00', 'MAO', '19:55')], '20:25');
+  const back = (date = '11/10/2032') => day(date, '05:00', [leg(9034, 'MAO', '06:00', 'BSB', '09:55')], '10:25');
+  const file = (days, text) => clock.withImportedDocument(roster(days, text)).days;
+  const OTHER = `${REPORT} segunda via`;
+  const joined = days => ({ ...roster(days, ''), month: 11 });
+  const minutes = days => restOf(joined(days)).restMinutes;
+  const stay = days => canonical.normalizeRosterDays(joined(days)).days.find(item => item.continuityInferred);
+  const short = days => alertsOf({ ...joined(days), month: 10 }).filter(title => title === 'Repouso mínimo entre jornadas não atingido').length;
+  assert.equal(minutes(file([out(), back()], REPORT)), 515, 'um arquivo só');
+  assert.equal(minutes(file([out('31/10/2032'), back('01/11/2032')], REPORT)), 515, 'um arquivo que cobre a virada do mês');
+  // Dois arquivos com dias do mesmo mês: a data não prova que vieram da mesma fonte.
+  const mixed = [...file([out()], REPORT), ...file([back()], OTHER)];
+  assert.equal(minutes(mixed), undefined);
+  assert.equal(short(mixed), 0);
+  assert.equal(minutes([...file([out()], AIMS), ...file([back()], REPORT)]), undefined);
+  assert.equal(minutes([...file([out()], AIMS), ...file([back()], `${AIMS}\nsegunda via`)]), 515, 'dois arquivos, os dois com Brasília declarada');
+  assert.equal(short([...file([out()], AIMS), ...file([back()], AIMS)]), 1);
+  // Escala guardada sem a marca do arquivo: desconhecido, mesmo no mesmo mês e com o texto salvo.
+  assert.equal(minutes([out(), back()]), undefined);
+  assert.equal(restOf(roster([out(), back()], REPORT)).restMinutes, undefined);
+  // Mais de 12 h de intervalo: o pernoite aparece, sem duração afirmada.
+  const late = () => day('11/10/2032', '20:00', [leg(9034, 'MAO', '21:00', 'BSB', '23:59')], '23:59');
+  assert.equal(stay(file([out(), late()], REPORT)).continuityHours > 12, true);
+  assert.equal(stay([...file([out()], REPORT), ...file([late()], OTHER)]).continuityHours, null);
+  // Na hora de Brasília dos dois lados, a origem não muda o resultado.
+  const near = [day('10/10/2032', '17:00', [leg(9037, 'BSB', '18:00', 'GRU', '19:45')], '20:15'), day('11/10/2032', '05:00', [leg(9038, 'GRU', '06:00', 'BSB', '07:45')], '08:15')];
+  assert.equal(minutes([...file([near[0]], REPORT), ...file([near[1]], OTHER)]), 525);
 });
 
-test('agenda: início sem relógio comprovado fica provisório e sem lembrete', () => {
+test('a marca do arquivo entra uma vez na importação e acompanha o dia', () => {
+  const [first] = clock.withImportedDocument(roster([oneWayLocal])).days, [again] = clock.withImportedDocument(roster([oneWayLocal])).days;
+  assert.ok(first.clockDocument); assert.equal(first.clockDocument, again.clockDocument, 'o mesmo arquivo tem a mesma marca');
+  assert.equal(first.clockBasis, 'unknown');
+  assert.doesNotMatch(first.clockDocument, /SINTETICO|Roster/);
+  const kept = canonical.normalizeRosterDays({ ...roster([JSON.parse(JSON.stringify(first))]), rawText: AIMS }).days.find(item => item.legs.length);
+  assert.deepEqual([kept.clockDocument, kept.clockBasis], [first.clockDocument, 'unknown']);
+  assert.equal(clock.withImportedDocument(roster([oneWayLocal], '')).days[0].clockDocument, undefined, 'sem texto não há marca');
+});
+
+// O conversor real do Google, sem rede: só transforma o texto ICS em evento.
+const googleEvents = async () => {
+  const { outputFiles: [bundle] } = await build({ entryPoints: [lib('googleCalendarSync')], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', define: { 'import.meta.env': '{}' }, alias: { '@': './client/src', '@shared': './shared' },
+    plugins: [{ name: 'expose', setup: b => b.onLoad({ filter: /googleCalendarSync\.ts$/ }, args => ({ loader: 'ts', contents: `${fs.readFileSync(args.path, 'utf8')}\nexport { parseIcalEvents as syntheticParse };` })) }] });
+  return (await import(`data:text/javascript;base64,${Buffer.from(bundle.text).toString('base64')}`)).syntheticParse;
+};
+
+test('agenda: nota, estado e lembrete por etapa, no ICS e no evento do Google', async () => {
   const back = day('10/10/2032', '08:00', [leg(9035, 'MAO', '09:00', 'BSB', '12:55')], '13:25');
-  const block = (item, text) => calendar.generateICalendar(roster([item], text), [], { mode: 'flights' }).match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/)[0];
-  const unproven = block(back, REPORT);
-  assert.match(unproven, /STATUS:TENTATIVE/); assert.doesNotMatch(unproven, /VALARM/); assert.match(unproven, /Horário a conferir/);
-  for (const item of [block(back, AIMS), block(roundTripLocal, REPORT)]) {
-    assert.match(item, /STATUS:CONFIRMED/); assert.match(item, /VALARM/); assert.doesNotMatch(item, /Horário a conferir/);
-  }
-  const outward = block(oneWayLocal, REPORT);
-  assert.match(outward, /VALARM/, 'o início em BSB é comprovado'); assert.match(outward, /Horário a conferir/);
+  const google = await googleEvents();
+  const read = (item, text, mode = 'flights') => {
+    const ical = calendar.generateICalendar(roster([item], text), [], { mode }), blocks = ical.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g), events = google(ical, 'SINTETICO');
+    assert.equal(events.length, blocks.length);
+    return blocks.map((block, index) => {
+      const event = events[index], state = { confirmed: /STATUS:CONFIRMED/.test(block), note: /Horário a conferir/.test(block), reminder: /VALARM/.test(block) };
+      assert.equal(event.status, state.confirmed ? undefined : 'tentative');
+      assert.equal(/Horário a conferir/.test(event.description), state.note);
+      assert.equal(event.reminders.useDefault, false); assert.equal(event.reminders.overrides.length > 0, state.reminder);
+      return [state.confirmed, state.note, state.reminder];
+    });
+  };
+  const sure = [true, false, true];
+  // Ida e volta: jornada com as pontas em BSB; cada etapa tem uma ponta em MAO.
+  assert.deepEqual(read(roundTripLocal, REPORT), [
+    [true, true, true],    // a jornada: pontas comprovadas, mas a descrição lista horários em MAO
+    [false, true, true],   // BSB-MAO: a decolagem é certa, a chegada não
+    [false, true, false],  // MAO-BSB: a decolagem não é certa
+  ]);
+  assert.deepEqual(read(roundTripLocal, AIMS), [sure, sure, sure]);
+  assert.deepEqual(read(day('10/10/2032', '08:00', [leg(9003, 'BSB', '09:00', 'GRU', '10:45')], '11:15'), REPORT), [sure, sure]);
+  assert.deepEqual(read(oneWayLocal, REPORT), [[false, true, true], [false, true, true]]);
+  assert.deepEqual(read(back, REPORT), [[false, true, false], [false, true, false]]);
+  assert.deepEqual(read(back, AIMS), [sure, sure]);
+  assert.deepEqual(read(day('10/10/2032', '08:00', [], '14:00', { type: 'ASB', pairingCode: 'ASB', base: 'MAO' }), REPORT, 'duties'), [[false, true, false]]);
+  // Identificador e horários publicados não mudam com o relógio.
+  const fixed = text => calendar.generateICalendar(roster([roundTripLocal], text), [], { mode: 'flights' }).match(/^(?:UID|DTSTART|DTEND|SUMMARY).*$/gm);
+  assert.deepEqual(fixed(REPORT), fixed(AIMS));
 });
 
 test('relógio de pulso: não há contagem para uma apresentação sem relógio comprovado', () => {

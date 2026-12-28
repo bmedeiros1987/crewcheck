@@ -149,7 +149,7 @@ import { YearRecap } from '@/components/roster/YearRecap';
 import type { MonthChange } from '@/lib/yearRecap';
 import { buildCanonicalRosterEvents, normalizeRosterDays, selectNextRosterEvent, rosterCounters, type CanonicalRosterEvent } from '@/lib/canonicalRoster';
 import { isOperationalCanonicalEvent } from '@/lib/canonicalRoster';
-import { startInBrasiliaClock } from '@/lib/rosterClockBasis';
+import { startInBrasiliaClock, withImportedDocument } from '@/lib/rosterClockBasis';
 import { isSmartDepartureEligible, publishedPresentationOf } from '@/lib/scheduleActivityClassification';
 import { resolveActFinancialRules, resolvePerDiemRule, type AirportPerDiemOverrides, type PerDiemCurrency, type PerDiemRateKey } from '@/lib/financialRules';
 import { SalaryCalculationStatus } from '@/components/finance/SalaryCalculationStatus';
@@ -6395,7 +6395,7 @@ export default function Home() {
     try {
       const parsed = await parsePDFResilient(file);
       if (!plannedImport.canCommit()) return;
-      const roster = parsed.roster;
+      const roster = withImportedDocument(parsed.roster);
       const decision = confirmRosterImport(roster, file.name);
       if (!decision.ok) {
         toast.message(decision.toastText || 'Importação cancelada.');

@@ -87,6 +87,8 @@ export interface RosterDay {
   rawText?: string;
   /** Relógio dos horários impressos, conforme a fonte declara. Ausente vale como desconhecido. */
   clockBasis?: import('./rosterClockBasis').RosterClockBasis;
+  /** Arquivo importado de onde o dia veio. Ausente: não se sabe se outro dia veio do mesmo arquivo. */
+  clockDocument?: string;
 }
 
 export interface CrewRoster {

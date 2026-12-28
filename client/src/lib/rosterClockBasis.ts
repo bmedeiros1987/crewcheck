@@ -37,6 +37,19 @@ export function withRosterClockBasis<T extends Pick<CrewRoster, 'days' | 'rawTex
   return { ...roster, days: roster.days.map(day => day.clockBasis ? day : { ...day, clockBasis }) };
 }
 
+/**
+ * Marca cada dia com o arquivo importado, uma única vez, na importação. Meses vizinhos são
+ * juntados depois, e um arquivo pode trazer dias do mês do outro: a data não diz de qual veio.
+ */
+export function withImportedDocument<T extends Pick<CrewRoster, 'days' | 'rawText'>>(roster: T): T {
+  const text = String(roster.rawText || '');
+  if (!text.trim() || !Array.isArray(roster.days)) return roster;
+  let hash = 0;
+  for (let index = 0; index < text.length; index += 1) hash = (hash << 5) - hash + text.charCodeAt(index) | 0;
+  const clockDocument = `${text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
+  return { ...roster, days: withRosterClockBasis(roster).days.map(day => ({ ...day, clockDocument })) };
+}
+
 // Bases impressas como cidade: os aeroportos de cada uma, todos revisados, ficam no mesmo fuso.
 const CITY_AIRPORTS: Record<string, string> = { SAO: 'CGH/GRU', RIO: 'GIG/SDU' };
 function stationZone(station?: string | null): string {
@@ -85,12 +98,13 @@ export function sourceClockOffset(station: string, basis: RosterClockBasis | und
 
 /** Ponta cujo instante a fonte não prova: aeroporto sem fuso revisado, hora repetida/inexistente ou virada de dia ambígua. */
 export type ClockSide = 'start' | 'end';
-export type ClockedEvent = ClockReading & { origin: string; destination: string; localReading?: ClockReading; clockUnproven?: ClockSide[]; publishedDay?: { date?: string; clockBasis?: RosterClockBasis } };
-/** `at` é o instante como o app o leu; `source` separa meses que podem ter vindo de arquivos diferentes. */
+export type ClockedEvent = ClockReading & { origin: string; destination: string; localReading?: ClockReading; clockUnproven?: ClockSide[]; publishedDay?: SourceDay };
+type SourceDay = Partial<Pick<RosterDay, 'date' | 'pairingCode' | 'dutyReport' | 'dutyDebrief' | 'clockBasis' | 'clockDocument'>>;
+/** `at` é o instante como o app o leu; `source` separa dias que podem ter vindo de arquivos diferentes. */
 export type ClockPoint = { at: number; station: string; basis?: RosterClockBasis; source?: string };
 
-/** Mês do dia publicado. Dois meses sem relógio declarado podem vir de arquivos com relógios diferentes. */
-export const clockSource = (date?: string) => String(date || '').slice(3);
+/** Arquivo do dia. Sem essa marca, só o próprio dia publicado é com certeza da mesma fonte. */
+export const clockSource = (day: SourceDay) => day.clockDocument || ['dia', day.date, day.pairingCode, day.dutyReport, day.dutyDebrief].join('|');
 
 /** Quanto o instante muda se a fonte usou a hora do aeroporto. Zero: comprovado. Nulo: não há como saber. */
 export function clockShift({ at, station, basis }: ClockPoint): number | null {
@@ -127,7 +141,7 @@ export const startInBrasiliaClock = (event: ClockedEvent) => startClockProven(ev
 export const endInBrasiliaClock = (event: ClockedEvent) => endClockProven(event)
   && sourceClockOffset(event.destination, event.publishedDay?.clockBasis, Date.parse(event.endDateTime)) === BRASILIA_OFFSET_MINUTES;
 
-type ClockedDay = Pick<RosterDay, 'date' | 'base' | 'isNextDay' | 'clockBasis' | 'dutyReport' | 'dutyDebrief' | 'legs'>;
+type ClockedDay = Pick<RosterDay, 'date' | 'base' | 'isNextDay' | 'clockBasis' | 'clockDocument' | 'dutyReport' | 'dutyDebrief' | 'legs'>;
 /** Início ou fim impresso de um dia da escala, sem passar pela linha do tempo. */
 function dayPoint(day: ClockedDay, side: ClockSide): ClockPoint {
   const leg = side === 'start' ? day.legs?.[0] : day.legs?.[day.legs.length - 1];
@@ -136,12 +150,16 @@ function dayPoint(day: ClockedDay, side: ClockSide): ClockPoint {
   const time = String((side === 'start' ? day.dutyReport || leg?.departureTime : day.dutyDebrief || leg?.arrivalTime) || '').match(/^(\d{1,2}):(\d{2})/);
   const wall = date && time ? Date.UTC(+date[3], +date[2] - 1, +date[1] + (side === 'end' && day.isNextDay ? 1 : 0), +time[1], +time[2]) : NaN;
   const reading = sourceWallInstant(wall, station, day.clockBasis);
-  return { at: reading.proven ? reading.at : NaN, station, basis: day.clockBasis, source: clockSource(day.date) };
+  return { at: reading.proven ? reading.at : NaN, station, basis: day.clockBasis, source: clockSource(day) };
 }
-/** O início impresso do dia é um horário de Brasília comprovado. */
+/** O início (ou o fim) impresso do dia é um horário de Brasília comprovado. */
 export function dayClockProven(day: ClockedDay, side: ClockSide): boolean {
   const point = dayPoint(day, side);
   return day.clockBasis === 'brasilia' || clockShift(point) === 0 && sourceClockOffset(point.station, point.basis, point.at) === BRASILIA_OFFSET_MINUTES;
+}
+/** O mesmo, para uma etapa sozinha: a jornada pode ter as pontas comprovadas e uma etapa não. */
+export function legClockProven(day: ClockedDay, leg: RosterDay['legs'][number], side: ClockSide, arrivesNextDay = false): boolean {
+  return dayClockProven({ ...day, legs: [leg], dutyReport: null, dutyDebrief: null, isNextDay: arrivesNextDay }, side);
 }
 /** O fim de um dia e o início de outro podem ser subtraídos como estão impressos. */
 export function printedGapProven(previous: ClockedDay, next: ClockedDay): boolean {
