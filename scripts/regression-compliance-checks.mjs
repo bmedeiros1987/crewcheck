@@ -62,7 +62,7 @@ assert.equal(joined.metrics.totalDaysOff, 11, 'DH + DO + DO of days 1 to 3; Febr
 assert.equal(joined.metrics.daysOffFromPreviousRoster, 3);
 assert.deepEqual(joined.about, []);
 assert.equal(joined.row.state, 'ok');
-assert.equal(joined.row.value, '11 (3 da escala anterior)');
+assert.equal(joined.row.value, '10 + 1 DH (3 da escala anterior)', 'DO and DH are told apart');
 assert.equal(joined.metrics.totalStandby, alone.metrics.totalStandby);
 assert.equal(joined.metrics.totalDutyHours, alone.metrics.totalDutyHours, 'only days off are carried');
 
@@ -76,6 +76,42 @@ assert.match(flownCount.row.note, /2 dias do mês: 02\/03 a 03\/03/);
 assert.equal(count(lateStart(), [previous([coded(2, 'DO'), work(3)])]).metrics.totalDaysOff, 9, 'work is read as work');
 assert.match(count(lateStart(), [previous([coded(2, 'DO'), work(3)])]).row.note, /1 dia do mês: 01\/03\./, 'an unread day is never a day off');
 assert.equal(count(lateStart(), [previous([])]).metrics.totalDaysOff, 8, 'a previous roster without those days changes nothing');
+
+// Two readings of the same date that disagree are never a confirmed day off, in any order.
+const said = [previous([coded(2, 'DO'), coded(3, 'DO')]), previous([work(2), coded(3, 'DO')])];
+for (const history of [said, [...said].reverse(), [previous([coded(2, 'DO'), work(2), coded(3, 'DO')])], [previous([work(2), coded(2, 'DO'), coded(3, 'DO')])]]) {
+  const disputed = count(lateStart(), history);
+  assert.equal(disputed.metrics.totalDaysOff, 9, 'only 03/03 is agreed');
+  assert.deepEqual(disputed.metrics.daysOffConflictingDates, ['02/03/2032']);
+  assert.deepEqual(disputed.metrics.daysOffMissingDates, ['01/03/2032']);
+  assert.match(disputed.row.note, /Leituras diferentes na escala anterior em 02\/03/);
+}
+assert.deepEqual(count(lateStart(), [previous([coded(3, 'DO')]), previous([coded(3, 'DH')])]).metrics.daysOffConflictingDates, ['03/03/2032'], 'DO against DH is also a disagreement');
+
+// DH is shown apart and proves neither the minimum nor the nine-day compensation.
+const monthWith = codes => { const plan = roster(Object.fromEntries(Array.from({ length: 31 }, (_, index) => [index + 1, codes[index] ? coded(index + 1, codes[index]) : work(index + 1)]))); return count(plan); };
+const list = (dos, dhs) => [...Array(dos).fill('DO'), ...Array(dhs).fill('DH')];
+const nineDh = monthWith(list(9, 1));
+assert.equal(nineDh.row.value, '9 + 1 DH');
+assert.equal(nineDh.row.state, 'partial', 'the minimum depends on the DH: to confirm, never regular');
+assert.match(nineDh.row.note, /Não está comprovado que a DH/);
+assert.deepEqual(nineDh.about, ['DAYS_OFF_DATA_GAP'], 'no violation and no compensation claim');
+assert.deepEqual(monthWith(list(8, 1)).about, ['Quantidade mensal de folgas abaixo do parâmetro principal'], '9 with the DH: short either way');
+assert.deepEqual(monthWith(list(9, 0)).about, ['Quantidade mensal de folgas abaixo do parâmetro principal'], 'nine proven days off keep the alert they already had');
+const onlyDh = monthWith(list(0, 1));
+assert.equal(onlyDh.row.value, '0 + 1 DH');
+assert.deepEqual(onlyDh.about, ['Quantidade mensal de folgas abaixo do patamar mínimo']);
+const tenDh = monthWith(list(10, 1));
+assert.equal(tenDh.row.state, 'ok', 'ten proven days off do not need the DH');
+assert.deepEqual(tenDh.about, []);
+
+// Month and year edges: only dates of the open month, whatever else the previous roster holds.
+const yearEdge = lateStart(); yearEdge.month = 1; yearEdge.days = yearEdge.days.map(day => ({ ...day, month: 1, date: day.date.replace('/03/', '/01/') }));
+const decemberDay = (date, code) => ({ ...coded(1, code), date });
+const december = { ...roster({}), month: 12, year: YEAR - 1, days: [decemberDay(`30/12/${YEAR - 1}`, 'DO'), decemberDay(`31/12/${YEAR - 1}`, 'DH'), decemberDay(`01/01/${YEAR}`, 'DH'), decemberDay(`02/01/${YEAR}`, 'DO'), decemberDay(`03/01/${YEAR}`, 'DO'), decemberDay(`01/02/${YEAR}`, 'DO')] };
+const edge = count(yearEdge, [december]);
+assert.equal(edge.row.value, '10 + 1 DH (3 da escala anterior)');
+assert.deepEqual(edge.metrics.daysOffMissingDates, []);
 
 const few = lateStart(); few.days = few.days.map(day => day.type === 'DO' && day.dayNumber > 14 ? work(day.dayNumber) : day);
 assert.deepEqual(count(few).about, ['Quantidade mensal de folgas abaixo do patamar mínimo'], '4 + 3 unread days stay below the floor: still a violation');

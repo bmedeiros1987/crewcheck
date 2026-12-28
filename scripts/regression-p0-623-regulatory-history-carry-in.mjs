@@ -220,6 +220,25 @@ try {
   const wholeFeb = clone(lateFeb);
   wholeFeb.days = [...clone(janTail.days.slice(-3)), ...wholeFeb.days];
   assert.equal((await daysOff(wholeFeb)).totalDaysOff, 11, 'reimportação já com os dias 1 a 3 não soma a escala anterior');
+  // Duas revisões da escala anterior: vale só a mais nova, em qualquer ordem da lista.
+  const janWork = clone(janTail);
+  janWork.days[janWork.days.length - 1] = work(3);
+  const revision = { ...janSummary, id: 'jan-new', checksum: 'jan-new', createdAt: '2032-02-02T12:00:00.000Z' };
+  for (const listed of [[febSummary, janSummary, revision], [revision, janSummary, febSummary]]) {
+    const opened = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/rosters?')) return json({ ok: true, rosters: listed });
+      const id = ['jan-new', 'jan-id'].find((value) => url.includes(`/api/rosters/${value}`));
+      if (!id) return json({ ok: false }, 404);
+      opened.push(id);
+      return json({ ok: true, data: { roster: id === 'jan-new' ? janWork : janTail, compliance: null, gym: [] } });
+    };
+    const revised = await daysOff(lateFeb);
+    assert.equal(revised.totalDaysOff, 10, 'a revisão mais nova diz trabalho no dia 3');
+    assert.equal(revised.daysOffYearEnd, 1, 'a DH fica identificada à parte');
+    assert.ok(!opened.includes('jan-id'), 'a revisão antiga nem é lida');
+  }
   globalThis.fetch = serve([febSummary, { ...janSummary, crewId: 'BP87654321' }], { ...janTail, crewId: 'BP87654321' });
   const otherCrew = await daysOff(lateFeb);
   assert.equal(otherCrew.totalDaysOff, 8, 'escala de outra pessoa nunca completa a contagem');
