@@ -11,7 +11,7 @@ await build({ entryPoints: ['client/src/lib/complianceEngine.ts'], bundle: true,
 const { analyzeCompliance } = await import(outfile);
 
 const YEAR = 2032, MONTH = 3, pad = value => String(value).padStart(2, '0');
-const base = day => ({ date: `${pad(day)}/03/${YEAR}`, dayNumber: day, month: MONTH, year: YEAR, dayOfWeek: '', legs: [], dutyReport: null, dutyDebrief: null, dutyHours: null, flyingHours: null, rawText: '', pairingCode: '' });
+const base = day => ({ date: `${pad(day)}/03/${YEAR}`, dayNumber: day, month: MONTH, year: YEAR, dayOfWeek: '', base: 'GRU', legs: [], dutyReport: null, dutyDebrief: null, dutyHours: null, flyingHours: null, rawText: '', pairingCode: '' });
 const off = (day, clock = null, code = 'DO') => ({ ...base(day), type: code, pairingCode: code, freeDayStartEvidence: { date: base(day).date, code, clock, clockSource: clock ? 'published' : 'absent',
   utcOffsetMinutes: null, timeZoneSource: 'unknown', tokenExcerpt: `${code} ${clock || ''}`.trim(), origin: 'AIMS published rest tokens', convertedDocument: false } });
 const duty = (day, report, debrief, extra = {}) => ({ ...base(day), type: 'CRM', pairingCode: 'CRM', dutyReport: report, dutyDebrief: debrief, dutyReportSource: 'published', dutyDebriefSource: 'published', ...extra });

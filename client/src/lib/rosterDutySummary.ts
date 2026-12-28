@@ -115,7 +115,7 @@ export function defaultComposition(legs: ReadonlyArray<{ aircraftType?: string; 
 export function gatedDutyAssessment(context: Context, form: AutomaticRegulationForm, profile?: LegalProfileSummary | null) {
   const assessment = regulationAutomaticAssessment(context, form, profile);
   const toConfirm: string[] = [], unsupported: string[] = [];
-  if (!form.presentation) toConfirm.push('apresentação publicada');
+  if (!form.presentation) toConfirm.push(context.scoped && !context.startProven ? 'se a apresentação está na hora local ou de Brasília' : 'apresentação publicada');
   if (!form.operation) toConfirm.push('tipo de voo');
   if (form.workTypes.some(type => !['OP', 'PS'].includes(type.toUpperCase()))) toConfirm.push('função em cada etapa');
   if (!form.composition) toConfirm.push('composição da tripulação');
@@ -138,7 +138,7 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
   const { choiceKey, choice, scope, form, delayEvidence, unverifiedDelay, legs } = dutyScenario(context, event.canonical.journeyId, choices, delays);
   const { assessment, toConfirm, unsupported, limited } = gatedDutyAssessment(context, form, profile);
   const dutyEnd = civil(assessment.projectedDutyEnd) || context.form.plannedEnd, dutyTimeLimit = limited ? civil(assessment.normalDutyEnd) : '';
-  const night = nightCap(events, event.canonical.journeyId, context.form.presentation || legs[0]?.departure || '', dutyEnd, dutyTimeLimit, profile);
+  const night = nightCap(events, event.canonical.journeyId, context.form.presentation || (context.startProven ? legs[0]?.departure : '') || '', dutyEnd, dutyTimeLimit, profile);
   const cut = night && context.legs.at(-1)?.workType?.toUpperCase() === 'OP' && context.form.postFlight ? shift(night.end, -Number(context.form.postFlight)) : '';
   return {
     journeyId: event.canonical.journeyId,

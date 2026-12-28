@@ -21,7 +21,8 @@ function day(date, dutyReport, dutyDebrief, legs, extra = {}) {
   const [dayNumber, month, year] = date.split('/').map(Number);
   return { date, dayNumber, month, year, dayOfWeek: '', type: 'VOO', pairingCode: legs[0]?.flightNumber || '',
     dutyReport, dutyDebrief, dutyHours: null, flyingHours: null, isNextDay: false, hotel: null,
-    base: 'AAA', rawText: '', legs, ...extra };
+    // Fictitious airports have no reviewed zone, so the fixture states the printed clock.
+    base: 'AAA', rawText: '', clockBasis: 'brasilia', legs, ...extra };
 }
 const roster = (days, extra = {}) => ({ month: 10, year: 2099, base: 'AAA', rank: 'CCM', rawText: '', days, ...extra });
 const simple = () => roster([day('06/10/2099', '05:00', '08:35', [leg('ONE', 'AAA', 'BBB', '06:00', '08:00')])]);
@@ -119,6 +120,24 @@ test('missing, departure-equal or unsafe arrival-equal presentation never opens 
     assert.equal(result.duty.legs[0].departureAt, '2099-10-06T09:00:00.000Z');
     assert.equal(plan(candidate({ preview: result, authority: authorityFor(source) })).eligible, false);
   }
+});
+
+test('an unproven printed clock never opens a briefing window', () => {
+  const at = (origin, clockBasis) => {
+    const source = roster([day('06/10/2099', '05:00', '08:35', [leg('ONE', origin, 'GRU', '06:00', '08:00')], { base: origin, clockBasis })], { base: origin });
+    return { source, result: build(source) };
+  };
+  // No reviewed zone, or a zone away from Brasilia: the instant depends on the clock.
+  for (const origin of ['AAA', 'MAO']) {
+    const { source, result } = at(origin, undefined);
+    assert.equal(result.duty.presentationAt, null, origin);
+    assert.equal(result.window.state, 'presentation-unconfirmed', origin);
+    assert.equal(result.window.opensAt, null, origin);
+    assert.equal(plan(candidate({ preview: result, authority: authorityFor(source) })).eligible, false, origin);
+  }
+  // Same instant under every clock, or a clock stated by the source.
+  assert.equal(at('BSB', undefined).result.duty.presentationAt, '2099-10-06T08:00:00.000Z');
+  assert.equal(at('MAO', 'brasilia').result.duty.presentationAt, '2099-10-06T08:00:00.000Z');
 });
 
 test('missing or arrival-equal debrief remains a planned arrival without a confirmed duty end', () => {
@@ -636,7 +655,8 @@ test('runtime import and calls do not write, fetch, schedule timers or reach leg
   const moduleSource = readFileSync(moduleUrl, 'utf8');
   assert.doesNotMatch(moduleSource, /telegram-fast-ack|setInterval\s*\(|setTimeout\s*\(|process\.env/);
   const imports = [...moduleSource.matchAll(/(?:import|export)\s[^;]*?from\s*['"]([^'"]+)['"]/g)].map(match => match[1]);
-  const allowed = new Set(['node:crypto', './generated/canonicalRoster.mjs', './generated/rosterPublicationReview.mjs', './journey-programs.mjs', '../weather/critical-observation.mjs']);
+  // rosterClockBasis: pure reading of the printed clock; the probe below still proves no side effect.
+  const allowed = new Set(['node:crypto', './generated/canonicalRoster.mjs', './generated/rosterClockBasis.mjs', './generated/rosterPublicationReview.mjs', './journey-programs.mjs', '../weather/critical-observation.mjs']);
   assert.ok(imports.every(item => allowed.has(item)), `unexpected runtime dependency: ${imports.join(', ')}`);
   const generated = new URL('../../server/concierge/generated/', import.meta.url);
   const metadata = () => readdirSync(generated).sort().map(name => [name, statSync(new URL(name, generated)).mtimeMs]);

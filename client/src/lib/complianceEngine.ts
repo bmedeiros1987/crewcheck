@@ -13,6 +13,7 @@ import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type Le
 import { getRosterCodeDefinition } from './rosterCodes';
 import { buildCanonicalRosterEvents, type CanonicalRosterEvent } from './canonicalRoster';
 import { measureCanonicalDuty } from './canonicalDutyMeasurement';
+import { dayClockProven, printedGapProven, withRosterClockBasis } from './rosterClockBasis';
 import {
   // Importado sob alias de propósito: no estado preparado, o passo v14.3.95
   // injeta dentro de `analyzeCompliance` um `const competenceKey` que é uma
@@ -560,6 +561,13 @@ export function getCanonicalWorkHoursTotal(roster: CrewRoster): number | null {
   for (const event of groups.values()) {
     const group = events.filter(candidate => candidate.journeyId === event.journeyId && candidate.kind === event.kind);
     const measurement = measureCanonicalDuty(events, event.id);
+    // Proven duration with unproven instants: it counts only when no reading of the clock can leave the month.
+    if (measurement?.state === 'available' && !(measurement.start && measurement.end)
+      && group.every(candidate => Date.parse(candidate.startDateTime) >= monthStart + 24 * 60 * 60_000 && Date.parse(candidate.endDateTime) < monthEnd - 24 * 60 * 60_000)) {
+      touched = true;
+      minutes += measurement.minutes!;
+      continue;
+    }
     if (measurement?.state !== 'available' || !measurement.start || !measurement.end) {
       // Missing boundaries can reach an adjacent competence; never silently
       // omit them because only the flight timestamps fall outside the month.
@@ -704,6 +712,8 @@ function getRestBetween(prev: RosterDay, next: RosterDay): number | null {
 /** Exact minutes: one decimal of an hour would turn 11h58 into 12h and hide a short rest. */
 function getRestMinutesBetween(prev: RosterDay, next: RosterDay): number | null {
   if (!prev.dutyDebrief || !next.dutyReport) return null;
+  // Relógios de fontes diferentes, ou sem fuso comprovado, não podem ser subtraídos.
+  if (!printedGapProven(prev, next)) return null;
 
   const prevDate = parseDate(prev.date);
   const nextDate = parseDate(next.date);
@@ -1445,6 +1455,8 @@ export function getPublishedDutyLimitReference(day: RosterDay, profile?: LegalPr
 
 export function getPublishedDutyLimitSummary(day: RosterDay, profile?: LegalProfileSummary | null): PublishedDutyLimitSummary | null {
   if (!day || day.type !== 'VOO') return null;
+  // A linha da Tabela B.1 depende da hora de início: sem relógio comprovado não há limite a afirmar.
+  if (!dayClockProven(day, 'start')) return null;
   const startTime = getFirstOperationalStart(day).time;
   const sectors = Math.max(1, day.legs?.length || 1);
   const limit = applyMostRestrictiveDutyLimit(getRbac117B1SimpleDutyLimit(startTime, sectors), profile);
@@ -1950,6 +1962,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     maxNightOps168h: actRules.nightOps.maxIn168h,
     maxConsecutiveNightOps: actRules.nightOps.maxConsecutive,
   };
+  roster = withRosterClockBasis(roster);
   const sortedDays = sortDays(roster.days);
 
   if (legalProfile.confidence === 'baixa') {
@@ -2146,7 +2159,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       const breakdown = getRegulatoryDutyBreakdown(day);
       const startForLimit = getFirstOperationalStart(day).time;
       const sectorsForLimit = Math.max(1, day.legs?.length || 1);
-      const b1Limit = applyMostRestrictiveDutyLimit(getRbac117B1SimpleDutyLimit(startForLimit, sectorsForLimit), legalProfile);
+      // A linha da tabela depende da hora de início, que precisa estar comprovada.
+      const b1Limit = dayClockProven(day, 'start') ? applyMostRestrictiveDutyLimit(getRbac117B1SimpleDutyLimit(startForLimit, sectorsForLimit), legalProfile) : null;
       // v11.1.91: regra padrão passa a usar a Tabela B.1 do RBAC 117 para tripulação mínima/simples.
       // Isso evita o erro de usar 16h como régua genérica; 16h só aparece com evidência de composta/revezamento/GRF/interrompida.
       if (breakdown.dutyMinutes !== null && b1Limit) {
