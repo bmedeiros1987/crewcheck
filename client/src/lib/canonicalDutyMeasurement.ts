@@ -38,7 +38,7 @@ function clockNear(event: CanonicalRosterEvent, value: string, direction: 'befor
 /** One end of the duty with the clock that printed it. */
 function clockPoint(event: CanonicalRosterEvent, side: 'start' | 'end', at: number): ClockPoint {
   return { at: event.clockUnproven?.includes(side) ? NaN : at, station: side === 'start' ? event.origin : event.destination,
-    basis: event.publishedDay.clockBasis, source: clockSource(event.publishedDay.date) };
+    basis: event.publishedDay.clockBasis, source: clockSource(event.publishedDay) };
 }
 
 /** Read the selected canonical journey. Ground remains inside its elapsed span;
