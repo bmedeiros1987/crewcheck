@@ -60,3 +60,15 @@ test('relógio desconhecido entre fusos não vira excesso confirmado', () => {
   assert.equal(excess(zones, 'Roster Report SINTETICO 01-Oct-2032 to 31-Oct-2032').length, 0);
   assert.equal(excess(zones).length, 1);
 });
+
+test('jornada longa até estação sem fuso revisado: sem alerta nem margem; com Brasília declarada, o mesmo par alerta', () => {
+  const away = day('07:00', [...four.slice(0, 3), leg(9116, 'GRU', '18:15', 'ZZZ', '20:00')], '20:30');
+  const REPORT = 'Roster Report SINTETICO 01-Oct-2032 to 31-Oct-2032';
+  const about = rawText => analyze(away, rawText).alerts.filter(alert => /^Jornada (?:acima|próxima)/.test(alert.title));
+  assert.equal(about(REPORT).length, 0);
+  assert.notEqual(analyze(away, REPORT).checks.find(item => item.key === 'duty').state, 'above');
+  const [declared, ...others] = about(AIMS);
+  assert.equal(others.length, 0);
+  assert.equal(declared.classification, 'confirmada');
+  assert.equal(check(away), 'above');
+});
