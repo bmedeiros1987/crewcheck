@@ -54,7 +54,7 @@ export function loadClientModules({ files, stubs = {}, expose = {}, prefix = 'cr
     const compiledPath = path.join(dir, `${name}.js`);
     if (!fs.existsSync(compiledPath)) continue;
     // Regras compartilhadas com o servidor (`shared/*.mjs`) entram no mesmo grafo, com o código real.
-    const body = fs.readFileSync(compiledPath, 'utf8').replace(/require\("\.\.\/\.\.\/\.\.\/shared\/([A-Za-z0-9_-]+)\.mjs"\)/g, (original, shared) => {
+    const body = fs.readFileSync(compiledPath, 'utf8').replace(/require\("(?:\.\.\/\.\.\/\.\.\/shared|\.)\/([A-Za-z0-9_-]+)\.mjs"\)/g, (original, shared) => {
       const sourcePath = path.join(ROOT, 'shared', `${shared}.mjs`);
       if (!fs.existsSync(sourcePath)) return original;
       if (!emitted.has(shared)) {
