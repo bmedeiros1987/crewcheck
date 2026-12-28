@@ -112,23 +112,26 @@ const bundles = ['CrewCheck-mobile-AAB', 'CrewCheck-WearOS-AAB', 'CrewCheck-Watc
 const stepScript = (source, name) => {
   const step = source.split(`      - name: ${name}\n`)[1]?.split(/\n      - |\n  \S/)[0];
   assert.ok(step, 'gate step missing: ' + name);
-  return step.split('        run: |\n')[1].replace(/^ {10}/gm, '').replaceAll('${{ steps.resolve.outputs.run_id }}', '1').replace(/\$\{\{[^}]*\}\}/g, 'synthetic');
+  return step.split('        run: |\n')[1].replace(/^ {10}/gm, '');
 };
 const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-gate-'));
 fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh
+echo "$*" >> "$FAKE_CALLS"
 case "$*" in
   */artifacts*) printf '%s' "$FAKE_ARTIFACTS" ;;
   *head_repository*) printf '%s' "$FAKE_RUN" | jq -r "$4" ;;
   *.conclusion*) echo "$FAKE_CONCLUSION" ;;
   *.path*) echo .github/workflows/android.yml ;;
+  *workflow_runs*) echo "$FAKE_LATEST" ;;
   *) echo synthetic ;;
 esac
 `, { mode: 0o755 });
-const passes = (script, conclusion, artifacts, run = {}) => spawnSync('bash', ['-c', script], { env: {
-  PATH: `${fakeBin}:${process.env.PATH}`, REPOSITORY: 'owner/app', GITHUB_REPOSITORY: 'owner/app', GITHUB_RUN_ID: '1', GITHUB_SHA: 'commit-b', FAKE_RUN: JSON.stringify(run),
-  GITHUB_OUTPUT: path.join(fakeBin, 'output'), GITHUB_STEP_SUMMARY: path.join(fakeBin, 'summary'),
-  BUILD_RESULT: conclusion, FAKE_CONCLUSION: conclusion, FAKE_ARTIFACTS: JSON.stringify({ artifacts }),
-} }).status === 0;
+const execute = (script, conclusion, artifacts, run = {}, extra = {}) => spawnSync('bash', ['-c', script], { env: {
+  PATH: `${fakeBin}:${process.env.PATH}`, REPOSITORY: 'owner/app', GITHUB_REPOSITORY: 'owner/app', GITHUB_RUN_ID: '1', GITHUB_SHA: 'commit-b', FAKE_RUN: JSON.stringify(run), RUN_ID: '1', RUN_URL: 'synthetic', RUN_HEAD_SHA: 'synthetic',
+  FAKE_CALLS: path.join(fakeBin, 'calls'), GITHUB_OUTPUT: path.join(fakeBin, 'output'), GITHUB_STEP_SUMMARY: path.join(fakeBin, 'summary'),
+  BUILD_RESULT: conclusion, FAKE_CONCLUSION: conclusion, FAKE_ARTIFACTS: JSON.stringify({ artifacts }), ...extra,
+}, encoding: 'utf8' });
+const passes = (...args) => execute(...args).status === 0;
 try {
   const complete = bundles.map(name => ({ name, expired: false, size_in_bytes: 1 }));
   const mainResult = stepScript(gate, 'Confirm Android workflow succeeded'), mainBundles = stepScript(gate, 'Verify complete bundle set from the signed workflow');
@@ -157,5 +160,23 @@ try {
     ['run of a fork', { head_repository: { full_name: 'fork/app' } }],
     ['run whose repository was deleted', { head_repository: null }],
   ]) assert.equal(passes(sameCommit, 'success', complete, { ...runOfB, ...change }), false, `manual: ${label} proves nothing about commit B`);
+  // The typed run ID is data: it is checked before any use and never becomes part of a script.
+  for (const [name, source] of [['gate', gate], ['build check', android.split('\n  verify-signed-bundles:\n')[1].split(/\n  \w/)[0]]]) {
+    for (const block of source.split('        run: |\n').slice(1)) assert.doesNotMatch(block.split(/\n {0,9}\S/)[0], /\$\{\{/, `${name}: no expression inside a script`);
+  }
+  const resolve = stepScript(gate, 'Resolve Android workflow run');
+  const typed = (value, latest = '77') => {
+    for (const file of ['calls', 'output', 'injected']) fs.rmSync(path.join(fakeBin, file), { force: true });
+    const ok = passes(resolve, 'success', complete, {}, { MANUAL_RUN_ID: value, FAKE_LATEST: latest });
+    const read = file => fs.existsSync(path.join(fakeBin, file)) ? fs.readFileSync(path.join(fakeBin, file), 'utf8') : '';
+    return { ok, output: read('output'), calls: read('calls'), injected: fs.existsSync(path.join(fakeBin, 'injected')) };
+  };
+  assert.deepEqual(typed('123'), { ok: true, output: 'run_id=123\n', calls: '', injected: false });
+  assert.equal(typed('').output, 'run_id=77\n', 'without an ID, the run of this commit is looked up');
+  const mark = `touch ${path.join(fakeBin, 'injected')}`;
+  for (const value of ['abc', '1 2', '-1', '1/../2', '1\nhead_sha=commit-b', `1'; ${mark}; '`, `$(${mark})`, `1;${mark}`, '`' + mark + '`']) {
+    assert.deepEqual(typed(value), { ok: false, output: '', calls: '', injected: false }, 'refused before any use: ' + JSON.stringify(value));
+  }
+  assert.equal(typed('', 'null').ok, false);
 } finally { fs.rmSync(fakeBin, { recursive: true, force: true }); }
 console.log('PASS: Priority 0 evidence is part of each build, on its own commit; a manual re-check refuses runs of any other commit');

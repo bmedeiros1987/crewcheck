@@ -38,6 +38,10 @@ jobs:
           set -euo pipefail
 
           run_id="${MANUAL_RUN_ID:-}"
+          if [[ -n "$run_id" && ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo '::error title=ID inválido::O ID da execução Android aceita só números.'
+            exit 1
+          fi
           if [[ -z "$run_id" ]]; then
             run_id="$(gh api "/repos/${REPOSITORY}/actions/workflows/android.yml/runs?branch=main&head_sha=${GITHUB_SHA}&status=completed&per_page=1" --jq '.workflow_runs[0].id // empty')"
           fi
@@ -47,53 +51,63 @@ jobs:
             exit 1
           fi
 
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo '::error title=ID inválido::O GitHub não devolveu um ID de execução válido.'
+            exit 1
+          fi
+
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "Validando execução Android $run_id"
 
       - name: Confirm Android workflow succeeded
         id: run
         shell: bash
+        env:
+          RUN_ID: ${{ steps.resolve.outputs.run_id }}
         run: |
           set -euo pipefail
-          run_id='${{ steps.resolve.outputs.run_id }}'
-          conclusion="$(gh api "/repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.conclusion // empty')"
-          html_url="$(gh api "/repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.html_url // empty')"
-          head_sha="$(gh api "/repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.head_sha // empty')"
+          conclusion="$(gh api "/repos/${REPOSITORY}/actions/runs/${RUN_ID}" --jq '.conclusion // empty')"
+          html_url="$(gh api "/repos/${REPOSITORY}/actions/runs/${RUN_ID}" --jq '.html_url // empty')"
+          head_sha="$(gh api "/repos/${REPOSITORY}/actions/runs/${RUN_ID}" --jq '.head_sha // empty')"
 
           echo "conclusion=$conclusion" >> "$GITHUB_OUTPUT"
           echo "html_url=$html_url" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
 
           if [[ "$conclusion" != 'success' ]]; then
-            echo "::error title=Build Android bloqueado::A execução ${run_id} terminou como '${conclusion:-desconhecido}'. Abra os logs, corrija a primeira etapa vermelha e execute novamente o workflow Android."
+            echo "::error title=Build Android bloqueado::A execução ${RUN_ID} terminou como '${conclusion:-desconhecido}'. Abra os logs, corrija a primeira etapa vermelha e execute novamente o workflow Android."
             exit 1
           fi
 
       - name: Confirm the run belongs to this commit of main
         shell: bash
+        env:
+          RUN_ID: ${{ steps.resolve.outputs.run_id }}
         run: |
           set -euo pipefail
-          run_id='${{ steps.resolve.outputs.run_id }}'
-          origin="$(gh api "/repos/${REPOSITORY}/actions/runs/${run_id}" --jq '[.head_sha, .head_branch, .head_repository.full_name, (.event | IN("push", "workflow_dispatch"))] | map(tostring) | join(" ")')"
+          origin="$(gh api "/repos/${REPOSITORY}/actions/runs/${RUN_ID}" --jq '[.head_sha, .head_branch, .head_repository.full_name, (.event | IN("push", "workflow_dispatch"))] | map(tostring) | join(" ")')"
           if [[ "$origin" != "${GITHUB_SHA} main ${REPOSITORY} true" ]]; then
-            echo "::error title=Execução de outro commit::A execução ${run_id} não prova o commit ${GITHUB_SHA} da main. Use uma execução deste commit."
+            echo "::error title=Execução de outro commit::A execução ${RUN_ID} não prova o commit ${GITHUB_SHA} da main. Use uma execução deste commit."
             exit 1
           fi
 
       - name: Verify complete bundle set from the signed workflow
         shell: bash
+        env:
+          RUN_ID: ${{ steps.resolve.outputs.run_id }}
+          RUN_URL: ${{ steps.run.outputs.html_url }}
+          RUN_HEAD_SHA: ${{ steps.run.outputs.head_sha }}
         run: |
           set -euo pipefail
-          run_id='${{ steps.resolve.outputs.run_id }}'
-          gh api "/repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.path' | grep -Fx '.github/workflows/android.yml'
-          artifacts_json="$(gh api "/repos/${REPOSITORY}/actions/runs/${run_id}/artifacts?per_page=100")"
+          gh api "/repos/${REPOSITORY}/actions/runs/${RUN_ID}" --jq '.path' | grep -Fx '.github/workflows/android.yml'
+          artifacts_json="$(gh api "/repos/${REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100")"
           for artifact in CrewCheck-mobile-AAB CrewCheck-WearOS-AAB CrewCheck-WatchFace-AAB CrewCheck-verified-play-bundles; do
             jq -e --arg name "$artifact" '[.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes > 0)] | length == 1' <<< "$artifacts_json"
           done
           {
             echo '### Verified Android store bundles'
             echo 'Mobile, Wear OS, watch face and manifest/signature evidence are present in the same successful build.'
-            echo 'Commit: `${{ steps.run.outputs.head_sha }}`'
-            echo 'Run: ${{ steps.run.outputs.html_url }}'
+            echo "Commit: \`${RUN_HEAD_SHA}\`"
+            echo "Run: ${RUN_URL}"
             echo 'This gate does not publish any release.'
           } >> "$GITHUB_STEP_SUMMARY"
