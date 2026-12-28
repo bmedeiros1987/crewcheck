@@ -13,7 +13,8 @@ try {
    .replace("import { isAimsFormat, parseAimsRoster } from './aimsParser';",'const isAimsFormat=()=>false;const parseAimsRoster=()=>({days:[]});')
    .replace("import { getRosterCodeDefinition, isKnownRosterCode } from './rosterCodes';",'const getRosterCodeDefinition=()=>null;const isKnownRosterCode=()=>false;')
    .replace("import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';","const pdfWorkerUrl='';")
-   .replace("import { normalizeRosterDays } from './canonicalRoster';",'const normalizeRosterDays=x=>x;');
+   .replace("import { normalizeRosterDays } from './canonicalRoster';",'const normalizeRosterDays=x=>x;')
+   .replace("import { keepPublishedRestWindows } from './freeDayStartEvidence';", 'const keepPublishedRestWindows = roster => roster;');
   source+='\nexport {parseTransposedFlightGroup};';
   fs.writeFileSync(path.join(parserDir,'crewOccurrenceAssociation.js'),ts.transpileModule(fs.readFileSync('client/src/lib/crewOccurrenceAssociation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText);
   const file=path.join(parserDir,'parser.cjs');fs.writeFileSync(file,ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText);
