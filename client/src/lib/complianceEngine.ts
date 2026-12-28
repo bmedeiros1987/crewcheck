@@ -13,6 +13,7 @@ import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type Le
 import { getRosterCodeDefinition } from './rosterCodes';
 import { buildCanonicalRosterEvents, type CanonicalRosterEvent } from './canonicalRoster';
 import { measureCanonicalDuty } from './canonicalDutyMeasurement';
+import { missingDaysText, monthDaysOffCoverage } from './monthDaysOff';
 import { dayClockProven, printedGapProven, withRosterClockBasis } from './rosterClockBasis';
 import {
   // Importado sob alias de propósito: no estado preparado, o passo v14.3.95
@@ -74,6 +75,10 @@ export interface Metrics {
   totalDutyHours: number | null;
   maxDutyHoursMonth: number;
   totalDaysOff: number;
+  /** Parte de `totalDaysOff` lida na escala anterior: dias do começo do mês que a escala ativa não traz. */
+  daysOffFromPreviousRoster?: number;
+  /** Dias do mês sem registro em nenhuma das escalas lidas: com eles, `totalDaysOff` é parcial. */
+  daysOffMissingDates?: string[];
   minDaysOffRequired: number;
   totalStandby: number;
   maxStandbyMonth: number;
@@ -2390,14 +2395,24 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   // jornada por programação, repouso real, reserva/sobreaviso com acionamento e
   // madrugada, evitando travar a confiança com totais mensais contaminados.
 
-  if (metrics.totalDaysOff < limits.minDaysOffFallback) {
+  // A escala ativa pode começar depois do dia 1º: as folgas desses dias vêm da escala anterior da mesma pessoa.
+  const daysOffCoverage = monthDaysOffCoverage(roster, regulatoryHistory, isFormalDayOff, isEmptyCalendarDay);
+  metrics.totalDaysOff += daysOffCoverage.carried.length;
+  metrics.daysOff += daysOffCoverage.carried.length;
+  metrics.restDays += daysOffCoverage.carried.length;
+  metrics.daysOffFromPreviousRoster = daysOffCoverage.carried.length;
+  metrics.daysOffMissingDates = daysOffCoverage.missing;
+  // Falta de folga só é afirmada quando nem os dias sem registro, todos de folga, chegariam ao mínimo.
+  const mostDaysOffPossible = metrics.totalDaysOff + daysOffCoverage.missing.length;
+
+  if (mostDaysOffPossible < limits.minDaysOffFallback) {
     pushAlert(alerts, {
       severity: 'error',
       title: 'Quantidade mensal de folgas abaixo do patamar mínimo',
       description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal: ${limits.minDaysOffRequired}; piso de exceção usado como crítico: ${limits.minDaysOffFallback}.`,
       legalReference: actRules.daysOff.minimumLegalReference,
     });
-  } else if (metrics.totalDaysOff < limits.minDaysOffRequired) {
+  } else if (mostDaysOffPossible < limits.minDaysOffRequired) {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Quantidade mensal de folgas abaixo do parâmetro principal',
@@ -2405,9 +2420,22 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       details: 'Pode haver redução para 9 em hipótese específica; confirmar ACT, enquadramento e proporcionalidade.',
       legalReference: actRules.daysOff.minimumLegalReference,
     });
+  } else if (metrics.totalDaysOff < limits.minDaysOffRequired) {
+    const missing = daysOffCoverage.missing;
+    pushAlert(alerts, {
+      severity: 'warning',
+      code: 'DAYS_OFF_DATA_GAP',
+      title: 'Contagem de folgas do mês incompleta',
+      description: `${metrics.totalDaysOff} folga(s) identificada(s), mas ${missing.length} dia(s) do mês não aparecem nas escalas lidas (${missingDaysText(missing)}).`,
+      details: 'Pendência de dados: não é irregularidade confirmada. Dia sem registro não é contado como folga nem como trabalho.',
+      confidence: 'media',
+      classification: 'dados_insuficientes',
+      actionable: false,
+      legalReference: actRules.daysOff.minimumLegalReference,
+    });
   }
 
-  if (metrics.totalDaysOff === 9) {
+  if (metrics.totalDaysOff === 9 && !daysOffCoverage.missing.length) {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Escala publicada com 9 folgas — verificar adesão e indenização ACT',

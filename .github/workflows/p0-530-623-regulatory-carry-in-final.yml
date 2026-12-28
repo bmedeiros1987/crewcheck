@@ -5,6 +5,7 @@ on:
     paths:
       - 'client/src/lib/complianceEngine.ts'
       - 'client/src/lib/databaseClient.ts'
+      - 'client/src/lib/monthDaysOff.ts'
       - 'client/src/lib/rollingFlightHours.ts'
       - 'client/src/pages/Home.tsx'
       - 'scripts/v139/apply.mjs'

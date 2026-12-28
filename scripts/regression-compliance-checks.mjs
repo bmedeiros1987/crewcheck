@@ -42,6 +42,44 @@ for (const key of ['week', 'month', 'rest']) assert.equal(estimated.row(key).sta
 const short = analyze(days([2, 3], day => duty(day, '08:00', '16:00')), 20);
 for (const key of ['month', 'days-off', 'single-off']) { assert.equal(short.row(key).state, 'partial', key); assert.match(short.row(key).note, /não mostra 11 dias/); }
 
+// Days off of the month when the open roster starts on day 4 and days 1 to 3 are at the end of the previous one.
+const work = day => duty(day, '08:00', '14:00');
+const OFFS = [6, 7, 13, 14, 20, 21, 27, 28];
+const lateStart = () => { const plan = roster(Object.fromEntries(Array.from({ length: 31 }, (_, index) => index + 1).filter(day => !OFFS.includes(day)).map(day => [day, work(day)]))); return { ...plan, days: plan.days.slice(3) }; };
+const coded = (day, code) => ({ ...off(day), type: code === 'DO' ? 'DO' : 'OTHER', pairingCode: code });
+const previous = extra => ({ ...roster({}), month: MONTH - 1, days: [{ ...off(28), date: `28/02/${YEAR}`, month: 2 }, { ...off(29), date: `29/02/${YEAR}`, month: 2 }, ...extra] });
+const count = (active, history = []) => { const before = JSON.stringify([active, history]); const result = analyzeCompliance(active, 'auto', history); assert.equal(JSON.stringify([active, history]), before, 'the count never changes a roster'); return { ...result, row: result.checks.find(check => check.key === 'days-off'), about: result.alerts.filter(alert => /folgas/i.test(alert.title) && !/sábado/.test(alert.title)).map(alert => alert.code || alert.title) }; };
+
+const alone = count(lateStart());
+assert.equal(alone.metrics.totalDaysOff, 8);
+assert.deepEqual(alone.about, ['DAYS_OFF_DATA_GAP'], 'three unread days could reach the minimum: a gap, not a violation');
+assert.equal(alone.row.state, 'partial');
+assert.match(alone.row.note, /Contagem incompleta\. A escala não mostra 3 dias do mês: 01\/03 a 03\/03\./);
+
+const lead = [coded(1, 'DH'), coded(2, 'DO'), coded(3, 'DO')];
+const joined = count(lateStart(), [previous(lead)]);
+assert.equal(joined.metrics.totalDaysOff, 11, 'DH + DO + DO of days 1 to 3; February days off stay out');
+assert.equal(joined.metrics.daysOffFromPreviousRoster, 3);
+assert.deepEqual(joined.about, []);
+assert.equal(joined.row.state, 'ok');
+assert.equal(joined.row.value, '11 (3 da escala anterior)');
+assert.equal(joined.metrics.totalStandby, alone.metrics.totalStandby);
+assert.equal(joined.metrics.totalDutyHours, alone.metrics.totalDutyHours, 'only days off are carried');
+
+assert.equal(count(lateStart(), [previous([...lead, ...lead]), previous(lead)]).metrics.totalDaysOff, 11, 'one per date, however many copies');
+const overlap = lateStart(); overlap.days.unshift(off(3));
+assert.equal(count(overlap, [previous(lead)]).metrics.totalDaysOff, 11, 'a date the open roster shows is not added again');
+const flown = lateStart(); flown.days.unshift(work(1));
+const flownCount = count(flown, [previous(lead)]);
+assert.equal(flownCount.metrics.totalDaysOff, 8, 'history never fills a gap after the first published day');
+assert.match(flownCount.row.note, /2 dias do mês: 02\/03 a 03\/03/);
+assert.equal(count(lateStart(), [previous([coded(2, 'DO'), work(3)])]).metrics.totalDaysOff, 9, 'work is read as work');
+assert.match(count(lateStart(), [previous([coded(2, 'DO'), work(3)])]).row.note, /1 dia do mês: 01\/03\./, 'an unread day is never a day off');
+assert.equal(count(lateStart(), [previous([])]).metrics.totalDaysOff, 8, 'a previous roster without those days changes nothing');
+
+const few = lateStart(); few.days = few.days.map(day => day.type === 'DO' && day.dayNumber > 14 ? work(day.dayNumber) : day);
+assert.deepEqual(count(few).about, ['Quantidade mensal de folgas abaixo do patamar mínimo'], '4 + 3 unread days stay below the floor: still a violation');
+
 const rest = analyze({ 2: duty(2, '12:00', '22:00'), 3: duty(3, '08:00', '14:00') });
 assert.equal(rest.row('rest').state, 'above', '10 h of rest');
 const standbys = analyze(days([1, 3, 5, 7, 9, 11, 13, 15, 17], day => duty(day, '08:00', '14:00', 'HSB')));
