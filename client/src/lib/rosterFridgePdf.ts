@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { CrewRoster, RosterDay } from './pdfParser';
 import { addCrewCheckPdfLogo } from './brand';
-import { capturePublishedFreeDayStart } from './freeDayStartEvidence';
+import { capturePublishedFreeDayStart, publishedRestWindowInRow, publishedRestWindowOf } from './freeDayStartEvidence';
 import { AIMS_FLIGHT_ROLE_SOURCE, TICKET_FLIGHT_ROLE_SOURCE } from './flightRoleEvidence';
 
 export class RosterFridgeValidationError extends Error {}
@@ -27,6 +27,20 @@ function restClock(day: RosterDay): string[] {
     ? `UTC${offset! < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offset!) / 60)).padStart(2, '0')}:${String(Math.abs(offset!) % 60).padStart(2, '0')}` : 'fuso não informado';
   return [`Início folga ${e.clock} (${zone}${e.convertedDocument ? '; fonte convertida' : ''})`];
 }
+/** Printed bounds of a day off or vacation, by the same evidence as the roster card. They are never a duty. */
+function restWindowClocks(day: RosterDay, start: string[]): string[] | null {
+  const code = String(day.pairingCode || day.type || '').trim().toUpperCase();
+  const window = legsOf(day).length ? undefined : publishedRestWindowOf(day.publishedRestWindow, code) || publishedRestWindowInRow(day.rawText, code);
+  if (!window) return null;
+  const name = code === 'VC' ? 'férias' : 'folga', bare = (clock: string) => clock.replace(/\(\+\d\)$/, '').trim();
+  const reported = day.dutyReportSource === 'published' ? day.dutyReport : null, finished = day.dutyDebriefSource === 'published' ? day.dutyDebrief : null;
+  const evidence = start.length ? day.freeDayStartEvidence?.clock : null;
+  if ([reported, evidence].some(clock => clock && clock !== window.start)) return [`Horário de ${name} não confirmado: fontes conflitantes`];
+  const conflictingEnd = finished && window.end && bare(finished) !== bare(window.end);
+  const end = conflictingEnd ? `Fim ${name} não confirmado: fontes conflitantes`
+    : window.end ? `Fim ${name} ${window.end.replace('(', ' (')}` : finished ? `Fim ${finished}` : '';
+  return [start[0] || `Início ${name} ${window.start} (fuso não informado)`, end].filter(Boolean);
+}
 function legPresentation(leg: RosterDay['legs'][number]): string | null {
   const presentation = String(leg.presentationTime || '');
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(presentation)) return null;
@@ -45,7 +59,7 @@ function publishedClocks(day: RosterDay, compact = false): string[] {
     ? `Fim ${day.dutyDebrief}${day.isNextDay && !/\(\+\d+\)/.test(day.dutyDebrief) ? ' (+1)' : ''}`
     : day.dutyDebrief ? 'Fim não confirmado' : '';
   const rest = inferred ? [] : restClock(day);
-  const clocks = [...rest, ...(rest.length ? [] : [start]), finish].filter(Boolean);
+  const clocks = (inferred ? null : restWindowClocks(day, rest)) || [...rest, ...(rest.length ? [] : [start]), finish].filter(Boolean);
   return compact && clocks.length ? [clocks.join(' / ')] : clocks;
 }
 

@@ -24,6 +24,7 @@ import{exportReport as actualExportReport,PdfExportSessionChanged}from${JSON.str
 import{analyzeCompliance}from${JSON.stringify(root + '/client/src/lib/complianceEngine.ts')};
 import{sendRosterByEmail}from${JSON.stringify(root + '/client/src/lib/emailClient.ts')};
 import{clearSession}from${JSON.stringify(root + '/client/src/lib/authClient.ts')};
+import{parseAimsRoster}from${JSON.stringify(root + '/client/src/lib/aimsParser.ts')};
 import{RosterFridgeValidationError}from${JSON.stringify(root + '/client/src/lib/rosterFridgePdf.ts')};
 const exportReport=(...args)=>{if(window.__internal)throw new TypeError('INTERNAL TECHNICAL DETAIL');return actualExportReport(...args);};
 const Brand=()=>null;${view}
@@ -35,6 +36,26 @@ window.__dense=async()=>{const dense={...roster,days:roster.days.map(day=>({...d
 window.__sixWeeks=async(count)=>{const input={...roster,month:8,year:2026,crewName:'MARIA D’AVILA – TESTE',days:Array.from({length:31},(_,i)=>({...roster.days[1],date:String(i+1).padStart(2,'0')+'/08/2026',pairingCode:'SIM – A320',legs:Array.from({length:count},(_,n)=>({...roster.days[1].legs[0],flightNumber:'QA'+(7001+n)}))}))};const pdf=await exportReport(input,compliance,[],{mode:'fridge'});return Array.from(new Uint8Array(await pdf.blob.arrayBuffer()));};
 window.__longLeg=async()=>{const input={...roster,month:8,year:2026,crewName:'JOA\u0303O SINTETICO',days:[{...roster.days[1],date:'01/08/2026',pairingCode:'VOO',legs:[1,2,3,4].map(n=>({...roster.days[1].legs[0],flightNumber:n===3?'QA12345678901234567890':'QA'+n}))}]};const pdf=await exportReport(input,compliance,[],{mode:'fridge'});return Array.from(new Uint8Array(await pdf.blob.arrayBuffer()));};
 window.__audit=async(name)=>{const day={...roster.days[0],date:'01/10/2032',type:'DO',pairingCode:'DO',legs:[],dutyReport:null,dutyDebrief:null};if(['HSB','HSBE','ASB'].includes(name))Object.assign(day,{type:name,pairingCode:name,dutyReport:'02:07',dutyDebrief:'04:00',dutyReportSource:'published',dutyDebriefSource:'published',legs:[{...roster.days[1].legs[0],presentationTime:'05:10'}]});if(name.startsWith('rest'))day.freeDayStartEvidence={date:name==='rest-mismatch'?'30/09/2032':'01/10/2032',code:'DO',clock:'01:46',clockSource:'published',utcOffsetMinutes:null,timeZoneSource:'unknown',origin:'AIMS published rest tokens',tokenExcerpt:'DO 01:46 BSB',convertedDocument:false};if(name==='rest-conflict')Object.assign(day,{dutyReport:'03:00',dutyReportSource:'published'});if(name==='rest-bad-token')day.freeDayStartEvidence.tokenExcerpt='DO 02:00 BSB';if(name==='rest-zone')Object.assign(day.freeDayStartEvidence,{utcOffsetMinutes:-180,timeZoneSource:'published'});if(name.startsWith('continuity'))Object.assign(day,{type:'LAYOVER',pairingCode:'PERNOITE 2/3',continuityInferred:true,dutyReport:'00:00',dutyDebrief:'23:59',dutyReportSource:undefined,dutyDebriefSource:undefined});if(name==='continuity-published')Object.assign(day,{dutyReport:'19:45',dutyDebrief:'06:30',dutyReportSource:'published',dutyDebriefSource:'published'});if(name==='legacy')delete day.legs;if(name==='leg-equal'||name==='leg-equal-unpadded')Object.assign(day,{type:'VOO',pairingCode:'VOO',legs:[{...roster.days[1].legs[0],departureTime:name==='leg-equal-unpadded'?'8:00':'08:00',presentationTime:'08:00'}]});const extra=name==='continuity-overflow'?{...day,type:'LAYOVER',pairingCode:'PERNOITE 2/3',continuityInferred:true,legs:[],dutyReport:null,dutyDebrief:null}:null;if(extra)Object.assign(day,{type:'VOO',pairingCode:'VOO',continuityInferred:false,legs:roster.days[1].legs.slice(0,6)});const input={...roster,days:extra?[day,extra]:[day]};const before=JSON.stringify(input);const pdf=await exportReport(input,compliance,[],{mode:'fridge'});if(JSON.stringify(input)!==before)throw new Error('source mutated');return Array.from(new Uint8Array(await pdf.blob.arrayBuffer()));};
+// The printed grid goes through the real parser before the PDF. 09, 10: day off ending the next day; 12: vacation doing the same; 14: an end at another station.
+const pdfBytes=async input=>{const before=JSON.stringify(input),pdf=await exportReport(input,compliance,[],{mode:'fridge'});if(JSON.stringify(input)!==before)throw new Error('source mutated');return Array.from(new Uint8Array(await pdf.blob.arrayBuffer()));};
+window.__restGrid=async()=>{const columns=[...Array.from({length:8},()=>'HSB 08:00 08:00 BSB BSB 20:00 20:00'),'DO 17:06 17:06 BSB (...)','(...) BSB 17:05 17:05 DO 17:06 17:06 BSB (...)','(...) BSB 17:05 17:05 HSB 18:00 18:00 BSB BSB 23:00 23:00','VC 17:06 17:06 BSB (...)','(...) BSB 17:05 17:05 DR BSB','DO 16:11 16:11 BSB (...)','(...) GRU 16:10 16:10 HSB 18:00 18:00 BSB BSB 23:00 23:00'];
+const rows=[],add=(text,x,y)=>rows.push({page:1,key:y,text,items:[{str:text,x,y,page:1,width:20}]});
+columns.forEach((column,i)=>{add(String(i+1).padStart(2,'0')+'Aug',40+i*50,760);column.split(' ').forEach((token,row)=>add(token,40+i*50,740-row*12));});
+const text=['Escala de Tripulante Convertida para padrao AIMS','Tripulante: SYNTHETIC TEST - BP: 99999999 - Base: BSB - 01/08/2032 31/08/2032',columns.map((_,i)=>String(i+1).padStart(2,'0')+'Aug').join(' '),...columns,'Timezone -3: Brasilia'].join('\\n');
+const parsed=parseAimsRoster(text,rows);return{days:parsed.days.filter(day=>/^(DO|DR|VC)$/.test(day.pairingCode)).map(day=>({date:day.date,code:day.pairingCode,window:day.publishedRestWindow||null,duty:[day.dutyReport,day.dutyDebrief]})),data:await pdfBytes(parsed)};};
+window.__restWindow=async name=>{const day={date:'10/02/2026',type:name==='vacation'?'VC':'DO',pairingCode:name==='vacation'?'VC':'DO',legs:[],dutyReport:null,dutyDebrief:null,publishedRestWindow:{start:'17:06',end:'17:05(+1)'}};
+if(name==='row')Object.assign(day,{publishedRestWindow:undefined,rawText:'10-Feb-2026 DO 17:06 BSB 17:06 BSB 17:05(+1) 17:05(+1) 0:00'});
+if(name==='unpublished')Object.assign(day,{publishedRestWindow:undefined,rawText:'Tue 10-Feb-2026 DO BSB 17:06 GRU 17:05(+1)'});
+if(name==='no-end')day.publishedRestWindow.end=null;
+if(name==='ambiguous')day.publishedRestWindow.end='17:05';
+if(name==='conflict')Object.assign(day,{dutyReport:'03:00',dutyReportSource:'published'});
+if(name==='end-conflict')Object.assign(day,{dutyDebrief:'04:00',dutyDebriefSource:'published'});
+if(name==='inferred')Object.assign(day,{continuityInferred:true});
+if(name==='duty')Object.assign(day,{type:'HSB',pairingCode:'HSB'});
+const days=[day],legs=count=>Array.from({length:count},(_,n)=>({...roster.days[1].legs[0],flightNumber:'QA'+(7001+n)}));
+if(name==='crowded')days.push({...day,type:'VOO',pairingCode:'VOO',publishedRestWindow:undefined,legs:legs(3)});
+if(name==='overflow')days.push({...day,type:'VOO',pairingCode:'VOO',publishedRestWindow:undefined,legs:legs(9)});
+return pdfBytes({...roster,month:2,year:2026,days});};
 window.__badName=()=>roster.crewName='ŁUKASZ 李';
 window.__edge=async(name)=>{const day={...roster.days[0],type:'HSB',pairingCode:'HSB',legs:[],dutyReport:'22:00',dutyDebrief:'02:00',dutyReportSource:name==='estimated'?'estimated':'published',dutyDebriefSource:name==='estimated'?'estimated':'published',isNextDay:true};const input={...roster,crewName:name==='unicode'?'ŁUKASZ 李':name==='long-name'?'NOME SINTETICO '.repeat(15):name==='too-long-name'?'NOME SINTETICO '.repeat(200):roster.crewName,days:[day]};try{const pdf=await exportReport(input,compliance,[],{mode:'fridge'});return{data:Array.from(new Uint8Array(await pdf.blob.arrayBuffer()))};}catch(error){return{error:error.message};}};
 window.__signIn=id=>{localStorage.setItem('crewcheck_auth_token','synthetic-'+id);localStorage.setItem('crewcheck_auth_user',JSON.stringify({id}));dispatchEvent(new CustomEvent('crewcheck:auth-changed'));};window.__signOut=()=>clearSession();window.prompt=()=>'qa@example.invalid';
@@ -88,6 +109,15 @@ try {
     }
     if (width === 320 && theme === 'light') {
       for (const name of ['HSB','HSBE','ASB','rest','rest-mismatch','rest-conflict','rest-bad-token','rest-zone','continuity','continuity-published','legacy','leg-equal','leg-equal-unpadded','continuity-overflow']) fs.writeFileSync(out + '/audit-' + name + '.pdf', Buffer.from(await page.evaluate(name => window.__audit(name), name)));
+      const grid = await page.evaluate(() => window.__restGrid());
+      const overnight = { start: '17:06', end: '17:05(+1)' };
+      // The text reader repeats rest codes, without clocks, in the last column of this short synthetic grid.
+      assert.ok(grid.days.filter(day => day.date.startsWith('15')).every(day => day.window === null));
+      assert.deepEqual(grid.days.filter(day => !day.date.startsWith('15')).map(({ date, code, window, duty }) => [date.slice(0, 2), code, window, duty]), [
+        ['09', 'DO', overnight, [null, null]], ['10', 'DO', overnight, [null, null]], ['12', 'VC', overnight, [null, null]],
+        ['13', 'DR', null, [null, null]], ['14', 'DO', { start: '16:11', end: null }, [null, null]]], 'the parser is the source of the printed clocks');
+      fs.writeFileSync(out + '/rest-grid.pdf', Buffer.from(grid.data));
+      for (const name of ['dayoff','vacation','row','unpublished','no-end','ambiguous','conflict','end-conflict','inferred','duty','crowded','overflow']) fs.writeFileSync(out + '/rest-window-' + name + '.pdf', Buffer.from(await page.evaluate(name => window.__restWindow(name), name)));
       fs.writeFileSync(out + '/dense.pdf', Buffer.from(await page.evaluate(() => window.__dense())));
       fs.writeFileSync(out + '/long-leg-nfd.pdf', Buffer.from(await page.evaluate(() => window.__longLeg())));
       for (const count of [4,6]) fs.writeFileSync(out + '/six-weeks-' + count + '.pdf', Buffer.from(await page.evaluate(count => window.__sixWeeks(count), count)));

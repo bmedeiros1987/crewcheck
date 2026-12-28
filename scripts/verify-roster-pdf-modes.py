@@ -144,3 +144,24 @@ doc=fitz.open(root / 'audit-leg-equal-unpadded.pdf')
 text=' '.join(' '.join(p.get_text() for p in doc).split())
 assert 'APZ etapa 08:00' not in text and '8:00 / 09:00' in text
 print('PASS canonical-equivalent unpadded departure does not create APZ evidence')
+
+flat=lambda pages: ' '.join(' '.join(p.get_text() for p in pages).split())
+grid=flat(fitz.open(root / 'rest-grid.pdf'))
+assert grid.count('Início folga 17:06') == 2 and grid.count('Fim folga 17:05 (+1)') == 2, grid
+assert grid.count('Início férias 17:06') == 1 and grid.count('Fim férias 17:05 (+1)') == 1
+assert grid.count('Início folga 16:11') == 1 and '16:10' not in grid, 'an end at another station is not the end of this day off'
+assert 'APZ' not in grid, 'a day off is never a duty'
+rest={name: fitz.open(root / f'rest-window-{name}.pdf') for name in ['dayoff','vacation','row','unpublished','no-end','ambiguous','conflict','end-conflict','inferred','duty','crowded','overflow']}
+both=('Início folga 17:06', 'Fim folga 17:05 (+1)')
+for name in ['dayoff','row']: assert all(value in flat(rest[name]) for value in both), name
+assert 'Início férias 17:06' in flat(rest['vacation']) and 'Fim férias 17:05 (+1)' in flat(rest['vacation'])
+for name in ['unpublished','ambiguous','inferred','duty']: assert '17:0' not in flat(rest[name]), (name, 'no clock may be invented')
+assert both[0] in flat(rest['no-end']) and 'Fim' not in flat(rest['no-end'])
+text=flat(rest['conflict']); assert 'fontes conflitantes' in text and '17:0' not in text and '03:00' not in text
+text=flat(rest['end-conflict']); assert both[0] in text and 'fontes conflitantes' in text and '17:05' not in text and '04:00' not in text
+for name in ['crowded','overflow']:
+    first,appendix=flat([rest[name][0]]),flat(list(rest[name])[1:])
+    assert all(value in appendix for value in both), (name, 'the appendix keeps both clocks')
+    assert 'anexo' in first
+assert all(value in flat([rest['crowded'][0]]) for value in both), 'the compact cell keeps both clocks'
+print('PASS printed day-off and vacation bounds from parser to calendar, compact cell and appendix; nothing invented, nothing read as duty')

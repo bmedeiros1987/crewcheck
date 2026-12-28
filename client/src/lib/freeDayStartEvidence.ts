@@ -48,6 +48,13 @@ export function capturePublishedRestWindow(tokens: readonly string[]): Published
 }
 const STATION = /^[A-Z]{3}$/;
 
+/** A stored window, only when it still has the shape the readers above produce for this code. */
+export function publishedRestWindowOf(window: PublishedRestWindow | undefined, code: string): PublishedRestWindow | undefined {
+  if (!window || !REST_OR_VACATION.test(code) || !/^\d{2}:/.test(window.start) || !CLOCK.test(window.start)) return undefined;
+  const end = window.end;
+  return end === null || (END_CLOCK.test(end) && (end.includes('(') || end > window.start)) ? { start: window.start, end } : undefined;
+}
+
 /**
  * A day off that goes past midnight is cut by the AIMS grid: its column stops at "DO 17:06 17:06 BSB (...)" and the
  * column of the next day opens with "(...) BSB 17:05 17:05". Only that exact pair, at the same station, is an end.
