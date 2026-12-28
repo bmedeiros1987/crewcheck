@@ -10,7 +10,7 @@ export const ROSTER_ARCHIVE_LIMITS = Object.freeze({ pdfBytes: 4 * 1024 * 1024, 
 const BODY_BYTES = Math.ceil(ROSTER_ARCHIVE_LIMITS.pdfBytes * 4 / 3) + ROSTER_ARCHIVE_LIMITS.rosterBytes + 4096;
 
 class ArchiveError extends Error {
-  constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
+  constructor(code, status = 400, details = {}) { super(code); this.code = code; this.status = status; this.details = details; }
 }
 const send = (res, status, value) => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -20,9 +20,12 @@ async function readJson(req) {
   const parts = []; let size = 0;
   for await (const part of req) {
     const bytes = Buffer.from(part); size += bytes.length;
-    if (size > BODY_BYTES) throw new ArchiveError('ARCHIVE_FILE_TOO_LARGE', 413);
-    parts.push(bytes);
+    // The rest is read and dropped, within reason: answering mid-upload resets the connection and the app never sees the 413.
+    if (size <= BODY_BYTES) parts.push(bytes);
+    else if (parts.length) parts.length = 0;
+    if (size > BODY_BYTES * 4) break;
   }
+  if (size > BODY_BYTES) throw new ArchiveError('ARCHIVE_REQUEST_TOO_LARGE', 413);
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new ArchiveError('ARCHIVE_INVALID_INPUT'); }
 }
 
@@ -30,27 +33,31 @@ async function readJson(req) {
 export function archiveInput(input) {
   const fileName = typeof input?.fileName === 'string' ? input.fileName.trim().slice(0, 255) : '';
   const pdf = typeof input?.pdf === 'string' ? Buffer.from(input.pdf, 'base64') : Buffer.alloc(0);
-  const archivedAt = new Date(input?.archivedAt ?? NaN), sentAt = new Date(input?.sentAt ?? Date.now());
-  if (!fileName || !pdf.length || !Number.isFinite(archivedAt.getTime()) || !Number.isFinite(sentAt.getTime())) throw new ArchiveError('ARCHIVE_INVALID_INPUT');
-  if (pdf.length > ROSTER_ARCHIVE_LIMITS.pdfBytes) throw new ArchiveError('ARCHIVE_FILE_TOO_LARGE', 413);
+  const archivedAt = new Date(input?.archivedAt ?? NaN);
+  if (!fileName || !pdf.length || !Number.isFinite(archivedAt.getTime())) throw new ArchiveError('ARCHIVE_INVALID_INPUT');
+  if (pdf.length > ROSTER_ARCHIVE_LIMITS.pdfBytes) throw new ArchiveError('ARCHIVE_PDF_TOO_LARGE', 413);
   if (!pdf.subarray(0, 1024).includes('%PDF-')) throw new ArchiveError('ARCHIVE_NOT_A_PDF');
-  const roster = input.roster ?? null;
+  const roster = input.roster ?? null, restore = input.restore ?? null;
+  if (restore !== null && typeof restore !== 'string') throw new ArchiveError('ARCHIVE_INVALID_INPUT');
   if (roster !== null && (!Array.isArray(roster.days) || !roster.days.length)) throw new ArchiveError('ARCHIVE_INVALID_INPUT');
   const json = roster && JSON.stringify(roster);
-  if (json && Buffer.byteLength(json) > ROSTER_ARCHIVE_LIMITS.rosterBytes) throw new ArchiveError('ARCHIVE_FILE_TOO_LARGE', 413);
+  if (json && Buffer.byteLength(json) > ROSTER_ARCHIVE_LIMITS.rosterBytes) throw new ArchiveError('ARCHIVE_ROSTER_TOO_LARGE', 413);
   const { year, month } = roster || {};
   const dated = Number.isInteger(year) && year >= 2000 && year <= 2100 && Number.isInteger(month) && month >= 1 && month <= 12;
-  return { sha256: createHash('sha256').update(pdf).digest('hex'), fileName, size: pdf.length, year: dated ? year : null, month: dated ? month : null, archivedAt, heldMs: sentAt - archivedAt, roster: json, pdf };
+  return { sha256: createHash('sha256').update(pdf).digest('hex'), fileName, size: pdf.length, year: dated ? year : null, month: dated ? month : null, archivedAt, roster: json, pdf, restore };
 }
 
+// Identifies one removal. Written by the database clock and only ever compared for equality.
+const REVISION = "DATE_FORMAT(deleted_at,'%Y%m%d%H%i%s%f') AS revision";
 const ITEM = 'sha256,file_name,size,roster_year,roster_month,archived_at';
 const item = (row) => ({ sha256: row.sha256, fileName: row.file_name, size: Number(row.size), year: row.roster_year, month: row.roster_month, archivedAt: new Date(row.archived_at).toISOString() });
 
 export function createRosterArchiveStore(db) {
   return {
     async list(owner) {
-      const { rows } = await db.query(`SELECT ${ITEM},deleted_at FROM crewcheck_roster_archive WHERE owner_id=$1 ORDER BY sha256`, [owner]);
-      return { items: rows.filter((row) => !row.deleted_at).map(item), removed: rows.filter((row) => row.deleted_at).map((row) => row.sha256) };
+      const { rows } = await db.query(`SELECT ${ITEM},${REVISION} FROM crewcheck_roster_archive WHERE owner_id=$1 ORDER BY sha256`, [owner]);
+      const removed = rows.filter((row) => row.revision);
+      return { items: rows.filter((row) => !row.revision).map(item), removed: removed.map((row) => row.sha256), revisions: Object.fromEntries(removed.map((row) => [row.sha256, row.revision])) };
     },
     async read(owner, sha256) {
       const { rows } = await db.query(`SELECT ${ITEM},roster,pdf FROM crewcheck_roster_archive WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL`, [owner, sha256]);
@@ -60,13 +67,13 @@ export function createRosterArchiveStore(db) {
     // The profile lock is the first lock of account erasure too: an upload cannot outlive the account.
     async add(owner, entry) {
       return withProfileLocks(db, [owner], async (client) => {
-        const { rows } = await client.query('SELECT sha256,size,deleted_at,TIMESTAMPDIFF(MICROSECOND,deleted_at,CURRENT_TIMESTAMP(3))/1000 AS removed_ms FROM crewcheck_roster_archive WHERE owner_id=$1', [owner]);
-        const live = rows.filter((row) => !row.deleted_at);
+        const { rows } = await client.query(`SELECT sha256,size,${REVISION} FROM crewcheck_roster_archive WHERE owner_id=$1 FOR UPDATE`, [owner]);
+        const live = rows.filter((row) => !row.revision);
         if (live.some((row) => row.sha256 === entry.sha256)) return false;
-        // A device that had the file since before its removal cannot bring it back; adding it later can.
-        // Both are elapsed times, one per clock, so a wrong device clock does not matter.
-        const removed = rows.find((row) => row.deleted_at && row.sha256 === entry.sha256);
-        if (removed && entry.heldMs > Number(removed.removed_ms)) throw new ArchiveError('ARCHIVE_REMOVED', 409);
+        // Only an explicit restore that names the current removal undoes it. A plain upload never does,
+        // and neither does a restore meant for an earlier removal.
+        const removed = rows.find((row) => row.revision && row.sha256 === entry.sha256);
+        if (removed && entry.restore !== removed.revision) throw new ArchiveError('ARCHIVE_REMOVED', 409, { revision: removed.revision });
         if (live.length >= ROSTER_ARCHIVE_LIMITS.files || live.reduce((sum, row) => sum + Number(row.size), entry.size) > ROSTER_ARCHIVE_LIMITS.accountBytes) throw new ArchiveError('ARCHIVE_FULL', 409);
         await client.query(`INSERT INTO crewcheck_roster_archive(owner_id,sha256,file_name,size,roster_year,roster_month,archived_at,roster,pdf) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
           ON DUPLICATE KEY UPDATE file_name=VALUES(file_name),roster_year=VALUES(roster_year),roster_month=VALUES(roster_month),archived_at=VALUES(archived_at),roster=VALUES(roster),pdf=VALUES(pdf),deleted_at=NULL`,
@@ -106,7 +113,7 @@ export function createRosterArchiveHandler({ identityProvider, poolProvider, ena
       else throw new ArchiveError('METHOD_NOT_ALLOWED', 405);
     } catch (error) {
       const known = Number.isInteger(error?.status), missing = error?.code === 'ER_NO_SUCH_TABLE';
-      send(res, known ? error.status : 503, { ok: false, code: known ? error.code || 'ARCHIVE_OWNER_REQUIRED' : missing ? 'ARCHIVE_MIGRATION_REQUIRED' : 'ARCHIVE_UNAVAILABLE' });
+      send(res, known ? error.status : 503, { ok: false, code: known ? error.code || 'ARCHIVE_OWNER_REQUIRED' : missing ? 'ARCHIVE_MIGRATION_REQUIRED' : 'ARCHIVE_UNAVAILABLE', ...(known && error.details) });
     }
     return true;
   };

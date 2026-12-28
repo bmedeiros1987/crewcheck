@@ -15,8 +15,11 @@ import { mysqlAdapter } from '../server/mysql-platform-adapter.mjs';
 import { createOwnerRecordHandlers, rosterArchiveErasureStatements, ROSTER_ARCHIVE_LIMITS, ROSTER_ARCHIVE_PATH } from '../server/roster-archive.mjs';
 
 // The app must not send files that the server always refuses.
-const clientLimit = /accountPdfBytes: (\d+) \* 1024 \* 1024/.exec(fs.readFileSync(new URL('../client/src/lib/rosterArchive.ts', import.meta.url), 'utf8'));
-assert.equal(Number(clientLimit?.[1]) * 1024 * 1024, ROSTER_ARCHIVE_LIMITS.pdfBytes, 'app and server agree on the largest PDF');
+const clientSource = fs.readFileSync(new URL('../client/src/lib/rosterArchive.ts', import.meta.url), 'utf8');
+for (const [name, bytes] of [['accountPdfBytes', ROSTER_ARCHIVE_LIMITS.pdfBytes], ['accountRosterBytes', ROSTER_ARCHIVE_LIMITS.rosterBytes]]) {
+  const [, product] = new RegExp(`${name}: ([\\d *]+)`).exec(clientSource);
+  assert.equal(product.split('*').reduce((total, part) => total * Number(part), 1), bytes, `app and server agree on ${name}`);
+}
 
 const binary = process.env.ROSTER_ARCHIVE_TEST_MYSQLD;
 if (!binary || !path.isAbsolute(binary)) throw new Error('Set ROSTER_ARCHIVE_TEST_MYSQLD to an installed MySQL 8 mysqld.');
@@ -67,7 +70,7 @@ try {
   assert.deepEqual(Buffer.from(read.pdf, 'base64'), pdf('um'), 'byte for byte');
   assert.deepEqual(read.roster, upload('um').roster);
 
-  assert.deepEqual((await call(B, 'GET')).body, { ok: true, items: [], removed: [] }, 'accounts are isolated');
+  assert.deepEqual((await call(B, 'GET')).body, { ok: true, items: [], removed: [], revisions: {} }, 'accounts are isolated');
   assert.equal((await call(B, 'GET', `/${one}`)).status, 404);
   await call(B, 'DELETE', `/${one}`);
   assert.equal((await call(A, 'GET', `/${one}`)).status, 200, 'another account cannot remove it');
@@ -78,30 +81,52 @@ try {
   assert.equal((await call(A, 'POST', '', upload('x', { archivedAt: null }))).status, 400);
   assert.equal((await call(A, 'PUT')).status, 405);
   assert.equal((await call(A, 'GET', '/..%2f')).status, 404);
-  assert.equal((await call(A, 'POST', '', upload('x', { pdf: Buffer.concat([pdf('x'), Buffer.alloc(ROSTER_ARCHIVE_LIMITS.pdfBytes)]).toString('base64') }))).status, 413);
+  const refusedSize = async (extra) => { const { status, body } = await call(A, 'POST', '', upload('x', extra)); return [status, body.code]; };
+  const padded = (bytes) => Buffer.concat([pdf('x'), Buffer.alloc(bytes)]).toString('base64');
+  assert.deepEqual(await refusedSize({ pdf: padded(ROSTER_ARCHIVE_LIMITS.pdfBytes) }), [413, 'ARCHIVE_PDF_TOO_LARGE']);
+  assert.deepEqual(await refusedSize({ roster: { days: [{ note: 'x'.repeat(ROSTER_ARCHIVE_LIMITS.rosterBytes) }] } }), [413, 'ARCHIVE_ROSTER_TOO_LARGE']);
+  assert.deepEqual(await refusedSize({ pdf: padded(ROSTER_ARCHIVE_LIMITS.pdfBytes * 2) }), [413, 'ARCHIVE_REQUEST_TOO_LARGE']);
 
   assert.equal((await call(A, 'DELETE', `/${one}`)).status, 200);
   const after = (await call(A, 'GET')).body;
   assert.deepEqual([after.items.length, after.removed], [1, [one]], 'other devices learn about the removal');
   const [[blank]] = await pool.query('SELECT pdf,roster FROM crewcheck_roster_archive WHERE sha256=?', [one]);
   assert.deepEqual([blank.pdf, blank.roster], [null, null], 'removed contents do not stay in the database');
-  assert.equal((await call(A, 'POST', '', upload('um'))).status, 201, 'the user can add it again');
+  assert.equal((await call(A, 'POST', '', upload('um', { restore: after.revisions[one] }))).status, 201, 'the user can restore it');
   assert.deepEqual((await call(A, 'GET')).body.removed, []);
 
-  // A device that kept the file from before the removal must not bring it back; adding it later does.
-  const ago = (ms, clock = 0) => ({ archivedAt: new Date(Date.now() + clock - ms).toISOString(), sentAt: new Date(Date.now() + clock).toISOString() });
-  const old = hash(pdf('antigo'));
-  assert.equal((await call(A, 'POST', '', upload('antigo', ago(60_000)))).status, 201);
-  assert.equal((await call(A, 'DELETE', `/${old}`)).status, 200);
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  for (const clock of [0, -3_600_000, 3_600_000]) {
-    assert.deepEqual(await call(A, 'POST', '', upload('antigo', ago(60_000, clock))), { status: 409, body: { ok: false, code: 'ARCHIVE_REMOVED' } }, `kept from before the removal, device clock ${clock} ms off`);
+  // Only an explicit restore naming the current removal brings a file back. No client clock takes part:
+  // whatever archivedAt says and however long the upload took, a plain upload is refused.
+  const old = hash(pdf('antigo')), removedOne = async () => { assert.equal((await call(A, 'DELETE', `/${old}`)).status, 200); const { removed, revisions } = (await call(A, 'GET')).body; assert.deepEqual(removed, [old]); return revisions[old]; };
+  const at = (ms) => ({ archivedAt: new Date(Date.now() + ms).toISOString() });
+  assert.equal((await call(A, 'POST', '', upload('antigo', at(-50)))).status, 201);
+  const first = await removedOne();
+  assert.match(first, /^\d{20}$/);
+  for (const [name, extra] of Object.entries({ 'sent before the removal, arrived long after': at(-60), 'clock moved back since': at(3_600_000), 'clock moved forward since': at(-3_600_000), 'a client-made sentAt': { ...at(-10), sentAt: at(9_000_000).archivedAt } })) {
+    assert.deepEqual(await call(A, 'POST', '', upload('antigo', extra)), { status: 409, body: { ok: false, code: 'ARCHIVE_REMOVED', revision: first } }, name);
   }
-  assert.equal((await call(A, 'POST', '', upload('antigo', { archivedAt: ago(60_000).archivedAt }))).status, 409, 'an app version without sentAt is covered too');
-  assert.deepEqual((await call(A, 'GET')).body.removed, [old]);
   const [[still]] = await pool.query('SELECT pdf FROM crewcheck_roster_archive WHERE sha256=?', [old]);
   assert.equal(still.pdf, null, 'a refused upload stores nothing');
-  assert.equal((await call(A, 'POST', '', upload('antigo', ago(100, -3_600_000)))).status, 201, 'added again after the removal, even with a slow device clock');
+  for (const restore of ['', '0', first.slice(1)]) assert.equal((await call(A, 'POST', '', upload('antigo', { restore }))).status, 409, 'a guess is not a restore');
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: true }))).status, 400);
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: first }), { authorization: '' })).status, 403, 'restoring needs the session token');
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: first }))).status, 201);
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: first }))).status, 200, 'retrying after a lost answer changes nothing');
+  const again = await removedOne();
+  assert.notEqual(again, first);
+  assert.deepEqual((await call(A, 'POST', '', upload('antigo', { restore: first }))).body, { ok: false, code: 'ARCHIVE_REMOVED', revision: again }, 'an old restore does not undo a newer removal');
+  // Uploads held behind the lock are judged by what is true when they get it, not by when they were sent.
+  assert.equal((await call(A, 'POST', '', upload('antigo', { restore: again }))).status, 201);
+  const holder = await db.connect();
+  await holder.query('BEGIN');
+  await holder.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [A]);
+  const delayed = [call(A, 'POST', '', upload('antigo', at(0))), call(A, 'POST', '', upload('antigo', { restore: again }))];
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const latest = await removedOne();
+  await holder.query('COMMIT'); holder.release();
+  for (const answer of await Promise.all(delayed)) assert.deepEqual(answer.body, { ok: false, code: 'ARCHIVE_REMOVED', revision: latest }, 'a delayed upload does not undo the removal');
+  const both = await Promise.all([1, 2, 3].map(() => call(A, 'POST', '', upload('antigo', { restore: latest }))));
+  assert.deepEqual(both.map((entry) => entry.status).sort(), [200, 200, 201], 'simultaneous restores store one copy');
 
   await call(B, 'POST', '', upload('b'));
   await pool.query('UPDATE crewcheck_roster_archive SET size=? WHERE owner_id=?', [ROSTER_ARCHIVE_LIMITS.accountBytes, B]);
