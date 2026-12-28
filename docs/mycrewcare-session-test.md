@@ -25,8 +25,9 @@ domínios exatos; qualquer outro é barrado, mostrado pelo nome e só abre se a 
 No celular do dono do app, o login pela Microsoft terminou em `mccplus.apps-apiglobalsolutions.com`, um portal novo, e não em My Travel.
 Esse domínio exato passou a ser reconhecido, mas o app diz só que o portal **abriu**: ainda não conhecemos o marcador da página autenticada, e o leitor atual só entende o portal antigo.
 
-**Copiar estrutura**, sempre por toque, descreve o formato da página para escrevermos o novo leitor. Mantém nomes técnicos e uma lista fixa de rótulos;
-todo outro texto vira forma (`Aaaa`, `99:99`). Campos, links e parâmetros não são lidos, e o texto aparece na tela antes de a pessoa decidir enviá-lo.
+**Copiar estrutura**, sempre por toque, descreve o formato do que está visível para escrevermos o novo leitor. É recusado por padrão: palavras, nomes
+técnicos, tags, papéis e trechos do endereço só saem se estiverem nas listas fixas do script. O resto vira forma (`Xx`, `99:99`) ou apelido local (`x1`).
+Elementos ocultos, campos, links e parâmetros não entram, e a saída tem limite de linhas e de tamanho. O texto fica na tela para a pessoa conferir antes de colar.
 
 ## Limites
 

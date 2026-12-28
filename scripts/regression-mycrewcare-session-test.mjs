@@ -49,20 +49,52 @@ test('o toque sempre responde: página visível desde o início, prazo e motivo 
   assert.equal(manifest.match(/category\.LAUNCHER/g).length, 2, 'só os dois testes têm ícone');
 });
 
-test('a estrutura copiada mantém rótulos e formato, nunca o conteúdo', () => {
+const structure = (body, url = 'https://mccplus.example.invalid/') => {
   const { JSDOM } = createRequire(process.env.WAKEUP_JSDOM_PACKAGE ?? import.meta.url)('jsdom');
-  const script = readFileSync('android-wrapper/app/src/debug/assets/page-structure-v1.js', 'utf8');
+  const dom = new JSDOM(`<body>${body}</body>`, { url, runScripts: 'outside-only', pretendToBeVisual: true });
+  dom.window.document.querySelectorAll('[data-shadow]').forEach((host) => {
+    host.attachShadow({ mode: 'open' }).innerHTML = host.dataset.shadow;
+  });
+  return dom.window.eval(`${readFileSync('android-wrapper/app/src/debug/assets/page-structure-v1.js', 'utf8')}();`);
+};
+
+test('a estrutura copiada mantém rótulos e formato, nunca o conteúdo', () => {
   const card = (n) => `<li class="stay-card item-${n}" data-testid="stay"><h3>Hotel Fictício Ágata</h3><p>Pick up: 05:4${n} · GRU</p></li>`;
-  const dom = new JSDOM(`<body><main id="app"><div id="guest-778899" title="SEGREDO"><b>Maria Sintética</b><a href="/r/123?token=SEGREDO" class="maria@x.invalid">+55 11 98765-4321</a></div>
-    <input value="SEGREDO"><textarea>SEGREDO</textarea><img alt="SEGREDO"><script>var SEGREDO</script><ul>${[1, 2, 3, 4].map(card).join('')}</ul><p>Check-in 28 Dec 2026</p></main></body>`,
-  { url: 'https://mccplus.example.invalid/stays/778899?token=SEGREDO#SEGREDO', runScripts: 'outside-only' });
-  const text = dom.window.eval(`${script}();`);
-  assert.doesNotMatch(text, /SEGREDO|Maria|Sint|Fict|gata|GRU|7788|8765|4321|05:4|2026|x\.invalid|token/);
+  const text = structure(`<main id="app"><div id="guest-778899" title="SEGREDO"><b>Maria Sintética</b><a href="/r/123?token=SEGREDO" class="maria@x.invalid">+55 11 98765-4321</a></div>
+    <input value="SEGREDO"><textarea>SEGREDO</textarea><img alt="SEGREDO"><script>var SEGREDO</script><ul>${[1, 2, 3, 4].map(card).join('')}</ul><p>Check-in 28 Dec 2026</p></main>`,
+  'https://mccplus.example.invalid/stays/778899?token=SEGREDO#SEGREDO');
+  assert.doesNotMatch(text, /segredo|maria|sint|fict|gata|GRU|7788|8765|4321|05:4|2026|invalid|token|guest/i);
   assert.match(text, /^Caminho: \/stays\/\?$/m);
-  assert.match(text, /h3 "Hotel Aaaaaaaa Aaaaa"/);
-  assert.match(text, /p "Pick up: 99:99 · AAA"/);
-  assert.match(text, /p "Check-in 99 Aaa 9999"/);
+  assert.match(text, /h3 "Hotel Xx Xx"/);
+  assert.match(text, /li\.stay-card\.item-9\[testid=stay\]/);
+  assert.match(text, /p "Pick up: 99:99 · XXX"/);
+  assert.match(text, /p "Check-in 99 Xx 9999"/);
   assert.match(text, /\(\+2 li\.stay-card/);
   assert.match(text, /textarea$/m, 'texto digitado não entra');
-  assert.ok(text.split('\n').length < 30);
+});
+
+test('nomes e segredos só com letras não passam por id, classe, testid, papel, tag ou endereço', () => {
+  const text = structure(`<div id="bruno-saraiva" class="secretToken brunoSaraiva stay-card-Maria abcdefSECRETghij" data-testid="maria" role="maria">Maria BRUNO JOÃO</div>
+    <bruno-saraiva class="bruno-saraiva">x</bruno-saraiva><maria>y</maria>`, 'https://mccplus.example.invalid/Maria/secretToken/stays/bruno-saraiva');
+  assert.doesNotMatch(text, /maria|bruno|saraiva|secret|token|joão|abcdef|ghij/i);
+  assert.match(text, /^Caminho: \/\?\/\?\/stays\/\?$/m);
+  assert.match(text, /\.stay-card-x\d+/, 'a parte técnica conhecida continua útil');
+  assert.match(text, /\[role=\?\]/);
+});
+
+test('o que não está visível não entra, inclusive em shadow root', () => {
+  const text = structure(`<p hidden>Hotel um</p><p aria-hidden="true">Hotel um</p><p style="display:none">Hotel um</p><p style="visibility:hidden">Hotel um</p>
+    <div style="opacity:0"><p>Hotel um</p></div><section data-shadow="<p style='display:none'>Hotel</p><h2>Check-in</h2>"><p>Pickup não encaixado</p></section>`);
+  assert.doesNotMatch(text, /Hotel|Pickup/);
+  assert.match(text, /h2 "Check-in"/);
+});
+
+test('a saída tem limite total, contando os resumos', () => {
+  const block = (n) => `<div class="card x${'abcdefghij'[n % 10]}${'abcdefghij'[Math.floor(n / 10) % 10]}">${'<p>Hotel</p>'.repeat(4)}</div>`;
+  const wide = structure(Array.from({ length: 100 }, (_, n) => block(n)).join(''));
+  assert.ok(wide.split('\n').length <= 261);
+  assert.match(wide, /\(cortado\)$/);
+  const heavy = structure(Array.from({ length: 250 }, (_, n) => `<p class="${Array.from({ length: 5 }, (_, k) => `card-list-item-row-content-z${String.fromCharCode(97 + (n % 26), 97 + Math.floor(n / 26), 97 + k)}`).join(' ')}">${'Hotel '.repeat(40)}</p>`).join(''));
+  assert.ok(heavy.length <= 14020 && heavy.endsWith('(cortado)'));
+  assert.match(structure(`${'<div>'.repeat(60)}Hotel${'</div>'.repeat(60)}`), /\(cortado\)$/);
 });
