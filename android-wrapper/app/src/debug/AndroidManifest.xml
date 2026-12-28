@@ -10,7 +10,25 @@
         <service android:name=".CrewCheckWatchSyncService" tools:node="remove" />
         <!-- No intent data/extras are consumed. Navigation requires a foreground button + consent. -->
         <activity android:name=".CrewCheckMyCrewCareDebugActivity" android:exported="true"
-            android:label="CrewCheck • teste MCC">
+            android:label="CrewCheck • diagnóstico MCC">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Sessão real no portal oficial, guardada só no perfil isolado deste pacote de teste. -->
+        <activity android:name=".CrewCheckMyCrewCareSessionTestActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" android:label="Teste MyCrewCare">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Sessão real no portal oficial, guardada só no perfil isolado deste pacote de teste. -->
+        <activity android:name=".CrewCheckIFlightSessionTestActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" android:label="Teste iFlight">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
