@@ -111,11 +111,22 @@ try {
   await page.locator('[data-card=changes]').waitFor();
   await page.locator('[data-card=hotels]').waitFor();
   const cards = await page.locator('.cc-recap-track > article').evaluateAll((nodes) => nodes.map((node) => node.dataset.card));
-  assert.deepEqual(cards, ['total', 'map', 'stays', 'hotels', 'rooms', 'gyms', 'places', 'flights', 'routes', 'months', 'weekdays', 'aircraft', 'days', 'colleagues', 'records', 'absences', 'changes']);
+  assert.deepEqual(cards, ['total', 'milestones', 'map', 'stays', 'hotels', 'rooms', 'gyms', 'places', 'flights', 'routes', 'months', 'weekdays', 'aircraft', 'days', 'colleagues', 'records', 'absences', 'changes']);
   assert.match(await page.locator('[data-card=stays] li').first().innerText(), /Recife/);
   assert.match(await page.locator('[data-card=flights] li').first().innerText(), /LA3000[\s\S]*64 vezes/);
   await page.locator('[data-card=map] .cz-google-map-preview').waitFor();
   const flat = (id) => page.locator(`[data-card=${id}]`).innerText().then((value) => value.replace(/\s+/g, ' '));
+  const milestones = await flat('milestones');
+  assert.match(milestones, /Distância calculada [\d.]+ km/);
+  assert.match(milestones, /voltas na Terra/);
+  assert.match(milestones, /distância média Terra–Lua/);
+  assert.match(milestones, /Próximo marco/);
+  assert.match(milestones, /Faltam [\d.]+ km/);
+  assert.match(milestones, /tempo de voo equivalente/);
+  const progress = page.getByRole('progressbar', { name: 'Progresso da etapa até o próximo marco' });
+  assert.ok(Number(await progress.getAttribute('aria-valuenow')) >= 0);
+  assert.ok(Number(await progress.getAttribute('aria-valuenow')) < 100);
+  assert.equal(await page.locator('.cc-recap-stage-fill').evaluate((node) => getComputedStyle(node).animationName), 'none', 'reduced motion is respected');
   assert.match(await flat('hotels'), /Synthetic Inn Manaus 1 pernoite 2 Synthetic Inn Salvador 1 pernoite/);
   assert.match(await flat('gyms'), /Synthetic Gym 2 treinos/);
   assert.match(await flat('absences'), /Licença médica 1 dia 1 vez Falta 0 dias/);
@@ -132,7 +143,7 @@ try {
     await page.waitForTimeout(300);
     for (let index = 0; index < cards.length; index += 1) {
       assert.equal(await page.getByLabel(`Cartão ${index + 1} de ${cards.length}`).count(), 1);
-      if (['total', 'map', 'stays', 'hotels', 'rooms', 'colleagues', 'records', 'absences', 'changes'].includes(cards[index])) await page.screenshot({ path: path.join(out, `SYNTHETIC-${mode}-${pad(index)}-${cards[index]}.png`), fullPage: false });
+      if (['total', 'milestones', 'map', 'stays', 'hotels', 'rooms', 'colleagues', 'records', 'absences', 'changes'].includes(cards[index])) await page.screenshot({ path: path.join(out, `SYNTHETIC-${mode}-${pad(index)}-${cards[index]}.png`), fullPage: false });
       const overflow = await page.locator('.cc-recap-track > article').nth(index).evaluate((node) => node.scrollWidth > node.clientWidth + 1);
       assert.equal(overflow, false, `${mode} ${cards[index]}: horizontal overflow`);
       if (index < cards.length - 1) { await next.click(); await page.getByLabel(`Cartão ${index + 2} de ${cards.length}`).waitFor(); }
@@ -140,6 +151,23 @@ try {
     assert.equal(await next.isDisabled(), true);
     for (let index = cards.length - 1; index > 0; index -= 1) { await page.getByRole('button', { name: 'Anterior' }).click(); await page.getByLabel(`Cartão ${index} de ${cards.length}`).waitFor(); }
   }
+  // Desktop, actual second card, and CSS motion preference: no ongoing animation or hidden statistic.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await next.click();
+  await page.getByLabel(`Cartão 2 de ${cards.length}`).waitFor();
+  const activeMagnitude = page.locator('.cc-recap-magnitude[data-active=true]');
+  await activeMagnitude.waitFor();
+  assert.equal(await activeMagnitude.locator('.cc-recap-stage-fill').evaluate((node) => getComputedStyle(node).animationName), 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  assert.equal(await activeMagnitude.locator('.cc-recap-stage-fill').evaluate((node) => getComputedStyle(node).animationName), 'cc-recap-stage-once');
+  assert.equal(await activeMagnitude.locator('.cc-recap-stage-fill').evaluate((node) => getComputedStyle(node).animationIterationCount), '1');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await activeMagnitude.locator('.cc-recap-stage-fill').evaluate((node) => getComputedStyle(node).animationName), 'none');
+  assert.equal(await page.locator('[data-card=milestones]').evaluate((node) => node.scrollWidth > node.clientWidth + 1), false);
+  await page.locator('[data-card=milestones]').screenshot({ path: path.join(out, 'SYNTHETIC-desktop-milestones.png') });
+  await page.getByRole('button', { name: 'Anterior' }).click();
+  await page.getByLabel(`Cartão 1 de ${cards.length}`).waitFor();
+  await page.setViewportSize({ width: 360, height: 800 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   for (const button of await page.locator('.cc-recap button').all()) assert.ok((await button.boundingBox()).height >= 44, 'touch target');
 
@@ -147,6 +175,7 @@ try {
   await page.getByRole('button', { name: 'Mês', exact: true }).click();
   await page.getByRole('heading', { name: 'Meu dezembro de 2026' }).waitFor();
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '12');
+  assert.notEqual(await flat('milestones'), milestones, 'magnitude reflects the chosen month, not the annual total');
   assert.match(await flat('gyms'), /Synthetic Gym 1 treino/);
   assert.equal(await page.locator('[data-card=months]').count(), 0);
   await page.screenshot({ path: path.join(out, 'SYNTHETIC-month.png') });
