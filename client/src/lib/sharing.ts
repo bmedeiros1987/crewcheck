@@ -85,41 +85,72 @@ export type ShareableExportFile = {
   blob: Blob;
   sizeKb?: number;
   open?: () => void;
+  /** False when nothing was saved; the person was already told why. A download that reports nothing counts as
+   * requested; without a download there is no file on the device, and no text may say there is. */
   download?: () => Promise<boolean> | void;
+  /** Throws once the account that made the file is no longer the open one. */
+  assertCurrent?: () => void;
 };
 
 function exportedFileMessage(file: ShareableExportFile) {
   return `Relatório Premium CrewCheck gerado: ${file.fileName}. O PDF utiliza a identidade visual oficial do sistema. Se o anexo não abrir automaticamente, procure o arquivo em Downloads/Arquivos do dispositivo.`;
 }
 
-export async function shareExportedPdfNative(file: ShareableExportFile, text?: string): Promise<'shared' | 'downloaded'> {
-  const message = text || exportedFileMessage(file);
+/** Offers the file to the system share sheet; false when this device cannot share files. */
+async function offerShareSheet(file: ShareableExportFile, text: string): Promise<boolean> {
+  file.assertCurrent?.();
   const pdfFile = new File([file.blob], file.fileName, { type: 'application/pdf' });
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
-  if (navigator.share && (!nav.canShare || nav.canShare({ files: [pdfFile] }))) {
-    await navigator.share({ title: `${CREWCHECK_BRAND.name} · Relatório Premium`, text: message, files: [pdfFile] });
-    return 'shared';
-  }
-  await file.download?.();
-  await copyTextSafe(message);
-  return 'downloaded';
+  if (!navigator.share || (nav.canShare && !nav.canShare({ files: [pdfFile] }))) return false;
+  await navigator.share({ title: `${CREWCHECK_BRAND.name} · Relatório Premium`, text, files: [pdfFile] });
+  return true;
 }
 
-export async function shareExportedPdfToWhatsApp(file: ShareableExportFile): Promise<'shared' | 'opened'> {
+/** Saves the file and only then copies its message. False: nothing was saved and nothing was copied. */
+async function saveAndCopyMessage(file: ShareableExportFile, text: string): Promise<boolean> {
+  file.assertCurrent?.();
+  if (!file.download) return false;
+  const saved = await file.download();
+  // The account can change while the phone saves the file: its name must not reach the next clipboard.
+  file.assertCurrent?.();
+  if (saved === false) return false;
+  await copyTextSafe(text);
+  file.assertCurrent?.();
+  return true;
+}
+
+export async function shareExportedPdfNative(file: ShareableExportFile, text?: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const message = text || exportedFileMessage(file);
+  if (await offerShareSheet(file, message)) return 'shared';
+  return await saveAndCopyMessage(file, message) ? 'downloaded' : 'cancelled';
+}
+
+/** For the messages that say "the file was saved": they open only after it really was. */
+async function shareOrSave(file: ShareableExportFile, text: string): Promise<'shared' | 'saved' | 'cancelled'> {
   try {
-    const result = await shareExportedPdfNative(file, `${CREWCHECK_BRAND.name} · segue meu relatório Premium em PDF: ${file.fileName}`);
-    if (result === 'shared') return 'shared';
-  } catch {}
+    if (await offerShareSheet(file, text)) return 'shared';
+  } catch (error) {
+    file.assertCurrent?.();
+    if ((error as Error)?.name === 'AbortError') return 'cancelled';
+  }
+  return await saveAndCopyMessage(file, text) ? 'saved' : 'cancelled';
+}
+
+export async function shareExportedPdfToWhatsApp(file: ShareableExportFile): Promise<'shared' | 'opened' | 'cancelled'> {
+  const result = await shareOrSave(file, `${CREWCHECK_BRAND.name} · segue meu relatório Premium em PDF: ${file.fileName}`);
+  if (result !== 'saved') return result;
+  // Next to the effect: the account can still change while the result above comes back.
+  file.assertCurrent?.();
   const message = encodeURIComponent(`✈️ CrewCheck · Relatório Premium\nPDF: ${file.fileName}\n\nO arquivo foi salvo em Downloads/Arquivos do dispositivo. Anexe o PDF nesta conversa.`);
   window.open(`https://wa.me/?text=${message}`, '_blank', 'noopener,noreferrer');
   return 'opened';
 }
 
-export async function shareExportedPdfByEmail(file: ShareableExportFile, to?: string): Promise<'shared' | 'opened'> {
-  try {
-    const result = await shareExportedPdfNative(file, `${CREWCHECK_BRAND.name} · relatório Premium em PDF: ${file.fileName}`);
-    if (result === 'shared') return 'shared';
-  } catch {}
+export async function shareExportedPdfByEmail(file: ShareableExportFile, to?: string): Promise<'shared' | 'opened' | 'cancelled'> {
+  const result = await shareOrSave(file, `${CREWCHECK_BRAND.name} · relatório Premium em PDF: ${file.fileName}`);
+  if (result !== 'saved') return result;
+  // Next to the effect: the account can still change while the result above comes back.
+  file.assertCurrent?.();
   const subject = encodeURIComponent(`${CREWCHECK_BRAND.name} · Relatório Premium · ${file.fileName}`);
   const body = encodeURIComponent(`Olá,\n\nSegue o relatório Premium ${file.fileName}, gerado no CrewCheck com a identidade visual oficial do sistema.\n\nO arquivo foi salvo em Downloads/Arquivos do dispositivo. Anexe o PDF a este e-mail antes de enviar.\n\nCrewCheck · Roster Intelligence`);
   window.location.href = `mailto:${to || ''}?subject=${subject}&body=${body}`;

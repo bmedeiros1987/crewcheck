@@ -7,6 +7,8 @@ import { CREWCHECK_BRAND, crewCheckPublicAssetUrl } from './brand';
 type PdfAttachment = {
   fileName: string;
   blob: Blob;
+  /** Throws when the account that made the PDF is no longer the open one. */
+  assertCurrent?: () => void;
 };
 
 function actionableAlerts(compliance: ComplianceResult): any[] {
@@ -86,6 +88,7 @@ export async function sendRosterByEmail(args: {
   ].join('\n');
 
   const contentBase64 = await blobToBase64(args.attachment.blob);
+  args.attachment.assertCurrent?.();
   return authFetch<{ ok: boolean; provider?: string; message?: string; messageId?: string }>('/api/email/share', {
     method: 'POST',
     body: JSON.stringify({

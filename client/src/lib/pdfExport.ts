@@ -1,4 +1,6 @@
+import { captureAuthSession } from './authClient';
 import { requestBlobDownload } from './blobDownload';
+import { buildRosterFridgePdf } from './rosterFridgePdf';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { CrewRoster } from './pdfParser';
@@ -6,12 +8,21 @@ import type { ComplianceResult, GymRecommendation } from './complianceEngine';
 import { isActionableComplianceAlert } from './complianceAlertSemantics';
 import { CREWCHECK_BRAND, crewCheckLogoDataUrl, addCrewCheckPdfLogo } from './brand';
 
+/** The account changed while the PDF was being made. Nothing was published; callers stay silent. */
+export class PdfExportSessionChanged extends Error {
+  constructor() { super('A conta mudou. A exportação foi cancelada.'); this.name = 'PdfExportSessionChanged'; }
+}
+
 export type CrewCheckPdfExportResult = {
   fileName: string;
   blob: Blob;
   url: string;
   sizeKb: number;
   createdAt: string;
+  /** False once the account that asked for the PDF is no longer the open one. */
+  isCurrent: () => boolean;
+  /** Throws PdfExportSessionChanged instead, for steps that send the file. */
+  assertCurrent: () => void;
   open: () => void;
   /** Saves to Downloads and tells the user; false when it could not be saved. */
   download: () => Promise<boolean>;
@@ -243,7 +254,15 @@ export async function exportReport(
   roster: CrewRoster,
   compliance: ComplianceResult,
   gymRecommendations: GymRecommendation[],
+  options: { mode?: 'regular' | 'fridge' } = {},
 ): Promise<CrewCheckPdfExportResult> {
+  // Taken before any await: a roster never reaches the session that comes after its own.
+  const session = captureAuthSession();
+  if (options.mode && !['regular', 'fridge'].includes(options.mode)) throw new Error('Formato de PDF inválido.');
+  if (options.mode === 'fridge') {
+    const doc = buildRosterFridgePdf(roster, await crewCheckLogoDataUrl());
+    return pdfExportResult(doc, `CrewCheck_${roster.year}-${String(roster.month).padStart(2, '0')}_geladeira.pdf`, session);
+  }
   const logo = await crewCheckLogoDataUrl();
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -431,9 +450,19 @@ export async function exportReport(
 
   const safeName = String(roster.crewName || 'Tripulante').split(' ')[0].replace(/[^A-Za-z0-9_-]/g, '') || 'Tripulante';
   const fileName = `CrewCheck_${MONTHS[roster.month - 1]}_${roster.year}_${safeName}.pdf`;
+  return pdfExportResult(doc, fileName, session);
+}
+
+function pdfExportResult(doc: jsPDF, fileName: string, session: ReturnType<typeof captureAuthSession>): CrewCheckPdfExportResult {
+  if (!session.isCurrent()) throw new PdfExportSessionChanged();
   const blob = doc.output('blob');
   const url = URL.createObjectURL(blob);
   rememberLastPdfExport(fileName, blob);
+  const current = () => {
+    if (session.isCurrent()) return true;
+    URL.revokeObjectURL(url);
+    return false;
+  };
 
   return {
     fileName,
@@ -441,7 +470,13 @@ export async function exportReport(
     url,
     sizeKb: Math.max(1, Math.round(blob.size / 1024)),
     createdAt: new Date().toISOString(),
-    open: () => window.open(url, '_blank', 'noopener,noreferrer'),
-    download: () => { rememberLastPdfExport(fileName, blob); return requestBlobDownload(blob, fileName); },
+    isCurrent: current,
+    assertCurrent: () => { if (!current()) throw new PdfExportSessionChanged(); },
+    open: () => { if (current()) window.open(url, '_blank', 'noopener,noreferrer'); },
+    download: async () => {
+      if (!current()) return false;
+      rememberLastPdfExport(fileName, blob);
+      return requestBlobDownload(blob, fileName, { isCurrent: current });
+    },
   };
 }
