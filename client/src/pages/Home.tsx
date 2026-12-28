@@ -71,7 +71,6 @@ import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import NotificationSoundSetting from '@/components/pulse/NotificationSoundSetting';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useLocation } from 'wouter';
-import JSZip from 'jszip';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -2169,6 +2168,7 @@ function UpdateCenterView() {
   async function loadUpdatePackage(file: File) {
     const name = file.name.toLowerCase();
     if (name.endsWith('.zip')) {
+      const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(file);
       const manifestEntry = zip.file('manifest.json') || Object.values(zip.files).find((entry) => entry.name.toLowerCase().endsWith('manifest.json') && !entry.dir);
       const cssEntry = zip.file('patch.css') || Object.values(zip.files).find((entry) => entry.name.toLowerCase().endsWith('.css') && !entry.dir);

@@ -131,3 +131,15 @@ html.dark .cc1270-loader,
   .cc1270-loader-card::before,
   .cc1270-loader-card::after { display: none; }
 }
+
+/* Startup is a quiet access check, not an animation that delays first sight.
+   Keep the existing brand and semantic progress, and reveal extra explanation
+   only when the real request is slow/offline. The loader remains non-interactive. */
+.cc1270-loader.cc-startup-shell .cc1270-loader-bg,
+.cc1270-loader.cc-startup-shell .cc1270-loader-card,
+.cc1270-loader.cc-startup-shell .cc1270-loader-card strong { animation:none!important; opacity:1!important; transform:none!important; }
+.cc1270-loader.cc-startup-shell .cc1270-loader-card::before,
+.cc1270-loader.cc-startup-shell .cc1270-loader-card::after { display:none!important; }
+.cc1270-loader.cc-startup-shell .cc-startup-progress[data-delayed="false"] ol {
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
