@@ -13,6 +13,7 @@ import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type Le
 import { getRosterCodeDefinition } from './rosterCodes';
 import { buildCanonicalRosterEvents, type CanonicalRosterEvent } from './canonicalRoster';
 import { measureCanonicalDuty } from './canonicalDutyMeasurement';
+import { daysOffPendingNote, daysOffText, monthDaysOffCoverage, type DayOffKind } from './monthDaysOff';
 import { dayClockProven, printedGapProven, withRosterClockBasis } from './rosterClockBasis';
 import {
   // Importado sob alias de propósito: no estado preparado, o passo v14.3.95
@@ -74,6 +75,14 @@ export interface Metrics {
   totalDutyHours: number | null;
   maxDutyHoursMonth: number;
   totalDaysOff: number;
+  /** Parte de `totalDaysOff` lida na escala anterior: dias do começo do mês que a escala ativa não traz. */
+  daysOffFromPreviousRoster?: number;
+  /** Parte de `totalDaysOff` que é DH (folga de fim de ano), sem prova de que conta para o mínimo da ACT. */
+  daysOffYearEnd?: number;
+  /** Dias do mês sem registro em nenhuma das escalas lidas: com eles, `totalDaysOff` é parcial. */
+  daysOffMissingDates?: string[];
+  /** Dias em que as leituras da escala anterior discordam; ficam fora de `totalDaysOff`. */
+  daysOffConflictingDates?: string[];
   minDaysOffRequired: number;
   totalStandby: number;
   maxStandbyMonth: number;
@@ -608,6 +617,11 @@ function isFormalDayOff(day: RosterDay): boolean {
   // Considera como folga formal qualquer código mapeado na base de siglas como DAY_OFF.
   // Isso inclui DOP/DOPR (período oposto), VC (férias) e demais folgas publicadas.
   return ['DO', 'DOF', 'DR'].includes(type) || definition?.category === 'DAY_OFF' || ['DOP', 'DOPR', 'VC', 'FOLGA'].includes(code);
+}
+
+function dayOffKind(day: RosterDay): DayOffKind {
+  if (!isFormalDayOff(day)) return null;
+  return getPrimaryRosterCode(day) === 'DH' ? 'year-end' : 'off';
 }
 
 function isRestExtension(day: RosterDay): boolean {
@@ -2411,24 +2425,61 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   // jornada por programação, repouso real, reserva/sobreaviso com acionamento e
   // madrugada, evitando travar a confiança com totais mensais contaminados.
 
-  if (metrics.totalDaysOff < limits.minDaysOffFallback) {
+  // A escala ativa pode começar depois do dia 1º: as folgas desses dias vêm da escala anterior da mesma pessoa.
+  const daysOffCoverage = monthDaysOffCoverage(roster, regulatoryHistory, dayOffKind, isEmptyCalendarDay);
+  metrics.totalDaysOff += daysOffCoverage.carried.length;
+  metrics.daysOff += daysOffCoverage.carried.length;
+  metrics.restDays += daysOffCoverage.carried.length;
+  metrics.daysOffFromPreviousRoster = daysOffCoverage.carried.length;
+  metrics.daysOffMissingDates = daysOffCoverage.missing;
+  metrics.daysOffConflictingDates = daysOffCoverage.conflicting;
+  // A escala salva pode trazer a mesma folga em mais de uma linha; cada data vale uma. A folga embutida numa
+  // linha de voo não passa por aqui: ela é somada à parte e já sai sem repetição.
+  const activeMonthKey = `${roster.year}-${String(roster.month).padStart(2, '0')}`;
+  const activeDaysOff = sortedDays.filter(day => complianceDayMonthKey(day) === activeMonthKey && isFormalDayOff(day));
+  const repeatedDaysOff = activeDaysOff.length - new Set(activeDaysOff.map(day => day.date)).size;
+  metrics.totalDaysOff -= repeatedDaysOff;
+  metrics.daysOff -= repeatedDaysOff;
+  metrics.restDays -= repeatedDaysOff;
+  metrics.daysOffYearEnd = daysOffCoverage.carriedYearEnd.length
+    + new Set(activeDaysOff.filter(day => dayOffKind(day) === 'year-end').map(day => day.date)).size;
+  // Regular só com folgas comprovadas para a ACT (a DH não está). Falta de folga só quando nem a DH e os dias
+  // pendentes, todos de folga, chegariam ao mínimo. No meio-termo a contagem fica a confirmar.
+  const provenDaysOff = metrics.totalDaysOff - metrics.daysOffYearEnd;
+  const pendingDates = [...daysOffCoverage.missing, ...daysOffCoverage.conflicting];
+  const mostDaysOffPossible = metrics.totalDaysOff + pendingDates.length;
+  const daysOffFound = `${daysOffText(metrics.totalDaysOff, metrics.daysOffYearEnd)} folga(s) identificada(s)`;
+
+  if (mostDaysOffPossible < limits.minDaysOffFallback) {
     pushAlert(alerts, {
       severity: 'error',
       title: 'Quantidade mensal de folgas abaixo do patamar mínimo',
-      description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal: ${limits.minDaysOffRequired}; piso de exceção usado como crítico: ${limits.minDaysOffFallback}.`,
+      description: `${daysOffFound}. Parâmetro principal: ${limits.minDaysOffRequired}; piso de exceção usado como crítico: ${limits.minDaysOffFallback}.`,
       legalReference: actRules.daysOff.minimumLegalReference,
     });
-  } else if (metrics.totalDaysOff < limits.minDaysOffRequired) {
+  } else if (mostDaysOffPossible < limits.minDaysOffRequired) {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Quantidade mensal de folgas abaixo do parâmetro principal',
-      description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal usado pelo sistema: ${limits.minDaysOffRequired}.`,
+      description: `${daysOffFound}. Parâmetro principal usado pelo sistema: ${limits.minDaysOffRequired}.`,
       details: 'Pode haver redução para 9 em hipótese específica; confirmar ACT, enquadramento e proporcionalidade.',
+      legalReference: actRules.daysOff.minimumLegalReference,
+    });
+  } else if (provenDaysOff < limits.minDaysOffRequired) {
+    pushAlert(alerts, {
+      severity: 'warning',
+      code: 'DAYS_OFF_DATA_GAP',
+      title: pendingDates.length ? 'Contagem de folgas do mês incompleta' : 'Folgas do mês a confirmar',
+      description: `${daysOffFound}. ${daysOffPendingNote(metrics)}`,
+      details: 'Pendência de dados: não é irregularidade confirmada. Dia sem registro claro não é contado como folga nem como trabalho.',
+      confidence: 'media',
+      classification: 'dados_insuficientes',
+      actionable: false,
       legalReference: actRules.daysOff.minimumLegalReference,
     });
   }
 
-  if (metrics.totalDaysOff === 9) {
+  if (metrics.totalDaysOff === 9 && !metrics.daysOffYearEnd && !pendingDates.length) {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Escala publicada com 9 folgas — verificar adesão e indenização ACT',
@@ -2561,7 +2612,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
 
   alerts = consolidateComplianceAlerts(alerts, {
     year: Number(roster.year), month: Number(roster.month), days: sortedDays,
-    daysOff: metrics.totalDaysOff, daysOffRequired: limits.minDaysOffRequired, daysOffFallback: limits.minDaysOffFallback,
+    daysOff: metrics.totalDaysOff, daysOffYearEnd: metrics.daysOffYearEnd, daysOffRequired: limits.minDaysOffRequired, daysOffFallback: limits.minDaysOffFallback,
     standbyCount: metrics.totalStandby, standbyLimit: limits.maxStandbyMonth,
   });
 

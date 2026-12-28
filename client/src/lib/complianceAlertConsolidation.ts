@@ -7,6 +7,7 @@ export type AlertExplanationContext = {
   month: number;
   days: RosterDay[];
   daysOff: number;
+  daysOffYearEnd?: number;
   daysOffRequired: number;
   daysOffFallback: number;
   standbyCount: number;
@@ -74,12 +75,13 @@ function measuredFact(description: string): string {
 
 type Wording = { headline: string; fact?: (alert: ComplianceAlert, context: AlertExplanationContext) => string | null };
 const folgas = (count: number) => `${count} ${count === 1 ? 'folga' : 'folgas'}`;
+const daysOffFound = (context: AlertExplanationContext) => `${folgas(context.daysOff)}${context.daysOffYearEnd ? ` (${context.daysOffYearEnd} DH)` : ''}`;
 
 const WORDING: Record<string, Wording> = {
   [TITLE.daysOffCritical]: { headline: 'Folgas do mês abaixo do mínimo',
-    fact: (_, c) => `${folgas(c.daysOff)} na escala; o previsto é ${c.daysOffRequired}, e nunca menos de ${c.daysOffFallback}.` },
+    fact: (_, c) => `${daysOffFound(c)} na escala; o previsto é ${c.daysOffRequired}, e nunca menos de ${c.daysOffFallback}.` },
   [TITLE.daysOffBelow]: { headline: 'Folgas do mês abaixo do previsto',
-    fact: (_, c) => `${folgas(c.daysOff)} na escala; o previsto é ${c.daysOffRequired}. Escala com ${c.daysOffFallback} folgas só vale para quem optou por ela.` },
+    fact: (_, c) => `${daysOffFound(c)} na escala; o previsto é ${c.daysOffRequired}. Escala com ${c.daysOffFallback} folgas só vale para quem optou por ela.` },
   [TITLE.nineDaysOff]: { headline: 'Escala publicada com 9 folgas' },
   'Poucas folgas com sábado e domingo consecutivos': { headline: 'Nenhum fim de semana inteiro de folga',
     fact: () => 'A escala não tem sábado e domingo seguidos de folga; o previsto é um por mês.' },

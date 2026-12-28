@@ -21,6 +21,7 @@ on:
       - 'client/src/lib/complianceChecks.ts'
       - 'scripts/regression-compliance-checks.mjs'
       - 'client/src/lib/dayOffStart.ts'
+      - 'client/src/lib/monthDaysOff.ts'
       - 'scripts/regression-day-off-start.mjs'
       - 'client/src/lib/nightMonitor*.ts'
       - 'client/src/lib/alertPhoneNotice.ts'
