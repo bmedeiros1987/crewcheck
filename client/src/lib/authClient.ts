@@ -106,8 +106,14 @@ function persistSession(session: AuthSession) {
       localStorage.removeItem('crewcheck_latest_roster_bundle');
     }
   } catch {}
-  localStorage.setItem(TOKEN_KEY, session.token);
-  localStorage.setItem(USER_KEY, JSON.stringify(session.user));
+  try {
+    localStorage.setItem(TOKEN_KEY, session.token);
+    localStorage.setItem(USER_KEY, JSON.stringify(session.user));
+  } catch (error) {
+    // Half a write would pair this credential with the previous account's identity.
+    expireSession();
+    throw error;
+  }
   window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
 }
 
@@ -384,6 +390,56 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
     clearTimeout(timer);
   }
 }
+
+/**
+ * confirmed: the server names the stored owner for the credential being sent; its local data may go.
+ * identified: the server names the account and nothing here contradicts it, but no local owner is proven
+ *   (cookie-only session, or an identity stored without an id): the account may go, local data stays.
+ * Both carry the account's e-mail, which the request repeats (expectedAccountHeader) for the server to compare.
+ * Every other answer stops the deletion: it cannot be undone.
+ */
+export type DeletionOwner =
+  | { status: 'confirmed'; owner: string; email: string }
+  | { status: 'identified'; email: string }
+  | { status: 'mismatch' } | { status: 'changed' } | { status: 'expired' } | { status: 'unavailable' };
+
+/**
+ * Who the server says the captured session belongs to, asked right before an
+ * account deletion. Token and identity are two separate stored values, so the
+ * stored identity alone never proves whose account would be deleted.
+ * Read only: it changes no stored identity and mints no capability.
+ */
+export async function confirmDeletionOwner(session: ReturnType<typeof captureAuthSession>): Promise<DeletionOwner> {
+  // Unreadable storage is a changed session, never a proof.
+  const current = () => { try { return session.isCurrent(); } catch { return false; } };
+  if (!current()) return { status: 'changed' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GET_ME_TIMEOUT_MS);
+  try {
+    const payload = await jsonFetch<{ ok: boolean; authenticated?: boolean; user?: Partial<AuthUser> }>('/api/auth/me', { cache: 'no-store', signal: controller.signal });
+    if (!current()) return { status: 'changed' };
+    const user = payload?.ok === true && payload.authenticated === true ? payload.user : null;
+    const id = typeof user?.id === 'string' ? user.id.trim() : '', email = typeof user?.email === 'string' ? user.email.trim() : '';
+    if (!user || !email) return { status: 'unavailable' };
+    const stored = getStoredUser();
+    if (stored?.id && id) {
+      if (stored.id !== user.id) return { status: 'mismatch' };
+      return session.token?.trim() ? { status: 'confirmed', owner: stored.id, email } : { status: 'identified', email };
+    }
+    // Without two ids to compare, the e-mail shown to the person must be the server's.
+    if (stored?.id || stored?.email) return String(stored.email || '').trim().toLowerCase() === email.toLowerCase() ? { status: 'identified', email } : { status: 'mismatch' };
+    // No stored identity at all: with a bearer nothing says whose it is; a cookie-only visit shows no account to contradict.
+    return session.token?.trim() ? { status: 'unavailable' } : { status: 'identified', email };
+  } catch (error) {
+    if ((error as AuthClientError)?.status === 401) { try { if (!getToken()) return { status: 'expired' }; } catch {} }
+    return { status: current() ? 'unavailable' : 'changed' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const DELETION_MISMATCH_TEXT = 'O login deste dispositivo não corresponde à conta exibida. Nada foi excluído. Saia, entre novamente e tente outra vez.';
+export const DELETION_UNAVAILABLE_TEXT = 'Não foi possível confirmar de quem é este login. Nada foi excluído. Tente de novo em instantes ou entre novamente.';
 
 export async function logout(): Promise<void> {
   // Local logout is the security boundary: do not keep an authenticated client

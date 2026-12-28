@@ -2619,7 +2619,7 @@ export async function handlePlatformRoute(req, res, url) {
     if (url.pathname === '/api/platform/chat') { await handleChat(req, res, url); return true; }
     if (url.pathname === '/api/platform/gyms/checkins') { await handleGym(req, res, url); return true; }
     if (url.pathname === '/api/platform/parking') { await handleParking(req, res); return true; }
-    if (url.pathname === '/api/platform/account/delete') { await handleAccountDeletion(req, res); return true; }
+    if (url.pathname === '/api/platform/account/delete') { if (!await financialLedgerRoute(req, res, url)) await handleAccountDeletion(req, res); return true; }
     sendJson(res, 404, { ok: false, message: 'Recurso da plataforma não localizado.' });
     return true;
   } catch (error) {
