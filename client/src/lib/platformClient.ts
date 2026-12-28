@@ -1,4 +1,5 @@
 import { authFetch, captureAuthSession, getStoredUser } from './authClient';
+import { expectedAccountHeader } from './expectedAccount';
 import { rememberGymVisit } from './gymVisits';
 
 export type CrewCheckLocale = 'pt-BR' | 'en-US' | 'es-ES';
@@ -451,6 +452,6 @@ export async function deleteParkingPosition(): Promise<{ ok: boolean; localOnly?
   }
 }
 
-export async function deleteCrewCheckAccount(confirmation: string) {
-  return authFetch<any>('/api/platform/account/delete', { method: 'POST', body: JSON.stringify({ confirmation }) });
+export async function deleteCrewCheckAccount(confirmation: string, account: string) {
+  return authFetch<any>('/api/platform/account/delete', { method: 'POST', headers: expectedAccountHeader(account), body: JSON.stringify({ confirmation }) });
 }
