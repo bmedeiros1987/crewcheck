@@ -44,20 +44,23 @@ let browser;
 try {
   browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
   // Stand-in for /api/platform/roster-archive; the real one is covered by regression-roster-archive-mysql.mjs.
-  const account = { online: false, files: new Map(), removed: new Set(), failReads: 0 };
+  const account = { online: false, files: new Map(), removed: new Map(), failReads: 0, uploads: [], revision: 0, refuse: '' };
   const accountRoute = (route, request, pathname) => {
     if (!account.online || request.headers().authorization !== 'Bearer synthetic-a') return route.fulfill({ status: 503, json: { ok: false, code: 'ARCHIVE_UNAVAILABLE' } });
     const sha256 = pathname.split('/')[4];
     if (request.method() === 'POST') {
       const body = request.postDataJSON(), key = createHash('sha256').update(Buffer.from(body.pdf, 'base64')).digest('hex');
+      account.uploads.push(key);
+      if (account.refuse) return route.fulfill({ status: 413, json: { ok: false, code: account.refuse } });
+      if (account.removed.has(key) && body.restore !== account.removed.get(key)) return route.fulfill({ status: 409, json: { ok: false, code: 'ARCHIVE_REMOVED', revision: account.removed.get(key) } });
       account.files.set(key, { ...body, sha256: key, size: Buffer.from(body.pdf, 'base64').length, year: body.roster?.year ?? null, month: body.roster?.month ?? null });
       account.removed.delete(key);
       return route.fulfill({ status: 201, json: { ok: true, added: true, sha256: key } });
     }
-    if (request.method() === 'DELETE') { account.files.delete(sha256); account.removed.add(sha256); return route.fulfill({ json: { ok: true } }); }
+    if (request.method() === 'DELETE') { account.files.delete(sha256); account.removed.set(sha256, `r${account.revision += 1}`); return route.fulfill({ json: { ok: true } }); }
     if (sha256 && account.failReads-- > 0) return route.fulfill({ status: 503, json: { ok: false } });
     if (sha256) return route.fulfill({ json: { ok: true, item: account.files.get(sha256) } });
-    return route.fulfill({ json: { ok: true, items: [...account.files.values()].map(({ pdf: _pdf, roster: _roster, ...item }) => item), removed: [...account.removed] } });
+    return route.fulfill({ json: { ok: true, items: [...account.files.values()].map(({ pdf: _pdf, roster: _roster, ...item }) => item), removed: [...account.removed.keys()], revisions: Object.fromEntries(account.removed) } });
   };
   const calls = [];
   const openDevice = async () => {
@@ -204,6 +207,103 @@ try {
   await openHistory(page);
   await page.waitForFunction(() => document.querySelectorAll('.cc-roster-archive ul > li').length === 3);
   assert.equal(account.files.size, 3);
+
+  // A device that archived a file before the account copy existed, and opens after its removal elsewhere.
+  const removedKey = [...account.removed.keys()][0];
+  assert.equal(createHash('sha256').update(september).digest('hex'), removedKey);
+  account.online = false;
+  const third = await openDevice(), thirdRows = third.locator('.cc-roster-archive ul > li'), thirdInput = third.locator('.cc-roster-archive input[type=file]');
+  const apart = third.locator('.cc-roster-archive-apart article'), until = async (check, message) => { for (let wait = 0; !await check() && wait < 100; wait += 1) await third.waitForTimeout(100); assert.ok(await check(), message); };
+  const counts = (listed, kept) => until(async () => await thirdRows.count() === listed && await apart.count() === kept, `${listed} listed and ${kept} set apart`);
+  const reopen = async () => { await third.reload(); await openHistory(third); };
+  third.on('dialog', (dialog) => dialog.accept());
+  await third.clock.setFixedTime(new Date('2032-11-10T09:00:00Z'));
+  await third.goto(`${origin}/app`);
+  await openHistory(third);
+  await thirdInput.setInputFiles([pdfFile('antigo.pdf', september)]);
+  await counts(1, 0);
+  await syncText(third, 'Cópia na conta indisponível');
+  account.online = true;
+  account.uploads.length = 0;
+  // Whatever the clock does in between, the copy is set apart: not sent, not listed, not lost.
+  for (const clock of ['2032-11-10T09:00:00Z', '2031-01-01T00:00:00Z', '2033-01-01T00:00:00Z']) {
+    await third.clock.setFixedTime(new Date(clock));
+    await reopen();
+    await counts(3, 1);
+  }
+  await syncText(third, 'Salvas na sua conta');
+  assert.deepEqual([account.files.has(removedKey), account.uploads], [false, []], 'an old copy neither undoes the removal nor is sent');
+  const [kept] = await Promise.all([third.waitForEvent('download'), apart.getByRole('button', { name: 'Baixar PDF' }).click()]);
+  assert.deepEqual(fs.readFileSync(await kept.path()), september, 'the only copy is preserved, byte for byte');
+  assert.equal(await third.locator('.cc-roster-archive').evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'no horizontal overflow');
+  await third.locator('.cc-roster-archive').screenshot({ path: path.join(out, 'SYNTHETIC-apart.png') });
+  // Choosing the same file again is not a request to undo the removal.
+  await thirdInput.setInputFiles([pdfFile('antigo.pdf', september)]);
+  await third.getByText('1 já estava no arquivo').waitFor();
+  await counts(3, 1);
+  // Restoring: refused offline, refused when the removal is newer than the one seen here, then done.
+  account.online = false;
+  await apart.getByRole('button', { name: 'Restaurar' }).click();
+  await third.getByText('Não consegui restaurar na sua conta', { exact: false }).waitFor();
+  await counts(3, 1);
+  account.online = true;
+  account.removed.set(removedKey, 'newer');
+  await apart.getByRole('button', { name: 'Restaurar' }).click();
+  await third.getByText('foi removida de novo em outro dispositivo', { exact: false }).waitFor();
+  assert.equal(account.files.has(removedKey), false);
+  await counts(3, 1);
+  await apart.getByRole('button', { name: 'Restaurar' }).click();
+  await counts(4, 0);
+  assert.equal(account.files.has(removedKey), true, 'the explicit restore reaches the account');
+  // Removed between reading the list and sending: the refusal sets the copy apart too, and it can be dropped.
+  const raced = pdf(['corrida']), racedKey = createHash('sha256').update(raced).digest('hex');
+  account.removed.get = function (key) { return key === racedKey ? 'raced' : Map.prototype.get.call(this, key); };
+  account.removed.has = function (key) { return key === racedKey || Map.prototype.has.call(this, key); };
+  await thirdInput.setInputFiles([pdfFile('corrida.pdf', raced)]);
+  await counts(4, 1);
+  delete account.removed.get; delete account.removed.has;
+  await apart.getByRole('button', { name: 'Remover daqui' }).click();
+  await counts(4, 0);
+
+  // Refused for size: kept here, with the real reason, and never sent when the size is known beforehand.
+  const large = Buffer.concat([june, Buffer.alloc(5 * 1024 * 1024, 32)]), largeKey = createHash('sha256').update(large).digest('hex');
+  await thirdInput.setInputFiles([pdfFile('grande.pdf', large)]);
+  await syncText(third, '1 escala passa de 4 MB e fica só neste dispositivo');
+  await reopen();
+  await syncText(third, '1 escala passa de 4 MB e fica só neste dispositivo');
+  assert.equal(await third.getByRole('button', { name: 'Tentar enviar de novo' }).count(), 0, 'retrying a PDF over 4 MB would be pointless');
+  await counts(5, 0);
+  assert.equal(account.uploads.includes(largeKey), false, 'a file the account always refuses is not sent');
+  await third.locator('.cc-roster-archive').screenshot({ path: path.join(out, 'SYNTHETIC-large.png') });
+  await thirdInput.setInputFiles([pdfFile('pequeno.pdf', pdf(['pequeno']))]).catch(() => {});
+  await counts(6, 0);
+  await until(() => account.files.size === 5, 'the small file reaches the account');
+  for (const [index, [code, text]] of [['ARCHIVE_ROSTER_TOO_LARGE', '1 escala tem dados demais para a conta'], ['ARCHIVE_REQUEST_TOO_LARGE', '1 escala passou do limite de envio da conta']].entries()) {
+    account.refuse = code;
+    await thirdInput.setInputFiles([pdfFile(`recusado-${index}.pdf`, pdf([`recusado ${index}`]))]);
+    await syncText(third, text);
+    const label = await third.locator('.cc-roster-archive-sync').innerText();
+    assert.match(label, /^1 escala passa de 4 MB/, 'only the large PDF is blamed on 4 MB');
+    // Not sent again by itself, however often the app opens; the user can ask for it.
+    account.uploads.length = 0;
+    for (let opening = 0; opening < 2; opening += 1) { await reopen(); await syncText(third, text); }
+    assert.deepEqual(account.uploads, [], 'a refused file is not sent on every opening');
+    const retry = third.getByRole('button', { name: 'Tentar enviar de novo' });
+    await retry.click();
+    await until(() => account.uploads.length === 1, 'the user can try again');
+    await syncText(third, text);
+    if (index) await third.locator('.cc-roster-archive').screenshot({ path: path.join(out, 'SYNTHETIC-refused.png') });
+    account.refuse = '';
+    await reopen();
+    await syncText(third, text);
+    assert.equal(account.uploads.length, 1, 'still only at the user\'s request');
+    await retry.click();
+    await until(() => account.files.size === 6 + index, 'sent once the account accepts it');
+  }
+  await third.context().close();
+  await page.reload();
+  await openHistory(page);
+  await syncText(page, 'Salvas na sua conta');
 
   // Another account on the same device sees nothing, and a switch during a batch stops the writes.
   const login = (id) => page.evaluate((user) => {
