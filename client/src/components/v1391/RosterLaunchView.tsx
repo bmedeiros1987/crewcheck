@@ -312,9 +312,17 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   }, new Map<string, { iso: string; date: Date | null; events: RosterEvent[] }>()).values());
   const activeDay = selectedDay.startsWith(`${selectedMonth}-`) ? selectedDay : groups[0]?.iso || `${selectedMonth}-01`;
   const periodEvents = zoom === 'day' ? ordered.filter(event => isoOf(event) === activeDay) : ordered;
-  // As on the FlightDeck, the inferred gap between duties is not a row of its own; its legend filter still lists it.
+  // As on the FlightDeck, the inferred gap between duties is not a row of its own; it opens with the duty before it, and its legend filter still lists it.
   const inLayout = (event: RosterEvent) => !listed || categoryFilter.filter !== 'all' || event.canonical?.kind !== 'journey-rest';
   const visibleEvents = filterRosterEvents(periodEvents, categoryFilter.filter).filter(inLayout);
+  const restAfter = new Map<RosterEvent, RosterEvent>();
+  if (listed) {
+    let duty: RosterEvent | undefined;
+    for (const event of allOrdered) {
+      if (event.canonical?.kind === 'journey-rest') { if (duty) restAfter.set(duty, event); }
+      else if (!['stay', 'rest', 'journey-rest'].includes(workMode(event))) duty = event;
+    }
+  }
   const countedEvents = periodEvents.filter(inLayout);
   const timedEvents = periodEvents.filter(event => rosterDisplaySortInstant(event) !== null);
   const civilOnlyEvents = visibleEvents.filter(event => rosterDisplaySortInstant(event) === null && workMode(event) !== 'rest');
@@ -457,6 +465,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
               const hours = card.nonOperational ? 0 : duration(event);
               const ground = Number(event.canonical?.groundBeforeMinutes || 0);
               const eventPerDiems = perDiemForEvent(event);
+              const rest = restAfter.get(event), restCard = rest && rosterCardPresentation(rest, group.iso), restHours = rest ? duration(rest) : null;
               const rowKey = `${group.iso}:${event.id}`, rowOpen = openRows.has(rowKey);
               const earning = salaryByEvent.get(event.id);
               const pendingTariff = scopedFinance?.salary?.config?.pendingTariff;
@@ -469,7 +478,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
               return <article key={`${event.id}:${allOrdered.indexOf(event)}:${eventIndex}`} className="cc-roster-program-v1397 cc-roster-event-v1394 cc-roster-token" data-roster-mode={mode} data-mode={mode} data-work-mode={mode} data-event-kind={event.kind || ''} data-roster-event-id={event.id} aria-label={(mode === 'operating' || mode === 'extra') ? `${card.title} · ${card.context || 'Rota não informada'} · ${formatDate(rosterLabelDate(event))}` : undefined}>
                 {listed && <RosterListRow card={card} workType={event.leg?.workType} untimed={mode === 'rest' && rosterDisplaySortInstant(event) === null} open={rowOpen} onToggle={() => toggleRow(rowKey)}/>}
                 {(!listed || rowOpen) && <>
-                {listed ? <p className="cc-roster-list-kind">{carePresentation?.label || meta.label}{hours !== null && hours > 0 && ` · ${readableHours(hours)}`}{card.detail && ['operating', 'extra'].includes(mode) && ` · ${card.detail}`}</p> : <header className="cc-roster-program-head-v1397">
+                {listed ? <p className="cc-roster-list-kind">{carePresentation?.label || meta.label}{hours !== null && hours > 0 && ` · ${readableHours(hours)}`}{card.detail && ['operating', 'extra'].includes(mode) && ` · ${card.detail}`}{restCard && <span className="cc-roster-list-rest">Descanso depois da jornada · {restHours ? `${readableHours(restHours)} · ${restCard.start} → ${restCard.end}${restCard.endDate && ` (${restCard.endDate})`}` : 'duração a confirmar'}<small>{restCard.note}</small></span>}</p> : <header className="cc-roster-program-head-v1397">
                   <span className="cc-roster-program-icon-v1397"><RosterActivityIcon mode={mode}/></span>
                   <div>{(mode === 'operating' || mode === 'extra')
                     ? <><h3>{card.context || 'Rota não informada'}</h3><small>{card.title} · {meta.label}{rosterDisplayIso(event) !== group.iso && ` · ${formatDate(rosterLabelDate(event))}`}</small></>
