@@ -13,9 +13,13 @@ export type IFlightConnectionState = {
   owner: string;
   /** O usuário iniciou a conexão nesta conta. */
   connected: boolean;
-  /** Emissão do relatório, quando o PDF informa; senão, momento da importação. */
+  /** Emissão do relatório ativo. Zero quando o PDF não prova quando foi emitido. */
   updatedAt: number;
   period: string;
+  /** Resumo do último relatório ativado, só para reconhecer o mesmo conteúdo. */
+  digest: string;
+  /** Maior emissão comprovada por competência e tripulante (chave em resumo). Nunca regride. */
+  issued: Record<string, number>;
   runUntil: number;
   /** Versão vencida que já gerou aviso. */
   noticeFor: number;
@@ -36,7 +40,7 @@ export function iflightOwner(): string {
 }
 
 function blank(owner: string): IFlightConnectionState {
-  return { schema: 1, owner, connected: false, updatedAt: 0, period: '', runUntil: 0, noticeFor: 0 };
+  return { schema: 1, owner, connected: false, updatedAt: 0, period: '', digest: '', issued: {}, runUntil: 0, noticeFor: 0 };
 }
 
 export function readIFlightConnection(owner = iflightOwner()): IFlightConnectionState {
@@ -47,6 +51,8 @@ export function readIFlightConnection(owner = iflightOwner()): IFlightConnection
     const instant = (value: unknown) => (Number.isFinite(value) && Number(value) > 0 ? Number(value) : 0);
     return {
       schema: 1, owner, connected: saved.connected === true, updatedAt: instant(saved.updatedAt), period: String(saved.period || ''),
+      digest: String(saved.digest || ''),
+      issued: Object.fromEntries(Object.entries(saved.issued || {}).map(([key, value]) => [key, instant(value)]).filter(([, value]) => value)),
       runUntil: instant(saved.runUntil), noticeFor: instant(saved.noticeFor),
     };
   } catch { return blank(owner); }
@@ -70,7 +76,8 @@ export function subscribeIFlightConnection(refresh: () => void): () => void {
 
 export function iflightStatus(state: IFlightConnectionState, now = Date.now()): IFlightStatus {
   if (!state.owner) return 'signed-out';
-  if (!state.connected || !state.updatedAt) return 'disconnected';
+  if (!state.connected || (!state.updatedAt && !state.digest)) return 'disconnected';
+  if (!state.updatedAt) return 'stale';
   const age = now - state.updatedAt;
   // Relógio do aparelho atrasado não prova que o dado é atual.
   return age >= -5 * 60_000 && age < IFLIGHT_STALE_AFTER_MS ? 'current' : 'stale';
@@ -80,12 +87,10 @@ export function startIFlightRun(now = Date.now()): boolean {
   return write(iflightOwner(), { connected: true, runUntil: now + IFLIGHT_RUN_WINDOW_MS });
 }
 
-/** A próxima importação responde a esta conexão uma única vez, na mesma conta e dentro do prazo. */
-export function takeIFlightRun(now = Date.now()): boolean {
-  const state = readIFlightConnection();
-  if (!state.owner || !state.runUntil) return false;
-  const valid = now < state.runUntil && state.runUntil - now <= IFLIGHT_RUN_WINDOW_MS;
-  return write(state.owner, { runUntil: 0 }) && valid;
+/** Só consulta: a janela termina quando um relatório válido é registrado, não em arquivo inválido ou cancelado. */
+export function isIFlightRunActive(now = Date.now()): boolean {
+  const { runUntil } = readIFlightConnection();
+  return now < runUntil && runUntil - now <= IFLIGHT_RUN_WINDOW_MS;
 }
 
 export function disconnectIFlight(): boolean {
@@ -116,10 +121,14 @@ const periodOf = (roster: CrewRoster) => `${Number(roster.year)}-${String(Number
 
 /** Conteúdo publicado inteiro (inclui hotel e tripulação), sem depender da ordem das chaves. */
 export function iflightDigest(roster: CrewRoster): string {
+  return digestOf([periodOf(roster), roster.days || []]);
+}
+
+function digestOf(content: unknown): string {
   const stable = (value: any): any => (Array.isArray(value) ? value.map(stable)
     : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().filter((key) => value[key] !== undefined).map((key) => [key, stable(value[key])]))
       : value);
-  const text = JSON.stringify([periodOf(roster), stable(roster.days || [])]);
+  const text = JSON.stringify(stable(content));
   let a = 2166136261, b = 3335557771;
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
@@ -130,6 +139,7 @@ export function iflightDigest(roster: CrewRoster): string {
 }
 
 const crewId = (roster: CrewRoster) => String(roster.crewId || '').replace(/\D/g, '').replace(/^0+/, '');
+const competence = (roster: CrewRoster) => `${periodOf(roster)}:${digestOf(crewId(roster))}`;
 
 type Clock = { flight: string; at: number };
 /** Partidas publicadas, com o relógio impresso lido como minuto absoluto só para comparar duas leituras. */
@@ -162,23 +172,51 @@ export function iflightClockShift(incoming: CrewRoster, active: CrewRoster): num
   return count >= 3 && count >= shifts.length * 0.6 && Math.abs(shift) >= 60 && shift % 60 === 0 ? shift : 0;
 }
 
-/** Compara a leitura com a escala ativa antes de gravar qualquer coisa. */
-export function reviewIFlightRoster(incoming: CrewRoster, active: CrewRoster, issuedAt: number): IFlightReview {
-  if (!active.days?.length) return 'import';
-  if (crewId(incoming) && crewId(active) && crewId(incoming) !== crewId(active)) return 'crew-mismatch';
-  if (!isIFlightReport(incoming)) return 'import';
-  // No Brasil o UTC está à frente da hora local: horários adiantados indicam PDF em UTC;
-  // atrasados indicam que a escala ativa é que estava em UTC, e o usuário pode corrigi-la.
-  if (iflightClockShift(incoming, active) > 0) return 'clock-shift';
-  if (periodOf(incoming) !== periodOf(active)) return 'import';
-  if (iflightDigest(incoming) === iflightDigest(active)) return 'unchanged';
-  const state = readIFlightConnection();
-  return issuedAt && state.period === periodOf(incoming) && issuedAt < state.updatedAt ? 'older' : 'import';
+const CAUTIONS: Partial<Record<IFlightReview, string>> = {
+  'crew-mismatch': 'este PDF é de outro tripulante, diferente da escala ativa.',
+  'clock-shift': 'os horários deste PDF parecem estar em UTC, e não em hora local.',
+  older: 'este PDF é mais antigo que o último relatório do iFlight enviado para este mês.',
+};
+const cautions = new WeakMap<CrewRoster, string>();
+
+/** Na importação manual a decisão é do usuário, mas a confirmação mostra o problema encontrado. */
+export function iflightCaution(roster: CrewRoster): string {
+  return cautions.get(roster) || '';
 }
 
-/** Registra uma leitura do mês atual ou de um mês futuro. Mês passado não atualiza a conexão. */
+/** Compara a leitura com a escala ativa antes de gravar qualquer coisa. */
+export function reviewIFlightRoster(incoming: CrewRoster, active: CrewRoster, issuedAt: number): IFlightReview {
+  const outcome = compare(incoming, active, issuedAt);
+  if (CAUTIONS[outcome]) cautions.set(incoming, CAUTIONS[outcome]);
+  return outcome;
+}
+
+function compare(incoming: CrewRoster, active: CrewRoster, issuedAt: number): IFlightReview {
+  if (!isIFlightReport(incoming)) return 'import';
+  const hasActive = Boolean(active.days?.length);
+  if (hasActive && crewId(incoming) && crewId(active) && crewId(incoming) !== crewId(active)) return 'crew-mismatch';
+  // No Brasil o UTC está à frente da hora local: horários adiantados indicam PDF em UTC;
+  // atrasados indicam que a escala ativa é que estava em UTC, e o usuário pode corrigi-la.
+  if (hasActive && iflightClockShift(incoming, active) > 0) return 'clock-shift';
+  // A idade vem antes do conteúdo: um PDF antigo e idêntico também não comprova atualização.
+  if (issuedAt && issuedAt < (readIFlightConnection().issued[competence(incoming)] || 0)) return 'older';
+  return hasActive && iflightDigest(incoming) === iflightDigest(active) ? 'unchanged' : 'import';
+}
+
+/**
+ * Registra o relatório que ficou ativo e encerra a janela da conexão. A maior emissão por
+ * competência nunca regride. Já `updatedAt` descreve a escala ativa: ativar à mão um PDF antigo
+ * ou sem emissão não a deixa com aparência de atual. Mês passado não altera a última atualização.
+ */
 export function recordIFlightRoster(owner: string, roster: CrewRoster, issuedAt: number, now = Date.now()): boolean {
+  if (!isIFlightReport(roster)) return false;
+  const state = readIFlightConnection(owner), key = competence(roster), digest = iflightDigest(roster);
+  const issued = issuedAt > (state.issued[key] || 0) ? { ...state.issued, [key]: issuedAt } : state.issued;
   const today = new Date(now);
-  if (!isIFlightReport(roster) || periodOf(roster) < `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`) return false;
-  return write(owner, { updatedAt: issuedAt || now, period: periodOf(roster) });
+  if (periodOf(roster) < `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`) {
+    write(owner, { runUntil: 0, issued });
+    return false;
+  }
+  const updatedAt = digest === state.digest ? Math.max(state.updatedAt, issuedAt) : issuedAt;
+  return write(owner, { runUntil: 0, issued, updatedAt, period: periodOf(roster), digest });
 }

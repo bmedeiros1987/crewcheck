@@ -52,7 +52,7 @@ export function IFlightStatusBanner() {
   }, [status, state.owner, state.updatedAt]);
   if (status !== 'stale') return null;
   return <section className="cc-iflight-status" role="status" aria-label="Atualização do iFlight">
-    <p><strong>{TITLES[status]}</strong>Última versão válida do iFlight: {instant(state.updatedAt)}.{online ? '' : ' Sem internet agora.'}</p>
+    <p><strong>{TITLES[status]}</strong>{state.updatedAt ? `Última versão válida do iFlight: ${instant(state.updatedAt)}.` : 'O último PDF não informa quando foi emitido.'}{online ? '' : ' Sem internet agora.'}</p>
     <button disabled={!online} onClick={openPortal}><RefreshCw/> Reconectar</button>
   </section>;
 }
@@ -71,7 +71,7 @@ export function IFlightConnectionView({ onUpload }: { onUpload: () => void }) {
     </section>
     <section className="cc-iflight-facts">
       <dl>
-        <div><dt>Última atualização</dt><dd>{state.updatedAt ? instant(state.updatedAt) : 'ainda não recebida'}</dd></div>
+        <div><dt>Última atualização</dt><dd>{state.updatedAt ? instant(state.updatedAt) : state.digest ? 'sem data de emissão no PDF' : 'ainda não recebida'}</dd></div>
         <div><dt>Origem</dt><dd>Roster Report do iFlight (PDF)</dd></div>
       </dl>
       {!online && <p><strong>Sem internet:</strong> sua última escala continua disponível.</p>}

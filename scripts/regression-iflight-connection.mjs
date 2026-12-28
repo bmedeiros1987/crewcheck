@@ -23,20 +23,68 @@ test('estado e última atualização ficam na conta; a outra conta não vê nem 
   assert.ok(api.recordIFlightRoster('a', roster(), NOW - HOUR, NOW));
   signIn('b');
   assert.equal(api.iflightStatus(api.readIFlightConnection(), NOW), 'disconnected');
-  assert.equal(api.takeIFlightRun(NOW), false, 'a troca de conta não herda a conexão aberta');
+  assert.equal(api.isIFlightRunActive(NOW), false, 'a troca de conta não herda a conexão aberta');
   assert.equal(api.recordIFlightRoster('a', roster(['12:00']), NOW, NOW), false, 'resposta atrasada de A não grava com B aberta');
+  assert.equal(api.reviewIFlightRoster(roster(), roster(['12:00']), NOW - 9 * HOUR), 'import', 'B não herda a emissão de A');
   signIn('a');
   assert.equal(api.readIFlightConnection().updatedAt, NOW - HOUR);
   store.delete('crewcheck_auth_token');
   assert.equal(api.startIFlightRun(NOW), false);
 });
 
-test('a conexão vale para uma importação, por 30 minutos', () => {
+test('a janela dura 30 minutos e só termina com um relatório válido', () => {
   api.startIFlightRun(NOW);
-  assert.equal(api.takeIFlightRun(NOW + HOUR / 4), true);
-  assert.equal(api.takeIFlightRun(NOW + HOUR / 4), false);
+  assert.equal(api.isIFlightRunActive(NOW + HOUR), false);
+  assert.equal(api.isIFlightRunActive(NOW + HOUR / 4), true);
+  // Arquivo inválido ou cancelado nunca chega ao registro; outra origem chega e não conta.
+  assert.equal(api.recordIFlightRoster('a', { ...roster(), rawText: 'AIMS' }, NOW, NOW), false);
+  assert.equal(api.isIFlightRunActive(NOW + HOUR / 4), true, 'a próxima leitura continua protegida');
+  assert.equal(api.recordIFlightRoster('a', roster(), NOW, NOW), true);
+  assert.equal(api.isIFlightRunActive(NOW + HOUR / 4), false);
+});
+
+test('PDF antigo e idêntico não abre caminho para uma revisão intermediária', () => {
+  const T1 = NOW - 3 * HOUR, T15 = NOW - 2 * HOUR, T2 = NOW - HOUR, changed = roster(['08:00', '09:00', '10:00', '11:40']);
+  api.recordIFlightRoster('a', roster(), T2, NOW);
+  assert.equal(api.reviewIFlightRoster(roster(), roster(), T1), 'older', 'idêntico, mas emitido antes');
+  api.recordIFlightRoster('a', roster(), T1, NOW);
+  assert.equal(api.readIFlightConnection().updatedAt, T2);
+  assert.equal(api.reviewIFlightRoster(changed, roster(), T15), 'older');
+  assert.equal(api.reviewIFlightRoster(changed, roster(), T2 + 1), 'import');
+});
+
+test('ativar à mão um PDF antigo ou sem emissão não simula atualização', () => {
+  const T1 = NOW - 30 * HOUR, T2 = NOW - HOUR, changed = roster(['08:00', '09:00', '10:00', '11:40']);
   api.startIFlightRun(NOW);
-  assert.equal(api.takeIFlightRun(NOW + HOUR), false);
+  api.recordIFlightRoster('a', roster(), T2, NOW);
+  api.recordIFlightRoster('a', changed, T1, NOW);
+  assert.equal(api.iflightStatus(api.readIFlightConnection(), NOW), 'stale', 'a escala ativa é a antiga');
+  assert.equal(api.reviewIFlightRoster(roster(), changed, T2 - 1), 'older', 'a maior emissão não regride');
+  api.recordIFlightRoster('a', roster(['07:00']), 0, NOW);
+  assert.equal(api.iflightStatus(api.readIFlightConnection(), NOW), 'stale');
+  assert.equal(api.readIFlightConnection().updatedAt, 0);
+});
+
+test('cada mês e cada tripulante tem sua própria emissão, mesmo com outro mês ativo', () => {
+  const february = roster(undefined, { month: 2 });
+  api.recordIFlightRoster('a', february, NOW, NOW);
+  assert.equal(api.reviewIFlightRoster(roster(), february, NOW - HOUR), 'import', 'janeiro não herda a emissão de fevereiro');
+  api.recordIFlightRoster('a', roster(), NOW, NOW);
+  assert.equal(api.reviewIFlightRoster({ ...february, days: [] }, roster(), NOW - HOUR), 'older', 'fevereiro continua protegido');
+  assert.equal(api.reviewIFlightRoster({ ...roster(), crewId: '456' }, { days: [] }, NOW - HOUR), 'import');
+  api.recordIFlightRoster('a', roster(undefined, { year: 2031, month: 12 }), NOW, NOW);
+  assert.equal(api.reviewIFlightRoster(roster(undefined, { year: 2031, month: 12 }), roster(), NOW - HOUR), 'older', 'mês passado também não regride');
+});
+
+test('na importação manual, o problema aparece na confirmação', () => {
+  api.recordIFlightRoster('a', roster(), NOW, NOW);
+  const old = roster(['07:00']), other = roster(undefined, { crewId: '456' }), fine = roster(['07:00']);
+  api.reviewIFlightRoster(old, roster(), NOW - HOUR);
+  api.reviewIFlightRoster(other, roster(), NOW + HOUR);
+  api.reviewIFlightRoster(fine, roster(), NOW + HOUR);
+  assert.match(api.iflightCaution(old), /mais antigo/);
+  assert.match(api.iflightCaution(other), /outro tripulante/);
+  assert.equal(api.iflightCaution(fine), '');
 });
 
 test('vencida: mantém o dado, avisa uma vez e volta ao normal com a nova leitura', () => {
@@ -93,14 +141,16 @@ test('o estado salvo não contém escala nem credencial', () => {
   api.startIFlightRun(NOW);
   api.recordIFlightRoster('a', roster(), NOW, NOW);
   const saved = JSON.parse([...store].find(([key]) => key.startsWith('crewcheck:iflight-connection'))[1]);
-  assert.deepEqual(Object.keys(saved).sort(), ['connected', 'noticeFor', 'owner', 'period', 'runUntil', 'schema', 'updatedAt']);
+  assert.deepEqual(Object.keys(saved).sort(), ['connected', 'digest', 'issued', 'noticeFor', 'owner', 'period', 'runUntil', 'schema', 'updatedAt']);
+  assert.doesNotMatch(JSON.stringify(saved), /000123|SINTETICO|LA96|AAA/);
 });
 
 test('Home preparado: compara antes de confirmar e só registra depois de gravar', { skip: !readFileSync('client/src/pages/Home.tsx', 'utf8').includes('iflightConnection') && 'rode scripts/v139/apply.mjs antes' }, () => {
   const home = readFileSync('client/src/pages/Home.tsx', 'utf8');
   const body = home.slice(home.lastIndexOf('async function handleFile(inputEvent'), home.indexOf('async function copyCurrentSummarySilently'));
-  const order = ['takeIFlightRun()', 'reviewIFlightRoster(', "iflightOutcome === 'unchanged'", 'confirmRosterImport(', 'saveRoster(', 'setBundle(', 'recordIFlightRoster('];
+  const order = ['isIFlightRunActive()', 'reviewIFlightRoster(', "iflightOutcome === 'unchanged'", 'confirmRosterImport(', 'saveRoster(', 'setBundle(', 'recordIFlightRoster('];
   let at = -1;
   for (const step of order) { const next = body.indexOf(step, at + 1); assert.ok(next > at, `fora de ordem: ${step}`); at = next; }
+  assert.ok(home.indexOf('iflightCaution(roster)') < home.indexOf('const confirmed = await requestCrewCheckImportConfirmation'), 'aviso entra na confirmação');
   assert.match(home, /const confirmed = await requestCrewCheckImportConfirmation\(decision\)/, 'ativar continua sendo decisão do usuário');
 });
