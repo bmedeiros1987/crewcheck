@@ -16,6 +16,9 @@ on:
       - 'scripts/v139/apply.mjs'
       - 'scripts/regression-app-responsiveness.mjs'
       - 'scripts/regression-app-opens-silent-server-browser.mjs'
+      - 'scripts/regression-startup-fast-shell-browser.mjs'
+      - 'client/index.html'
+      - 'client/src/styles/opening-splash-identity.css'
       - '.github/workflows/app-responsiveness.yml'
   workflow_dispatch:
 permissions:
@@ -49,4 +52,6 @@ jobs:
       - name: Open the compiled app against a silent server
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/app-responsiveness/package.json
-        run: node scripts/regression-app-opens-silent-server-browser.mjs
+        run: |
+          node scripts/regression-app-opens-silent-server-browser.mjs
+          node scripts/regression-startup-fast-shell-browser.mjs
