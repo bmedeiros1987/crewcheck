@@ -43,9 +43,10 @@ const label = (text) => text.replace(/\s+/g, ' ').trim().slice(0, TEXT_LIMIT)
 
 function visible(element) {
   if (element.hidden || element.getAttribute('aria-hidden') === 'true') return false;
-  if (element.checkVisibility && !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
   const style = getComputedStyle(element);
-  return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' && style.opacity !== '0';
+  // display: contents não tem caixa própria, mas os filhos aparecem na tela.
+  if (style.display !== 'contents' && element.checkVisibility && !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' && style.contentVisibility !== 'hidden' && style.opacity !== '0';
 }
 function signature(element) {
   const tag = element.localName, test = element.getAttribute('data-testid'), role = element.getAttribute('role');
