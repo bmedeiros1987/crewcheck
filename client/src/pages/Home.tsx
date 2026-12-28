@@ -2596,8 +2596,9 @@ function homeAllowancePayment(sources: readonly CrewRoster[], now: Date) {
 const FINANCIAL_CACHE_BUILD=import.meta.env.VITE_CREWCHECK_BUILD_COMMIT||'local';
 const financialCalculationCache=createFinancialCalculationCache();
 function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
-  const fence=captureAuthSession(),events=buildLegs(roster);
+  const fence=captureAuthSession();
   const calculate=()=>{
+    const events=buildLegs(roster);
     const {dsr,gross:_gross,net:_net,...salary}=calculateSalary(events,roster,salaryScope);
     // Cache only observed monetary inputs; never persist an ephemeral DSR receipt/fence.
     const dsrParts=dsr.components.map(component=>({key:component.key,amount:component.amountMinor===null?null:component.amountMinor/100,complete:component.amountMinor!==null,knownAmount:(dsr.observedParts.find(part=>part.key===component.key)?.amountMinor??null)===null?null:dsr.observedParts.find(part=>part.key===component.key)!.amountMinor!/100}));
@@ -2614,7 +2615,7 @@ function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
   };
   let initial:ReturnType<typeof context>=null;try{initial=context();}catch{}
   // Unavailable storage/identity cannot make caching a prerequisite for the existing calculator.
-  if(!initial)return {roster,perdiem:calculatePerDiem(events,roster),salary:calculateSalary(events,roster,salaryScope)};
+  if(!initial){const events=buildLegs(roster);return {roster,perdiem:calculatePerDiem(events,roster),salary:calculateSalary(events,roster,salaryScope)};}
   let first=true;const currentContext=()=>{if(first){first=false;return initial;}return context();};
   let cacheStorage:Storage|undefined;try{if(!['local','unknown'].includes(FINANCIAL_CACHE_BUILD))cacheStorage=localStorage;}catch{}
   const cached=financialCalculationCache.read(currentContext,calculate,cacheStorage,value=>Boolean(value&&Array.isArray(value.perdiem?.rows)&&Array.isArray(value.perdiem?.monthlyRows)&&value.perdiem?.nativeSummary&&Array.isArray(value.salary?.rows)&&value.salary?.config&&Array.isArray(value.dsrParts)&&value.dsrParts.length===7));
@@ -4716,10 +4717,9 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
   const privacy = useFinancialPrivacy();
   const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
   const moneyCurrency = (value: number, currency: PerDiemCurrency) => privacy.amount(new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(value));
-  const events = buildLegs(bundle.roster);
   const [revision, setRevision] = useState(0);
-  const calculated = useMemo(() => calculatePerDiem(events, bundle.roster), [bundle.roster, revision]);
-  const forecast = forecastOverride || calculated;
+  // A supplied scoped forecast is authoritative even when its coverage is partial.
+  const forecast = useMemo(() => forecastOverride || calculatePerDiem(buildLegs(bundle.roster), bundle.roster), [forecastOverride, bundle.roster, revision]);
 
   const pendingTaxiRows = forecast.monthlyUnclassifiedItems.filter(item => item.pendingKind === 'taxi_rate');
   const itemCount = forecast.monthlyRows.length + pendingTaxiRows.length;
