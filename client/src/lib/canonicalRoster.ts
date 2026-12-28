@@ -36,6 +36,8 @@ export type CanonicalRosterEvent = {
   journeyBoundary: JourneyBoundaryReason | null;
   /** Proven duration of a journey-rest interval, when both endpoints exist. */
   restMinutes?: number;
+  /** Overnight-length journey-rest at an airport other than the published base. Label only: never proof of a hotel or of regulatory rest. */
+  awayFromBase?: boolean;
 };
 
 const MONTHS: Record<string, number> = {
@@ -404,6 +406,8 @@ export function selectPhysicalLegSequence(legs: FlightLeg[]): FlightLeg[] {
  * parser AIMS (`splitAimsDayIntoPhysicalDutyGroups`) para manter um contrato só.
  */
 const MIN_REST_BETWEEN_JOURNEYS_MINUTES = 12 * 60;
+// Same ceiling as the stays inferred by completeContinuityDays.
+const MAX_INFERRED_STAY_MINUTES = 96 * 60;
 
 export type JourneyBoundaryReason =
   | 'primeira-etapa'
@@ -434,6 +438,12 @@ function legPresentationIsPublished(leg: FlightLeg): boolean {
   const presentation = normalizeTime(leg.presentationTime);
   // Igual à decolagem significa valor padrão do parser, não apresentação publicada.
   return Boolean(presentation) && presentation !== normalizeTime(leg.departureTime);
+}
+
+/** Without a published base there is nothing to compare: the interval keeps its neutral label. */
+function isAwayFromBase(base: string | null | undefined, station: string) {
+  const home = airportCode(base);
+  return /^[A-Z]{3}$/.test(home) && home !== station;
 }
 
 function journeyBoundaryReason(
@@ -790,6 +800,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
               showPresentation: false,
               groundBeforeMinutes: null,
               restMinutes,
+              ...(isAwayFromBase(roster.base, station) && gapMinutes >= MIN_REST_BETWEEN_JOURNEYS_MINUTES && gapMinutes <= MAX_INFERRED_STAY_MINUTES ? { awayFromBase: true } : {}),
               journeyId: currentJourneyId,
               journeyBoundary: boundary,
             });

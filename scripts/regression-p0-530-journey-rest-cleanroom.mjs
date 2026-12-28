@@ -154,6 +154,27 @@ const journeyRest = (events) => events.filter((event) => event.kind === 'journey
   assert.equal(rest[0].restMinutes, undefined, 'unknown debrief must not fabricate duration');
 }
 
+// Overnight-length interval inside one published day: the label may say it is
+// away from the base, but the event stays a journey-rest with the same evidence.
+{
+  const intervalAt = (base, departureTime = '23:30', presentationTime = '22:40') => journeyRest(buildCanonicalRosterEvents({
+    ...roster([day(syntheticDate, [
+      leg('AWAY-A', 'CNF', 'GRU', '07:20', '08:30'),
+      leg('AWAY-B', 'GRU', 'REC', departureTime, '23:59', { presentationTime }),
+    ], { dutyReport: '06:20', dutyDebrief: null, base })]),
+    base,
+  }))[0];
+  const away = intervalAt('BSB');
+  assert.equal(away.awayFromBase, true, 'GRU interval of a BSB crew member is away from base');
+  assert.equal(away.kind, 'journey-rest', 'the label never changes the canonical kind');
+  assert.equal(away.publishedDay.hotel, null, 'away from base never proves a hotel');
+  const { awayFromBase, ...evidence } = away;
+  assert.deepEqual({ ...evidence, publishedDay: { ...evidence.publishedDay, base: '' } }, { ...intervalAt('GRU'), publishedDay: { ...intervalAt('GRU').publishedDay, base: '' } }, 'only the label differs from the same interval at base');
+  assert.equal(intervalAt('GRU').awayFromBase, undefined, 'rest at the published base is not away');
+  assert.equal(intervalAt('').awayFromBase, undefined, 'without a published base nothing is claimed');
+  assert.equal(intervalAt('BSB', '15:00', '14:10').awayFromBase, undefined, 'an interval shorter than an overnight keeps its neutral label');
+}
+
 // A legitimate overnight remains a stay and must not be duplicated by rest.
 {
   const events = buildCanonicalRosterEvents(roster([

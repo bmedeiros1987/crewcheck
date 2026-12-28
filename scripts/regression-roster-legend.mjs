@@ -49,6 +49,9 @@ try {
  assert.equal(card({...base,canonical:{...base.canonical,startDateTime:'unknown',endDateTime:'unknown',isNextDay:true}}).datesUnconfirmed,true);
  assert.equal(card({...base,canonical:{...base.canonical,date:'2032-12-31',endDateTime:'2033-01-01T07:10:00Z'}},'2032-12-31').endDate,'dia seguinte');
  assert.equal(card({...base,canonical:{...base.canonical,endDateTime:'2032-10-22T07:10:00Z'}}).endDate,'22 de outubro de 2032');
+ const away={...journey,origin:'GRU',destination:'GRU',canonical:{...journey.canonical,restMinutes:820,awayFromBase:true}};
+ assert.equal(mode(away),'stay');assert.equal(card(away).title,'Pernoite · São Paulo','an overnight interval away from base is not called rest');assert.equal(card(away).hotel,'','no hotel is claimed');assert.match(card(away).note,/Não confirma hotel nem descanso regulamentar/);
+ assert.equal(card(away).start,card({...away,canonical:{...away.canonical,awayFromBase:undefined}}).start,'same clocks under either label');assert.equal(card(journey).title,'Descanso entre jornadas');
  const c=count(source);assert.equal(c.total,10);assert.equal(c.counts['journey-rest'],2);assert.equal(c.counts.extra,1);
  assert.equal(count([...source,{...base}]).total,10,'identical proven canonical occurrence counts once');
  assert.equal(count([...source,{...base,canonical:{...base.canonical,endDateTime:'2032-10-21T07:10:00Z'}}]).total,11,'same-ID conflicting occurrence survives');

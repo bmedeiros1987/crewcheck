@@ -47,7 +47,7 @@ function formalCode(event: RosterPresentationEvent) {
 }
 export function rosterProgramMode(event: RosterPresentationEvent): RosterMode {
   const category = classifyScheduleActivity(event);
-  if (isJourneyRestScheduleActivity(event)) return 'journey-rest';
+  if (isJourneyRestScheduleActivity(event)) return event.canonical?.awayFromBase === true ? 'stay' : 'journey-rest';
   if (category === 'FOLGA') return 'rest';
   if (category === 'REPOUSO') return 'journey-rest';
   if (category === 'PERNOITE') return 'stay';
@@ -176,6 +176,7 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   const context = nonOperational ? location : event.origin && event.destination && event.origin !== event.destination ? `${event.origin} → ${event.destination}` : meaningful(event.origin || event.destination);
   const hotel = mode === 'stay' ? meaningful(event.hotel || published.hotel || day.hotel) : '';
   const note = atBase ? 'Intervalo inferido entre jornadas na base. Não é folga publicada.'
+    : mode === 'stay' && isJourneyRestScheduleActivity(event) ? 'Pernoite inferido entre jornadas fora da base. Não confirma hotel nem descanso regulamentar.'
     : isJourneyRestScheduleActivity(event) ? 'Intervalo entre jornadas, não operacional. Não certifica descanso regulamentar.'
     : mode === 'stay' && (published.continuityInferred || day.continuityInferred) ? 'Pernoite inferido por continuidade entre jornadas.'
     : mode === 'rest' ? 'Dia preservado conforme a escala publicada.' : '';
