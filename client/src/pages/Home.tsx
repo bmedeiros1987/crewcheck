@@ -149,6 +149,7 @@ import { YearRecap } from '@/components/roster/YearRecap';
 import type { MonthChange } from '@/lib/yearRecap';
 import { buildCanonicalRosterEvents, normalizeRosterDays, selectNextRosterEvent, rosterCounters, type CanonicalRosterEvent } from '@/lib/canonicalRoster';
 import { isOperationalCanonicalEvent } from '@/lib/canonicalRoster';
+import { startInBrasiliaClock, withImportedDocument } from '@/lib/rosterClockBasis';
 import { isSmartDepartureEligible, publishedPresentationOf } from '@/lib/scheduleActivityClassification';
 import { resolveActFinancialRules, resolvePerDiemRule, type AirportPerDiemOverrides, type PerDiemCurrency, type PerDiemRateKey } from '@/lib/financialRules';
 import { SalaryCalculationStatus } from '@/components/finance/SalaryCalculationStatus';
@@ -1551,7 +1552,7 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
   useEffect(() => {
     if (mapsMode !== 'driving') { setMonitor(null); return; }
     const presentationAt = eventClockDate(event, event.presentation);
-    if (presentationAt.getTime() <= Date.now() || presentationAt.getTime() > Date.now() + 7 * 86_400_000) return;
+    if (!Number.isFinite(presentationAt.getTime()) || presentationAt.getTime() <= Date.now() || presentationAt.getTime() > Date.now() + 7 * 86_400_000) return;
     let alive = true;
     authFetch<any>('/api/commute/monitor', {
       method: 'POST',
@@ -3154,6 +3155,8 @@ function eventClockDate(event: ZeroLeg, clock: string): Date {
   const match = String(clock || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
   const base = eventStartDateTime(event).getTime();
   if (!match || !Number.isFinite(base)) return new Date(NaN);
+  // Unproven source clock: no time to leave, traffic monitor or notice is set from it.
+  if (event.canonical && !startInBrasiliaClock(event.canonical)) return new Date(NaN);
   // canonicalRoster publishes its civil clock in UTC-03. Never reinterpret it
   // with device-local setters (or borrow a presentation from another day).
   const civilDate = new Date(base - 3 * 60 * 60_000).toISOString().slice(0, 10);
@@ -3181,7 +3184,7 @@ function Departure({ event }: { event: ZeroLeg }) {
   if (!smartDepartureEligible(event)) return <><Brand back/><article className="cz-empty-real"><Car/><h2>Esta programação não exige planejamento de saída</h2><p>Este compromisso não possui apresentação ou deslocamento operacional publicável. A próxima atividade elegível aparecerá automaticamente.</p></article></>;
   const travelMinutes = routeDurationMinutes(route);
   const presentationDate = eventClockDate(event, event.presentation);
-  const leaveDate = travelMinutes ? new Date(presentationDate.getTime() - (travelMinutes + margin) * 60000) : null;
+  const leaveDate = travelMinutes && Number.isFinite(presentationDate.getTime()) ? new Date(presentationDate.getTime() - (travelMinutes + margin) * 60000) : null;
   const leaveLabel = leaveDate ? new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(leaveDate) : 'Calcular';
   const modeLabel = departureModes.find((item) => item.id === mode)?.label || 'Automático';
   function chooseMode(next: string) { setMode(next); storage.set('crewcheck_departure_mode', next); }
@@ -6435,7 +6438,7 @@ export default function Home() {
     try {
       const parsed = await parsePDFResilient(file);
       if (!plannedImport.canCommit()) return;
-      const roster = parsed.roster;
+      const roster = withImportedDocument(parsed.roster);
       const decision = confirmRosterImport(roster, file.name);
       if (!decision.ok) {
         toast.message(decision.toastText || 'Importação cancelada.');

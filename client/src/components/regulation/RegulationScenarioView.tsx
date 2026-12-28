@@ -7,6 +7,7 @@ import type {LegalProfileSummary} from '@/lib/actRules';
 import type {CanonicalRosterEvent} from '@/lib/canonicalRoster';
 import {resolvePerDiemRule} from '@/lib/financialRules';
 import {publishedDutyEndpoints} from '@/lib/canonicalDutyMeasurement';
+import {endInBrasiliaClock,startInBrasiliaClock} from '@/lib/rosterClockBasis';
 import {regulationScenarioSeed,regulationDraftForm,regulationScheduleProjection} from '@shared/regulationScenarioPrefill.mjs';
 import {regulationDelayRest} from '@shared/regulationDelayRest.mjs';
 import {regulationContextExplanation} from '@shared/regulationContextExplanation.mjs';
@@ -36,8 +37,12 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
   if(!sourceAllowed)return defaults();
   const next={...defaults(),...regulationScenarioSeed(scheduleDay,reference,program)};
   const report=scheduleDay?.dutyReport,date=dateOf(scheduleDay?.date);
-  if(date&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(report||''))next.presentation=date+'T'+report;
   const journey=((scheduleDay as any)?.regulationJourney||[]) as CanonicalRosterEvent[];
+  // Printed times enter the form only when they are proven to be on the Brasília clock.
+  const startProven=journey.length?startInBrasiliaClock(journey[0]):!program||startInBrasiliaClock(program);
+  if(date&&startProven&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(report||''))next.presentation=date+'T'+report;
+  if(!startProven)next.normalEnd='';
+  if(program&&!startInBrasiliaClock(program)){next.takeoff='';next.offset='';}
   const legs=journey.length?journey.map(e=>e.leg):scheduleDay?.legs||[];
   // Reuse the existing airport catalogue only, with no financial overrides.
   // Both endpoints must be known: the route resolver's one-end fallback is not evidence.
@@ -49,7 +54,7 @@ export function DetailedRegulationScenarioView({scheduleDay,compliance,program,o
   if(endpoints?.end!==null&&endpoints?.end!==undefined){next.plannedEnd=civil(endpoints.end);next.plannedEndSource='Liberação publicada da jornada canônica';}
   else {
    const last=journey.at(-1),leg=last?.leg;
-   const arrival=last&&/^([01]\d|2[0-3]):[0-5]\d$/.test(leg?.arrivalTime||'')?Date.parse(last.endDateTime):NaN;
+   const arrival=last&&endInBrasiliaClock(last)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(leg?.arrivalTime||'')?Date.parse(last.endDateTime):NaN;
    if(Number.isFinite(arrival)){next.scheduledArrival=civil(arrival);}
    if(Number.isFinite(arrival)&&next.postFlight){next.plannedEnd=civil(arrival+Number(next.postFlight)*60000);next.plannedEndSource='Estimativa: chegada programada + pós-voo de referência; tarefas adicionais não incluídas';}
   }

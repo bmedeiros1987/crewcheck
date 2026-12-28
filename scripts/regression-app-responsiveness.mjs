@@ -24,7 +24,8 @@ try {
   const completed = completeContinuityDays(days, { crewName: 'SYNTHETIC', crewId: '1', base: 'BSB', rank: 'CMS', month: 1, year: 2030, days, rawText: '' });
   const inferred = completed.filter(day => day.continuityInferred);
   assert(inferred.length > 300, `synthetic window must infer stays, got ${inferred.length}`);
-  assert.equal(built, 0, 'inferred stays share one formatter');
+  // BSB and REC, whose clock this roster does not declare: one formatter per zone, never one per stay.
+  assert(built <= 2, `inferred stays share the formatters, built ${built}`);
   for (const day of inferred) assert.equal(day.dayOfWeek, realLocaleDate.call(new Date(Date.UTC(day.year, day.month - 1, day.dayNumber)), 'pt-BR', { weekday: 'short', timeZone: 'UTC' }), 'same weekday label as before');
 
   // 2. The time zone list is rendered on every keystroke: only the first pass may build formatters.
