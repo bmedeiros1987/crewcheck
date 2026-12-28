@@ -1,4 +1,5 @@
-import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,DELETION_UNAVAILABLE_TEXT,expectedAccountHeader,getStoredUser,getToken} from '@/lib/authClient';
+import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,DELETION_UNAVAILABLE_TEXT,getStoredUser,getToken} from '@/lib/authClient';
+import {expectedAccountHeader} from '@/lib/expectedAccount';
 import {eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
 import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
 import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';

@@ -44,7 +44,8 @@ async function bundleBrowserFixture() {
       resolveDir: root,
       loader: 'ts',
       contents: `
-        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT, expectedAccountHeader, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
+        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
+        import { expectedAccountHeader } from './client/src/lib/expectedAccount';
         import { deleteCrewCheckAccount } from './client/src/lib/platformClient';
         import { financialRateOwner, financialRateSession } from './client/src/lib/financialStatementLearning';
         import { eraseFinancialCalculationCache, FINANCIAL_CACHE_PREFIX } from './client/src/lib/financialCalculationCache';

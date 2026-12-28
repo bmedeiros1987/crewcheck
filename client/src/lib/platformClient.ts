@@ -1,4 +1,5 @@
-import { authFetch, captureAuthSession, expectedAccountHeader, getStoredUser } from './authClient';
+import { authFetch, captureAuthSession, getStoredUser } from './authClient';
+import { expectedAccountHeader } from './expectedAccount';
 import { rememberGymVisit } from './gymVisits';
 
 export type CrewCheckLocale = 'pt-BR' | 'en-US' | 'es-ES';

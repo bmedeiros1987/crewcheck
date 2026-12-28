@@ -438,9 +438,6 @@ export async function confirmDeletionOwner(session: ReturnType<typeof captureAut
   }
 }
 
-/** The shared cookie can change after the question above. The server refuses unless its session is this account. */
-export const expectedAccountHeader = (email: string) => ({ 'x-crewcheck-expected-account': encodeURIComponent(email) });
-
 export const DELETION_MISMATCH_TEXT = 'O login deste dispositivo não corresponde à conta exibida. Nada foi excluído. Saia, entre novamente e tente outra vez.';
 export const DELETION_UNAVAILABLE_TEXT = 'Não foi possível confirmar de quem é este login. Nada foi excluído. Tente de novo em instantes ou entre novamente.';
 
