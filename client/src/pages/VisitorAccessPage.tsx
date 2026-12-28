@@ -58,6 +58,8 @@ export default function VisitorAccessPage() {
   const [helpMessage, setHelpMessage] = useState('');
   const [chat, setChat] = useState<any>(null);
   const [chatMessage, setChatMessage] = useState('');
+  const chatPending = useRef(false);
+  const visitorSession = useRef(0);
   const t = copy[browserLocale()];
 
   async function loadPortal() {
@@ -111,6 +113,9 @@ export default function VisitorAccessPage() {
 
   async function logout() {
     await visitorRequest('/api/platform/visitor/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
+    // The next visitor on this device must not find this conversation or draft.
+    visitorSession.current += 1;
+    setChat(null); setChatMessage('');
     setData(null); setMode('login');
   }
 
@@ -130,18 +135,23 @@ export default function VisitorAccessPage() {
 
   async function openChat() {
     setTab('chat');
-    try { setChat(await visitorRequest('/api/platform/visitor/chat')); }
+    const session = visitorSession.current;
+    try { const result = await visitorRequest('/api/platform/visitor/chat'); if (session === visitorSession.current) setChat(result); }
     catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível abrir o chat.'); }
   }
 
   async function sendChatMessage() {
-    if (!chatMessage.trim()) return;
-    setBusy(true);
+    if (!chatMessage.trim() || chatPending.current) return;
+    const sent = chatMessage, session = visitorSession.current;
+    chatPending.current = true; setBusy(true);
     try {
-      setChat(await visitorRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: chatMessage }) }));
-      setChatMessage('');
+      const result = await visitorRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: sent }) });
+      if (session !== visitorSession.current) return;
+      setChat(result);
+      // Text typed while this message was leaving is a new draft: keep it.
+      setChatMessage((current) => current === sent ? '' : current);
     } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível enviar.'); }
-    finally { setBusy(false); }
+    finally { chatPending.current = false; setBusy(false); }
   }
 
   if (mode === 'loading') return <main className="cv-public"><section className="cv-state"><Loader2 className="cv-spin"/><h1>CrewCheck</h1></section></main>;
