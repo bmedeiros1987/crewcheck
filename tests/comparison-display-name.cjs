@@ -15,6 +15,8 @@ const context = {
   require, exports: {},
   useState(initial) { const index = cursor++; return [index === 2 ? comparison : typeof initial === 'function' ? initial() : initial, () => {}]; },
   useEffect() {},
+  // The conversation has its own test; here no chat is open.
+  usePrivateChat: () => ({ chat: null, message: '' }), loadChat() {}, sendChat() {}, chatError() {},
   URLSearchParams,
   window: { location: { search: '' } },
   Users: () => null, UserPlus: () => null,
