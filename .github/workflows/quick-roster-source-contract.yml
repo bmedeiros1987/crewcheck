@@ -16,6 +16,7 @@ on:
       - 'scripts/regression-duty-delay.mjs'
       - 'scripts/regression-duty-delay-browser.mjs'
       - 'client/src/lib/dutyDelay.ts'
+      - 'client/src/lib/dutyDelaySources.ts'
       - 'client/src/lib/useDutyMarginPulse.ts'
       - 'client/src/lib/useDutyInputs.ts'
       - 'client/src/components/regulation/RegulationAutomaticView.tsx'

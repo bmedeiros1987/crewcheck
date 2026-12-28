@@ -4,7 +4,7 @@ import { alertDigest } from './alertReviewStore';
 import { publishCrewCheckNotice, reconcileCrewCheckPulse } from '@/components/pulse/pulseRuntime';
 import { readDutyChoices } from './dutyChoices';
 import { DUTY_DELAY_EVENT, delayExpired, journeyDelay, readDutyDelays, saveDutyDelay, type FlightStatusSnapshot } from './dutyDelay';
-import { LOW_MARGIN_MINUTES, delayReason, rosterDutySummary, type RosterDutySummary } from './rosterDutySummary';
+import { LOW_MARGIN_MINUTES, delayReason, rosterDutySummary, unverifiedDelayReason, type RosterDutySummary } from './rosterDutySummary';
 import type { LegalProfileSummary } from './actRules';
 
 const BEFORE_MS = 12 * 36e5;
@@ -16,11 +16,11 @@ export function marginBand(minutes: number | null): string {
 export function marginNotice(duty: RosterDutySummary, now = Date.now()) {
   const band = marginBand(duty.marginMinutes);
   if (!band) return null;
-  const margin = duty.marginMinutes!, over = margin < 0, sure = !delayExpired(duty.delayEvidence, now) && (Boolean(duty.nightLimit) || duty.confirmed && !duty.presentationUnverified), limit = duty.nightLimit ? 'limite de madrugadas' : 'limite', provisional = sure ? '' : ' (provisória)';
+  const margin = duty.marginMinutes!, over = margin < 0, sure = !delayExpired(duty.delayEvidence, now) && !duty.unverifiedDelay && (Boolean(duty.nightLimit) || duty.confirmed && !duty.presentationUnverified), limit = duty.nightLimit ? 'limite de madrugadas' : 'limite', provisional = sure ? '' : ' (provisória)';
   return {
     band,
     title: over ? `Jornada prevista passa ${-margin} min do ${limit}${sure ? '' : ' (provisório)'}` : `Margem de ${margin} min até o ${limit}${provisional}`,
-    detail: [duty.engineStopLimit && `Corte dos motores até ${duty.engineStopLimit.slice(11)}, horário de Brasília.`, delayReason(duty, now), duty.presentationUnverified && !duty.nightLimit && `Confira a apresentação ${duty.presentation.slice(11)}, lida na importação.`, 'Referência calculada, não autorização.'].filter(Boolean).join(' '),
+    detail: [duty.engineStopLimit && `Corte dos motores até ${duty.engineStopLimit.slice(11)}, horário de Brasília.`, delayReason(duty, now), unverifiedDelayReason(duty), duty.presentationUnverified && !duty.nightLimit && `Confira a apresentação ${duty.presentation.slice(11)}, lida na importação.`, 'Referência calculada, não autorização.'].filter(Boolean).join(' '),
   };
 }
 

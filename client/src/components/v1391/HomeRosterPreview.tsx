@@ -7,7 +7,7 @@ import { rosterCardPresentation, rosterClockLabels, rosterMemoSignature } from '
 import { getStoredUser } from '@/lib/authClient';
 import { delayFromDeparture, delayMinutes, readDutyChoices, saveDutyChoice } from '@/lib/dutyChoices';
 import { DUTY_DELAY_EVENT, delayExpired, readDutyDelays, type DutyDelay } from '@/lib/dutyDelay';
-import { LOW_MARGIN_MINUTES, delayReason, flightScopeLabels, nightLimitReason, rosterDutySummary, type DutyChoice } from '@/lib/rosterDutySummary';
+import { LOW_MARGIN_MINUTES, delayReason, flightScopeLabels, nightLimitReason, rosterDutySummary, unverifiedDelayReason, type DutyChoice } from '@/lib/rosterDutySummary';
 import type { LegalProfileSummary } from '@/lib/actRules';
 import { RosterActivityIcon } from './RosterLegend';
 import { DutyRoleToggle, type HomeFlightRole } from '@/components/roster/DutyRoleToggle';
@@ -50,13 +50,14 @@ function NewDeparture({ legs, delay, onDelay }: { legs: Array<{ id: string; flig
 function JourneySummary({ duty, presentation, selected, choice, onChoice }: { choice: DutyChoice; onChoice: (choice: DutyChoice) => void; duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
   const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? '' : ` · ${iso === shiftDay(selected, 1) ? 'dia seguinte' : dayLabel(iso, { day: 'numeric', month: 'long' })}`; };
   const [editing, setEditing] = useState(false), editorId = useId();
-  const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null, night = Boolean(duty?.nightLimit), expired = delayExpired(duty?.delayEvidence);
+  const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null, night = Boolean(duty?.nightLimit), expired = delayExpired(duty?.delayEvidence) || Boolean(duty?.unverifiedDelay);
   return <div className="cc-home-roster-journey" role="group" aria-label="Resumo da jornada">
     <div className="cc-home-roster-journey-times">
       <span className="cc-home-roster-report"><small>Apresentação{suffix(report)}</small><strong>{report.slice(11) || presentation || '—'}</strong></span>
       {duty?.dutyEnd && <span><small>Fim previsto da jornada{suffix(duty.dutyEnd)}</small><strong>{duty.dutyEnd.slice(11)}</strong><small>{duty.dutyEndPublished ? 'Publicado na escala' : `Estimado: pouso + ${duty.postFlightMinutes} min`}{duty.delayMinutes > 0 && ` + ${duty.delayMinutes} min de atraso ${duty.delayEvidence ? 'estimado' : 'informado'}`}</small></span>}
     </div>
     {duty?.delayEvidence && <small role="status">{delayReason(duty)}</small>}
+    {duty?.unverifiedDelay && <small role="status">{unverifiedDelayReason(duty)}</small>}
     {duty && <div className="cc-home-roster-limit" data-margin={margin === null ? 'unknown' : margin < 0 ? 'over' : margin < LOW_MARGIN_MINUTES ? 'tight' : 'ok'}>
       <small>{night ? 'Limite de madrugadas' : 'Limite de regulamentação'}</small>
       {duty.engineStopLimit && <span className="cc-home-roster-cut"><small>Corte dos motores até{suffix(duty.engineStopLimit)}</small><strong>{duty.engineStopLimit.slice(11)}</strong></span>}

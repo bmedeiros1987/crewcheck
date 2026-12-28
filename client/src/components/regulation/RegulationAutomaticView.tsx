@@ -5,7 +5,7 @@ import {captureAuthSession} from '@/lib/authClient';
 import {regulationAutomaticContext,type AutomaticRegulationForm} from '@/lib/regulationAutomaticScenario';
 import {useRegulationOperationalArrival,type RegulationOperationalArrivalInput} from '@/lib/useRegulationOperationalArrival';
 import {delayExpired} from '@/lib/dutyDelay';
-import {defaultComposition,delayReason,dutyScenario,gatedDutyAssessment} from '@/lib/rosterDutySummary';
+import {defaultComposition,delayReason,dutyScenario,gatedDutyAssessment,unverifiedDelayReason} from '@/lib/rosterDutySummary';
 import {useDutyInputs} from '@/lib/useDutyInputs';
 import type {CanonicalRosterEvent} from '@/lib/canonicalRoster';
 import type {RosterDay} from '@/lib/pdfParser';
@@ -27,13 +27,13 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
  const inputs=useDutyInputs(),start=dutyScenario(context,program?.journeyId||'',inputs.choices,inputs.delays);
  const form={...start.form,...(current&&draft.key===signature?draft.overrides:{})};
  const {assessment:baseAssessment,toConfirm}=gatedDutyAssessment(context,form,current?compliance?.legalProfile:null);
- const startDelay=!Object.hasOwn(current&&draft.key===signature?draft.overrides:{},'delay'),delayNote=startDelay?delayReason({delayMinutes:Number(form.delay)||0,delayEvidence:start.delayEvidence,legs:start.legs}):'';
+ const startDelay=!Object.hasOwn(current&&draft.key===signature?draft.overrides:{},'delay'),delayNote=startDelay?[delayReason({delayMinutes:Number(form.delay)||0,delayEvidence:start.delayEvidence,legs:start.legs}),unverifiedDelayReason(start)].filter(Boolean).join(' '):'';
  const [forecastMode,setForecastMode]=useState('automatic');
  const finalProgram=context.journey.at(-1),lastActivity=form.workTypes.at(-1)==='OP'?'operating':form.workTypes.at(-1)==='PS'?'positioning':'unknown';
  const {read:operationalRead,projection:operationalProjection}=useRegulationOperationalArrival({input:operationalArrival,sourceAllowed:current&&form.workTypes.every((type,i)=>type===context.form.workTypes[i]),finalProgram,lastActivity,form});
  const useOperational=forecastMode==='automatic'&&Boolean(operationalProjection);
  // As on the home card: a margin resting on an expired reading is provisional.
- const delayLate=startDelay&&!useOperational&&delayExpired(start.delayEvidence);
+ const delayLate=startDelay&&!useOperational&&(delayExpired(start.delayEvidence)||Boolean(start.unverifiedDelay));
  const operationalEnd=useOperational?operationalProjection.scenario.dutyEnd:null;
  // The shared admitted reader validates finite instants and emits ISO strings
  // for engineStopAt/dutyEndAt before this hook can expose a projection.

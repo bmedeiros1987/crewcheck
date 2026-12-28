@@ -3,7 +3,7 @@ import { automaticCompositionDefault, regulationAutomaticAssessment, regulationA
 import type { LegalProfileSummary } from './actRules';
 import { nightLimitForJourney } from './complianceEngine';
 import type { NightDutyLimit } from './nightMonitor';
-import { delayExpired, type DutyDelay } from './dutyDelay';
+import { delayExpired, delayUnverified, type DutyDelay } from './dutyDelay';
 import { resolvePerDiemRule } from './financialRules';
 
 export type FlightScope = 'domestic' | 'regional' | 'international';
@@ -65,6 +65,8 @@ export type RosterDutySummary = {
   delayMinutes: number;
   /** Where the applied delay comes from: the crew member or the flight status. */
   delayEvidence: DutyDelay | null;
+  /** A saved delay with no proven source: shown apart, never part of the forecast. */
+  unverifiedDelay: DutyDelay | null;
   legs: Array<{ id: string; flight: string; origin: string; startDateTime: string; departure: string }>;
   ruleSource: string;
 };
@@ -94,14 +96,15 @@ export function dutyScenario(context: Context, journeyId: string, choices: Recor
   const choiceKey = [journeyId, context.form.presentation, ...context.legs.map(leg => [leg.flightNumber, leg.origin, leg.departureTime, leg.destination, leg.arrivalTime, leg.aircraftType, leg.workType].join(','))].join('|');
   const choice = choices[choiceKey] || {}, scope = flightScope(context.legs.flatMap(leg => [leg.origin, leg.destination]));
   // The larger delay leads, so neither an old statement nor an old reading hides a tighter margin.
-  const stated = Number(choice.delay) || 0, source = delays[choiceKey] || null, delayEvidence = source && source.minutes > stated ? source : null;
+  const stated = Number(choice.delay) || 0, source = delays[choiceKey] || null, larger = source && source.minutes > stated ? source : null;
+  const unverifiedDelay = delayUnverified(larger) ? larger : null, delayEvidence = unverifiedDelay ? null : larger;
   const form: AutomaticRegulationForm = { ...context.form,
     composition: choice.composition || defaultComposition(context.legs),
     acclimatization: choice.acclimatization || (scope === 'international' ? 'unknown' : context.form.acclimatization),
     delay: String(delayEvidence ? delayEvidence.minutes : stated) };
   // A leg without a readable instant cannot anchor a new departure.
   const legs = context.journey.filter(leg => Number.isFinite(Date.parse(leg.startDateTime))).map(leg => ({ id: leg.id, flight: leg.flightNumber || '', origin: leg.origin || '', startDateTime: leg.startDateTime, departure: civil(leg.startDateTime) }));
-  return { choiceKey, choice, scope, form, delayEvidence, legs };
+  return { choiceKey, choice, scope, form, delayEvidence, unverifiedDelay, legs };
 }
 export function defaultComposition(legs: ReadonlyArray<{ aircraftType?: string; workType?: string }>): string {
   return automaticCompositionDefault(legs as any) || (defaultsToSimpleCrew(legs) ? 'simple' : '');
@@ -132,7 +135,7 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
   if (event?.kind !== 'flight' || event.canonical?.kind !== 'flight' || !event.canonical.journeyId) return null;
   const context = regulationAutomaticContext(regulationProgramDay(events as any[], event) as any, event.canonical);
   if (!context.scoped) return null;
-  const { choiceKey, choice, scope, form, delayEvidence, legs } = dutyScenario(context, event.canonical.journeyId, choices, delays);
+  const { choiceKey, choice, scope, form, delayEvidence, unverifiedDelay, legs } = dutyScenario(context, event.canonical.journeyId, choices, delays);
   const { assessment, toConfirm, unsupported, limited } = gatedDutyAssessment(context, form, profile);
   const dutyEnd = civil(assessment.projectedDutyEnd) || context.form.plannedEnd, dutyTimeLimit = limited ? civil(assessment.normalDutyEnd) : '';
   const night = nightCap(events, event.canonical.journeyId, context.form.presentation || legs[0]?.departure || '', dutyEnd, dutyTimeLimit, profile);
@@ -156,6 +159,7 @@ export function rosterDutySummary(events: readonly any[], event: any, profile?: 
     confirmed: Boolean(choice.composition && choice.acclimatization),
     delayMinutes: assessment.projectedDutyEnd ? Number(form.delay) || 0 : 0,
     delayEvidence,
+    unverifiedDelay,
     legs,
     ruleSource: assessment.reference?.source || '',
     composition: form.composition,
@@ -185,4 +189,10 @@ export function delayReason(duty: Pick<RosterDutySummary, 'delayMinutes' | 'dela
   if (delayExpired(evidence, now)) return `Leitura vencida: às ${read}, ${flight} indicava ${duty.delayMinutes} min de atraso. A previsão mantém esse atraso até uma nova leitura.`;
   const state = evidence.kind === 'departed' ? 'saiu' : evidence.kind === 'waiting' ? 'ainda constava como não decolado' : 'está previsto';
   return evidence.kind === 'waiting' ? `Às ${read}, ${flight} ${state}: atraso deduzido de ${duty.delayMinutes} min.` : `${flight} ${state} com ${duty.delayMinutes} min de atraso (status do voo às ${read}).`;
+}
+/** What an old saved delay said, and that the numbers no longer include it. */
+export function unverifiedDelayReason(duty: Pick<RosterDutySummary, 'unverifiedDelay' | 'legs'>): string {
+  const old = duty.unverifiedDelay;
+  if (!old) return '';
+  return `Leitura sem origem confirmada: às ${civil(new Date(old.at).toISOString()).slice(11)}, ${duty.legs[old.leg]?.flight || 'o voo'} indicava ${old.minutes} min de atraso. Ela não entra na margem, que segue a escala publicada e o que você informou. Confira o atraso.`;
 }
