@@ -70,9 +70,9 @@ html body #root .cz-app[data-version] .cc-home-roster-journey strong { font-size
 html body #root .cz-app[data-version] .cc-home-roster-journey .cc-home-roster-report strong { font-size:calc(1.9rem * var(--cc-text-scale,1))!important; }
 html body #root .cz-app[data-version] .cc-home-roster-limit>span { font-size:calc(.85rem * var(--cc-text-scale,1))!important; }
 .cc-home-roster-limit { border-top:1px solid var(--cc-review-border,#294258); padding-top:10px; }
-.cc-home-roster-limit[data-margin="tight"] .cc-home-roster-margin strong { color:#ffc861; }
+.cc-home-roster-limit:is([data-margin="tight"],[data-margin="check"]) .cc-home-roster-margin strong { color:#ffc861; }
 .cc-home-roster-limit[data-margin="over"] .cc-home-roster-margin strong { color:#ff9d9d; }
-html[data-crew-theme="light"] .cc-home-roster-limit[data-margin="tight"] .cc-home-roster-margin strong { color:#8a4b00; }
+html[data-crew-theme="light"] .cc-home-roster-limit:is([data-margin="tight"],[data-margin="check"]) .cc-home-roster-margin strong { color:#8a4b00; }
 html[data-crew-theme="light"] .cc-home-roster-limit[data-margin="over"] .cc-home-roster-margin strong { color:#b3261e; }
 html body #root .cz-app[data-version] .cc-home-roster .cc-home-roster-margin { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; width:100%; padding:6px 12px!important; text-align:left; }
 .cc-home-roster-choices, .cc-home-roster-choices>div { display:grid; gap:6px; min-width:0; }
