@@ -86,6 +86,7 @@ on:
       - 'client/src/lib/rosterPublication*.ts'
       - 'scripts/regression-financial-changes-browser.mjs'
       - 'scripts/regression-financial-changes-home-compiled.mjs'
+      - 'scripts/regression-financial-home-consumers.mjs'
       - 'scripts/lib/roster-format-controls.cjs'
       - 'client/src/lib/financialHistoryPeriods.ts'
       - 'client/src/lib/nextFinancialPayment.ts'
@@ -435,6 +436,7 @@ jobs:
         run: |
           node scripts/regression-financial-payment-preview.cjs
           node scripts/regression-financial-calculation-pending.mjs
+          node scripts/regression-financial-home-consumers.mjs
       - name: Save financial payment preview
         if: always()
         uses: actions/upload-artifact@v4

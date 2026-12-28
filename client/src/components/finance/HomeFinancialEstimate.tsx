@@ -39,6 +39,8 @@ export function HomeFinancialEstimateProvider({roster,calculate,children,accessK
  },[]);
  const allowed=owner&&token&&bound.current.owner===owner&&!['visitor','guest'].includes(getStoredUser()?.role||'');
  const cockpit=Boolean(allowed&&roster.days?.length&&accessKey==='cockpit');
+ // HomeFinancialCard and ConciergeFinancialPreview are the production consumers.
+ const visible=accessKey===undefined||accessKey==='cockpit'||accessKey==='concierge';
  const now=new Date(),today=rosterOperationalIso(now);
  const periods=cockpit?financialMonths(allowanceSourceRange(nextAllowanceReference(now).range)).join(','):'';
  const scope=useMemo(()=>({roster,periods}),[roster,periods,owner,token,sourceRevision]);
@@ -72,7 +74,7 @@ export function HomeFinancialEstimateProvider({roster,calculate,children,accessK
  const fallbackSources=cockpit?[]:[roster];
  const sources=loaded?.scope===scope&&loaded.session.isCurrent()?loaded.rosters:fallbackSources;
  let payment:NextPayment|null=null,pending=false;
- try{payment=allowed&&roster.days?.length?calculate(sources,now):null;}catch(error){if(error instanceof Error&&error.message==='FINANCIAL_CALCULATION_CONTEXT_CHANGED')pending=true;else throw error;}
+ try{payment=visible&&allowed&&roster.days?.length?calculate(sources,now):null;}catch(error){if(error instanceof Error&&error.message==='FINANCIAL_CALCULATION_CONTEXT_CHANGED')pending=true;else throw error;}
  return <FinancialFxProvider accessKey={accessKey}><CalculationStatus.Provider value={{pending,retry:()=>refresh(n=>n+1)}}><Context.Provider value={payment}>{children}</Context.Provider></CalculationStatus.Provider></FinancialFxProvider>;
 }
 export default function HomeFinancialEstimate(){

@@ -6,7 +6,8 @@ import { DUTY_DELAY_SOURCES } from './dutyDelaySources';
  * It moves the forecast only; the regulation limit never depends on it. */
 export type FlightStatusSnapshot = {
   statusCode?: string; status?: string; cancelled?: boolean; operationalDeparture?: string; actualDepartureUtc?: string; updatedAt?: number;
-  provenance?: { fields?: Partial<Record<'status' | 'departure' | 'actualDeparture', FieldEvidence>> } | null;
+  /** Set by the server (radarDepartureEvidence), field by field. */
+  departureEvidence?: Partial<Record<'status' | 'departure' | 'actualDeparture', FieldEvidence>> | null;
 };
 /** What the server must declare for each field the margin uses. */
 type FieldEvidence = { provider?: unknown; value?: unknown; receivedAt?: unknown; scheduledDepartureUtc?: unknown };
@@ -23,7 +24,7 @@ const admitted = (source: unknown): source is string => typeof source === 'strin
  * the same published departure and a recent receipt. The source of the whole answer never
  * stands in for the source of a field. */
 function fieldEvidence(snapshot: FlightStatusSnapshot, field: 'status' | 'departure' | 'actualDeparture', values: unknown[], scheduled: number, now: number): { source: string; at: number } | null {
-  const evidence = snapshot.provenance?.fields?.[field], at = instant(evidence?.receivedAt);
+  const evidence = snapshot.departureEvidence?.[field], at = instant(evidence?.receivedAt);
   if (!evidence || !admitted(evidence.provider) || !evidence.value || !values.includes(evidence.value)) return null;
   if (instant(evidence.scheduledDepartureUtc) !== scheduled || !Number.isFinite(at) || at > now || now - at > MAX_AGE_MS) return null;
   return { source: evidence.provider, at };
@@ -46,11 +47,11 @@ function flightState(snapshot: FlightStatusSnapshot): 'ground' | 'gone' | null {
   if (snapshot.statusCode) return snapshot.statusCode === 'S' ? 'ground' : snapshot.statusCode === 'A' || snapshot.statusCode === 'L' ? 'gone' : null;
   const label = String(snapshot.status || '').trim();
   if (/^(?:Programado|Embarcando|Scheduled)(?:$|\s*\/)/i.test(label)) return 'ground';
-  return /^(?:Em voo|Em rota|Pousou|Pousado|Finalizado|En Route|Arrived|Landed)(?:$|\s*\/)/i.test(label) ? 'gone' : null;
+  return /^(?:Em voo|Em rota|Pousou|Pousado|Finalizado|En[ -]Route|Arrived|Landed)(?:$|\s*\/)/i.test(label) ? 'gone' : null;
 }
 /** An absolute instant, or the origin's wall clock measured against the published departure. */
 function departureInstant(value: unknown, leg: Leg, scheduled: number): number {
-  const match = typeof value === 'string' && value.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/);
+  const match = typeof value === 'string' && value.replace(' ', 'T').match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/);
   if (!match) return NaN;
   if (match[2]) return Date.parse(match[0]);
   const timeZone = airportTimeZone(String(leg.origin || ''));
