@@ -439,7 +439,7 @@ async function main(){
     await execution;
     if(scenario.startsWith('blocked-auth-'))f.storage.onGet=null;
     const deletesOwn=['success','late-partial-login','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup','blocked-records-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
-    if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:[],scenario+': old-roster archive');
+    if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:scenario==='unproven-owner'?[null]:[],scenario+': old-roster archive');
     const erasesRecords=deletesOwn||['blocked-cleanup'].includes(scenario);
     for(const [i,name] of ownRecords(ownerA).entries())assert.equal(store.getItem(name),erasesRecords&&!(scenario==='blocked-records-cleanup'&&i===0)?null:'synthetic',scenario+': '+name);
     for(const name of [...ownRecords(ownerB),...sharedRecords])assert.equal(store.getItem(name),'synthetic',scenario+': '+name+' belongs to another account or to nobody provable');

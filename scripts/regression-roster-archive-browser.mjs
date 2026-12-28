@@ -176,6 +176,7 @@ try {
   await second.reload();
   await openHistory(second);
   await syncText(second, 'Salvas na sua conta');
+  await secondRows.nth(3).waitFor(); // the label can come before the last row
   assert.deepEqual(await secondRows.locator('summary').allInnerTexts(), await rows.locator('summary').allInnerTexts());
   assert.equal(await second.evaluate(() => sessionStorage.getItem('crewcheck_roster')), null, 'the second device gets no active roster from the archive');
   await secondRows.nth(2).locator('summary').click();
@@ -331,6 +332,11 @@ try {
   await login('SYNTHETIC-A');
   await openHistory(page);
   await rows.nth(2).waitFor();
+  // The erasure needs the server to confirm whose credential this is.
+  await page.context().route('**/api/auth/me', (route) => {
+    assert.equal(route.request().headers().authorization, 'Bearer synthetic-a');
+    return route.fulfill({ json: { ok: true, authenticated: true, user: { id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', role: 'user' } } });
+  });
   await page.goto(`${origin}/delete-account`);
   page.on('dialog', (dialog) => dialog.accept('EXCLUIR'));
   await page.getByRole('button', { name: 'Excluir agora no app' }).click();
