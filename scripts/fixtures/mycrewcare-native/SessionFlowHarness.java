@@ -40,6 +40,13 @@ public final class SessionFlowHarness {
         changed.finished(HOME);
         check(changed.confirmed(false) == State.UNVERIFIED, "perfil diferente não vira conectado");
 
+        String portal = "https://mccplus.apps-apiglobalsolutions.com/synthetic";
+        CrewCheckMyCrewCareSessionFlow renewed = flow(false);
+        renewed.finished(MICROSOFT);
+        check(renewed.allows(portal, true) && renewed.finished(portal) == State.OPENED, "portal novo abre, sem afirmar que está conectado");
+        check(renewed.finished(LOGIN) == State.LOGIN, "voltar ao login não é anunciado como sessão expirada sem prova");
+        check(!renewed.allows("https://apps-apiglobalsolutions.com/", true) && !renewed.allows("https://x.mccplus.apps-apiglobalsolutions.com/", true), "somente o domínio exato do portal novo");
+
         CrewCheckMyCrewCareSessionFlow guard = flow(false);
         for (String bad : new String[] {null, "", "http://api2.apicrewcare.com/LATAM/mytravel.aspx", "https://user@api2.apicrewcare.com/LATAM/mytravel.aspx",
             "https://api2.apicrewcare.com:444/LATAM/mytravel.aspx", "https://api2.apicrewcare.com.evil.invalid/", "https://evil.invalid/?x=api2.apicrewcare.com",
@@ -63,7 +70,7 @@ public final class SessionFlowHarness {
         CrewCheckMyCrewCareSessionFlow iflight = new CrewCheckMyCrewCareSessionFlow(Portal.IFLIGHT, false);
         iflight.checking();
         check(iflight.finished("https://accounts.google.com/v3/signin/identifier") == State.LOGIN, "iFlight pede login do Google");
-        check(!iflight.allows(HOME, true) && !guard.allows(Portal.IFLIGHT.entry(), true), "um portal não abre o outro");
+        check(!iflight.allows(portal, true) && !iflight.allows(HOME, true) && !guard.allows(Portal.IFLIGHT.entry(), true), "um portal não abre o outro");
         check(iflight.finished(Portal.IFLIGHT.entry()) == State.CONFIRMING, "iFlight aberto");
         check(CrewCheckMyCrewCareSessionFlow.refusedByGoogle("https://accounts.google.com/v3/signin/rejected?x=1")
             && CrewCheckMyCrewCareSessionFlow.refusedByGoogle("https://accounts.google.com/signin/oauth/error?x=1")

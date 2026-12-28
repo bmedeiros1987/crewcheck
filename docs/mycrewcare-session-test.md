@@ -20,6 +20,14 @@ domínios exatos; qualquer outro é barrado, mostrado pelo nome e só abre se a 
 - **iFlight:** o Google aceita o login num WebView que se identifica como WebView? Se recusar, aparece `GOOGLE-WEBVIEW` e o caminho segue sendo navegador oficial + PDF.
   Nenhuma página do iFlight é lida ou clicada pelo app; o teste registra apenas se um PDF foi oferecido.
 
+## Resultado de 28/12/2026 e portal novo
+
+No celular do dono do app, o login pela Microsoft terminou em `mccplus.apps-apiglobalsolutions.com`, um portal novo, e não em My Travel.
+Esse domínio exato passou a ser reconhecido, mas o app diz só que o portal **abriu**: ainda não conhecemos o marcador da página autenticada, e o leitor atual só entende o portal antigo.
+
+**Copiar estrutura**, sempre por toque, descreve o formato da página para escrevermos o novo leitor. Mantém nomes técnicos e uma lista fixa de rótulos;
+todo outro texto vira forma (`Aaaa`, `99:99`). Campos, links e parâmetros não são lidos, e o texto aparece na tela antes de a pessoa decidir enviá-lo.
+
 ## Limites
 
 - User-Agent original, sem disfarce. Senha, formulário e cookies não são lidos. Ciência fica somente com o tripulante.

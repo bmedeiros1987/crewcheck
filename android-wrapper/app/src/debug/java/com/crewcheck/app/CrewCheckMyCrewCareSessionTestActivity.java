@@ -84,7 +84,7 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
         allow.setVisibility(View.GONE);
         LinearLayout first = row(), second = row();
         connect = rowButton(first, "Entrar no " + portal().label, view -> check());
-        read = rowButton(first, "Ler pernoites", view -> readStays());
+        read = rowButton(first, "Ler pernoites", view -> { if (flow.state() == State.OPENED) copyStructure(); else readStays(); });
         if (!readsStays()) read.setVisibility(View.GONE);
         copy = rowButton(second, "Copiar diagnóstico", view -> copyDiagnostics());
         leave = rowButton(second, "Sair e apagar sessão", view -> forgetSession());
@@ -102,11 +102,17 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
             + "3. Feche e abra de novo ao longo dos dias para vermos quanto tempo a sessão dura.\n\n"
             + "O login fica salvo somente neste celular. O CrewCheck não lê sua senha nem seus códigos, "
             + "e este teste não altera sua escala.");
+        refreshButtons();
+        // Carregar o WebView trava a tela por alguns instantes: primeiro desenha, depois carrega.
+        root.post(() -> root.post(this::openSavedSession));
+    }
+
+    private void openSavedSession() {
+        if (isDestroyed() || flow.state() != State.IDLE) return;
         if (!profiles.isSupported()) {
             show("Este celular ainda não suporta a sessão isolada",
                 "Atualize o Android System WebView e o Chrome na Play Store e abra este teste de novo.");
         } else if (times.getLong(CONNECTED_AT, 0) > 0) check();
-        refreshButtons();
     }
 
     @Override protected void onStart() {
@@ -234,6 +240,11 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
                 show("Login feito. Confirmando seu perfil…", null);
                 page.loadUrl(CrewCheckMyCrewCareSessionFlow.PROFILE);
                 break;
+            case OPENED:
+                page.setVisibility(View.VISIBLE);
+                show("O MyCrewCare novo abriu", "Se já estiver na sua conta, abra um pernoite na página acima e toque em Copiar estrutura. "
+                    + "A cópia mostra só o formato da página: nomes, datas, telefones e números saem mascarados.");
+                break;
             case EXPIRED:
                 if (before != State.EXPIRED) trace("sessão expirada");
                 page.setVisibility(View.VISIBLE);
@@ -277,6 +288,27 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
                 + portal().account + "\",\"sessionId\":\"identity\",\"requestId\":\"identity\",\"generation\":1},\"card\":{}}";
             source.evaluateJavascript(readerAsset() + "(" + contract + ");", raw -> { if (source == page) identityRead(raw); });
         } catch (IOException | RuntimeException error) { identityRead(null); }
+    }
+
+    /** Só com toque da pessoa. O texto aparece na tela antes de ela decidir enviar. */
+    private void copyStructure() {
+        final WebView source = page;
+        if (source == null || flow.place(source.getUrl()) != CrewCheckMyCrewCareSessionFlow.Place.NEW_PORTAL) return;
+        try {
+            source.evaluateJavascript(asset("page-structure-v1.js") + "();", raw -> {
+                if (source != page || flow.state() != State.OPENED) return;
+                String text = null;
+                try { text = (String) new JSONTokener(raw).nextValue(); } catch (JSONException | RuntimeException error) { /* tratado abaixo */ }
+                if (text == null || text.isEmpty()) { fail("MCC-STRUCTURE", "Não consegui descrever esta página."); return; }
+                trace("estrutura copiada");
+                clip(text);
+                show("Estrutura copiada", "Confira o texto abaixo e cole na conversa.\n\n" + text);
+            });
+        } catch (IOException | RuntimeException error) { fail("MCC-STRUCTURE", "Não consegui descrever esta página."); }
+    }
+
+    private void clip(String text) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Teste CrewCheck", text));
     }
 
     private void identityRead(String raw) {
@@ -405,7 +437,7 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
         PackageInfo webView = WebView.getCurrentWebViewPackage();
         String text = "Teste " + portal().label + "\nVersão: " + buildCommit() + "\nAndroid " + Build.VERSION.RELEASE + ", WebView "
             + (webView == null ? "ausente" : webView.versionName) + "\nPerfil isolado: " + (profiles.isSupported() ? "sim" : "não") + "\nEstado: " + flow.state() + "\n" + flow.diagnostics();
-        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Diagnóstico", text));
+        clip(text);
         copy.setText("Diagnóstico copiado");
         main.postDelayed(() -> copy.setText("Copiar diagnóstico"), 3000);
     }
@@ -435,8 +467,9 @@ public class CrewCheckMyCrewCareSessionTestActivity extends Activity {
         boolean busy = reading || leaving, visible = page != null && page.getVisibility() == View.VISIBLE;
         connect.setText(flow.state() == State.IDLE ? "Entrar no " + portal().label : "Conferir sessão");
         connect.setEnabled(!busy);
-        read.setEnabled(!busy && flow.state() == State.CONNECTED);
-        leave.setEnabled(!leaving && profiles.isSupported());
+        read.setText(flow.state() == State.OPENED ? "Copiar estrutura" : "Ler pernoites");
+        read.setEnabled(!busy && (flow.state() == State.CONNECTED || flow.state() == State.OPENED));
+        leave.setEnabled(!leaving);
         address.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 

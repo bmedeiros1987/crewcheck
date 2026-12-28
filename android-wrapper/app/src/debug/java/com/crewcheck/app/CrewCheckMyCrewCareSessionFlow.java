@@ -24,9 +24,11 @@ final class CrewCheckMyCrewCareSessionFlow {
         String entry() { return "https://" + host + path; }
     }
     static final String PROFILE = "https://api2.apicrewcare.com/LATAM/userprofile.aspx";
-    enum Place { HOME, PROFILE, LOGIN, PORTAL, SSO, APPROVED, BLOCKED }
-    enum State { IDLE, CHECKING, LOGIN, CONFIRMING, CONNECTED, EXPIRED, UNVERIFIED }
+    enum Place { HOME, NEW_PORTAL, PROFILE, LOGIN, PORTAL, SSO, APPROVED, BLOCKED }
+    enum State { IDLE, CHECKING, LOGIN, CONFIRMING, CONNECTED, OPENED, EXPIRED, UNVERIFIED }
 
+    // Portal novo do MyCrewCare: destino do login oficial no teste físico de 28/12/2026 (PR #1525). Domínio exato.
+    private static final String NEW_MYCREWCARE_HOST = "mccplus.apps-apiglobalsolutions.com";
     private static final int TRACE_LIMIT = 40;
 
     private final Portal portal;
@@ -66,6 +68,7 @@ final class CrewCheckMyCrewCareSessionFlow {
             if (path.equals("/latam/userprofile.aspx")) return Place.PROFILE;
             return path.equals("/main/login.aspx") || path.equals("/latam/login.aspx") ? Place.LOGIN : Place.PORTAL;
         }
+        if (portal == Portal.MYCREWCARE && host.equals(NEW_MYCREWCARE_HOST)) return Place.NEW_PORTAL;
         if (portal.loginHosts.contains(host)) return Place.SSO;
         return approved.contains(host) ? Place.APPROVED : Place.BLOCKED;
     }
@@ -96,6 +99,8 @@ final class CrewCheckMyCrewCareSessionFlow {
         switch (place(url)) {
             case HOME: return state = State.CONFIRMING;
             case PROFILE: return state;
+            // O domínio não prova que a conta entrou; falta conhecer o marcador da página autenticada.
+            case NEW_PORTAL: return state = State.OPENED;
             case LOGIN: case SSO: case APPROVED:
                 return state = hadSession || state == State.EXPIRED ? expire() : State.LOGIN;
             case PORTAL: return state = state == State.EXPIRED ? State.EXPIRED : State.LOGIN;
@@ -116,7 +121,7 @@ final class CrewCheckMyCrewCareSessionFlow {
     void trace(long seconds, String event, String url) {
         if (trace.size() == TRACE_LIMIT) trace.removeFirst();
         Place place = place(url);
-        String where = place == Place.SSO || place == Place.APPROVED || place == Place.BLOCKED
+        String where = place == Place.SSO || place == Place.NEW_PORTAL || place == Place.APPROVED || place == Place.BLOCKED
             ? place + " " + (host(url) == null ? "endereço inválido" : host(url)) : place.toString();
         trace.addLast("+" + seconds + "s " + event + " " + where);
     }

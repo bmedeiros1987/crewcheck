@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin/java') : '/usr/lib/jvm/java-21-openjdk-amd64/bin/java';
 const debug = 'android-wrapper/app/src/debug/java/com/crewcheck/app/';
@@ -22,8 +23,10 @@ test('percurso do login, expiração, destinos e diagnóstico', () => {
 test('sem disfarce de navegador, sem ler senha ou cookies, sem ponte JavaScript', () => {
   assert.doesNotMatch(activity + flow, /setUserAgentString|UserAgentMetadata|CookieManager|JavascriptInterface|onReceivedHttpAuthRequest|getIntent|Log\.|println|X-Requested-With/);
   assert.doesNotMatch(activity, /\.submit\(|\.click\(\)|password|HttpURLConnection|FileOutputStream/i);
-  // O único script executado é o leitor revisado, e só no Perfil do MyCrewCare.
-  assert.equal(activity.match(/evaluateJavascript/g).length, 1);
+  // Só dois scripts revisados: o leitor do Perfil e a descrição mascarada da página, esta por toque.
+  assert.equal(activity.match(/evaluateJavascript/g).length, 2);
+  assert.match(activity, /evaluateJavascript\(asset\("page-structure-v1\.js"\)/);
+  assert.equal(activity.match(/copyStructure\(\)/g).length, 2, 'declaração e botão');
   assert.match(activity, /evaluateJavascript\(readerAsset\(\)/);
   assert.match(activity, /handler\.cancel\(\)/);
 });
@@ -44,4 +47,22 @@ test('o toque sempre responde: página visível desde o início, prazo e motivo 
   assert.doesNotMatch(activity, /connect\.setEnabled\([^)]*isSupported/);
   const manifest = readFileSync('android-wrapper/app/src/debug/AndroidManifest.xml', 'utf8');
   assert.equal(manifest.match(/category\.LAUNCHER/g).length, 2, 'só os dois testes têm ícone');
+});
+
+test('a estrutura copiada mantém rótulos e formato, nunca o conteúdo', () => {
+  const { JSDOM } = createRequire(process.env.WAKEUP_JSDOM_PACKAGE ?? import.meta.url)('jsdom');
+  const script = readFileSync('android-wrapper/app/src/debug/assets/page-structure-v1.js', 'utf8');
+  const card = (n) => `<li class="stay-card item-${n}" data-testid="stay"><h3>Hotel Fictício Ágata</h3><p>Pick up: 05:4${n} · GRU</p></li>`;
+  const dom = new JSDOM(`<body><main id="app"><div id="guest-778899" title="SEGREDO"><b>Maria Sintética</b><a href="/r/123?token=SEGREDO" class="maria@x.invalid">+55 11 98765-4321</a></div>
+    <input value="SEGREDO"><textarea>SEGREDO</textarea><img alt="SEGREDO"><script>var SEGREDO</script><ul>${[1, 2, 3, 4].map(card).join('')}</ul><p>Check-in 28 Dec 2026</p></main></body>`,
+  { url: 'https://mccplus.example.invalid/stays/778899?token=SEGREDO#SEGREDO', runScripts: 'outside-only' });
+  const text = dom.window.eval(`${script}();`);
+  assert.doesNotMatch(text, /SEGREDO|Maria|Sint|Fict|gata|GRU|7788|8765|4321|05:4|2026|x\.invalid|token/);
+  assert.match(text, /^Caminho: \/stays\/\?$/m);
+  assert.match(text, /h3 "Hotel Aaaaaaaa Aaaaa"/);
+  assert.match(text, /p "Pick up: 99:99 · AAA"/);
+  assert.match(text, /p "Check-in 99 Aaa 9999"/);
+  assert.match(text, /\(\+2 li\.stay-card/);
+  assert.match(text, /textarea$/m, 'texto digitado não entra');
+  assert.ok(text.split('\n').length < 30);
 });
