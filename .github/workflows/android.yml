@@ -196,12 +196,12 @@ jobs:
         if: always()
         run: rm -f "$CREWCHECK_STORE_FILE" "$RUNNER_TEMP/upload-cert.der"
 
-  # The Priority 0 gate for a pull request, recorded on the pull request itself.
-  # On main the same evidence is checked by priority-0-release-gate.yml.
-  verify-pull-request-bundles:
-    name: Verify three signed AABs and manifest evidence (pull request)
+  # The Priority 0 gate. It is part of the build it verifies, so the check always lands
+  # on the commit that was built, on main and on a pull request.
+  verify-signed-bundles:
+    name: Verify three signed AABs and manifest evidence
     needs: build
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -213,7 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$BUILD_RESULT" != 'success' ]]; then
-            echo "::error title=Build Android bloqueado::O build desta PR terminou como '${BUILD_RESULT}'. Corrija a primeira etapa vermelha."
+            echo "::error title=Build Android bloqueado::O build do commit ${GITHUB_SHA} terminou como '${BUILD_RESULT}'. Corrija a primeira etapa vermelha."
             exit 1
           fi
           artifacts_json="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100")"
@@ -222,7 +222,7 @@ jobs:
           done
 
   publish-internal-drafts:
-    needs: build
+    needs: [build, verify-signed-bundles]
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish_internal_drafts
     runs-on: ubuntu-latest
     timeout-minutes: 30

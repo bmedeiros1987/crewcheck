@@ -1,16 +1,13 @@
 name: CrewCheck Priority 0 Release Gate
 
+# Manual re-check only. The automatic check runs inside android.yml, in the same build and
+# on the same commit. A workflow_run check would land on main's current commit even when
+# it speaks for an older one.
 on:
-  workflow_run:
-    workflows: ["Android signed store bundles"]
-    types: [completed]
-    # Every workflow_run check lands on main's current commit. Pull requests are
-    # verified on their own commit, by verify-pull-request-bundles in android.yml.
-    branches: [main]
   workflow_dispatch:
     inputs:
       run_id:
-        description: "ID opcional da execução Android a validar"
+        description: "ID opcional da execução Android a validar (precisa ser do commit atual da main)"
         required: false
         type: string
 
@@ -19,24 +16,18 @@ permissions:
   contents: read
 
 concurrency:
-  # Every run is recorded on the current main commit, even one started by an older
-  # commit. A cancelled one counts there as a check that did not pass, and
-  # Render publishes main only when all its checks do. One group per Android run.
-  group: crewcheck-priority-0-release-gate-${{ github.event.workflow_run.id || github.run_id }}
+  group: crewcheck-priority-0-release-gate-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   verify-signed-release:
     name: Verify three signed AABs and manifest evidence
-    # A fork can name its branch main; its pull request still does not speak for main.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
       REPOSITORY: ${{ github.repository }}
-      EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
-      EVENT_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       MANUAL_RUN_ID: ${{ inputs.run_id }}
 
     steps:
@@ -46,13 +37,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          run_id="${MANUAL_RUN_ID:-${EVENT_RUN_ID:-}}"
+          run_id="${MANUAL_RUN_ID:-}"
           if [[ -z "$run_id" ]]; then
-            run_id="$(gh api "/repos/${REPOSITORY}/actions/workflows/android.yml/runs?branch=main&status=completed&per_page=1" --jq '.workflow_runs[0].id // empty')"
+            run_id="$(gh api "/repos/${REPOSITORY}/actions/workflows/android.yml/runs?branch=main&head_sha=${GITHUB_SHA}&status=completed&per_page=1" --jq '.workflow_runs[0].id // empty')"
           fi
 
           if [[ -z "$run_id" ]]; then
-            echo '::error title=Prioridade 0 sem execução Android::Nenhuma execução concluída do workflow Android foi encontrada.'
+            echo "::error title=Prioridade 0 sem execução Android::Nenhuma execução concluída do workflow Android foi encontrada para o commit ${GITHUB_SHA}."
             exit 1
           fi
 
@@ -75,6 +66,17 @@ jobs:
 
           if [[ "$conclusion" != 'success' ]]; then
             echo "::error title=Build Android bloqueado::A execução ${run_id} terminou como '${conclusion:-desconhecido}'. Abra os logs, corrija a primeira etapa vermelha e execute novamente o workflow Android."
+            exit 1
+          fi
+
+      - name: Confirm the run belongs to this commit of main
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id='${{ steps.resolve.outputs.run_id }}'
+          origin="$(gh api "/repos/${REPOSITORY}/actions/runs/${run_id}" --jq '[.head_sha, .head_branch, .head_repository.full_name, (.event | IN("push", "workflow_dispatch"))] | map(tostring) | join(" ")')"
+          if [[ "$origin" != "${GITHUB_SHA} main ${REPOSITORY} true" ]]; then
+            echo "::error title=Execução de outro commit::A execução ${run_id} não prova o commit ${GITHUB_SHA} da main. Use uma execução deste commit."
             exit 1
           fi
 

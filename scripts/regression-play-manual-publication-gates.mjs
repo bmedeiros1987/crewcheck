@@ -87,22 +87,22 @@ for (const step of ['Install Play API client', 'Allocate live Companion version'
 assert.throws(() => assertCompanionAllocationGuard("github.ref == 'refs/heads/main' && env.SAMSUNG_SDK_READY == 'true'"));
 console.log('PASS: Companion Play imports/allocation excluded from push/PR and build-only dispatch');
 
-// A pull request is verified on its own commit; only main's Android runs speak for main.
+// The check is a job of the build it verifies, so it can only land on the commit that was built.
 const gate = fs.readFileSync('.github/workflows/priority-0-release-gate.yml', 'utf8');
-assert.match(gate, /\n  workflow_run:\n(?:    .*\n)*    branches: \[main\]\n/, 'the main gate listens only to runs of main');
-const gateCondition = gate.match(/\n  verify-signed-release:\n[\s\S]*?\n    if: ([^\n]+)/)?.[1];
-const pullRequestCondition = publishCondition(android, 'verify-pull-request-bundles');
-const holds = (condition, github) => new Function('github', 'always', `return Boolean(${condition});`)(github, () => true);
-const fromRun = event => ({ event_name: 'workflow_run', event: { workflow_run: { event } } });
-assert.equal(holds(gateCondition, fromRun('push')), true, 'main stays blocked by its own Android run');
-assert.equal(holds(gateCondition, fromRun('workflow_dispatch')), true);
-assert.equal(holds(gateCondition, { event_name: 'workflow_dispatch', event: {} }), true, 'manual verification stays');
-assert.equal(holds(gateCondition, fromRun('pull_request')), false, 'a fork branch named main does not speak for main');
-const pullRequest = (event_name, source) => ({ event_name, repository: 'owner/app', event: { pull_request: { head: { repo: { full_name: source } } } } });
-assert.equal(holds(pullRequestCondition, pullRequest('pull_request', 'owner/app')), true);
-assert.equal(holds(pullRequestCondition, pullRequest('pull_request', 'fork/app')), false, 'a fork has no signed build to verify');
-assert.equal(holds(pullRequestCondition, pullRequest('push', 'owner/app')), false);
-assert.match(pullRequestCondition, /^always\(\) && /, 'a failed or skipped build must fail this check, not skip it');
+const triggers = gate.split(/\non:\n/)[1].split(/\n(?=\S)/)[0].match(/^  \w+(?=:)/gm).map(item => item.trim());
+assert.deepEqual(triggers, ['workflow_dispatch'], 'an older run must never write a check on the current main commit');
+assert.equal(publishCondition(gate, 'verify-signed-release'), "github.ref == 'refs/heads/main'");
+const buildCondition = publishCondition(android, 'verify-signed-bundles');
+const holds = github => new Function('github', 'always', `return Boolean(${buildCondition});`)(github, () => true);
+const onEvent = (event_name, source) => ({ event_name, repository: 'owner/app', event: event_name === 'pull_request' ? { pull_request: { head: { repo: { full_name: source } } } } : {} });
+assert.equal(holds(onEvent('push')), true, 'main is verified in its own build');
+assert.equal(holds(onEvent('workflow_dispatch')), true);
+assert.equal(holds(onEvent('pull_request', 'owner/app')), true);
+assert.equal(holds(onEvent('pull_request', 'fork/app')), false, 'a fork has no signed build to verify');
+assert.match(buildCondition, /^always\(\) && /, 'a failed or skipped build must fail this check, not skip it');
+const jobNeeds = job => android.split(`\n  ${job}:\n`)[1].match(/\n?    needs: ([^\n]+)/)[1];
+assert.equal(jobNeeds('verify-signed-bundles'), 'build');
+assert.equal(jobNeeds('publish-internal-drafts'), '[build, verify-signed-bundles]', 'publishing also waits for the evidence');
 const evidence = source => source.match(/for artifact in ([^;]+); do\n\s+jq -e [^\n]+/)?.[0].replace(/\s+/g, ' ');
 assert.ok(evidence(gate));
 assert.equal(evidence(android), evidence(gate), 'both checks require the same bundles');
@@ -118,31 +118,44 @@ const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-gate-'));
 fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh
 case "$*" in
   */artifacts*) printf '%s' "$FAKE_ARTIFACTS" ;;
+  *head_repository*) printf '%s' "$FAKE_RUN" | jq -r "$4" ;;
   *.conclusion*) echo "$FAKE_CONCLUSION" ;;
   *.path*) echo .github/workflows/android.yml ;;
   *) echo synthetic ;;
 esac
 `, { mode: 0o755 });
-const passes = (script, conclusion, artifacts) => spawnSync('bash', ['-c', script], { env: {
-  PATH: `${fakeBin}:${process.env.PATH}`, REPOSITORY: 'owner/app', GITHUB_REPOSITORY: 'owner/app', GITHUB_RUN_ID: '1',
+const passes = (script, conclusion, artifacts, run = {}) => spawnSync('bash', ['-c', script], { env: {
+  PATH: `${fakeBin}:${process.env.PATH}`, REPOSITORY: 'owner/app', GITHUB_REPOSITORY: 'owner/app', GITHUB_RUN_ID: '1', GITHUB_SHA: 'commit-b', FAKE_RUN: JSON.stringify(run),
   GITHUB_OUTPUT: path.join(fakeBin, 'output'), GITHUB_STEP_SUMMARY: path.join(fakeBin, 'summary'),
   BUILD_RESULT: conclusion, FAKE_CONCLUSION: conclusion, FAKE_ARTIFACTS: JSON.stringify({ artifacts }),
 } }).status === 0;
 try {
   const complete = bundles.map(name => ({ name, expired: false, size_in_bytes: 1 }));
   const mainResult = stepScript(gate, 'Confirm Android workflow succeeded'), mainBundles = stepScript(gate, 'Verify complete bundle set from the signed workflow');
-  const onPullRequest = stepScript(android, 'Confirm the signed build and its complete bundle set');
-  assert.equal(passes(mainResult, 'success', complete) && passes(mainBundles, 'success', complete), true, 'main passes with a green build and four bundles');
-  assert.equal(passes(onPullRequest, 'success', complete), true, 'a pull request passes with a green build and four bundles');
+  const sameCommit = stepScript(gate, 'Confirm the run belongs to this commit of main');
+  const inBuild = stepScript(android, 'Confirm the signed build and its complete bundle set');
+  assert.equal(passes(mainResult, 'success', complete) && passes(mainBundles, 'success', complete), true, 'a manual re-check passes with a green build and four bundles');
+  assert.equal(passes(inBuild, 'success', complete), true, 'the build passes with a green build and four bundles');
   for (const conclusion of ['failure', 'cancelled', 'skipped']) {
-    assert.equal(passes(mainResult, conclusion, complete), false, `main: ${conclusion} stays red`);
-    assert.equal(passes(onPullRequest, conclusion, complete), false, `pull request: ${conclusion} stays red`);
+    assert.equal(passes(mainResult, conclusion, complete), false, `manual: ${conclusion} stays red`);
+    assert.equal(passes(inBuild, conclusion, complete), false, `build: ${conclusion} stays red`);
   }
   for (const name of bundles) {
     for (const [label, artifacts] of [['missing', complete.filter(item => item.name !== name)], ['expired', complete.map(item => item.name === name ? { ...item, expired: true } : item)], ['empty', complete.map(item => item.name === name ? { ...item, size_in_bytes: 0 } : item)]]) {
-      assert.equal(passes(mainBundles, 'success', artifacts), false, `main: ${label} ${name} stays red`);
-      assert.equal(passes(onPullRequest, 'success', artifacts), false, `pull request: ${label} ${name} stays red`);
+      assert.equal(passes(mainBundles, 'success', artifacts), false, `manual: ${label} ${name} stays red`);
+      assert.equal(passes(inBuild, 'success', artifacts), false, `build: ${label} ${name} stays red`);
     }
   }
+  const runOfB = { head_sha: 'commit-b', head_branch: 'main', head_repository: { full_name: 'owner/app' }, event: 'push' };
+  assert.equal(passes(sameCommit, 'success', complete, runOfB), true, 'a run of the current commit of main counts');
+  assert.equal(passes(sameCommit, 'success', complete, { ...runOfB, event: 'workflow_dispatch' }), true);
+  for (const [label, change] of [
+    ['green run of the older commit A', { head_sha: 'commit-a' }],
+    ['pull request run', { event: 'pull_request', head_branch: 'feature' }],
+    ['pull request run from a branch named main', { event: 'pull_request' }],
+    ['run of another branch on the same commit', { head_branch: 'feature' }],
+    ['run of a fork', { head_repository: { full_name: 'fork/app' } }],
+    ['run whose repository was deleted', { head_repository: null }],
+  ]) assert.equal(passes(sameCommit, 'success', complete, { ...runOfB, ...change }), false, `manual: ${label} proves nothing about commit B`);
 } finally { fs.rmSync(fakeBin, { recursive: true, force: true }); }
-console.log('PASS: Priority 0 evidence is required on main and on each pull request, each on its own commit');
+console.log('PASS: Priority 0 evidence is part of each build, on its own commit; a manual re-check refuses runs of any other commit');
