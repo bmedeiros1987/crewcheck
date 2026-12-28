@@ -249,18 +249,19 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     const isCurrent=(session=deletionSession)=>{
                       try {return session.isCurrent();} catch {return false;}
                     };
-                    const ok = window.confirm('Tem certeza que deseja excluir sua conta CrewCheck e os dados associados? Esta ação não poderá ser desfeita.');
-                    if (!ok||!isCurrent()) return;
-                    const confirmation = window.prompt('Para confirmar, digite EXCLUIR') || '';
-                    if (confirmation.trim().toUpperCase() !== 'EXCLUIR'||!isCurrent()) return;
-                    const token = deletionSession.token?.trim() || '';
-                    // The server says, now, whose account this session would delete. Only that owner's local data is erased.
+                    // The server says, now, whose account this session would delete. It comes before the dialogs, because the
+                    // person confirms that account by name; the request repeats it and the server refuses any other session.
                     const proof=await confirmDeletionOwner(deletionSession);
                     if(proof.status==='mismatch'){alert(DELETION_MISMATCH_TEXT);return;}
                     if(proof.status==='expired'){window.location.href='/login';return;}
                     // Deleting cannot be undone: without the server's answer nothing is requested.
                     if(proof.status==='unavailable'){alert(DELETION_UNAVAILABLE_TEXT);return;}
                     if(proof.status==='changed'||!isCurrent())return;
+                    const ok = window.confirm(`Tem certeza que deseja excluir a conta CrewCheck ${proof.email} e os dados associados? Esta ação não poderá ser desfeita.`);
+                    if (!ok||!isCurrent()) return;
+                    const confirmation = window.prompt(`Conta que será excluída: ${proof.email}. Para confirmar, digite EXCLUIR`) || '';
+                    if (confirmation.trim().toUpperCase() !== 'EXCLUIR'||!isCurrent()) return;
+                    const token = deletionSession.token?.trim() || '';
                     const confirmedLocalOwner=proof.status==='confirmed'?proof.owner:null;
                     const deletingEmail=proof.status==='confirmed'?proof.email:null;
                     let response:Response;

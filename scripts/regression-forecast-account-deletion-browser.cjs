@@ -138,7 +138,7 @@ async function createFixtureServer(bundle) {
         const cookieOwner = [ownerA, ownerB].find(owner => request.headers.cookie?.split(/;\s*/).includes(`${cookieName}=${owner}`));
         if (['owner-unavailable', 'diverged-unavailable', 'cookie-unavailable'].includes(state.mode)) send(response, 503, { ok: false, code: 'BACKEND_UNAVAILABLE' });
         else if (state.mode === 'credential-refused') send(response, 401, { ok: false, code: 'AUTH_REQUIRED' });
-        // cookie-changed: another tab signs in as B after this answer and before the deletion request.
+        // cookie-changed: another tab signs in as B after this answer, while the dialogs name A.
         else send(response, 200, { ok: true, authenticated: true, user: userFor(bearer || cookieOwner) }, state.mode === 'cookie-changed' ? { 'set-cookie': cookie(ownerB) } : {});
       } else if (await deletionOwner(request, response, url)) {
         // refused before the deletion
@@ -272,6 +272,11 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       await checkAuth(page, ownerA, false);
       await checkCookie(context, page, origin, ownerA);
       if (mode === 'cookie-diverged') await page.evaluate(({ key, user }) => localStorage.setItem(key, JSON.stringify(user)), { key: userKey, user: userFor(ownerB) });
+      if (mode === 'cookie-unnamed') {
+        // Nothing on this device names an account, and another tab signed in as B before the click.
+        await page.evaluate(key => localStorage.removeItem(key), userKey);
+        await context.addCookies([{ name: cookieName, value: ownerB, url: origin, httpOnly: true, sameSite: 'Lax' }]);
+      }
     }
     if (['blocked-drafts', 'blocked-auth-and-drafts'].includes(mode)) {
       await page.evaluate(({ prefix, authKey, blockAuth }) => {
@@ -307,15 +312,29 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     const dialogs = [];
     page.on('dialog', dialog => {
       dialogs.push({ type: dialog.type(), text: dialog.message() });
-      return dialog.type() === 'prompt' ? dialog.accept(mode === 'missing-confirmation' ? 'MANTER' : 'EXCLUIR') : dialog.accept();
+      return dialog.type() === 'prompt' ? dialog.accept(mode === 'missing-confirmation' || (mode === 'cookie-unnamed' && dialog.message().includes(userFor(ownerB).email)) ? 'MANTER' : 'EXCLUIR') : dialog.accept();
     });
     await page.locator('#delete-account').click();
+    if (mode === 'cookie-unnamed') {
+      await page.waitForFunction(() => window.forecastQA.done);
+      assert.deepEqual(dialogs.map(dialog => dialog.type), ['confirm', 'prompt']);
+      for (const { text } of dialogs) assert.ok(text.includes(userFor(ownerB).email) && !text.includes(userFor(ownerA).email), 'the person sees whose account it is and can stop');
+      assert.deepEqual([state.identityReads, state.requests, state.deletionSessions, state.deleted.size], [1, [], [], 0]);
+      await checkCookie(context, page, origin, ownerB);
+      assert.deepEqual(await presentKeys(page, recordKeys(ownerA)), recordKeys(ownerA));
+      assert.deepEqual(state.errors, []);
+      console.log(`PASS ${endpoint} ${mode}`);
+      return;
+    }
     if (['diverged-session', 'credential-refused', 'owner-unavailable', 'diverged-unavailable', 'cookie-unavailable', 'cookie-diverged', 'cookie-changed'].includes(mode)) {
       const refused = mode === 'credential-refused';
       if (refused && endpoint === '/info') await page.waitForURL(origin + '/login');
       else await page.waitForFunction(() => window.forecastQA.done);
       assert.equal(state.identityReads, 1);
       assert.deepEqual(state.deletionSessions, mode === 'cookie-changed' ? [ownerB] : [], 'only a session that changed after the question reaches the server');
+      const asked = dialogs.filter(dialog => dialog.type !== 'alert');
+      assert.equal(asked.length, mode === 'cookie-changed' ? 2 : 0, 'without a proven account nothing is asked');
+      for (const { text } of asked) assert.ok(text.includes(userFor(ownerA).email), 'the dialogs name the account of the request');
       assert.deepEqual(state.requests, [], 'the account of the credential is not deleted either');
       assert.equal(state.deleted.size, 0);
       if (!refused || endpoint === '/settings') {
@@ -333,6 +352,7 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       console.log(`PASS ${endpoint} ${mode}`);
       return;
     }
+    for (const { text } of dialogs.slice(0, 2)) assert.ok(text.includes(userFor(ownerA).email), 'both dialogs name the account');
     const redirects = ['success', 'blocked-drafts', 'cookie-only'].includes(mode);
     if (redirects) await page.waitForURL(origin + '/login');
     else await page.waitForFunction(() => window.forecastQA.done);
@@ -425,12 +445,12 @@ async function main() {
       channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || undefined,
     });
     for (const endpoint of ['/settings', '/info']) {
-      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'diverged-unavailable', 'credential-refused', 'partial-login', 'cookie-unavailable', 'cookie-diverged', 'cookie-changed']) {
+      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'diverged-unavailable', 'credential-refused', 'partial-login', 'cookie-unavailable', 'cookie-diverged', 'cookie-changed', 'cookie-unnamed']) {
         await runCase(browser, origin, fixture, endpoint, mode);
       }
     }
     for (const endpoint of ['/settings', '/info']) await runCase(browser, origin, fixture, endpoint, 'cookie-only');
-    console.log('PASS 28 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
+    console.log('PASS 30 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
   } finally {
     try { await browser?.close(); }
     finally { await new Promise(resolve => fixture.server.close(resolve)); }

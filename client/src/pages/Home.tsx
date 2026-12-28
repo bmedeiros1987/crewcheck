@@ -3601,16 +3601,17 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     let deletionSession:ReturnType<typeof captureAuthSession>|undefined;
     try {
       deletionSession=captureAuthSession();
-      if (!confirm('Excluir permanentemente sua conta, escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.')||!deletionSession.isCurrent()) return;
-      const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
-      if(!deletionSession.isCurrent())return;
-      if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
-      // The server says, now, whose account this session would delete. Only that owner's local data is erased.
+      // The server says, now, whose account this session would delete. It comes before the dialogs, because the
+      // person confirms that account by name; the request repeats it and the server refuses any other session.
       const proof=await confirmDeletionOwner(deletionSession);
       if(proof.status==='mismatch'){toast.error(DELETION_MISMATCH_TEXT);return;}
       // Deleting cannot be undone: without the server's answer nothing is requested.
       if(proof.status==='unavailable'||proof.status==='expired'){toast.error(DELETION_UNAVAILABLE_TEXT);return;}
       if(proof.status==='changed'||!deletionSession.isCurrent())return;
+      if (!confirm(`Excluir permanentemente a conta ${proof.email}, com escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.`)||!deletionSession.isCurrent()) return;
+      const confirmation = prompt(`Conta que será excluída: ${proof.email}. Para confirmar, digite EXCLUIR`) || '';
+      if(!deletionSession.isCurrent())return;
+      if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
       const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
       const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;
       const result = await deleteCrewCheckAccount(confirmation,proof.email);
