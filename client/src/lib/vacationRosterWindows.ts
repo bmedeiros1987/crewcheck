@@ -86,3 +86,21 @@ export function vacationRosterWindows(sources: readonly VacationRosterSource[], 
   }
   return { windows: [...windows.values()].sort((a, b) => a.month.localeCompare(b.month) || a.half - b.half), ambiguous };
 }
+
+/** Keeps the last hints of one screen, in memory only. The same account session, range
+ * and rosters reuse them; anything else, including a return to the same account,
+ * computes again. `wanted` is false while the block that shows them is closed. */
+export function createVacationRosterReader() {
+  let last: { guard: { isCurrent(): boolean }; key: readonly unknown[]; hints: ReturnType<typeof vacationRosterWindows> } | null = null;
+  return (wanted: boolean, sources: readonly VacationRosterSource[], range: FinancialRange | undefined, ownerId: string | null, guard: { isCurrent(): boolean } | null) => {
+    if (last && !last.guard.isCurrent()) last = null;
+    if (!wanted || !range || !ownerId || !guard?.isCurrent()) return null;
+    const key = [ownerId, range.valid, range.start, range.end,
+      ...sources.flatMap((source) => [source.roster, source.ownerId, source.competence, currentSource(source, ownerId)])];
+    if (last && last.key.length === key.length && last.key.every((value, index) => value === key[index])) return last.hints;
+    const hints = vacationRosterWindows(sources, range, ownerId);
+    if (!guard.isCurrent()) return null;
+    last = { guard, key, hints };
+    return hints;
+  };
+}
