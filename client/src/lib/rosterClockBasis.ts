@@ -1,4 +1,4 @@
-import type { CrewRoster } from './pdfParser';
+import type { CrewRoster, RosterDay } from './pdfParser';
 import { radarAirportTimeZone } from '../../../shared/airport-timezones.mjs';
 
 /**
@@ -37,6 +37,14 @@ export function withRosterClockBasis<T extends Pick<CrewRoster, 'days' | 'rawTex
   return { ...roster, days: roster.days.map(day => day.clockBasis ? day : { ...day, clockBasis }) };
 }
 
+// Bases impressas como cidade: os aeroportos de cada uma, todos revisados, ficam no mesmo fuso.
+const CITY_AIRPORTS: Record<string, string> = { SAO: 'CGH/GRU', RIO: 'GIG/SDU' };
+function stationZone(station?: string | null): string {
+  const code = String(station || '').trim().toUpperCase();
+  const zones = new Set((CITY_AIRPORTS[code] || code).split('/').map(airport => radarAirportTimeZone(airport)));
+  return zones.size === 1 ? [...zones][0] || '' : '';
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 const offsets = new Map<string, number>();
 function zoneOffset(zone: string, instant: number): number {
@@ -54,7 +62,7 @@ function zoneOffset(zone: string, instant: number): number {
 
 /** Instante de uma hora de parede (`wall`, escrita como UTC) no aeroporto. Nulo sem fuso revisado ou em hora repetida/inexistente. */
 export function airportWallInstant(wall: number, station: string): number | null {
-  const zone = radarAirportTimeZone(station);
+  const zone = stationZone(station);
   if (!zone || !Number.isFinite(wall)) return null;
   const candidates = new Set([zoneOffset(zone, wall - DAY), zoneOffset(zone, wall + DAY)].map(offset => wall - offset * MINUTE));
   const valid = [...candidates].filter(instant => instant + zoneOffset(zone, instant) * MINUTE === wall);
@@ -71,38 +79,73 @@ export function sourceWallInstant(wall: number, station: string, basis?: RosterC
 
 /** Offset do relógio da fonte naquele aeroporto e instante. */
 export function sourceClockOffset(station: string, basis: RosterClockBasis | undefined, instant: number): number {
-  const zone = basis === 'airport-local' && Number.isFinite(instant) ? radarAirportTimeZone(station) : '';
+  const zone = basis === 'airport-local' && Number.isFinite(instant) ? stationZone(station) : '';
   return zone ? zoneOffset(zone, instant) : BRASILIA_OFFSET_MINUTES;
 }
 
-type ClockedEvent = ClockReading & { origin: string; destination: string; localReading?: ClockReading; clockUnproven?: true; publishedDay?: { clockBasis?: RosterClockBasis } };
+/** Ponta cujo instante a fonte não prova: aeroporto sem fuso revisado, hora repetida/inexistente ou virada de dia ambígua. */
+export type ClockSide = 'start' | 'end';
+export type ClockedEvent = ClockReading & { origin: string; destination: string; localReading?: ClockReading; clockUnproven?: ClockSide[]; publishedDay?: { date?: string; clockBasis?: RosterClockBasis } };
+/** `at` é o instante como o app o leu; `source` separa meses que podem ter vindo de arquivos diferentes. */
+export type ClockPoint = { at: number; station: string; basis?: RosterClockBasis; source?: string };
 
-/**
- * Relógio desconhecido: a leitura na hora de cada aeroporto, quando ela muda algum instante.
- * Aeroporto sem fuso revisado não gera leitura alternativa e mantém a leitura anterior.
- */
-export function alternativeLocalReading(event: ClockReading & { origin: string; destination: string }, basis?: RosterClockBasis): ClockReading | undefined {
-  if (basis === 'brasilia' || basis === 'airport-local') return undefined;
-  const read = (iso: string, station: string) => {
-    const instant = Date.parse(iso);
-    return new Date(airportWallInstant(instant + BRASILIA_OFFSET_MINUTES * MINUTE, station) ?? instant).toISOString();
-  };
-  const reading = { startDateTime: read(event.startDateTime, event.origin), endDateTime: read(event.endDateTime, event.destination) };
-  return reading.startDateTime === event.startDateTime && reading.endDateTime === event.endDateTime ? undefined : reading;
+/** Mês do dia publicado. Dois meses sem relógio declarado podem vir de arquivos com relógios diferentes. */
+export const clockSource = (date?: string) => String(date || '').slice(3);
+
+/** Quanto o instante muda se a fonte usou a hora do aeroporto. Zero: comprovado. Nulo: não há como saber. */
+export function clockShift({ at, station, basis }: ClockPoint): number | null {
+  if (!Number.isFinite(at)) return null;
+  if (basis === 'brasilia') return 0;
+  const local = airportWallInstant(at + sourceClockOffset(station, basis, at) * MINUTE, station);
+  return local === null ? null : local - at;
 }
 
-const shift = (event: ClockedEvent, side: keyof ClockReading) => event.localReading ? Date.parse(event.localReading[side]) - Date.parse(event[side]) : 0;
-export const startClockProven = (event: ClockedEvent) => !event.clockUnproven && shift(event, 'startDateTime') === 0;
-export const endClockProven = (event: ClockedEvent) => !event.clockUnproven && shift(event, 'endDateTime') === 0;
-
-/** A duração vale quando é a mesma nas duas leituras: começa e termina no mesmo fuso. */
-export function clockSpanProven(first: ClockedEvent, last: ClockedEvent): boolean {
-  return !first.clockUnproven && !last.clockUnproven && shift(first, 'startDateTime') === shift(last, 'endDateTime');
+/** O intervalo entre dois pontos vale quando é o mesmo em qualquer relógio possível da fonte. */
+export function sameClock(first: ClockPoint, last: ClockPoint): boolean {
+  const shift = clockShift(first);
+  return shift !== null && shift === clockShift(last) && (shift === 0 || first.source === last.source);
 }
 
-/** O início e o fim impressos podem ser comparados entre si no relógio de Brasília da tela. */
-export function comparableInBrasiliaClock(first: ClockedEvent, last: ClockedEvent): boolean {
-  return clockSpanProven(first, last)
-    && sourceClockOffset(first.origin, first.publishedDay?.clockBasis, Date.parse(first.startDateTime)) === BRASILIA_OFFSET_MINUTES
-    && sourceClockOffset(last.destination, last.publishedDay?.clockBasis, Date.parse(last.endDateTime)) === BRASILIA_OFFSET_MINUTES;
+/** Relógio desconhecido: a leitura na hora de cada aeroporto e as pontas que ela não resolve. `unread`: pontas que a hora local declarada já não resolveu. */
+export function clockEvidence(event: ClockReading & { origin: string; destination: string }, basis?: RosterClockBasis, unread: readonly ClockSide[] = []): Pick<ClockedEvent, 'localReading' | 'clockUnproven'> {
+  const start = Date.parse(event.startDateTime), end = Date.parse(event.endDateTime);
+  const startShift = clockShift({ at: start, station: event.origin, basis }), endShift = clockShift({ at: end, station: event.destination, basis });
+  const unproven: ClockSide[] = startShift === null || unread.includes('start') ? ['start'] : [];
+  // Na outra leitura a etapa duraria um dia ou mais: a virada de dia também não está comprovada.
+  if (endShift === null || unread.includes('end') || end + endShift - start - (startShift ?? 0) >= DAY) unproven.push('end');
+  if (unproven.length) return { clockUnproven: unproven };
+  return startShift || endShift ? { localReading: { startDateTime: new Date(start + startShift!).toISOString(), endDateTime: new Date(end + endShift!).toISOString() } } : {};
+}
+
+const proven = (event: ClockedEvent, side: ClockSide, key: keyof ClockReading) => !event.clockUnproven?.includes(side) && (!event.localReading || event.localReading[key] === event[key]);
+export const startClockProven = (event: ClockedEvent) => proven(event, 'start', 'startDateTime');
+export const endClockProven = (event: ClockedEvent) => proven(event, 'end', 'endDateTime');
+
+/** O horário impresso pode ser usado como está no relógio de Brasília da tela. */
+export const startInBrasiliaClock = (event: ClockedEvent) => startClockProven(event)
+  && sourceClockOffset(event.origin, event.publishedDay?.clockBasis, Date.parse(event.startDateTime)) === BRASILIA_OFFSET_MINUTES;
+export const endInBrasiliaClock = (event: ClockedEvent) => endClockProven(event)
+  && sourceClockOffset(event.destination, event.publishedDay?.clockBasis, Date.parse(event.endDateTime)) === BRASILIA_OFFSET_MINUTES;
+
+type ClockedDay = Pick<RosterDay, 'date' | 'base' | 'isNextDay' | 'clockBasis' | 'dutyReport' | 'dutyDebrief' | 'legs'>;
+/** Início ou fim impresso de um dia da escala, sem passar pela linha do tempo. */
+function dayPoint(day: ClockedDay, side: ClockSide): ClockPoint {
+  const leg = side === 'start' ? day.legs?.[0] : day.legs?.[day.legs.length - 1];
+  const station = String((side === 'start' ? leg?.origin : leg?.destination) || day.base || '').trim().toUpperCase();
+  const date = String(day.date || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const time = String((side === 'start' ? day.dutyReport || leg?.departureTime : day.dutyDebrief || leg?.arrivalTime) || '').match(/^(\d{1,2}):(\d{2})/);
+  const wall = date && time ? Date.UTC(+date[3], +date[2] - 1, +date[1] + (side === 'end' && day.isNextDay ? 1 : 0), +time[1], +time[2]) : NaN;
+  const reading = sourceWallInstant(wall, station, day.clockBasis);
+  return { at: reading.proven ? reading.at : NaN, station, basis: day.clockBasis, source: clockSource(day.date) };
+}
+/** O início impresso do dia é um horário de Brasília comprovado. */
+export function dayClockProven(day: ClockedDay, side: ClockSide): boolean {
+  const point = dayPoint(day, side);
+  return day.clockBasis === 'brasilia' || clockShift(point) === 0 && sourceClockOffset(point.station, point.basis, point.at) === BRASILIA_OFFSET_MINUTES;
+}
+/** O fim de um dia e o início de outro podem ser subtraídos como estão impressos. */
+export function printedGapProven(previous: ClockedDay, next: ClockedDay): boolean {
+  const end = dayPoint(previous, 'end'), start = dayPoint(next, 'start');
+  return end.basis === 'brasilia' && start.basis === 'brasilia'
+    || sameClock(end, start) && sourceClockOffset(end.station, end.basis, end.at) === sourceClockOffset(start.station, start.basis, start.at);
 }

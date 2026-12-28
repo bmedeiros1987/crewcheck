@@ -1,6 +1,6 @@
 import type { CrewRoster, FlightLeg, RosterDay } from './pdfParser';
 import { completeContinuityDays } from './rosterContinuity';
-import { alternativeLocalReading, BRASILIA_OFFSET_MINUTES, sourceWallInstant, withRosterClockBasis, type ClockReading } from './rosterClockBasis';
+import { BRASILIA_OFFSET_MINUTES, clockEvidence, clockSource, sameClock, sourceWallInstant, withRosterClockBasis, type ClockReading, type ClockSide } from './rosterClockBasis';
 
 // `journey-rest` is the interval between real journeys. It is neither
 // intra-journey ground time nor a stay/overnight and therefore cannot be an
@@ -37,8 +37,8 @@ export type CanonicalRosterEvent = {
   journeyBoundary: JourneyBoundaryReason | null;
   /** Fonte sem relógio declarado: os mesmos horários lidos na hora de cada aeroporto. Ausente quando nada muda. */
   localReading?: ClockReading;
-  /** Hora do aeroporto declarada, mas o fuso dele não foi revisado: o instante não está comprovado. */
-  clockUnproven?: true;
+  /** Pontas sem instante comprovado: aeroporto sem fuso revisado, hora repetida ou virada de dia ambígua. */
+  clockUnproven?: ClockSide[];
   /** Proven duration of a journey-rest interval, when both endpoints exist. */
   restMinutes?: number;
 };
@@ -277,6 +277,10 @@ function sortLegs(legs: FlightLeg[], anchorTime?: string | null) {
   const reconstructed = reconstructPhysicalOrder(published);
   return reconstructed ? rotateToPublishedStart(reconstructed, anchorTime) : byClock;
 }
+
+/** A escala imprime outro dia na chegada, e não só um relógio menor que o da partida. */
+export const printsNextDay = (leg: Pick<FlightLeg, 'departureTime' | 'arrivalTime' | 'isNextDay'>) => /\(\+\d+\)/.test(String(leg.arrivalTime || ''))
+  || Boolean(leg.isNextDay) && (minutes(leg.arrivalTime) ?? 0) >= (minutes(leg.departureTime) ?? 0);
 
 export function legCrossesNextDay(leg: FlightLeg): boolean {
   const departure = minutes(leg.departureTime);
@@ -657,11 +661,8 @@ export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
   };
 }
 
-function clockEvidence(start: Date, end: Date, origin: string, destination: string, day: RosterDay, proven: boolean): Pick<CanonicalRosterEvent, 'localReading' | 'clockUnproven'> {
-  if (!proven) return { clockUnproven: true };
-  const localReading = alternativeLocalReading({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), origin, destination }, day.clockBasis);
-  return localReading ? { localReading } : {};
-}
+type StationReading = ReturnType<typeof stationInstant>;
+const unreadSides = (start: StationReading, end: StationReading): ClockSide[] => [...(start.proven ? [] : ['start' as const]), ...(end.proven ? [] : ['end' as const])];
 
 export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterEvent[] {
   const normalized = normalizeRosterDays(roster);
@@ -675,6 +676,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
   let journeyPreviousEndMs: number | null = null;
   let journeyPreviousDay: RosterDay | null = null;
   let journeyPreviousLegClosesDay = false;
+  let journeyPreviousEndUnproven = false;
 
   const closeJourney = () => {
     currentJourneyId = '';
@@ -723,7 +725,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
         let arrivalOffset = physicalDayOffset + (legCrossesNextDay(leg) || arrivalMinute < departureMinute ? 1 : 0);
         let endReading = stationInstant(day, arrival, 23, leg.destination, arrivalOffset);
         // Na hora local, chegar com o relógio atrás da decolagem pode ser só troca de fuso, não outro dia.
-        if (day.clockBasis === 'airport-local' && endReading.date.getTime() - start.getTime() >= 86_400_000) {
+        // Com (+1) impresso, a contradição fica sem comprovação em vez de ser corrigida.
+        if (day.clockBasis === 'airport-local' && endReading.date.getTime() - start.getTime() >= 86_400_000 && !printsNextDay(leg)) {
           arrivalOffset -= 1;
           endReading = stationInstant(day, arrival, 23, leg.destination, arrivalOffset);
         }
@@ -754,7 +757,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
               const debrief = normalizeTime(journeyPreviousDay.dutyDebrief);
               const arrival = normalizeTime(journeyPreviousLeg?.arrivalTime);
               if (!debrief || !arrival || debrief === arrival) return null;
-              const value = stationInstant(journeyPreviousDay, debrief, 0, station).date;
+              const { date: value, proven } = stationInstant(journeyPreviousDay, debrief, 0, station);
+              if (!proven) return null;
               if (value.getTime() < journeyPreviousEndMs) value.setUTCDate(value.getUTCDate() + 1);
               if (value.getTime() >= start.getTime()) return null;
               return value;
@@ -764,7 +768,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
                 ? normalizeTime(leg.presentationTime)
                 : (index === 0 && dayReportIsPublished(day) ? normalizeTime(day.dutyReport) : null);
               if (!publishedPresentation) return null;
-              const value = stationInstant(day, publishedPresentation, 0, station).date;
+              const { date: value, proven } = stationInstant(day, publishedPresentation, 0, station);
+              if (!proven) return null;
               const upperBound = start.getTime();
               const lowerBound = restStartProved?.getTime() ?? journeyPreviousEndMs;
               while (value.getTime() > upperBound) value.setUTCDate(value.getUTCDate() - 1);
@@ -774,7 +779,11 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
             })();
             const restStart = restStartProved || new Date(journeyPreviousEndMs);
             const restEnd = restEndProved || new Date(start.getTime());
-            const provedRestMinutes = restStartProved && restEndProved
+            // O repouso junta duas programações, que podem vir de fontes com relógios diferentes.
+            const restClockProved = Boolean(journeyPreviousDay) && !journeyPreviousEndUnproven && sameClock(
+              { at: restStart.getTime(), station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!.date) },
+              { at: restEnd.getTime(), station, basis: day.clockBasis, source: clockSource(day.date) });
+            const provedRestMinutes = restStartProved && restEndProved && restClockProved
               ? Math.round((restEndProved.getTime() - restStartProved.getTime()) / 60_000)
               : undefined;
             const restMinutes = provedRestMinutes != null && provedRestMinutes > 0 ? provedRestMinutes : undefined;
@@ -827,6 +836,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
         const rawPresentation = publishedPresentation || departure;
         const presentation = showPresentation && !presentationIsUnsafe(rawPresentation, departure) ? rawPresentation : departure;
 
+        const evidence = clockEvidence({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), origin: leg.origin, destination: leg.destination }, day.clockBasis, unreadSides(startReading, endReading));
         events.push({
           id: `${day.date}|${index}|${leg.flightNumber}|${leg.origin}|${leg.destination}|${departure}|${arrival}`,
           kind: 'flight',
@@ -851,11 +861,12 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
           leg,
           journeyId: currentJourneyId,
           journeyBoundary: boundary,
-          ...clockEvidence(start, end, leg.origin, leg.destination, day, startReading.proven && endReading.proven),
+          ...evidence,
         });
 
         journeyPreviousLeg = leg;
         journeyPreviousEndMs = end.getTime();
+        journeyPreviousEndUnproven = Boolean(evidence.clockUnproven?.includes('end'));
         journeyPreviousDay = day;
         journeyPreviousLegClosesDay = index === legs.length - 1;
       });
@@ -878,9 +889,9 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
     const continuityEnd = continuity.continuityEnd ? new Date(continuity.continuityEnd) : null;
     const hasExactContinuity = Boolean(continuityStart && continuityEnd && Number.isFinite(continuityStart.getTime()) && Number.isFinite(continuityEnd.getTime()) && continuityEnd >= continuityStart);
     const operationalAirport = String((day as any).operationalAirport || (day as any).airport || day.base || '').trim().toUpperCase();
-    const startReading = stationInstant(day, startTime, 0, operationalAirport);
+    const startReading = stationInstant(day, startTime, 0, operationalAirport), endReading = stationInstant(day, endTime, 23, operationalAirport);
     const start = hasExactContinuity ? continuityStart! : startReading.date;
-    const end = hasExactContinuity ? continuityEnd! : stationInstant(day, endTime, 23, operationalAirport).date;
+    const end = hasExactContinuity ? continuityEnd! : endReading.date;
     if (!hasExactContinuity && (minutes(endTime) ?? 0) < (minutes(startTime) ?? 0)) end.setUTCDate(end.getUTCDate() + 1);
 
     events.push({
@@ -908,7 +919,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
         ? `${day.date}|${kind}|${day.pairingCode || day.type || 'event'}|${startTime}|${endTime}|${operationalAirport}`
         : `${kind}|${day.date}|${day.pairingCode || day.type || 'event'}`,
       journeyBoundary: 'primeira-etapa',
-      ...(kind === 'duty' ? clockEvidence(start, end, operationalAirport, operationalAirport, day, startReading.proven) : {}),
+      ...(kind === 'duty' ? clockEvidence({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), origin: operationalAirport, destination: operationalAirport }, day.clockBasis, unreadSides(startReading, endReading)) : {}),
     });
   });
 
