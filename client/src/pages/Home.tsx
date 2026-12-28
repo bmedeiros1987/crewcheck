@@ -129,7 +129,7 @@ import {
 import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getPublishedDutyLimitSummary, type ComplianceResult } from '@/lib/complianceEngine';
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
 import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
-import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT } from '@/lib/authClient';
+import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT } from '@/lib/authClient';
 import { radarProviderLines } from '@/lib/radarAdminDiagnostics';
 import { exportReport } from '@/lib/pdfExport';
 import { generateICalendar, downloadCalendarFile } from '@/lib/calendarExport';
@@ -3605,9 +3605,11 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
       const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
       if(!deletionSession.isCurrent())return;
       if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
-      // Local data is erased only for the owner the server confirms for this credential, now.
+      // The server says, now, whose account this session would delete. Only that owner's local data is erased.
       const proof=await confirmDeletionOwner(deletionSession);
       if(proof.status==='mismatch'){toast.error(DELETION_MISMATCH_TEXT);return;}
+      // Deleting cannot be undone: without the server's answer nothing is requested.
+      if(proof.status==='unavailable'||proof.status==='expired'){toast.error(DELETION_UNAVAILABLE_TEXT);return;}
       if(proof.status==='changed'||!deletionSession.isCurrent())return;
       const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
       const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;

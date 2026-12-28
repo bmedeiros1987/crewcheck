@@ -44,7 +44,7 @@ async function bundleBrowserFixture() {
       resolveDir: root,
       loader: 'ts',
       contents: `
-        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
+        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
         import { deleteCrewCheckAccount } from './client/src/lib/platformClient';
         import { financialRateOwner, financialRateSession } from './client/src/lib/financialStatementLearning';
         import { eraseFinancialCalculationCache, FINANCIAL_CACHE_PREFIX } from './client/src/lib/financialCalculationCache';
@@ -125,9 +125,10 @@ function createFixtureServer(bundle) {
       } else if (request.method === 'GET' && url.pathname === '/api/auth/me') {
         state.identityReads += 1;
         const bearer = [ownerA, ownerB].find(owner => request.headers.authorization === 'Bearer ' + tokenFor(owner));
-        if (state.mode === 'owner-unavailable') send(response, 503, { ok: false, code: 'BACKEND_UNAVAILABLE' });
+        const cookieOwner = [ownerA, ownerB].find(owner => request.headers.cookie?.split(/;\s*/).includes(`${cookieName}=${owner}`));
+        if (['owner-unavailable', 'diverged-unavailable', 'cookie-unavailable'].includes(state.mode)) send(response, 503, { ok: false, code: 'BACKEND_UNAVAILABLE' });
         else if (state.mode === 'credential-refused') send(response, 401, { ok: false, code: 'AUTH_REQUIRED' });
-        else send(response, 200, { ok: true, authenticated: true, user: userFor(bearer) });
+        else send(response, 200, { ok: true, authenticated: true, user: userFor(bearer || cookieOwner) });
       } else if (request.method === 'POST' && url.pathname === '/api/platform/account/delete') {
         const body = await readJson(request);
         const bearer = [ownerA, ownerB].find(owner => request.headers.authorization === 'Bearer ' + tokenFor(owner));
@@ -218,6 +219,7 @@ async function checkCookie(context, page, origin, expected) {
 
 async function runCase(browser, origin, fixture, endpoint, mode) {
   const state = fixture.reset(mode);
+  const cookieOnly = mode.startsWith('cookie-');
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const external = [];
   const errors = [];
@@ -249,13 +251,14 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       for (const key of keys) localStorage.setItem(key, 'account-local-cache-fixture');
     }, [cacheMarker(ownerA), cacheMarker(ownerB)]);
 
-    if (mode === 'cookie-only') {
+    if (cookieOnly) {
       await page.evaluate(keys => {
         for (const key of keys) localStorage.setItem(key, 'unattributed-local-cache-fixture');
         window.forecastQA.expireSession();
       }, [cacheMarker(ownerA), cacheMarker(ownerB)]);
       await checkAuth(page, ownerA, false);
       await checkCookie(context, page, origin, ownerA);
+      if (mode === 'cookie-diverged') await page.evaluate(({ key, user }) => localStorage.setItem(key, JSON.stringify(user)), { key: userKey, user: userFor(ownerB) });
     }
     if (['blocked-drafts', 'blocked-auth-and-drafts'].includes(mode)) {
       await page.evaluate(({ prefix, authKey, blockAuth }) => {
@@ -269,7 +272,7 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       }, { prefix: ownerPrefix(ownerA), authKey: tokenKey, blockAuth: mode === 'blocked-auth-and-drafts' });
     }
 
-    if (mode === 'diverged-session') await page.evaluate(({ key, token }) => localStorage.setItem(key, token), { key: tokenKey, token: tokenFor(ownerB) });
+    if (['diverged-session', 'diverged-unavailable'].includes(mode)) await page.evaluate(({ key, token }) => localStorage.setItem(key, token), { key: tokenKey, token: tokenFor(ownerB) });
     if (mode === 'partial-login') {
       // The identity of B cannot be stored: the login must not leave its credential beside A.
       const failed = await page.evaluate(async ({ owner, userKey }) => {
@@ -294,18 +297,19 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       return dialog.type() === 'prompt' ? dialog.accept(mode === 'missing-confirmation' ? 'MANTER' : 'EXCLUIR') : dialog.accept();
     });
     await page.locator('#delete-account').click();
-    if (['diverged-session', 'credential-refused'].includes(mode)) {
-      const diverged = mode === 'diverged-session';
-      if (!diverged && endpoint === '/info') await page.waitForURL(origin + '/login');
+    if (['diverged-session', 'credential-refused', 'owner-unavailable', 'diverged-unavailable', 'cookie-unavailable', 'cookie-diverged'].includes(mode)) {
+      const refused = mode === 'credential-refused';
+      if (refused && endpoint === '/info') await page.waitForURL(origin + '/login');
       else await page.waitForFunction(() => window.forecastQA.done);
       assert.equal(state.identityReads, 1);
       assert.deepEqual(state.requests, [], 'the account of the credential is not deleted either');
       assert.equal(state.deleted.size, 0);
-      if (diverged) {
+      if (!refused || endpoint === '/settings') {
         const message = endpoint === '/info' ? dialogs.at(-1).text : await page.evaluate(() => window.forecastQA.messages.at(-1));
-        assert.match(message, /não corresponde à conta exibida. Nada foi excluído/);
+        assert.match(message, ['diverged-session', 'cookie-diverged'].includes(mode) ? /não corresponde à conta exibida. Nada foi excluído/ : /confirmar de quem é este login. Nada foi excluído/);
       }
-      await checkAuth(page, ownerA, diverged);
+      await checkAuth(page, mode === 'cookie-diverged' ? ownerB : ownerA, !refused && !cookieOnly);
+      await checkCookie(context, page, origin, ownerA);
       const kept = [...recordKeys(ownerA), ...recordKeys(ownerB), ...sharedKeys];
       assert.deepEqual(await presentKeys(page, kept), kept);
       assert.deepEqual(await inspectDrafts(page, ownerA), beforeA);
@@ -315,12 +319,12 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       console.log(`PASS ${endpoint} ${mode}`);
       return;
     }
-    const redirects = ['success', 'owner-unavailable', 'blocked-drafts', 'cookie-only'].includes(mode);
+    const redirects = ['success', 'blocked-drafts', 'cookie-only'].includes(mode);
     if (redirects) await page.waitForURL(origin + '/login');
     else await page.waitForFunction(() => window.forecastQA.done);
     const alertExpected = redirects || (endpoint === '/info' && mode === 'unconfirmed');
     assert.deepEqual(dialogs.map(dialog => dialog.type), alertExpected ? ['confirm', 'prompt', 'alert'] : ['confirm', 'prompt']);
-    if (['blocked-drafts', 'cookie-only', 'owner-unavailable'].includes(mode)) assert.match(dialogs.at(-1).text, /limpeza.*pendente/);
+    if (['blocked-drafts', 'cookie-only'].includes(mode)) assert.match(dialogs.at(-1).text, /limpeza.*pendente/);
     if (redirects) assert.match(dialogs.at(-1).text, /sem conta identificada foram mantidos/, 'never claims a complete cleanup');
     if (mode === 'unconfirmed') {
       const message = endpoint === '/info' ? dialogs.at(-1).text : await page.evaluate(() => window.forecastQA.messages.at(-1));
@@ -331,7 +335,7 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     assert.deepEqual(state.requests, mode === 'missing-confirmation' ? [] : [{ bearer: mode !== 'cookie-only', cookie: true }]);
     assert.equal(state.deleted.has(ownerA), confirmed);
     assert.deepEqual(state.errors, []);
-    const ownerProven = !['cookie-only', 'owner-unavailable'].includes(mode);
+    const ownerProven = mode !== 'cookie-only';
     const recordsErased = confirmed && ownerProven;
     assert.deepEqual(await presentKeys(page, recordKeys(ownerA)), recordsErased ? [] : recordKeys(ownerA), 'records of the confirmed owner');
     assert.deepEqual(await presentKeys(page, [...recordKeys(ownerB), ...sharedKeys]), [...recordKeys(ownerB), ...sharedKeys], 'another account and keys without an owner stay');
@@ -407,12 +411,12 @@ async function main() {
       channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || undefined,
     });
     for (const endpoint of ['/settings', '/info']) {
-      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'credential-refused', 'partial-login']) {
+      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'diverged-unavailable', 'credential-refused', 'partial-login', 'cookie-unavailable', 'cookie-diverged']) {
         await runCase(browser, origin, fixture, endpoint, mode);
       }
     }
     for (const endpoint of ['/settings', '/info']) await runCase(browser, origin, fixture, endpoint, 'cookie-only');
-    console.log('PASS 20 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
+    console.log('PASS 26 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
   } finally {
     try { await browser?.close(); }
     finally { await new Promise(resolve => fixture.server.close(resolve)); }

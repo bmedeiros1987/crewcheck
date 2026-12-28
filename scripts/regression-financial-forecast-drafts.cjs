@@ -356,7 +356,7 @@ async function main(){
     const confirmDeletionOwner=async session=>{
      if(scenario==='switch-during-proof')login(ownerB);
      if(!session.isCurrent())return {status:'changed'};
-     if(scenario==='unproven-owner')return {status:'unproven'};
+     if(scenario==='unproven-owner')return {status:'unavailable'};
      const owner=session.token.slice('fixture-'.length);
      return owner===currentUser()?.id?{status:'confirmed',owner,email:null}:{status:'mismatch'};
     };
@@ -396,7 +396,7 @@ async function main(){
     const execution=vm.runInNewContext(handler,{
      eraseRosterArchive:async owner=>{if(scenario==='success')assert.equal(store.getItem(tokenKey),null,'the session closes before the archive erasure');archivesErased.push(owner);return true;},
      deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster,
-     captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT:'synthetic mismatch',financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
+     captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT:'synthetic mismatch',DELETION_UNAVAILABLE_TEXT:'synthetic unavailable',financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
      eraseDeletedOwnerForecastDrafts:f.api.eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX:prefix,
      FINANCIAL_CACHE_PREFIX:cachePrefix,
      eraseFinancialCalculationCache:(owner,storage)=>{assert.equal(owner,ownerA);storage.removeItem(cacheKey(owner));return true;},
@@ -439,7 +439,7 @@ async function main(){
     await execution;
     if(scenario.startsWith('blocked-auth-'))f.storage.onGet=null;
     const deletesOwn=['success','late-partial-login','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup','blocked-records-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
-    if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:scenario==='unproven-owner'?[null]:[],scenario+': old-roster archive');
+    if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:[],scenario+': old-roster archive');
     const erasesRecords=deletesOwn||['blocked-cleanup'].includes(scenario);
     for(const [i,name] of ownRecords(ownerA).entries())assert.equal(store.getItem(name),erasesRecords&&!(scenario==='blocked-records-cleanup'&&i===0)?null:'synthetic',scenario+': '+name);
     for(const name of [...ownRecords(ownerB),...sharedRecords])assert.equal(store.getItem(name),'synthetic',scenario+': '+name+' belongs to another account or to nobody provable');
@@ -447,14 +447,14 @@ async function main(){
     for(const [name,value] of originalDrafts)assert.equal(store.getItem(name),deletesOwn&&name.startsWith(prefix+ownerA+':')?null:value,scenario);
     assert.equal(store.getItem(cacheKey(ownerB)),'compute-B',scenario);
     assert.equal(store.getItem(cacheKey(ownerA)),deletesOwn||scenario==='blocked-cleanup'?null:'compute-A',scenario);
-    assert.equal(requests,['switch-before','blocked-auth-read','diverged-session','switch-during-proof'].includes(scenario)?0:1);
+    assert.equal(requests,['switch-before','blocked-auth-read','diverged-session','switch-during-proof','unproven-owner'].includes(scenario)?0:1);
     if(scenario==='diverged-session')assert.deepEqual(messages,['synthetic mismatch']);
     if(['diverged-session','late-partial-login'].includes(scenario)){
      assert.equal(currentUser().id,ownerA);for(const name of openRoster)assert.equal(store.getItem(name),'synthetic',scenario);
      assert.equal(store.getItem(tokenKey),'fixture-'+ownerB,'the other credential stays');assert.equal(location.href,'');
     }
     if(scenario==='unproven-owner'){
-     assert.equal(store.getItem(tokenKey),null);assert(messages.some(text=>/sem conta identificada foram mantidos/.test(text)));
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerA);assert.equal(location.href,'');assert.deepEqual(messages,['synthetic unavailable']);
      for(const name of openRoster)assert.equal(store.getItem(name),'synthetic',scenario);
     }
     if(['switch-during-proof','switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup'].includes(scenario)){
@@ -491,7 +491,7 @@ async function main(){
    const storage=new StorageFixture();
    const cachedOwners=[],draftOwners=[],archiveOwners=[],recordOwners=[],notices=[];
    await vm.runInNewContext(handler,{
-    captureAuthSession:()=>({token,isCurrent:()=>true}),confirmDeletionOwner:async()=>({status:'unproven'}),DELETION_MISMATCH_TEXT:'',
+    captureAuthSession:()=>({token,isCurrent:()=>true}),confirmDeletionOwner:async()=>({status:'identified'}),DELETION_MISMATCH_TEXT:'',DELETION_UNAVAILABLE_TEXT:'',
     getStoredUser:()=>({id:'synthetic-local-owner'}),getToken:()=>token,
     eraseFinancialCalculationCache:owner=>{cachedOwners.push(owner);return true;},
     eraseDeletedOwnerForecastDrafts:async owner=>{draftOwners.push(owner);return false;},

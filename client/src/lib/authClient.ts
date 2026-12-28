@@ -391,42 +391,53 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
   }
 }
 
+/**
+ * confirmed: the server names the stored owner for the credential being sent; its local data may go.
+ * identified: the server names the account and nothing here contradicts it, but no local owner is proven
+ *   (cookie-only session, or an identity stored without an id): the account may go, local data stays.
+ * Every other answer stops the deletion: it cannot be undone.
+ */
 export type DeletionOwner =
   | { status: 'confirmed'; owner: string; email: string | null }
-  | { status: 'mismatch' | 'changed' | 'unproven' };
+  | { status: 'identified' | 'mismatch' | 'changed' | 'expired' | 'unavailable' };
 
 /**
- * Who the server says the captured credential belongs to, asked right before an
+ * Who the server says the captured session belongs to, asked right before an
  * account deletion. Token and identity are two separate stored values, so the
- * stored identity alone never proves whose account the credential would delete.
+ * stored identity alone never proves whose account would be deleted.
  * Read only: it changes no stored identity and mints no capability.
  */
 export async function confirmDeletionOwner(session: ReturnType<typeof captureAuthSession>): Promise<DeletionOwner> {
   // Unreadable storage is a changed session, never a proof.
   const current = () => { try { return session.isCurrent(); } catch { return false; } };
   if (!current()) return { status: 'changed' };
-  // A cookie-only session shows no local credential to match against the stored identity.
-  if (!session.token?.trim()) return { status: 'unproven' };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GET_ME_TIMEOUT_MS);
   try {
     const payload = await jsonFetch<{ ok: boolean; authenticated?: boolean; user?: Partial<AuthUser> }>('/api/auth/me', { cache: 'no-store', signal: controller.signal });
     if (!current()) return { status: 'changed' };
-    const id = payload?.ok === true && payload.authenticated === true ? payload.user?.id : null;
-    if (typeof id !== 'string' || !id.trim()) return { status: 'unproven' };
+    const user = payload?.ok === true && payload.authenticated === true ? payload.user : null;
+    const id = typeof user?.id === 'string' ? user.id.trim() : '', email = typeof user?.email === 'string' ? user.email.trim() : '';
+    if (!user || !(id || email)) return { status: 'unavailable' };
     const stored = getStoredUser();
-    // An identity stored before the account had an id can still match by e-mail, but proves no owner key.
-    if (!stored?.id) return { status: String(stored?.email || '').trim().toLowerCase() === String(payload.user?.email || '').trim().toLowerCase() ? 'unproven' : 'mismatch' };
-    if (stored.id !== id) return { status: 'mismatch' };
-    return { status: 'confirmed', owner: id, email: typeof payload.user?.email === 'string' ? payload.user.email : null };
-  } catch {
-    return { status: current() ? 'unproven' : 'changed' };
+    if (stored?.id && id) {
+      if (stored.id !== user.id) return { status: 'mismatch' };
+      return session.token?.trim() ? { status: 'confirmed', owner: stored.id, email: email || null } : { status: 'identified' };
+    }
+    // Without two ids to compare, the e-mail shown to the person must be the server's.
+    if (stored?.id || stored?.email) return { status: email && String(stored.email || '').trim().toLowerCase() === email.toLowerCase() ? 'identified' : 'mismatch' };
+    // No stored identity at all: with a bearer nothing says whose it is; a cookie-only visit shows no account to contradict.
+    return { status: session.token?.trim() ? 'unavailable' : 'identified' };
+  } catch (error) {
+    if ((error as AuthClientError)?.status === 401) { try { if (!getToken()) return { status: 'expired' }; } catch {} }
+    return { status: current() ? 'unavailable' : 'changed' };
   } finally {
     clearTimeout(timer);
   }
 }
 
 export const DELETION_MISMATCH_TEXT = 'O login deste dispositivo não corresponde à conta exibida. Nada foi excluído. Saia, entre novamente e tente outra vez.';
+export const DELETION_UNAVAILABLE_TEXT = 'Não foi possível confirmar de quem é este login. Nada foi excluído. Tente de novo em instantes ou entre novamente.';
 
 export async function logout(): Promise<void> {
   // Local logout is the security boundary: do not keep an authenticated client

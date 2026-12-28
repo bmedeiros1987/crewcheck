@@ -1,4 +1,4 @@
-import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,getStoredUser,getToken} from '@/lib/authClient';
+import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,DELETION_UNAVAILABLE_TEXT,getStoredUser,getToken} from '@/lib/authClient';
 import {eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
 import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
 import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
@@ -253,10 +253,13 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     const confirmation = window.prompt('Para confirmar, digite EXCLUIR') || '';
                     if (confirmation.trim().toUpperCase() !== 'EXCLUIR'||!isCurrent()) return;
                     const token = deletionSession.token?.trim() || '';
-                    // Local data is erased only for the owner the server confirms for this credential, now.
+                    // The server says, now, whose account this session would delete. Only that owner's local data is erased.
                     const proof=await confirmDeletionOwner(deletionSession);
                     if(proof.status==='mismatch'){alert(DELETION_MISMATCH_TEXT);return;}
-                    if(proof.status==='changed'||!isCurrent()){let expired=false;try{expired=Boolean(token)&&!getToken();}catch{}if(expired)window.location.href='/login';return;}
+                    if(proof.status==='expired'){window.location.href='/login';return;}
+                    // Deleting cannot be undone: without the server's answer nothing is requested.
+                    if(proof.status==='unavailable'){alert(DELETION_UNAVAILABLE_TEXT);return;}
+                    if(proof.status==='changed'||!isCurrent())return;
                     const confirmedLocalOwner=proof.status==='confirmed'?proof.owner:null;
                     const deletingEmail=proof.status==='confirmed'?proof.email:null;
                     let response:Response;
