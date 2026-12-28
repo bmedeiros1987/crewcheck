@@ -33,7 +33,9 @@ export function prepareConciergeCanonicalBridge(root = process.cwd()) {
     }
     // Only the engine's own relative static runtime dependencies are allowed.
     // Type-only imports have already been removed by Node's TS parser.
+    // The reviewed airport zones are the one shared module it reads: the generated folder is as deep as client/src/lib.
     compiled = compiled.replace(/^(\s*(?:import|export)\s[^;]*?\sfrom\s*)(['"])([^'"]+)\2/gm, (all, prefix, quote, specifier) => {
+      if (specifier === '../../../shared/airport-timezones.mjs') return all;
       const match = specifier.match(/^\.\/([A-Za-z0-9_-]+)(?:\.ts)?$/);
       if (!match) throw new Error(`[concierge-journey] unsupported canonical dependency: ${specifier}`);
       pending.push(match[1]);

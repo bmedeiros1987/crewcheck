@@ -4,6 +4,8 @@ import { isActionableComplianceAlert } from './complianceAlertSemantics';
 import { authFetch, getStoredUser, getToken } from './authClient';
 import { captureAuthSession as captureRosterReadSession } from './authClient';
 import { clearPendingAccountRoster, pendingAccountRosterKey, readPendingAccountRosters } from './rosterAccountPending';
+import { keepPublishedRestWindows } from './freeDayStartEvidence';
+import { withRosterClockBasis } from './rosterClockBasis';
 import { rosterContainsPublication, rosterImportInstant } from './rosterImportOrder';
 
 export interface DatabaseStatus {
@@ -189,7 +191,12 @@ function estimateBase64Bytes(value?: string | null): number {
   return raw ? Math.floor(raw.length * 3 / 4) : 0;
 }
 
-function trimHeavyRosterBackupPayload<T extends SaveRosterPayload>(payload: T): T {
+// The saved copy keeps no source text: what only that text proves goes to each day first.
+const withPublishedEvidence = (roster: CrewRoster): CrewRoster => keepPublishedRestWindows(withRosterClockBasis(roster));
+
+function trimHeavyRosterBackupPayload<T extends SaveRosterPayload>(source: T): T {
+  // Also covers copies this device read before the clocks had a field of their own.
+  const payload = { ...source, roster: withPublishedEvidence(source.roster) };
   const declaredSize = Number(payload.sourceFileSize || 0) || 0;
   const estimatedSize = estimateBase64Bytes(payload.sourceFileDataBase64);
   const effectiveSize = Math.max(declaredSize, estimatedSize);
@@ -231,7 +238,7 @@ export async function sendPendingRosters(current: CrewRoster): Promise<{ sent: n
     assertSession();
     if (!response?.ok) throw new Error('Envio da escala não confirmado.');
   };
-  const payloadOf = (item: LocalHistoryItem): SaveRosterPayload => ({ roster: item.roster, compliance: item.compliance, gym: item.gym, sourceFileName: item.sourceFileName });
+  const payloadOf = (item: LocalHistoryItem): SaveRosterPayload => ({ roster: withPublishedEvidence(item.roster), compliance: item.compliance, gym: item.gym, sourceFileName: item.sourceFileName });
 
   let onAccount: SavedRosterSummary[];
   try {

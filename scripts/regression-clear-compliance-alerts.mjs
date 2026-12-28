@@ -15,7 +15,7 @@ const { consolidateComplianceAlerts } = await load('client/src/lib/complianceAle
 const YEAR = 2032, MONTH = 3; // 31 days, starts on a Monday.
 const pad = value => String(value).padStart(2, '0');
 const date = day => `${pad(day)}/${pad(MONTH)}/${YEAR}`;
-const base = day => ({ date: date(day), dayNumber: day, month: MONTH, year: YEAR, dayOfWeek: '', legs: [], dutyReport: null, dutyDebrief: null, dutyHours: null, flyingHours: null, rawText: '', pairingCode: '' });
+const base = day => ({ date: date(day), dayNumber: day, month: MONTH, year: YEAR, dayOfWeek: '', base: 'GRU', legs: [], dutyReport: null, dutyDebrief: null, dutyHours: null, flyingHours: null, rawText: '', pairingCode: '' });
 const off = (day, code = 'DO') => ({ ...base(day), type: code, pairingCode: code });
 const duty = (day, report, debrief, type = 'CRM') => ({ ...base(day), type, pairingCode: type, dutyReport: report, dutyDebrief: debrief, dutyReportSource: 'published', dutyDebriefSource: 'published' });
 /** plan: day -> duty; every other day of the month is a day off. */

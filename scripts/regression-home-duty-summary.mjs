@@ -9,7 +9,7 @@ try{
  const RealDate=Date,now=RealDate.parse('2026-10-21T12:00:00Z');globalThis.Date=class extends RealDate{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}};
  const leg={flightNumber:'QA1234',origin:'BSB',destination:'GRU',departureTime:'07:00',arrivalTime:'09:00',workType:'OP',aircraftType:'A320',presentationTime:'06:00'};
  const day={date:'21/10/2026',year:2026,month:10,type:'VOO',base:'BSB',dutyReport:'06:00',dutyReportSource:'published',dutyDebrief:'16:15',dutyDebriefSource:'published',legs:[leg]};
- const ui=raw=>m.buildCanonicalRosterEvents({days:[raw],year:2026,month:10,base:'BSB'}).filter(e=>e.kind==='flight').map(c=>({id:c.id,kind:c.kind,flightNumber:c.flightNumber,origin:c.origin,destination:c.destination,presentation:c.presentation,departure:c.departure,arrival:c.arrival,leg:c.leg,canonical:c,day:c.publishedDay}));
+ const ui=raw=>m.buildCanonicalRosterEvents({days:[raw],year:2026,month:10,base:'BSB',rawText:'SYNTHETIC Timezone -3: Brasília'}).filter(e=>e.kind==='flight').map(c=>({id:c.id,kind:c.kind,flightNumber:c.flightNumber,origin:c.origin,destination:c.destination,presentation:c.presentation,departure:c.departure,arrival:c.arrival,leg:c.leg,canonical:c,day:c.publishedDay}));
  const text=html=>html.replace(/<[^>]+>/g,'|').replace(/\|+/g,'|');
  for(const zone of ['UTC','America/Sao_Paulo','Asia/Tokyo']){
   process.env.TZ=zone;

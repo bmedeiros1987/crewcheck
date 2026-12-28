@@ -6,7 +6,7 @@ const h=loadClientModules({files:['client/src/lib/canonicalRoster.ts','client/sr
 try{
  const c=h.load('canonicalRoster'),m=h.load('canonicalDutyMeasurement');
  const day=(code,report,release,airport='BSB',extra={})=>({date:'25/10/2032',type:code,pairingCode:code,base:'BSB',operationalAirport:airport,dutyReport:report,dutyDebrief:release,dutyReportSource:report?'published':'absent',dutyDebriefSource:release?'published':'absent',legs:[],rawText:'SYNTHETIC',...extra});
- const build=days=>c.buildCanonicalRosterEvents({month:10,year:2032,base:'BSB',days,rawText:'SYNTHETIC'}).filter(e=>e.kind==='duty');let cases=0;
+ const build=days=>c.buildCanonicalRosterEvents({month:10,year:2032,base:'BSB',days,rawText:'SYNTHETIC Timezone -3: Brasília'}).filter(e=>e.kind==='duty');let cases=0;
  for(const code of ['ASB','HSB','HSBE','CRM'])for(const station of ['BSB','REC','CPT','LIS']){
   const input=[day(code,'03:00','07:00',station),day(code,'08:00','12:00',station)];const before=JSON.stringify(input);const both=build(input),reverse=build([...input].reverse()),a=build([input[0]])[0],b=build([input[1]])[0];
   assert.equal(JSON.stringify(input),before);assert.equal(both.length,2);assert.equal(new Set(both.map(e=>e.id)).size,2);
