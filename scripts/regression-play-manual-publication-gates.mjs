@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const policies = [
   { path: '.github/workflows/android.yml', job: 'publish-internal-drafts', input: 'publish_internal_drafts' },
@@ -103,4 +106,43 @@ assert.match(pullRequestCondition, /^always\(\) && /, 'a failed or skipped build
 const evidence = source => source.match(/for artifact in ([^;]+); do\n\s+jq -e [^\n]+/)?.[0].replace(/\s+/g, ' ');
 assert.ok(evidence(gate));
 assert.equal(evidence(android), evidence(gate), 'both checks require the same bundles');
+
+// Run the actual steps of both checks against a local stand-in for the GitHub API: a real failure stays red.
+const bundles = ['CrewCheck-mobile-AAB', 'CrewCheck-WearOS-AAB', 'CrewCheck-WatchFace-AAB', 'CrewCheck-verified-play-bundles'];
+const stepScript = (source, name) => {
+  const step = source.split(`      - name: ${name}\n`)[1]?.split(/\n      - |\n  \S/)[0];
+  assert.ok(step, 'gate step missing: ' + name);
+  return step.split('        run: |\n')[1].replace(/^ {10}/gm, '').replaceAll('${{ steps.resolve.outputs.run_id }}', '1').replace(/\$\{\{[^}]*\}\}/g, 'synthetic');
+};
+const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-gate-'));
+fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh
+case "$*" in
+  */artifacts*) printf '%s' "$FAKE_ARTIFACTS" ;;
+  *.conclusion*) echo "$FAKE_CONCLUSION" ;;
+  *.path*) echo .github/workflows/android.yml ;;
+  *) echo synthetic ;;
+esac
+`, { mode: 0o755 });
+const passes = (script, conclusion, artifacts) => spawnSync('bash', ['-c', script], { env: {
+  PATH: `${fakeBin}:${process.env.PATH}`, REPOSITORY: 'owner/app', GITHUB_REPOSITORY: 'owner/app', GITHUB_RUN_ID: '1',
+  GITHUB_OUTPUT: path.join(fakeBin, 'output'), GITHUB_STEP_SUMMARY: path.join(fakeBin, 'summary'),
+  BUILD_RESULT: conclusion, FAKE_CONCLUSION: conclusion, FAKE_ARTIFACTS: JSON.stringify({ artifacts }),
+} }).status === 0;
+try {
+  const complete = bundles.map(name => ({ name, expired: false, size_in_bytes: 1 }));
+  const mainResult = stepScript(gate, 'Confirm Android workflow succeeded'), mainBundles = stepScript(gate, 'Verify complete bundle set from the signed workflow');
+  const onPullRequest = stepScript(android, 'Confirm the signed build and its complete bundle set');
+  assert.equal(passes(mainResult, 'success', complete) && passes(mainBundles, 'success', complete), true, 'main passes with a green build and four bundles');
+  assert.equal(passes(onPullRequest, 'success', complete), true, 'a pull request passes with a green build and four bundles');
+  for (const conclusion of ['failure', 'cancelled', 'skipped']) {
+    assert.equal(passes(mainResult, conclusion, complete), false, `main: ${conclusion} stays red`);
+    assert.equal(passes(onPullRequest, conclusion, complete), false, `pull request: ${conclusion} stays red`);
+  }
+  for (const name of bundles) {
+    for (const [label, artifacts] of [['missing', complete.filter(item => item.name !== name)], ['expired', complete.map(item => item.name === name ? { ...item, expired: true } : item)], ['empty', complete.map(item => item.name === name ? { ...item, size_in_bytes: 0 } : item)]]) {
+      assert.equal(passes(mainBundles, 'success', artifacts), false, `main: ${label} ${name} stays red`);
+      assert.equal(passes(onPullRequest, 'success', artifacts), false, `pull request: ${label} ${name} stays red`);
+    }
+  }
+} finally { fs.rmSync(fakeBin, { recursive: true, force: true }); }
 console.log('PASS: Priority 0 evidence is required on main and on each pull request, each on its own commit');
