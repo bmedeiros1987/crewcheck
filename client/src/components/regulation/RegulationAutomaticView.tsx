@@ -4,6 +4,7 @@ import {explicitInstant} from '@shared/regulationTemporalScenario.mjs';
 import {captureAuthSession} from '@/lib/authClient';
 import {regulationAutomaticContext,type AutomaticRegulationForm} from '@/lib/regulationAutomaticScenario';
 import {useRegulationOperationalArrival,type RegulationOperationalArrivalInput} from '@/lib/useRegulationOperationalArrival';
+import {delayExpired} from '@/lib/dutyDelay';
 import {defaultComposition,delayReason,dutyScenario,gatedDutyAssessment} from '@/lib/rosterDutySummary';
 import {useDutyInputs} from '@/lib/useDutyInputs';
 import type {CanonicalRosterEvent} from '@/lib/canonicalRoster';
@@ -31,6 +32,8 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
  const finalProgram=context.journey.at(-1),lastActivity=form.workTypes.at(-1)==='OP'?'operating':form.workTypes.at(-1)==='PS'?'positioning':'unknown';
  const {read:operationalRead,projection:operationalProjection}=useRegulationOperationalArrival({input:operationalArrival,sourceAllowed:current&&form.workTypes.every((type,i)=>type===context.form.workTypes[i]),finalProgram,lastActivity,form});
  const useOperational=forecastMode==='automatic'&&Boolean(operationalProjection);
+ // As on the home card: a margin resting on an expired reading is provisional.
+ const delayLate=startDelay&&!useOperational&&delayExpired(start.delayEvidence);
  const operationalEnd=useOperational?operationalProjection.scenario.dutyEnd:null;
  // The shared admitted reader validates finite instants and emits ISO strings
  // for engineStopAt/dutyEndAt before this hook can expose a projection.
@@ -70,7 +73,7 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
    <div className="cc-reg-chips" aria-label="Hipóteses do cenário"><span title="Equipamentos reconhecidos somente nesta jornada">{assessment.aircraft.group==='NB'?'NB':assessment.aircraft.group==='WB'?'WB':assessment.aircraft.group==='mixed'?'Misto':'Equipamento ?'}</span><span title={composition}>{form.composition==='augmented'?'Composta':form.composition==='relief'?'Revezamento':form.composition==='simple'?'Simples*':'Composição ?'}</span><span title={clockSource}>{form.offset==='-03:00'?'BRT*':'UTC'+form.offset}</span><span title="Aclimatado é padrão ajustável do cenário, sem confirmação operacional">{form.acclimatization==='acclimatized'?'Aclimatado*':'Aclimatação ?'}</span></div>
    <small className="cc-reg-hypothesis"><Info size={14} aria-hidden="true"/> * Hipóteses ajustáveis</small>
    {assessment.projectedDutyEnd&&<div className="cc-reg-forecast"><span><PlaneLanding size={16} aria-hidden="true"/> Encerramento previsto</span><b>{localClock(assessment.projectedDutyEnd,form.offset)}</b><small>{useOperational?`${operationalRead.kind==='actual'?'Real':'Estimado'} · ${operationalRead.provider} · obs. ${localClock(operationalRead.observedAt,form.offset)}`:start.delayEvidence&&startDelay?'Escala + atraso deduzido do status do voo':'Escala + atraso manual'}</small></div>}
-   {displayedMargin!==null&&<p className="cc-reg-margin" data-over={displayedMargin<0||undefined}><span>{displayedMargin<0?'Além do limite':'Folga até o limite'}</span> <b>{displayedMargin>=0?'+':''}{displayedMargin} min</b>{crewProvisional&&<em>Provisório</em>}</p>}
+   {displayedMargin!==null&&<p className="cc-reg-margin" data-over={displayedMargin<0||undefined}><span>{displayedMargin<0?'Além do limite':'Folga até o limite'}</span> <b>{displayedMargin>=0?'+':''}{displayedMargin} min</b>{(crewProvisional||delayLate)&&<em>Provisório</em>}</p>}
    {assessment.reference&&assessment.normalDutyEnd&&<small className="cc-reg-basis">Limite de {limitLabel} · apresentação {assessment.reference.startTime} · {assessment.reference.sectors} {assessment.reference.sectors===1?'etapa':'etapas'}{crewProvisional?' · tripulação a confirmar':''}</small>}
    {(assessment.missing.length>0||!assessment.normalDutyEnd)&&<p role="status">{assessment.missing[0]||(toConfirm.length?`Falta confirmar: ${toConfirm.join(', ')}`:assessment.conditions[0])||'Dados do cenário a completar'}.</p>}
    {form.workTypes.includes('PS')&&<p role="status">PS conta nas etapas desta comparação; suas horas não são voo operado. Operador e regime não comprovados.</p>}

@@ -53,6 +53,11 @@ try{
   await mount([{},{}],null,true);await at('14:00');await expectBoth(4,'expired after reopening');assert.equal((await sent()).length,first+1,'one device notice per band');
   // Saved reading seen for the first time already expired: only the published margin warns.
   await mount([{},{}]);await reading('10:41',{status:'Programado'});await page.evaluate(()=>localStorage.removeItem('crewcheck_duty_margin_notices_v1:synthetic'));await at('12:30');await expectBoth(4,'old saved reading');assert.match(await notice(),/Margem de 45 min/);
+  // Conditions confirmed: firm while the reading is current, provisional on both screens once it expires, firm again with a manual delay.
+  const marks=async()=>[/provisória/.test(await page.locator('#home .cc-home-roster-margin').first().innerText()),/provisório/i.test(await page.locator('#rules .cc-reg-margin').innerText())];
+  await at('10:41');await mount([{},{}],{composition:'simple',acclimatization:'acclimatized'});await reading('10:41',{status:'Programado'});await expectBoth(4,'confirmed crew');assert.deepEqual(await marks(),[false,false]);
+  await at('12:30');await page.locator('#rules .cc-reg-margin em').waitFor();assert.deepEqual(await marks(),[true,true]);
+  await page.locator('#rules').getByRole('button',{name:'+15 min',exact:true}).click();assert.deepEqual(await marks(),[true,false]);
   await page.evaluate(()=>{delete window.CrewCheckNative;delete document.visibilityState;});await at('09:30');
   // Same inputs and hypotheses on both screens.
   for(const [legs,choice,value,label] of [[[{aircraftType:'320'}],null,45,'fleet code from the PDF'],[[{aircraftType:'39R'}],null,45,'A320 family code'],[[{aircraftType:'B789'}],null,null,'crew unknown'],[[{aircraftType:'B789'}],{composition:'simple'},45,'crew stated'],
