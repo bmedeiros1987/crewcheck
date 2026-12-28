@@ -87,6 +87,11 @@ try {
   assert.equal(recap.records[0].value, '3h00');
   assert.ok(recap.totals.km > 0);
 
+  // A source without a proved clock can currently fall back to printed times.
+  // Retrospectiva shows the equivalent as estimated; no timezone correction is invented here.
+  const unprovenClock = buildYearRecap([day('01/04/2031', [leg('LA901', 'BSB', 'MAO', '09:00', '10:55')], { clockBasis: 'unknown' })], { period: '2031-04', now: '2031-04-30T20:00' });
+  assert.deepEqual(recapFlightTime(unprovenClock.totals.hours), { days: 0, hours: 1, minutes: 55 });
+
   // Same city, two airports: Congonhas is home for a Guarulhos base.
   const saoPaulo = buildYearRecap([day('01/04/2031', [leg('LA1', 'GRU', 'CGH', '08:00', '09:00')], { base: 'GRU' }), day('02/04/2031', [leg('LA2', 'CGH', 'BSB', '08:00', '09:00')], { base: 'GRU' })], { period: '2031', now: '2032-01-01T00:00' });
   assert.equal(saoPaulo.totals.stays, 0);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
 const modules = loadClientModules({ files: ['client/src/lib/freeDayStartEvidence.ts', 'client/src/lib/rosterPresentation.ts', 'client/src/lib/aimsParser.ts'], prefix: 'day-off-clocks-' });
 try {
-  const { capturePublishedRestWindow: read, continuedRestEnd: continued, publishedRestWindowInRow: inRow } = modules.load('freeDayStartEvidence');
+  const { capturePublishedRestWindow: read, continuedRestEnd: continued, publishedRestWindowInRow: inRow, keepPublishedRestWindows: keep } = modules.load('freeDayStartEvidence');
   const { rosterCardPresentation } = modules.load('rosterPresentation');
   const { parseAimsRoster } = modules.load('aimsParser');
   const tokens = text => text.split(' ');
@@ -39,6 +39,16 @@ try {
   assert.deepEqual(card({ publishedRestWindow: { start: '17:06', end: '17:05(+1)' } }), { mode: 'rest', start: '17:06', end: '17:05', startDate: '', endDate: 'dia seguinte', datesUnconfirmed: false });
   assert.deepEqual(card({ rawText: '12-Dec-2032 DO 22:00 BSB 22:00 BSB 21:59(+1) 21:59(+1) 0:00' }), { mode: 'rest', start: '22:00', end: '21:59', startDate: '', endDate: 'dia seguinte', datesUnconfirmed: false });
   assert.deepEqual(card({ rawText: 'Sun 12-Dec-2032 DO' }), { mode: 'rest', start: '—', end: '—', startDate: '', endDate: '', datesUnconfirmed: false });
+
+  // The account copy loses the source text: a Roster Report clock must already be a field by then.
+  const report = extra => ({ year: 2032, month: 12, days: [{ date: '12/12/2032', type: 'DO', pairingCode: 'DO', legs: [], dutyReport: null, dutyDebrief: null, rawText: '12-Dec-2032 DO 22:00 BSB 22:00 BSB 21:59(+1) 21:59(+1) 0:00', ...extra }] });
+  const saved = roster => ({ ...keep(roster).days[0], rawText: '' });
+  assert.deepEqual([card({ ...report().days[0], rawText: '' }).start, card(saved(report())).start, card(saved(report())).end, card(saved(report())).endDate], ['—', '22:00', '21:59', 'dia seguinte']);
+  assert.deepEqual([saved(report()).dutyReport, saved(report()).dutyDebrief], [null, null], 'still never a duty');
+  for (const extra of [{ rawText: 'Sun 12-Dec-2032 DO' }, { rawText: 'DO BSB 22:00 GRU 21:59(+1)' }, { pairingCode: 'HSB', type: 'HSB' }, { legs: [{}] }]) {
+    const roster = report(extra); assert.equal(keep(roster), roster, 'nothing printed or not a day off: untouched');
+  }
+  const stored = report({ publishedRestWindow: { start: '17:06', end: null } }); assert.equal(keep(stored), stored, 'a stored window is never replaced');
 
   // The whole AIMS grid: two days off in a row, then a standby that must not take the clocks of the day off.
   const columns = [

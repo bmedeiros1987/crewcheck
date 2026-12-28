@@ -122,7 +122,7 @@ try {
   assert.match(milestones, /distância média Terra–Lua/);
   assert.match(milestones, /Próximo marco/);
   assert.match(milestones, /Faltam [\d.]+ km/);
-  assert.match(milestones, /tempo de voo equivalente/);
+  assert.match(milestones, /tempo de voo equivalente · estimativa pela escala/);
   const progress = page.getByRole('progressbar', { name: 'Progresso da etapa até o próximo marco' });
   assert.ok(Number(await progress.getAttribute('aria-valuenow')) >= 0);
   assert.ok(Number(await progress.getAttribute('aria-valuenow')) < 100);

@@ -34,7 +34,7 @@ export function RecapMagnitudeCard({ km, hours, active }: { km: number; hours: n
         </> : <p className="cc-recap-next-mark">Todos os marcos desta lista conquistados!</p>}
       </section>
     </> : <p className="cc-recap-note">Distância calculada indisponível para este período.</p>}
-    {time && <div className="cc-recap-flight-equivalent"><Clock3 aria-hidden="true"/><span><strong>{elapsed}</strong> de tempo de voo equivalente</span></div>}
+    {time && <div className="cc-recap-flight-equivalent"><Clock3 aria-hidden="true"/><span><strong>{elapsed}</strong> de tempo de voo equivalente · estimativa pela escala</span></div>}
     <p className="cc-recap-magnitude-note">Equivalências ilustrativas em linha reta, só dos voos com distância calculada.{(distance?.next?.id === 'mars-min' || distance?.last?.id === 'mars-min') && ' Distância Terra–Marte variável; referência mínima aproximada.'}</p>
   </div>;
 }

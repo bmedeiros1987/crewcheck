@@ -4,6 +4,7 @@ import { isAimsFormat, parseAimsRoster } from './aimsParser';
 import { getRosterCodeDefinition, isKnownRosterCode } from './rosterCodes';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { normalizeRosterDays } from './canonicalRoster';
+import { keepPublishedRestWindows } from './freeDayStartEvidence';
 
 let pdfjsModulePromise: Promise<any> | null = null;
 
@@ -312,7 +313,7 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
   const crewRecords = parseGenericTripulationRecords(fullText, header.crewName, header.year, header.month, rows);
   const days = applyGenericTripulationRecordsToDays(normalizeCrewRosterReportContinuationDays(rescuedDays, header.month, header.year, header.base), crewRecords, header.crewName);
 
-  return normalizeRosterDays({
+  return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
     base: header.base,
@@ -323,7 +324,7 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
     days,
     rawText: fullText,
     totals: header.totals,
-  });
+  }));
 }
 
 
@@ -2358,7 +2359,7 @@ function parseRosterText(fullText: string): CrewRoster {
   }));
   const days = parseDaysFromRows(syntheticRows, header.month, header.year, header.base);
 
-  return normalizeRosterDays({
+  return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
     base: header.base,
@@ -2369,5 +2370,5 @@ function parseRosterText(fullText: string): CrewRoster {
     days,
     rawText: fullText,
     totals: header.totals,
-  });
+  }));
 }
