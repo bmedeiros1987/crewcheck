@@ -318,10 +318,11 @@ async function main(){
   f.switchTo('Account-B');
   assert.equal((await f.api.saveForecastDraft('thirteenth',thirteenth(),null,f.context())).status,'saved');
  });
+ const recordsBundle=(await build({entryPoints:[path.join(root,'client/src/lib/deletedAccountRecords.ts')],bundle:true,write:false,format:'cjs',platform:'browser',logLevel:'silent'})).outputFiles[0].text;
  for(const [route,handler] of deletionHandlers()){
   await test(route+' erases only the acknowledged owner across response and session changes',async()=>{
    const scenarios=['success','network','unconfirmed','switch-before','late-success','late-failure','late-return','blocked-cleanup','switch-during-prompt','switch-during-erasure','blocked-auth-read','blocked-auth-after-response','blocked-auth-remove'];
-   if(route==='settings')scenarios.push('switch-during-legacy-cleanup','blocked-legacy-cleanup');
+   scenarios.push('switch-during-records-cleanup','blocked-records-cleanup');
    for(const scenario of scenarios){
     const f=fixture(bundle),ownerA='Account-A',ownerB='Account-A:other';
     const tokenKey='crewcheck_auth_token',userKey='crewcheck_auth_user';
@@ -370,17 +371,21 @@ async function main(){
     if(scenario==='switch-during-erasure')f.locks.before=()=>login(ownerB);
     if(scenario==='blocked-auth-read')f.storage.onGet=name=>{if(name===tokenKey)throw Error('synthetic authentication storage failure');};
     if(scenario==='blocked-auth-remove')f.storage.onRemove=name=>{if(name===tokenKey)throw Error('synthetic authentication storage failure');};
-    if(scenario==='switch-during-legacy-cleanup'){
-     store.setItem('crewcheck_synthetic_legacy','synthetic');
-     f.storage.onRemove=name=>{if(name==='crewcheck_synthetic_legacy')login(ownerB);};
-    }
-    if(scenario==='blocked-legacy-cleanup'){
-     store.setItem('crewcheck_synthetic_legacy','synthetic');
-     f.storage.onRemove=name=>{if(name==='crewcheck_synthetic_legacy')throw Error('synthetic legacy cleanup failure');};
-    }
+    const ownRecords=owner=>['crewcheck_duty_choices_v1:'+owner,'crewcheck_financial_settings_v1:'+encodeURIComponent(owner)+':crewcheck_act_fleet',
+     'crewcheck_local_history_v11_'+owner.toLowerCase().replace(/[^a-z0-9_-]+/g,'_'),'crewcheck:text-size:v1:'+encodeURIComponent(owner)];
+    const sharedRecords=['crewcheck_iflight_push_enabled','crewcheck_last_geo','crewcheck_google_calendar_settings','crewcheck_theme_mode'];
+    for(const name of [...ownRecords(ownerA),...ownRecords(ownerB),...sharedRecords])store.setItem(name,'synthetic');
+    const openRoster=['crewcheck_latest_roster_bundle','crewcheck_roster_sync_latest_v108134'];
+    for(const name of openRoster)store.setItem(name,'synthetic');
+    if(scenario==='switch-during-records-cleanup')f.storage.onRemove=name=>{if(name===ownRecords(ownerA)[0])login(ownerB);};
+    if(scenario==='blocked-records-cleanup')f.storage.onRemove=name=>{if(name===ownRecords(ownerA)[0])throw Error('synthetic record cleanup failure');};
+    const recordsModule={exports:{}};
+    vm.runInNewContext(recordsBundle,{module:recordsModule,exports:recordsModule.exports,localStorage:store,sessionStorage:new StorageFixture(),window:{addEventListener(){}}});
+    const {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster}=recordsModule.exports;
     const archivesErased=[];
     const execution=vm.runInNewContext(handler,{
      eraseRosterArchive:async owner=>{if(scenario==='success')assert.equal(store.getItem(tokenKey),null,'the session closes before the archive erasure');archivesErased.push(owner);return true;},
+     deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster,
      captureAuthSession,financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
      eraseDeletedOwnerForecastDrafts:f.api.eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX:prefix,
      FINANCIAL_CACHE_PREFIX:cachePrefix,
@@ -419,23 +424,28 @@ async function main(){
     }
     await execution;
     if(scenario.startsWith('blocked-auth-'))f.storage.onGet=null;
-    const deletesOwn=['success','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-legacy-cleanup','blocked-legacy-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
+    const deletesOwn=['success','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup','blocked-records-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
     if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:[],scenario+': old-roster archive');
+    const erasesRecords=deletesOwn||['blocked-cleanup'].includes(scenario);
+    for(const [i,name] of ownRecords(ownerA).entries())assert.equal(store.getItem(name),erasesRecords&&!(scenario==='blocked-records-cleanup'&&i===0)?null:'synthetic',scenario+': '+name);
+    for(const name of [...ownRecords(ownerB),...sharedRecords])assert.equal(store.getItem(name),'synthetic',scenario+': '+name+' belongs to another account or to nobody provable');
+    if(['success','late-return','blocked-cleanup'].includes(scenario))for(const name of openRoster)assert.equal(store.getItem(name),null,scenario);
     for(const [name,value] of originalDrafts)assert.equal(store.getItem(name),deletesOwn&&name.startsWith(prefix+ownerA+':')?null:value,scenario);
     assert.equal(store.getItem(cacheKey(ownerB)),'compute-B',scenario);
     assert.equal(store.getItem(cacheKey(ownerA)),deletesOwn||scenario==='blocked-cleanup'?null:'compute-A',scenario);
     assert.equal(requests,['switch-before','blocked-auth-read'].includes(scenario)?0:1);
-    if(['switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-legacy-cleanup'].includes(scenario)){
+    if(['switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup'].includes(scenario)){
      assert.equal(store.getItem(tokenKey),'fixture-'+ownerB);
      assert.equal(location.href,'');
-     assert.deepEqual(messages,[]);
+     // The second dialog comes after the deletion notice of the account that was still open.
+     if(scenario!=='switch-during-prompt')assert.deepEqual(messages,[]);
     }
     if(['network','unconfirmed','blocked-auth-read'].includes(scenario)){
      assert.equal(store.getItem(tokenKey),'fixture-'+ownerA);
      assert.equal(location.href,'');
      assert.equal(messages.length,1);
     }
-    if(['success','blocked-cleanup','late-return','blocked-legacy-cleanup'].includes(scenario)){
+    if(['success','blocked-cleanup','late-return','blocked-records-cleanup'].includes(scenario)){
      assert.equal(store.getItem(tokenKey),null);
      assert.equal(location.href,'/login');
     }
@@ -447,30 +457,33 @@ async function main(){
      login(ownerB);
      assert.equal(f.api.readForecastDraft('thirteenth','2026',f.context()).status,'found');
     }
-    if(scenario==='blocked-cleanup')assert(messages.some(text=>/limpeza.*pendente/.test(text)));
+    if(scenario==='blocked-cleanup')assert(messages.some(text=>/dados financeiros ficou pendente/.test(text)));
+    if(scenario==='blocked-records-cleanup')assert(messages.some(text=>/dados locais desta conta ficou pendente/.test(text)));
+    if(scenario==='success')assert(messages.some(text=>/sem conta identificada foram mantidos/.test(text)),'never claims a complete cleanup');
    }
   });
  }
  await test('a cookie-only deletion never assigns local financial data to an unverified owner',async()=>{
-  const handler=deletionHandlers().find(([route])=>route==='public page')[1];
-  for(const token of [null,'   ']){
+  for(const [route,handler] of deletionHandlers())for(const token of [null,'   ']){
    const storage=new StorageFixture();
-   const cachedOwners=[],draftOwners=[],archiveOwners=[];
+   const cachedOwners=[],draftOwners=[],archiveOwners=[],recordOwners=[],notices=[];
    await vm.runInNewContext(handler,{
     captureAuthSession:()=>({token,isCurrent:()=>true}),
     getStoredUser:()=>({id:'synthetic-local-owner'}),getToken:()=>token,
     eraseFinancialCalculationCache:owner=>{cachedOwners.push(owner);return true;},
     eraseDeletedOwnerForecastDrafts:async owner=>{draftOwners.push(owner);return false;},
     eraseRosterArchive:async owner=>{archiveOwners.push(owner);return false;},
-    window:{confirm:()=>true,prompt:()=>'EXCLUIR',localStorage:storage,location:{href:''}},
-    alert:()=>{},
+    eraseDeletedAccountRecords:owner=>{recordOwners.push(owner);return {cleared:false,unidentified:true};},deletedAccountNotice:()=>'pendente',eraseOpenRoster:()=>assert.fail('unproven session'),
+    financialRateOwner:()=>'synthetic-local-owner',localStorage:storage,confirm:()=>true,prompt:()=>'EXCLUIR',deleteCrewCheckAccount:async()=>({ok:true,deleted:true}),toast:{error:assert.fail,message:assert.fail},
+    window:{confirm:()=>true,prompt:()=>'EXCLUIR',localStorage:storage,location:{href:'',assign(){}}},
+    alert:text=>notices.push(text),
     fetch:async(_url,request)=>{
      assert.equal(request.credentials,'include');
      assert.equal(request.headers.authorization,undefined);
      return {status:200,ok:true,json:async()=>({ok:true,deleted:true})};
     },
    });
-   assert.deepEqual(cachedOwners,[]);
+   assert.deepEqual(cachedOwners,[]);assert.deepEqual(recordOwners,[null]);if(!token)assert.match(notices.at(-1),/pendente/);
    assert.deepEqual(draftOwners,[null]);
    assert.deepEqual(archiveOwners,handler.includes('eraseRosterArchive')?[null]:[]);
   }

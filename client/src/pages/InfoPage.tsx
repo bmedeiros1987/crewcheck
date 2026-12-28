@@ -1,6 +1,7 @@
 import {captureAuthSession,getStoredUser,getToken} from '@/lib/authClient';
 import {eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
 import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
+import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
 import { ArrowLeft, BarChart3, Download, FileText, Plane, Shield, Trash2 } from 'lucide-react';
 import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
@@ -237,10 +238,11 @@ export default function InfoPage({ page }: { page: PageKey }) {
                 <div className="mt-4 flex flex-wrap gap-3">
                   <a href="mailto:suporte@crewcheck.app?subject=Exclus%C3%A3o%20de%20conta%20CrewCheck&body=Solicito%20a%20exclus%C3%A3o%20da%20minha%20conta%20CrewCheck%20e%20dos%20dados%20associados.%0A%0AE-mail%20cadastrado%3A%20%0ANome%3A%20%0A" className="inline-flex rounded-2xl bg-rose-100 px-5 py-3 text-sm font-black text-rose-950 hover:bg-white">Solicitar exclusão por e-mail</a>
                   <button type="button" onClick={async () => {
-                    let deletionSession:ReturnType<typeof captureAuthSession>,deletingOwner:string|undefined;
+                    let deletionSession:ReturnType<typeof captureAuthSession>,deletingOwner:string|undefined,deletingEmail:string|undefined;
                     try {
                       deletionSession=captureAuthSession();
                       deletingOwner=getStoredUser()?.id??undefined;
+                      deletingEmail=getStoredUser()?.email??undefined;
                     } catch {
                       alert('Não foi possível identificar a sessão para confirmar a exclusão.');
                       return;
@@ -271,16 +273,19 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     try {
                       const current=captureAuthSession();
                       if((isCurrent()||(token&&deletingOwner&&getStoredUser()?.id===deletingOwner))&&isCurrent(current)){
+                        if(confirmedLocalOwner)eraseOpenRoster();
                         window.localStorage.removeItem('crewcheck_auth_token');
                         if(!getToken())window.localStorage.removeItem('crewcheck_auth_user');
                         signedOut=captureAuthSession();
                       }
                     } catch {}
+                    const records=eraseDeletedAccountRecords(confirmedLocalOwner,deletingEmail,window.localStorage);
                     const localDraftsCleared=await eraseDeletedOwnerForecastDrafts(confirmedLocalOwner);
                     if(!signedOut||signedOut.token||!isCurrent(signedOut))return;
                     if(payload.manageGooglePlayUrl&&window.confirm('Os dados foram excluídos. Abrir a Play Store para cancelar a assinatura separadamente?')&&isCurrent(signedOut))window.open(payload.manageGooglePlayUrl,'_blank','noopener,noreferrer');
                     if(!isCurrent(signedOut))return;
-                    alert((payload.message || 'Conta excluída.')+(!localFinancialCleared||!localDraftsCleared?' A limpeza dos dados financeiros ficou pendente neste dispositivo.':''));
+                    const notice=deletedAccountNotice(localFinancialCleared&&localDraftsCleared,records);
+                    alert((payload.message || 'Conta excluída.')+(notice?' '+notice:''));
                     if(isCurrent(signedOut))window.location.href='/login';
                   }} className="inline-flex rounded-2xl border border-rose-200/30 bg-rose-500/20 px-5 py-3 text-sm font-black text-rose-50 hover:bg-rose-500/30">Excluir agora no app</button>
                 </div>

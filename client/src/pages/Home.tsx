@@ -166,8 +166,9 @@ import ThirteenthForecast from '@/components/finance/ThirteenthForecast';
 import SalaryBreakdownChart, { salaryDeductionEvidence } from '@/components/finance/SalaryBreakdownChart';
 import FinancialScreen, {useFinancialScreen} from '@/components/finance/FinancialScreen';
 import { nextAllowancePayment, type NextPayment } from '@/lib/nextFinancialPayment';
-import {createFinancialCalculationCache,financialInputSignature,eraseFinancialCalculationCache,FINANCIAL_CACHE_PREFIX} from '@/lib/financialCalculationCache';
-import {eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX} from '@/lib/financialForecastDrafts';
+import {createFinancialCalculationCache,financialInputSignature,eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
+import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
+import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
 import {readMonthlyFinancialSettings} from '@/lib/financialMonthlySettings';
 import {applyMonthlySalaryInputs} from '@/lib/monthlySalaryInputs';
 import PersonalAllowanceReference from '@/components/finance/PersonalAllowanceReference';
@@ -3583,7 +3584,8 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     let deletionSession:ReturnType<typeof captureAuthSession>|undefined;
     try {
       deletionSession=captureAuthSession();
-      const deletingOwner=deletionSession.token ? financialRateOwner() : null;
+      const deletingOwner=deletionSession.token?.trim() ? financialRateOwner() : null;
+      const deletingEmail=deletingOwner ? getStoredUser()?.email : null;
       if (!confirm('Excluir permanentemente sua conta, escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.')||!deletionSession.isCurrent()) return;
       const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
       if(!deletionSession.isCurrent())return;
@@ -3594,27 +3596,21 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
       try {
         const current=captureAuthSession();
         const initiatedHere=deletionSession.isCurrent();
-        if(initiatedHere){
-          try {
-            for(const key of Object.keys(localStorage)){
-              if(!deletionSession.isCurrent())break;
-              if(key==='crewcheck_auth_token'||key==='crewcheck_auth_user'||key.startsWith(FORECAST_DRAFT_PREFIX)||key.startsWith(FINANCIAL_CACHE_PREFIX))continue;
-              if(key.startsWith('crewcheck_')||key.startsWith('crewcheck:'))localStorage.removeItem(key);
-            }
-          } catch {}
-        }
         // A return to the same deleted owner can still have queued draft writes.
         if((initiatedHere||(deletingOwner&&financialRateOwner()===deletingOwner))&&current.isCurrent()){
+          if(deletingOwner)eraseOpenRoster();
           localStorage.removeItem('crewcheck_auth_token');
           if(!getToken())localStorage.removeItem('crewcheck_auth_user');
           signedOut=captureAuthSession();
         }
       } catch {}
+      const records=eraseDeletedAccountRecords(deletingOwner,deletingEmail,localStorage);
       let cacheCleared=false;
       try { cacheCleared=typeof deletingOwner==='string'&&eraseFinancialCalculationCache(deletingOwner,localStorage); } catch {}
       const cleared=await eraseDeletedOwnerForecastDrafts(deletingOwner);
       if(!signedOut?.isCurrent()||signedOut.token)return;
-      if(!cleared||!cacheCleared)alert('Conta excluída. A limpeza dos dados financeiros ficou pendente neste dispositivo.');
+      const notice=deletedAccountNotice(cleared&&cacheCleared,records);
+      if(notice)alert('Conta excluída. '+notice);
       if(!signedOut.isCurrent())return;
       if(result.manageGooglePlayUrl&&confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')&&signedOut.isCurrent())window.open(result.manageGooglePlayUrl,'_blank','noopener,noreferrer');
       if(signedOut.isCurrent())window.location.assign('/login');

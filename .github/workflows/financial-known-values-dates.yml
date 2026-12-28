@@ -33,6 +33,7 @@ on:
       - 'client/src/lib/ownerPerDiemReview.ts'
       - 'client/src/lib/financialStatementLearning.ts'
       - 'client/src/lib/financialForecastDrafts.ts'
+      - 'client/src/lib/deletedAccountRecords.ts'
       - 'scripts/regression-financial-forecast-drafts.cjs'
       - 'scripts/regression-financial-forecast-guided-browser.cjs'
       - 'scripts/regression-forecast-account-deletion-browser.cjs'

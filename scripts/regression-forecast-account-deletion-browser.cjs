@@ -49,6 +49,7 @@ async function bundleBrowserFixture() {
         import { financialRateOwner, financialRateSession } from './client/src/lib/financialStatementLearning';
         import { eraseFinancialCalculationCache, FINANCIAL_CACHE_PREFIX } from './client/src/lib/financialCalculationCache';
         import { FORECAST_DRAFT_PREFIX, eraseDeletedOwnerForecastDrafts, readLatestForecastDraft, saveForecastDraft } from './client/src/lib/financialForecastDrafts';
+        import { deletedAccountNotice, eraseDeletedAccountRecords, eraseOpenRoster } from './client/src/lib/deletedAccountRecords';
         import { eraseRosterArchive } from './client/src/lib/rosterArchive';
         const context = () => ({ guard: captureAuthSession(), session: financialRateSession() });
         const messages = [];
@@ -177,6 +178,23 @@ const createArchive = (page, name) => page.evaluate(name => new Promise((resolve
 }), name);
 const archives = page => page.evaluate(async () => (await indexedDB.databases()).map(database => database.name).sort());
 
+// Synthetic values under the real key formats of two accounts, plus keys with no owner in them.
+const recordKeys = owner => {
+  const id = encodeURIComponent(owner), lower = owner.toLowerCase();
+  return [
+    `crewcheck_financial_settings_v1:${id}:crewcheck_act_fleet`, `crewcheck_financial_month_settings_v1:${id}:2032-01`,
+    `crewcheck_financial_learned_rates_v2:${id}`, `crewcheck_planned_roster_snapshot_v2:${id}`, `crewcheck_planned_roster_snapshot_v2:${id}:2032-01`,
+    `crewcheck:home-layout:v1:${id}`, `crewcheck:menu-favorites:v1:${id}`, `crewcheck:notification-preferences:v1:${owner}`,
+    `crewcheck_duty_choices_v1:${owner}`, `crewcheck_duty_delays_v1:${owner}`, `crewcheck:life:account:v2:${lower}:crewcheck:life:goals:v1`,
+    `crewcheck:guardian:form:v2:${lower}`, `crewcheck_roster_choice_v1_${lower}`, `crewcheck_roster_choice_v1_${lower}_clear_epoch`,
+    `crewcheck_local_history_v11_${lower}`, `crewcheck_active_roster_snapshot_${lower}`, `crewcheck_offline_queue_v11_${lower}`,
+    `crewcheck:manual-gate:v2:${lower}`, `crewcheck_positioning_flight:${JSON.stringify([owner, 'event'])}`, `crewcheck_profile_rank:${lower}@example.invalid`,
+  ];
+};
+const sharedKeys = ['crewcheck_iflight_push_enabled', 'crewcheck_last_geo', 'crewcheck_google_calendar_settings', 'crewcheck_salary_base_brl',
+  `crewcheck_regulatory_history_snapshot_${ownerA.toLowerCase()}_crew_2032-01`, 'crewcheck_theme_mode'];
+const presentKeys = (page, keys) => page.evaluate(keys => keys.filter(key => localStorage.getItem(key) === 'synthetic-record'), keys);
+
 function inspectDrafts(page, owner) {
   return page.evaluate(prefix => Object.fromEntries(Object.keys(localStorage).sort()
     .filter(key => key.startsWith(prefix)).map(key => [key, localStorage.getItem(key)])), ownerPrefix(owner));
@@ -212,6 +230,7 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     await loginAndSeed(page, ownerA);
     await page.evaluate(key => localStorage.setItem(key, 'unchanged'), markerKey);
     for (const owner of [ownerA, ownerB]) await createArchive(page, archiveName(owner));
+    await page.evaluate(keys => { for (const key of keys) localStorage.setItem(key, 'synthetic-record'); }, [...recordKeys(ownerA), ...recordKeys(ownerB), ...sharedKeys]);
     await other.goto(origin + endpoint);
     await checkAuth(other, ownerA, true);
     assert.ok(await page.evaluate(() => isSecureContext && typeof navigator.locks?.request === 'function'), 'use native Web Locks on loopback');
@@ -253,10 +272,10 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     const redirects = ['success', 'blocked-drafts', 'cookie-only'].includes(mode);
     if (redirects) await page.waitForURL(origin + '/login');
     else await page.waitForFunction(() => window.forecastQA.done);
-    const alertExpected = mode === 'blocked-drafts' || mode === 'cookie-only'
-      || (endpoint === '/info' && ['success', 'unconfirmed'].includes(mode));
+    const alertExpected = redirects || (endpoint === '/info' && mode === 'unconfirmed');
     assert.deepEqual(dialogs.map(dialog => dialog.type), alertExpected ? ['confirm', 'prompt', 'alert'] : ['confirm', 'prompt']);
     if (['blocked-drafts', 'cookie-only'].includes(mode)) assert.match(dialogs.at(-1).text, /limpeza.*pendente/);
+    if (redirects) assert.match(dialogs.at(-1).text, /sem conta identificada foram mantidos/, 'never claims a complete cleanup');
     if (mode === 'unconfirmed') {
       const message = endpoint === '/info' ? dialogs.at(-1).text : await page.evaluate(() => window.forecastQA.messages.at(-1));
       assert.match(message, /Não foi possível confirmar a exclusão/);
@@ -266,6 +285,9 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     assert.deepEqual(state.requests, mode === 'missing-confirmation' ? [] : [{ bearer: mode !== 'cookie-only', cookie: true }]);
     assert.equal(state.deleted.has(ownerA), confirmed);
     assert.deepEqual(state.errors, []);
+    const recordsErased = confirmed && mode !== 'cookie-only';
+    assert.deepEqual(await presentKeys(page, recordKeys(ownerA)), recordsErased ? [] : recordKeys(ownerA), 'records of the confirmed owner');
+    assert.deepEqual(await presentKeys(page, [...recordKeys(ownerB), ...sharedKeys]), [...recordKeys(ownerB), ...sharedKeys], 'another account and keys without an owner stay');
     const archiveErased = erasesArchive && confirmed && mode !== 'cookie-only';
     assert.deepEqual(await archives(page), (archiveErased ? [ownerB] : [ownerA, ownerB]).map(archiveName), 'only the confirmed owner loses the old-roster archive');
     await checkCookie(context, page, origin, confirmed ? null : ownerA);
@@ -342,8 +364,8 @@ async function main() {
         await runCase(browser, origin, fixture, endpoint, mode);
       }
     }
-    await runCase(browser, origin, fixture, '/info', 'cookie-only');
-    console.log('PASS 11 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
+    for (const endpoint of ['/settings', '/info']) await runCase(browser, origin, fixture, endpoint, 'cookie-only');
+    console.log('PASS 12 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
   } finally {
     try { await browser?.close(); }
     finally { await new Promise(resolve => fixture.server.close(resolve)); }
