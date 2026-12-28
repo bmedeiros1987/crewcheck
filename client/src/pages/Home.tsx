@@ -2719,25 +2719,58 @@ function useOperationalRadarPulse(events: ZeroLeg[]) {
   }, [events]);
 }
 
-function useOperationalWeatherPulse(event: ZeroLeg) {
+/** Last flight whose published arrival has passed while its destination window is
+ * still open. A late flight is still airborne then, but the roster selection has
+ * already moved on, so its destination would silently stop being watched. */
+function weatherArrivalTail(events: readonly ZeroLeg[], now: number): ZeroLeg | null {
+  let tail: ZeroLeg | null = null, latest = -Infinity;
+  for (const event of events) {
+    const arrival = Date.parse(event?.canonical?.endDateTime || '');
+    if (!(arrival < now) || arrival <= latest || !weatherEventWindow(event, 'destination', now).eligible) continue;
+    tail = event; latest = arrival;
+  }
+  return tail;
+}
+
+function useOperationalWeatherPulse(selected: ZeroLeg, events: readonly ZeroLeg[] = []) {
+  const roster = useRef(events);
+  roster.current = events;
+  const tailId = weatherArrivalTail(events, Date.now())?.id || '';
   useEffect(() => {
-    if (!event || event.placeholder || event.kind !== 'flight') return;
     if (storage.get('crewcheck_weather_hourly', '1') === '0') return;
-    const targets = [{ airport: event.origin, role: 'origin' as const }, { airport: event.destination, role: 'destination' as const }];
+    const selectedIsFlight = Boolean(selected && !selected.placeholder && selected.kind === 'flight');
+    if (!selectedIsFlight && !roster.current.length) return;
+    // Selected flight first: an airport it already covers is never watched twice.
+    const eligibleTargets = () => {
+      const now = Date.now();
+      const tail = weatherArrivalTail(roster.current, now);
+      const targets = [
+        ...(selectedIsFlight ? [{ event: selected, airport: selected.origin, role: 'origin' as const }, { event: selected, airport: selected.destination, role: 'destination' as const }] : []),
+        ...(tail && tail.id !== selected?.id ? [{ event: tail, airport: tail.destination, role: 'destination' as const }] : []),
+      ];
+      const seen = new Set<string>();
+      return targets.flatMap(target => {
+        const airport = String(target.airport || '').trim().toUpperCase();
+        if (!airport || seen.has(airport) || !weatherEventWindow(target.event, target.role, now).eligible) return [];
+        seen.add(airport);
+        return [{ event: target.event, airport }];
+      });
+    };
 
     let alive = true;
     const check = async () => {
       try {
         if (!alive) return;
-        const eligible = targets.filter(target => target.airport && weatherEventWindow(event, target.role, Date.now()).eligible);
-        const airports = Array.from(new Set(eligible.map(target => target.airport.trim().toUpperCase())));
+        const requested = eligibleTargets();
+        const airports = requested.map(target => target.airport);
         if (!airports.length) return;
         const response = await fetch(`/api/aviation-weather?airports=${encodeURIComponent(airports.join(','))}&type=all&view=decoded&v=1393`, { cache: 'no-store' });
         const payload = await response.json().catch(() => null);
         if (!alive || !payload?.stations) return;
 
-        for (const airport of airports) {
-          if (!eligible.some(target => target.airport.trim().toUpperCase() === airport && weatherEventWindow(event, target.role, Date.now()).eligible)) continue;
+        for (const { event, airport } of requested) {
+          // The answer may arrive after the window closed or the flight changed.
+          if (!eligibleTargets().some(target => target.airport === airport && target.event.id === event.id)) continue;
           const station = payload.stations?.[airport];
           const severity = Number(station?.monitoring?.severity || 0);
           if (!station || !Number.isInteger(severity) || severity < 2 || severity > 3) continue;
@@ -2775,7 +2808,7 @@ function useOperationalWeatherPulse(event: ZeroLeg) {
     void check();
     const timer = window.setInterval(() => { void check(); }, 60 * 60_000);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination, event.canonical?.startDateTime, event.canonical?.endDateTime]);
+  }, [selected?.id, selected?.kind, selected?.placeholder, selected?.flightNumber, selected?.origin, selected?.destination, selected?.canonical?.startDateTime, selected?.canonical?.endDateTime, tailId]);
 }
 
 function Roster({ roster, events, setView }: { roster: CrewRoster; events: ZeroLeg[]; setView: (v: ZeroView) => void }) {
@@ -6135,7 +6168,7 @@ export default function Home() {
   useWeatherLandingMonitor(flightEvent);
   useOperationalRadarPulse(events);
   useDutyMarginPulse(events, compliance?.legalProfile, readRadarSnapshot);
-  useOperationalWeatherPulse(flightEvent);
+  useOperationalWeatherPulse(flightEvent, events);
 
 
   useEffect(() => {

@@ -62,6 +62,7 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
   const runtime = module('pulseRuntime', 'client/src/components/pulse/pulseRuntime.ts');
   Object.assign(context, {
     storage: { get: (key, fallback) => localStorage.getItem(key) ?? fallback, set: (key, value) => localStorage.setItem(key, value) },
+    useRef: value => ({ current: value }),
     useEffect: callback => { cleanups.push(callback()); },
     navigator: { geolocation: { getCurrentPosition() {} } },
     airportIcao: airport => airport === 'GRU' ? 'SBGR' : 'SBFL',
@@ -71,7 +72,7 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
     publishCrewCheckNotice: message => { publications.push(message); return runtime.publishCrewCheckNotice(message); },
     fetch: async (url, options) => { fetches.push({ url, options }); assert.match(url, /^\/api\/aviation-weather\?/); if (response) return response; return { json: async () => payload }; },
   });
-  vm.runInContext(compile([fn('notifyCrewCheck'), fn('weatherEventWindow'), fn('useWeatherLandingMonitor'), fn('useOperationalWeatherPulse')].join('\n')), context);
+  vm.runInContext(compile([fn('notifyCrewCheck'), fn('weatherEventWindow'), fn('weatherArrivalTail'), fn('useWeatherLandingMonitor'), fn('useOperationalWeatherPulse')].join('\n')), context);
   return { context, runtime, review, sent, publications, localStorage, fetches, window,
     setPayload: value => { payload = value; }, setResponse: value => { response = value; },
     start: () => context.useOperationalWeatherPulse(event), landing: () => context.useWeatherLandingMonitor(event),
