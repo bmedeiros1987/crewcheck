@@ -12,6 +12,8 @@
  */
 import { authFetch, captureAuthSession, getStoredUser, getToken } from './authClient';
 import { sha256Hex } from './fileSha256';
+import { keepPublishedRestWindows } from './freeDayStartEvidence';
+import { withImportedDocument } from './rosterClockBasis';
 import type { CrewRoster } from './pdfParser';
 
 export type ArchivedRoster = {
@@ -121,7 +123,8 @@ async function collect(files: File[], report: ArchiveReport): Promise<Candidate[
 
 /** The PDF is the source; its raw text would only repeat it, with other people's names. */
 function withoutRawText(roster: CrewRoster): CrewRoster {
-  return { ...roster, rawText: '', days: roster.days.map((day) => ({ ...day, rawText: '' })) };
+  const kept = keepPublishedRestWindows(withImportedDocument(roster));
+  return { ...kept, rawText: '', days: kept.days.map((day) => ({ ...day, rawText: '' })) };
 }
 function period(roster: CrewRoster | null): Pick<ArchivedRoster, 'year' | 'month'> {
   const year = Number(roster?.year), month = Number(roster?.month);
