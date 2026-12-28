@@ -44,6 +44,6 @@ for (const file of fs.readdirSync('client/src', { recursive: true }).map(String)
 }
 // All shared export routes use this lifetime policy; account guards stay in the caller.
 for (const file of ['client/src/lib/pdfExport.ts', 'client/src/lib/calendarExport.ts', 'client/src/components/v139/api.ts', 'client/src/components/v1435/CrewLockerView.tsx']) {
-  assert.match(fs.readFileSync(file, 'utf8'), /requestBlobDownload\(blob, fileName\)|requestBlobDownload\(blob, doc\.fileName\)|requestBlobDownload\(new Blob\(\[ical\]/, file);
+  assert.match(fs.readFileSync(file, 'utf8'), /requestBlobDownload\(blob, fileName[,)]|requestBlobDownload\(blob, doc\.fileName\)|requestBlobDownload\(new Blob\(\[ical\]/, file);
 }
 console.log('PASS Blob download: connected link, deferred revocation, cleanup, empty/error paths, shared callers');
