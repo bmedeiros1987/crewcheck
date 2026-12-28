@@ -129,7 +129,7 @@ import {
 import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getPublishedDutyLimitSummary, type ComplianceResult } from '@/lib/complianceEngine';
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
 import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
-import { captureAuthSession } from '@/lib/authClient';
+import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT } from '@/lib/authClient';
 import { radarProviderLines } from '@/lib/radarAdminDiagnostics';
 import { exportReport } from '@/lib/pdfExport';
 import { generateICalendar, downloadCalendarFile } from '@/lib/calendarExport';
@@ -3601,20 +3601,25 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     let deletionSession:ReturnType<typeof captureAuthSession>|undefined;
     try {
       deletionSession=captureAuthSession();
-      const deletingOwner=deletionSession.token?.trim() ? financialRateOwner() : null;
-      const deletingEmail=deletingOwner ? getStoredUser()?.email : null;
       if (!confirm('Excluir permanentemente sua conta, escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.')||!deletionSession.isCurrent()) return;
       const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
       if(!deletionSession.isCurrent())return;
       if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
+      // Local data is erased only for the owner the server confirms for this credential, now.
+      const proof=await confirmDeletionOwner(deletionSession);
+      if(proof.status==='mismatch'){toast.error(DELETION_MISMATCH_TEXT);return;}
+      if(proof.status==='changed'||!deletionSession.isCurrent())return;
+      const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
+      const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;
       const result = await deleteCrewCheckAccount(confirmation);
       if(result?.ok!==true||result?.deleted!==true)throw Error('ACCOUNT_DELETION_UNCONFIRMED');
       let signedOut:ReturnType<typeof captureAuthSession>|undefined;
       try {
         const current=captureAuthSession();
         const initiatedHere=deletionSession.isCurrent();
-        // A return to the same deleted owner can still have queued draft writes.
-        if((initiatedHere||(deletingOwner&&financialRateOwner()===deletingOwner))&&current.isCurrent()){
+        // A return to the deleted session can still have queued draft writes. Another
+        // credential beside the same stored identity may belong to someone else.
+        if((initiatedHere||(deletingOwner&&current.token===deletionSession.token&&financialRateOwner()===deletingOwner))&&current.isCurrent()){
           if(deletingOwner)eraseOpenRoster();
           localStorage.removeItem('crewcheck_auth_token');
           if(!getToken())localStorage.removeItem('crewcheck_auth_user');

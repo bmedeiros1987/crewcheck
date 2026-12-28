@@ -323,6 +323,7 @@ async function main(){
   await test(route+' erases only the acknowledged owner across response and session changes',async()=>{
    const scenarios=['success','network','unconfirmed','switch-before','late-success','late-failure','late-return','blocked-cleanup','switch-during-prompt','switch-during-erasure','blocked-auth-read','blocked-auth-after-response','blocked-auth-remove'];
    scenarios.push('switch-during-records-cleanup','blocked-records-cleanup');
+   scenarios.push('diverged-session','unproven-owner','switch-during-proof','late-partial-login');
    for(const scenario of scenarios){
     const f=fixture(bundle),ownerA='Account-A',ownerB='Account-A:other';
     const tokenKey='crewcheck_auth_token',userKey='crewcheck_auth_user';
@@ -351,6 +352,15 @@ async function main(){
      const owner=currentUser()?.id,token=store.getItem(tokenKey),generation=f.state.generation;
      return {token,isCurrent:()=>generation===f.state.generation&&currentUser()?.id===owner&&store.getItem(tokenKey)===token};
     };
+    // Same contract as the real helper: the answer belongs to the captured credential.
+    const confirmDeletionOwner=async session=>{
+     if(scenario==='switch-during-proof')login(ownerB);
+     if(!session.isCurrent())return {status:'changed'};
+     if(scenario==='unproven-owner')return {status:'unproven'};
+     const owner=session.token.slice('fixture-'.length);
+     return owner===currentUser()?.id?{status:'confirmed',owner,email:null}:{status:'mismatch'};
+    };
+    if(scenario==='diverged-session')store.setItem(tokenKey,'fixture-'+ownerB);
     const messages=[];
     const location={href:'',assign(url){this.href=url;}};
     let requests=0,confirmations=0,resume;
@@ -386,7 +396,7 @@ async function main(){
     const execution=vm.runInNewContext(handler,{
      eraseRosterArchive:async owner=>{if(scenario==='success')assert.equal(store.getItem(tokenKey),null,'the session closes before the archive erasure');archivesErased.push(owner);return true;},
      deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster,
-     captureAuthSession,financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
+     captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT:'synthetic mismatch',financialRateOwner:()=>currentUser()?.id,getStoredUser:currentUser,getToken,
      eraseDeletedOwnerForecastDrafts:f.api.eraseDeletedOwnerForecastDrafts,FORECAST_DRAFT_PREFIX:prefix,
      FINANCIAL_CACHE_PREFIX:cachePrefix,
      eraseFinancialCalculationCache:(owner,storage)=>{assert.equal(owner,ownerA);storage.removeItem(cacheKey(owner));return true;},
@@ -402,8 +412,12 @@ async function main(){
      },
     });
     if(scenario.startsWith('late-')){
+     // The deletion request leaves only after the owner is confirmed.
+     await new Promise(resolve=>setImmediate(resolve));
      assert.equal(typeof resume,'function');
-     login(ownerB);
+     // Another tab stored the new credential, but its identity write failed.
+     if(scenario==='late-partial-login'){f.state.generation++;store.setItem(tokenKey,'fixture-'+ownerB);}
+     else login(ownerB);
      const confirmed=scenario!=='late-failure';
      if(scenario==='late-return'){
       login(ownerA);
@@ -424,7 +438,7 @@ async function main(){
     }
     await execution;
     if(scenario.startsWith('blocked-auth-'))f.storage.onGet=null;
-    const deletesOwn=['success','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup','blocked-records-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
+    const deletesOwn=['success','late-partial-login','late-success','late-return','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup','blocked-records-cleanup','blocked-auth-after-response','blocked-auth-remove'].includes(scenario);
     if(handler.includes('eraseRosterArchive'))assert.deepEqual(archivesErased,deletesOwn||scenario==='blocked-cleanup'?[ownerA]:[],scenario+': old-roster archive');
     const erasesRecords=deletesOwn||['blocked-cleanup'].includes(scenario);
     for(const [i,name] of ownRecords(ownerA).entries())assert.equal(store.getItem(name),erasesRecords&&!(scenario==='blocked-records-cleanup'&&i===0)?null:'synthetic',scenario+': '+name);
@@ -433,8 +447,17 @@ async function main(){
     for(const [name,value] of originalDrafts)assert.equal(store.getItem(name),deletesOwn&&name.startsWith(prefix+ownerA+':')?null:value,scenario);
     assert.equal(store.getItem(cacheKey(ownerB)),'compute-B',scenario);
     assert.equal(store.getItem(cacheKey(ownerA)),deletesOwn||scenario==='blocked-cleanup'?null:'compute-A',scenario);
-    assert.equal(requests,['switch-before','blocked-auth-read'].includes(scenario)?0:1);
-    if(['switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup'].includes(scenario)){
+    assert.equal(requests,['switch-before','blocked-auth-read','diverged-session','switch-during-proof'].includes(scenario)?0:1);
+    if(scenario==='diverged-session')assert.deepEqual(messages,['synthetic mismatch']);
+    if(['diverged-session','late-partial-login'].includes(scenario)){
+     assert.equal(currentUser().id,ownerA);for(const name of openRoster)assert.equal(store.getItem(name),'synthetic',scenario);
+     assert.equal(store.getItem(tokenKey),'fixture-'+ownerB,'the other credential stays');assert.equal(location.href,'');
+    }
+    if(scenario==='unproven-owner'){
+     assert.equal(store.getItem(tokenKey),null);assert(messages.some(text=>/sem conta identificada foram mantidos/.test(text)));
+     for(const name of openRoster)assert.equal(store.getItem(name),'synthetic',scenario);
+    }
+    if(['switch-during-proof','switch-before','late-success','late-failure','switch-during-prompt','switch-during-erasure','switch-during-records-cleanup'].includes(scenario)){
      assert.equal(store.getItem(tokenKey),'fixture-'+ownerB);
      assert.equal(location.href,'');
      // The second dialog comes after the deletion notice of the account that was still open.
@@ -468,7 +491,7 @@ async function main(){
    const storage=new StorageFixture();
    const cachedOwners=[],draftOwners=[],archiveOwners=[],recordOwners=[],notices=[];
    await vm.runInNewContext(handler,{
-    captureAuthSession:()=>({token,isCurrent:()=>true}),
+    captureAuthSession:()=>({token,isCurrent:()=>true}),confirmDeletionOwner:async()=>({status:'unproven'}),DELETION_MISMATCH_TEXT:'',
     getStoredUser:()=>({id:'synthetic-local-owner'}),getToken:()=>token,
     eraseFinancialCalculationCache:owner=>{cachedOwners.push(owner);return true;},
     eraseDeletedOwnerForecastDrafts:async owner=>{draftOwners.push(owner);return false;},

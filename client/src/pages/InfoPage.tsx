@@ -1,4 +1,4 @@
-import {captureAuthSession,getStoredUser,getToken} from '@/lib/authClient';
+import {captureAuthSession,confirmDeletionOwner,DELETION_MISMATCH_TEXT,getStoredUser,getToken} from '@/lib/authClient';
 import {eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
 import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
 import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
@@ -238,11 +238,9 @@ export default function InfoPage({ page }: { page: PageKey }) {
                 <div className="mt-4 flex flex-wrap gap-3">
                   <a href="mailto:suporte@crewcheck.app?subject=Exclus%C3%A3o%20de%20conta%20CrewCheck&body=Solicito%20a%20exclus%C3%A3o%20da%20minha%20conta%20CrewCheck%20e%20dos%20dados%20associados.%0A%0AE-mail%20cadastrado%3A%20%0ANome%3A%20%0A" className="inline-flex rounded-2xl bg-rose-100 px-5 py-3 text-sm font-black text-rose-950 hover:bg-white">Solicitar exclusão por e-mail</a>
                   <button type="button" onClick={async () => {
-                    let deletionSession:ReturnType<typeof captureAuthSession>,deletingOwner:string|undefined,deletingEmail:string|undefined;
+                    let deletionSession:ReturnType<typeof captureAuthSession>;
                     try {
                       deletionSession=captureAuthSession();
-                      deletingOwner=getStoredUser()?.id??undefined;
-                      deletingEmail=getStoredUser()?.email??undefined;
                     } catch {
                       alert('Não foi possível identificar a sessão para confirmar a exclusão.');
                       return;
@@ -255,6 +253,12 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     const confirmation = window.prompt('Para confirmar, digite EXCLUIR') || '';
                     if (confirmation.trim().toUpperCase() !== 'EXCLUIR'||!isCurrent()) return;
                     const token = deletionSession.token?.trim() || '';
+                    // Local data is erased only for the owner the server confirms for this credential, now.
+                    const proof=await confirmDeletionOwner(deletionSession);
+                    if(proof.status==='mismatch'){alert(DELETION_MISMATCH_TEXT);return;}
+                    if(proof.status==='changed'||!isCurrent()){let expired=false;try{expired=Boolean(token)&&!getToken();}catch{}if(expired)window.location.href='/login';return;}
+                    const confirmedLocalOwner=proof.status==='confirmed'?proof.owner:null;
+                    const deletingEmail=proof.status==='confirmed'?proof.email:null;
                     let response:Response;
                     try {
                       response=await fetch('/api/platform/account/delete', { method: 'POST', credentials: 'include', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json' }, body: JSON.stringify({ confirmation }) });
@@ -266,13 +270,12 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     if (response.status === 401) { if(isCurrent())window.location.href = '/login'; return; }
                     if (!response.ok||payload?.ok!==true||payload?.deleted!==true) { if(isCurrent())alert(payload?.message || 'Não foi possível confirmar a exclusão. Tente novamente.'); return; }
                     // The successful response belongs to the initiating account, even after a switch.
-                    const confirmedLocalOwner = token ? deletingOwner : null;
                     let localFinancialCleared=false;
                     try { localFinancialCleared=typeof confirmedLocalOwner==='string'&&eraseFinancialCalculationCache(confirmedLocalOwner,window.localStorage); } catch {}
                     let signedOut:ReturnType<typeof captureAuthSession>|undefined;
                     try {
                       const current=captureAuthSession();
-                      if((isCurrent()||(token&&deletingOwner&&getStoredUser()?.id===deletingOwner))&&isCurrent(current)){
+                      if((isCurrent()||(confirmedLocalOwner&&current.token===deletionSession.token&&getStoredUser()?.id===confirmedLocalOwner))&&isCurrent(current)){
                         if(confirmedLocalOwner)eraseOpenRoster();
                         window.localStorage.removeItem('crewcheck_auth_token');
                         if(!getToken())window.localStorage.removeItem('crewcheck_auth_user');

@@ -106,8 +106,14 @@ function persistSession(session: AuthSession) {
       localStorage.removeItem('crewcheck_latest_roster_bundle');
     }
   } catch {}
-  localStorage.setItem(TOKEN_KEY, session.token);
-  localStorage.setItem(USER_KEY, JSON.stringify(session.user));
+  try {
+    localStorage.setItem(TOKEN_KEY, session.token);
+    localStorage.setItem(USER_KEY, JSON.stringify(session.user));
+  } catch (error) {
+    // Half a write would pair this credential with the previous account's identity.
+    expireSession();
+    throw error;
+  }
   window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
 }
 
@@ -384,6 +390,43 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
     clearTimeout(timer);
   }
 }
+
+export type DeletionOwner =
+  | { status: 'confirmed'; owner: string; email: string | null }
+  | { status: 'mismatch' | 'changed' | 'unproven' };
+
+/**
+ * Who the server says the captured credential belongs to, asked right before an
+ * account deletion. Token and identity are two separate stored values, so the
+ * stored identity alone never proves whose account the credential would delete.
+ * Read only: it changes no stored identity and mints no capability.
+ */
+export async function confirmDeletionOwner(session: ReturnType<typeof captureAuthSession>): Promise<DeletionOwner> {
+  // Unreadable storage is a changed session, never a proof.
+  const current = () => { try { return session.isCurrent(); } catch { return false; } };
+  if (!current()) return { status: 'changed' };
+  // A cookie-only session shows no local credential to match against the stored identity.
+  if (!session.token?.trim()) return { status: 'unproven' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GET_ME_TIMEOUT_MS);
+  try {
+    const payload = await jsonFetch<{ ok: boolean; authenticated?: boolean; user?: Partial<AuthUser> }>('/api/auth/me', { cache: 'no-store', signal: controller.signal });
+    if (!current()) return { status: 'changed' };
+    const id = payload?.ok === true && payload.authenticated === true ? payload.user?.id : null;
+    if (typeof id !== 'string' || !id.trim()) return { status: 'unproven' };
+    const stored = getStoredUser();
+    // An identity stored before the account had an id can still match by e-mail, but proves no owner key.
+    if (!stored?.id) return { status: String(stored?.email || '').trim().toLowerCase() === String(payload.user?.email || '').trim().toLowerCase() ? 'unproven' : 'mismatch' };
+    if (stored.id !== id) return { status: 'mismatch' };
+    return { status: 'confirmed', owner: id, email: typeof payload.user?.email === 'string' ? payload.user.email : null };
+  } catch {
+    return { status: current() ? 'unproven' : 'changed' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const DELETION_MISMATCH_TEXT = 'O login deste dispositivo não corresponde à conta exibida. Nada foi excluído. Saia, entre novamente e tente outra vez.';
 
 export async function logout(): Promise<void> {
   // Local logout is the security boundary: do not keep an authenticated client

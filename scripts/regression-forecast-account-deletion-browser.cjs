@@ -44,7 +44,7 @@ async function bundleBrowserFixture() {
       resolveDir: root,
       loader: 'ts',
       contents: `
-        import { captureAuthSession, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
+        import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, expireSession, getStoredUser, getToken, login } from './client/src/lib/authClient';
         import { deleteCrewCheckAccount } from './client/src/lib/platformClient';
         import { financialRateOwner, financialRateSession } from './client/src/lib/financialStatementLearning';
         import { eraseFinancialCalculationCache, FINANCIAL_CACHE_PREFIX } from './client/src/lib/financialCalculationCache';
@@ -122,6 +122,12 @@ function createFixtureServer(bundle) {
         assert.ok(owner && !state.deleted.has(owner) && body.password === 'fixture-password');
         assert.equal(request.headers.authorization, undefined, 'public login carries no prior bearer');
         send(response, 200, { ok: true, token: tokenFor(owner), user: userFor(owner) }, { 'set-cookie': cookie(owner) });
+      } else if (request.method === 'GET' && url.pathname === '/api/auth/me') {
+        state.identityReads += 1;
+        const bearer = [ownerA, ownerB].find(owner => request.headers.authorization === 'Bearer ' + tokenFor(owner));
+        if (state.mode === 'owner-unavailable') send(response, 503, { ok: false, code: 'BACKEND_UNAVAILABLE' });
+        else if (state.mode === 'credential-refused') send(response, 401, { ok: false, code: 'AUTH_REQUIRED' });
+        else send(response, 200, { ok: true, authenticated: true, user: userFor(bearer) });
       } else if (request.method === 'POST' && url.pathname === '/api/platform/account/delete') {
         const body = await readJson(request);
         const bearer = [ownerA, ownerB].find(owner => request.headers.authorization === 'Bearer ' + tokenFor(owner));
@@ -149,7 +155,7 @@ function createFixtureServer(bundle) {
   return {
     server,
     reset(mode) {
-      state = { mode, requests: [], deleted: new Set(), errors: [] };
+      state = { mode, identityReads: 0, requests: [], deleted: new Set(), errors: [] };
       return state;
     },
   };
@@ -263,18 +269,58 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
       }, { prefix: ownerPrefix(ownerA), authKey: tokenKey, blockAuth: mode === 'blocked-auth-and-drafts' });
     }
 
+    if (mode === 'diverged-session') await page.evaluate(({ key, token }) => localStorage.setItem(key, token), { key: tokenKey, token: tokenFor(ownerB) });
+    if (mode === 'partial-login') {
+      // The identity of B cannot be stored: the login must not leave its credential beside A.
+      const failed = await page.evaluate(async ({ owner, userKey }) => {
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function setItem(key, value) {
+          if (key === userKey) throw new DOMException('Fixture storage full', 'QuotaExceededError');
+          return original.call(this, key, value);
+        };
+        try { await window.forecastQA.login(owner); return false; } catch { return true; } finally { Storage.prototype.setItem = original; }
+      }, { owner: ownerB, userKey });
+      assert.equal(failed, true);
+      await checkAuth(page, ownerA, false);
+      assert.deepEqual(await presentKeys(page, recordKeys(ownerA)), recordKeys(ownerA));
+      assert.deepEqual(state.errors, []);
+      console.log(`PASS ${endpoint} ${mode}`);
+      return;
+    }
+
     const dialogs = [];
     page.on('dialog', dialog => {
       dialogs.push({ type: dialog.type(), text: dialog.message() });
       return dialog.type() === 'prompt' ? dialog.accept(mode === 'missing-confirmation' ? 'MANTER' : 'EXCLUIR') : dialog.accept();
     });
     await page.locator('#delete-account').click();
-    const redirects = ['success', 'blocked-drafts', 'cookie-only'].includes(mode);
+    if (['diverged-session', 'credential-refused'].includes(mode)) {
+      const diverged = mode === 'diverged-session';
+      if (!diverged && endpoint === '/info') await page.waitForURL(origin + '/login');
+      else await page.waitForFunction(() => window.forecastQA.done);
+      assert.equal(state.identityReads, 1);
+      assert.deepEqual(state.requests, [], 'the account of the credential is not deleted either');
+      assert.equal(state.deleted.size, 0);
+      if (diverged) {
+        const message = endpoint === '/info' ? dialogs.at(-1).text : await page.evaluate(() => window.forecastQA.messages.at(-1));
+        assert.match(message, /não corresponde à conta exibida. Nada foi excluído/);
+      }
+      await checkAuth(page, ownerA, diverged);
+      const kept = [...recordKeys(ownerA), ...recordKeys(ownerB), ...sharedKeys];
+      assert.deepEqual(await presentKeys(page, kept), kept);
+      assert.deepEqual(await inspectDrafts(page, ownerA), beforeA);
+      assert.deepEqual(await inspectDrafts(page, ownerB), beforeB);
+      assert.deepEqual(await archives(page), [ownerA, ownerB].map(archiveName));
+      assert.deepEqual(state.errors, []);
+      console.log(`PASS ${endpoint} ${mode}`);
+      return;
+    }
+    const redirects = ['success', 'owner-unavailable', 'blocked-drafts', 'cookie-only'].includes(mode);
     if (redirects) await page.waitForURL(origin + '/login');
     else await page.waitForFunction(() => window.forecastQA.done);
     const alertExpected = redirects || (endpoint === '/info' && mode === 'unconfirmed');
     assert.deepEqual(dialogs.map(dialog => dialog.type), alertExpected ? ['confirm', 'prompt', 'alert'] : ['confirm', 'prompt']);
-    if (['blocked-drafts', 'cookie-only'].includes(mode)) assert.match(dialogs.at(-1).text, /limpeza.*pendente/);
+    if (['blocked-drafts', 'cookie-only', 'owner-unavailable'].includes(mode)) assert.match(dialogs.at(-1).text, /limpeza.*pendente/);
     if (redirects) assert.match(dialogs.at(-1).text, /sem conta identificada foram mantidos/, 'never claims a complete cleanup');
     if (mode === 'unconfirmed') {
       const message = endpoint === '/info' ? dialogs.at(-1).text : await page.evaluate(() => window.forecastQA.messages.at(-1));
@@ -285,10 +331,11 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     assert.deepEqual(state.requests, mode === 'missing-confirmation' ? [] : [{ bearer: mode !== 'cookie-only', cookie: true }]);
     assert.equal(state.deleted.has(ownerA), confirmed);
     assert.deepEqual(state.errors, []);
-    const recordsErased = confirmed && mode !== 'cookie-only';
+    const ownerProven = !['cookie-only', 'owner-unavailable'].includes(mode);
+    const recordsErased = confirmed && ownerProven;
     assert.deepEqual(await presentKeys(page, recordKeys(ownerA)), recordsErased ? [] : recordKeys(ownerA), 'records of the confirmed owner');
     assert.deepEqual(await presentKeys(page, [...recordKeys(ownerB), ...sharedKeys]), [...recordKeys(ownerB), ...sharedKeys], 'another account and keys without an owner stay');
-    const archiveErased = erasesArchive && confirmed && mode !== 'cookie-only';
+    const archiveErased = erasesArchive && confirmed && ownerProven;
     assert.deepEqual(await archives(page), (archiveErased ? [ownerB] : [ownerA, ownerB]).map(archiveName), 'only the confirmed owner loses the old-roster archive');
     await checkCookie(context, page, origin, confirmed ? null : ownerA);
     if (mode === 'blocked-auth-and-drafts') {
@@ -318,7 +365,7 @@ async function runCase(browser, origin, fixture, endpoint, mode) {
     }
     if (mode !== 'cookie-only') {
       const values = await other.evaluate(keys => keys.map(key => localStorage.getItem(key)), [cacheMarker(ownerA), cacheMarker(ownerB)]);
-      assert.deepEqual(values, [confirmed ? null : 'account-local-cache-fixture', 'account-local-cache-fixture']);
+      assert.deepEqual(values, [confirmed && ownerProven ? null : 'account-local-cache-fixture', 'account-local-cache-fixture']);
     }
     assert.deepEqual(await inspectDrafts(other, ownerA), mode === 'success' ? {} : beforeA);
     assert.deepEqual(await inspectDrafts(other, ownerB), beforeB);
@@ -360,12 +407,12 @@ async function main() {
       channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL || undefined,
     });
     for (const endpoint of ['/settings', '/info']) {
-      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts']) {
+      for (const mode of ['missing-confirmation', 'unconfirmed', 'success', 'blocked-drafts', 'blocked-auth-and-drafts', 'diverged-session', 'owner-unavailable', 'credential-refused', 'partial-login']) {
         await runCase(browser, origin, fixture, endpoint, mode);
       }
     }
     for (const endpoint of ['/settings', '/info']) await runCase(browser, origin, fixture, endpoint, 'cookie-only');
-    console.log('PASS 12 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
+    console.log('PASS 20 two-tab browser cases; actual client handlers and drafts, synthetic deletion API and HttpOnly cookie only');
   } finally {
     try { await browser?.close(); }
     finally { await new Promise(resolve => fixture.server.close(resolve)); }
