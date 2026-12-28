@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { test, after } from 'node:test';
 import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
 import { build } from 'esbuild';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
 
@@ -193,6 +195,49 @@ test('jornada longa de BSB a estação sem fuso: nem duração, nem liberação,
   assert.deepEqual([declared.minutes, declared.end, declared.release], [835, Date.parse('2032-10-11T00:55:00Z'), '2032-10-10T21:55']);
   assert.notEqual(declared.margin, null);
   assert.notEqual(declared.summary, null);
+});
+
+// `eventClockDate` real da Home: é dela que saem a hora de sair, o monitor de trânsito e os avisos.
+const homeClock = () => {
+  const ast = ts.createSourceFile('Home.tsx', fs.readFileSync('client/src/pages/Home.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), names = ['eventClockDate', 'eventStartDateTime'];
+  const found = ast.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text));
+  assert.equal(found.length, names.length);
+  const scope = { exports: {}, Date, startInBrasiliaClock: clock.startInBrasiliaClock };
+  vm.runInNewContext(ts.transpileModule(found.map(node => `export ${node.getText(ast)}`).join('\n'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, scope);
+  return scope.exports.eventClockDate;
+};
+
+test('uma ponta sem fuso não esconde a dúvida da outra: MAO e estação sem revisão, nos dois sentidos', () => {
+  // Decolagem em MAO (hora local mudaria 1 h) até ZZZ, e a volta. Cada ponta precisa da própria prova.
+  const cases = [['MAO', 'ZZZ'], ['ZZZ', 'MAO']];
+  const evidence = (origin, destination, text) => { const [event] = flights(roster([day('10/10/2032', '08:00', [leg(9050, origin, '09:00', destination, '10:55')], '11:25', { base: origin })], text, origin));
+    return { event, sides: [clock.startClockProven(event), clock.endClockProven(event), clock.startInBrasiliaClock(event), clock.endInBrasiliaClock(event)] }; };
+  for (const [origin, destination] of cases) {
+    const { event, sides } = evidence(origin, destination, REPORT), name = `${origin}-${destination}`;
+    assert.deepEqual(event.clockUnproven, [origin === 'ZZZ' ? 'start' : 'end'], name);
+    assert.deepEqual(sides, [false, false, false, false], name);
+    assert.deepEqual(evidence(origin, destination, AIMS).sides, [true, true, true, true], `${name} com Brasília declarada`);
+    // BSB é a mesma hora nos dois relógios: a ponta dela continua comprovada.
+    assert.deepEqual([evidence('BSB', 'ZZZ', REPORT).sides[2], evidence('ZZZ', 'BSB', REPORT).sides[3]], [true, true]);
+    for (const [text, sure] of [[REPORT, false], [AIMS, true]]) {
+      const value = roster([day('10/10/2032', '08:00', [leg(9050, origin, '09:00', destination, '10:55')], '11:25', { base: origin })], text, origin);
+      const [item] = flights(value), ends = duty.publishedDutyEndpoints([item], item.id), context = contextOf(value);
+      // Regra: apresentação, fim, chegada e margem.
+      assert.deepEqual([Boolean(ends.start), Boolean(ends.end), Boolean(context.form.presentation), Boolean(context.form.plannedEnd), Boolean(context.scheduledArrival)], [sure, sure, sure, sure, sure], `${name} regra ${text}`);
+      assert.equal(regulation.regulationAutomaticAssessment(context, context.form, null).marginMinutes === null, !sure, `${name} margem ${text}`);
+      // Lembrete da agenda.
+      const blocks = calendar.generateICalendar(value, [], { mode: 'flights' }).match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g).filter(block => !/^UID:.*-verify-scale-/m.test(block));
+      for (const block of blocks) assert.deepEqual([/VALARM/.test(block), /STATUS:CONFIRMED/.test(block)], [sure, sure], `${name} lembrete ${text}`);
+      // Relógio de pulso.
+      const ui = { id: item.id, kind: 'flight', flightNumber: item.flightNumber, origin, destination, presentation: item.presentation, departure: item.departure, arrival: item.arrival, date: new Date(item.startDateTime), day: item.publishedDay, leg: item.leg, canonical: item };
+      assert.equal(watch.buildCrewCheckWatchSnapshot([ui], ui, null, Date.parse('2032-10-10T10:30:00Z')).state === 'REPORTING', sure, `${name} relógio ${text}`);
+      // Home: a função real que monta a hora do trânsito e da saída.
+      assert.equal(Number.isFinite(homeClock()(ui, '08:00').getTime()), sure, `${name} Home ${text}`);
+    }
+  }
+  // A dúvida fica por ponta: MAO→ZZZ→MAO continua com duração comprovada, sem instantes.
+  const round = measure(roster([day('10/10/2032', '08:00', [leg(9051, 'MAO', '09:00', 'ZZZ', '10:00'), leg(9052, 'ZZZ', '11:00', 'MAO', '12:00')], '12:30', { base: 'MAO' })], REPORT, 'MAO'));
+  assert.deepEqual([round.minutes, round.start, round.end], [270, null, null]);
 });
 
 test('base impressa como cidade usa o fuso dos aeroportos dela', () => {
