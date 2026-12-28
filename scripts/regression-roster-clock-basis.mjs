@@ -314,16 +314,37 @@ test('a marca do arquivo entra uma vez na importação e acompanha o dia', () =>
   assert.equal(clock.withImportedDocument(roster([oneWayLocal], '')).days[0].clockDocument, undefined, 'sem texto não há marca');
 });
 
-// O conversor real do Google, sem rede: só transforma o texto ICS em evento.
-const googleEvents = async () => {
-  const { outputFiles: [bundle] } = await build({ entryPoints: [lib('googleCalendarSync')], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', define: { 'import.meta.env': '{}' }, alias: { '@': './client/src', '@shared': './shared' },
-    plugins: [{ name: 'expose', setup: b => b.onLoad({ filter: /googleCalendarSync\.ts$/ }, args => ({ loader: 'ts', contents: `${fs.readFileSync(args.path, 'utf8')}\nexport { parseIcalEvents as syntheticParse };` })) }] });
-  return (await import(`data:text/javascript;base64,${Buffer.from(bundle.text).toString('base64')}`)).syntheticParse;
+// Função interna real de um módulo que lê import.meta, sem rede nem gravação.
+const internal = async (name, binding) => {
+  const { outputFiles: [bundle] } = await build({ entryPoints: [lib(name)], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent', define: { 'import.meta.env': '{}' }, alias: { '@': './client/src', '@shared': './shared' },
+    plugins: [{ name: 'expose', setup: b => b.onLoad({ filter: new RegExp(`${name}\\.ts$`) }, args => ({ loader: 'ts', contents: `${fs.readFileSync(args.path, 'utf8')}\nexport { ${binding} as syntheticInternal };` })) }] });
+  return (await import(`data:text/javascript;base64,${Buffer.from(bundle.text).toString('base64')}`)).syntheticInternal;
 };
+
+test('a cópia salva perde o texto: o relógio e o horário da folga já estão em cada dia', async () => {
+  const trim = await internal('databaseClient', 'trimHeavyRosterBackupPayload'), withoutRawText = await internal('rosterArchive', 'withoutRawText');
+  const REST = '12-Oct-2032 DO 22:00 BSB 22:00 BSB 21:59(+1) 21:59(+1) 0:00';
+  const off = day('12/10/2032', null, [], null, { type: 'DO', pairingCode: 'DO', dutyReportSource: 'absent', dutyDebriefSource: 'absent', rawText: REST });
+  const bare = value => JSON.parse(JSON.stringify({ ...value, rawText: '', days: value.days.map(item => ({ ...item, rawText: '' })) }));
+  const account = value => bare(trim({ roster: value }).roster);
+  const archive = value => JSON.parse(JSON.stringify(withoutRawText(value)));
+  for (const [name, save] of [['conta', account], ['arquivo', archive]]) {
+    const declared = save(roster([oneWayBrasilia, off], AIMS)), unknown = save(roster([oneWayLocal, off], REPORT));
+    assert.equal(declared.rawText, '', name);
+    assert.equal(measure(declared).minutes, 265, `${name}: Brasília declarada continua valendo sem o texto`);
+    assert.equal(measure(unknown).minutes, null, `${name}: sem declaração continua desconhecido`);
+    for (const saved of [declared, unknown]) assert.deepEqual(saved.days[1].publishedRestWindow, { start: '22:00', end: '21:59(+1)' }, name);
+  }
+  // Importada nesta versão: a marca do arquivo e o horário da folga atravessam juntos a normalização.
+  const kept = canonical.normalizeRosterDays(account(clock.withImportedDocument(roster([oneWayLocal, off])))).days;
+  assert.ok(kept.find(item => item.legs.length).clockDocument);
+  assert.equal(kept.find(item => item.date === off.date && item.pairingCode === 'DO').publishedRestWindow.start, '22:00');
+  assert.equal(measure(bare(roster([oneWayBrasilia], AIMS))).minutes, null, 'cópia antiga, já sem texto e sem marca: desconhecido');
+});
 
 test('agenda: nota, estado e lembrete por etapa, no ICS e no evento do Google', async () => {
   const back = day('10/10/2032', '08:00', [leg(9035, 'MAO', '09:00', 'BSB', '12:55')], '13:25');
-  const google = await googleEvents();
+  const google = await internal('googleCalendarSync', 'parseIcalEvents');
   const prepared = fs.readFileSync(lib('calendarExport'), 'utf8').includes('verify-scale-'), sure = [true, false, true];
   const read = (item, text, endProven, mode = 'flights') => {
     const ical = calendar.generateICalendar(roster([item], text), [], { mode }), blocks = ical.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g), events = google(ical, 'SINTETICO');
