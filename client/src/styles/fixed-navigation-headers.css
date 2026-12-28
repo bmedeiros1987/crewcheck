@@ -258,3 +258,11 @@ html body #root .cz-app[data-version] .cz-menu-scroll { width:100%!important; ma
   html[data-crew-text-size="200"] body > nav.cz-bottom-nav[aria-label="Navegação principal"] { left:0!important; right:0!important; width:100%!important; max-width:none!important; padding-inline:4px!important; }
   html[data-crew-text-size="200"] body > nav.cz-bottom-nav[aria-label="Navegação principal"] > button { padding-inline:2px!important; }
 }
+
+/* The personalization card has no padding of its own: keep its loose texts and lists off the border. */
+html body #root .cz-app[data-version] .cc-menu-personalization > :is(h3,p,.cc-fixed-order) { margin-inline:12px!important; }
+html body #root .cz-app[data-version] .cc-menu-personalization > h3 { display:flex!important;align-items:center!important;gap:8px!important;margin-block:16px 8px!important;font-weight:700!important; }
+html body #root .cz-app[data-version] .cc-menu-personalization .cc-fixed-catalog { padding-inline:12px!important; }
+/* The question above the search is a plain title, not a bordered field. */
+html body #root .cz-app[data-version] #cc-menu-fixed-heading .cc-home-editor-fixed-heading { padding:10px 0 4px!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important; }
+html body #root .cz-app[data-version] #cc-menu-fixed-heading { border-bottom:0!important; }

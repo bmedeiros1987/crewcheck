@@ -98,6 +98,7 @@ on:
       - 'scripts/regression-menu-5s.mjs'
       - 'scripts/regression-menu-role-favorites.mjs'
       - 'scripts/regression-menu-favorites-interaction.mjs'
+      - 'scripts/regression-home-layout-save-app.cjs'
       - 'scripts/regression-shell-navigation-browser.mjs'
       - 'scripts/regression-bottom-nav-uniform-browser.mjs'
       - 'scripts/regression-web-desktop-shell.mjs'
@@ -206,6 +207,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
         run: node scripts/regression-favorite-editor-app.cjs
+      - name: Verify saving the start layout closes the Menu on FlightDeck
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/regression-home-layout-save-app.cjs
       - name: Render canonical footer and content clearance in Chromium and WebKit
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
@@ -293,6 +298,7 @@ jobs:
             artifacts/menu-responsive
             artifacts/menu-interaction
             artifacts/favorite-editor-app
+            artifacts/home-layout-save
             artifacts/ui-reading-overlays
             artifacts/fixed-headers
             artifacts/roster-legend

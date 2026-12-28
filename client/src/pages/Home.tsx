@@ -6367,7 +6367,10 @@ export default function Home() {
   useEffect(() => {
     if (!drawer) return;
     const originalView = document.querySelector('.cz-app')?.getAttribute('data-view');
-    const release = acquireOverlayLifecycle(() => setDrawer(false), () => document.querySelector('.cz-app')?.getAttribute('data-view') === originalView, menuScrollRef.current, menuOpenerRef.current);
+    const release = acquireOverlayLifecycle(() => setDrawer(false), () => document.querySelector('.cz-app')?.getAttribute('data-view') === originalView, () => menuScrollRef.current, menuOpenerRef.current);
+    // A newly saved start replaces the content behind the Menu; show it from the top.
+    const showSavedStart = () => { menuScrollRef.current = 0; };
+    window.addEventListener('crewcheck:home-layout-saved', showSavedStart);
     try {
       document.documentElement.classList.toggle('crewcheck-menu-open', drawer);
       document.body.classList.toggle('crewcheck-menu-open', drawer);
@@ -6377,6 +6380,7 @@ export default function Home() {
         document.documentElement.classList.remove('crewcheck-menu-open');
         document.body.classList.remove('crewcheck-menu-open');
       } catch {}
+      window.removeEventListener('crewcheck:home-layout-saved', showSavedStart);
       release();
     };
   }, [drawer]);
