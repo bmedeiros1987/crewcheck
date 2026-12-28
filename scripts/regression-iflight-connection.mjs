@@ -137,11 +137,35 @@ test('emissão vem do PDF; futuro, ausente ou mês passado não atualiza', async
   assert.equal(api.recordIFlightRoster('a', roster(undefined, { year: 2031, month: 12 }), NOW, NOW), false);
 });
 
+test('avisa uma vez quando falta a escala do mês seguinte ou do mês que começou', () => {
+  const at = (month, day) => new Date(2032, month - 1, day, 12).getTime();
+  const missing = (now) => api.iflightMissingMonth(api.readIFlightConnection(), now);
+  assert.equal(missing(at(1, 30)), '', 'sem conexão não cobra nada');
+  api.startIFlightRun(at(1, 2));
+  assert.equal(missing(at(1, 30)), '', 'conectou, mas ainda não trouxe nenhuma escala');
+  api.recordIFlightRoster('a', roster(), at(1, 2), at(1, 2));
+  assert.equal(missing(at(1, 26)), '');
+  assert.equal(missing(at(1, 27)), '2032-02', 'cinco últimos dias do mês');
+  assert.equal(api.claimIFlightMissingNotice(at(1, 27)), '2032-02');
+  assert.equal(api.claimIFlightMissingNotice(at(1, 28)), '', 'não repete');
+  assert.equal(missing(at(2, 3)), '2032-02', 'o mês começou e a escala não chegou');
+  api.recordIFlightRoster('a', roster(undefined, { month: 2 }), at(2, 3), at(2, 3));
+  assert.equal(missing(at(2, 3)), '');
+  assert.equal(api.claimIFlightMissingNotice(at(2, 27)), '2032-03', 'próximo mês gera novo aviso');
+  api.recordIFlightRoster('a', roster(undefined, { month: 12 }), at(12, 2), at(12, 2));
+  assert.equal(missing(at(12, 31)), '2033-01', 'virada do ano');
+  signIn('b');
+  assert.equal(missing(at(12, 31)), '', 'a outra conta não herda o aviso');
+  signIn('a');
+  api.disconnectIFlight();
+  assert.equal(missing(at(12, 31)), '');
+});
+
 test('o estado salvo não contém escala nem credencial', () => {
   api.startIFlightRun(NOW);
   api.recordIFlightRoster('a', roster(), NOW, NOW);
   const saved = JSON.parse([...store].find(([key]) => key.startsWith('crewcheck:iflight-connection'))[1]);
-  assert.deepEqual(Object.keys(saved).sort(), ['connected', 'digest', 'issued', 'noticeFor', 'owner', 'period', 'runUntil', 'schema', 'updatedAt']);
+  assert.deepEqual(Object.keys(saved).sort(), ['connected', 'digest', 'issued', 'missingNotice', 'noticeFor', 'owner', 'period', 'runUntil', 'schema', 'updatedAt']);
   assert.doesNotMatch(JSON.stringify(saved), /000123|SINTETICO|LA96|AAA/);
 });
 

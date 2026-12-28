@@ -6,6 +6,7 @@ import type { CrewRoster } from './pdfParser';
 export const IFLIGHT_PORTAL_URL = 'https://iflightla.ibsplc.aero/iflight-cwp/web/getMainPage';
 export const IFLIGHT_STALE_AFTER_MS = 24 * 60 * 60_000;
 export const IFLIGHT_RUN_WINDOW_MS = 30 * 60_000;
+export const IFLIGHT_NEXT_MONTH_DAYS = 5;
 const CHANGE_EVENT = 'crewcheck:iflight-connection';
 
 export type IFlightConnectionState = {
@@ -23,6 +24,8 @@ export type IFlightConnectionState = {
   runUntil: number;
   /** Versão vencida que já gerou aviso. */
   noticeFor: number;
+  /** Mês (AAAA-MM) cuja falta já gerou aviso. */
+  missingNotice: string;
 };
 
 /** Só `import` segue para a confirmação; os demais mantêm a escala ativa como está. */
@@ -40,7 +43,7 @@ export function iflightOwner(): string {
 }
 
 function blank(owner: string): IFlightConnectionState {
-  return { schema: 1, owner, connected: false, updatedAt: 0, period: '', digest: '', issued: {}, runUntil: 0, noticeFor: 0 };
+  return { schema: 1, owner, connected: false, updatedAt: 0, period: '', digest: '', issued: {}, runUntil: 0, noticeFor: 0, missingNotice: '' };
 }
 
 export function readIFlightConnection(owner = iflightOwner()): IFlightConnectionState {
@@ -53,7 +56,7 @@ export function readIFlightConnection(owner = iflightOwner()): IFlightConnection
       schema: 1, owner, connected: saved.connected === true, updatedAt: instant(saved.updatedAt), period: String(saved.period || ''),
       digest: String(saved.digest || ''),
       issued: Object.fromEntries(Object.entries(saved.issued || {}).map(([key, value]) => [key, instant(value)]).filter(([, value]) => value)),
-      runUntil: instant(saved.runUntil), noticeFor: instant(saved.noticeFor),
+      runUntil: instant(saved.runUntil), noticeFor: instant(saved.noticeFor), missingNotice: String(saved.missingNotice || ''),
     };
   } catch { return blank(owner); }
 }
@@ -101,6 +104,31 @@ export function claimIFlightStaleNotice(now = Date.now()): boolean {
   const state = readIFlightConnection();
   if (iflightStatus(state, now) !== 'stale' || state.noticeFor === state.updatedAt) return false;
   return write(state.owner, { noticeFor: state.updatedAt });
+}
+
+const monthKey = (year: number, month: number) => {
+  const date = new Date(year, month, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/**
+ * Mês que ainda não chegou para quem já traz a escala pelo iFlight: o próximo, nos últimos dias
+ * do mês, ou o atual, quando só o anterior foi recebido. Vazio quando não falta nada.
+ */
+export function iflightMissingMonth(state: IFlightConnectionState, now = Date.now()): string {
+  if (!state.connected) return '';
+  const today = new Date(now), year = today.getFullYear(), month = today.getMonth();
+  const received = (key: string) => state.period === key || Object.keys(state.issued).some((entry) => entry.startsWith(`${key}:`));
+  const current = monthKey(year, month), next = monthKey(year, month + 1);
+  if (received(next)) return '';
+  if (!received(current)) return received(monthKey(year, month - 1)) ? current : '';
+  const daysLeft = new Date(year, month + 1, 0).getDate() - today.getDate();
+  return daysLeft < IFLIGHT_NEXT_MONTH_DAYS ? next : '';
+}
+
+export function claimIFlightMissingNotice(now = Date.now()): string {
+  const state = readIFlightConnection(), missing = iflightMissingMonth(state, now);
+  return missing && state.missingNotice !== missing && write(state.owner, { missingNotice: missing }) ? missing : '';
 }
 
 export function isIFlightReport(roster: CrewRoster): boolean {
