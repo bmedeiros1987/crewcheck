@@ -2433,9 +2433,16 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   metrics.daysOffFromPreviousRoster = daysOffCoverage.carried.length;
   metrics.daysOffMissingDates = daysOffCoverage.missing;
   metrics.daysOffConflictingDates = daysOffCoverage.conflicting;
+  // A escala salva pode trazer a mesma folga em mais de uma linha; cada data vale uma. A folga embutida numa
+  // linha de voo não passa por aqui: ela é somada à parte e já sai sem repetição.
   const activeMonthKey = `${roster.year}-${String(roster.month).padStart(2, '0')}`;
+  const activeDaysOff = sortedDays.filter(day => complianceDayMonthKey(day) === activeMonthKey && isFormalDayOff(day));
+  const repeatedDaysOff = activeDaysOff.length - new Set(activeDaysOff.map(day => day.date)).size;
+  metrics.totalDaysOff -= repeatedDaysOff;
+  metrics.daysOff -= repeatedDaysOff;
+  metrics.restDays -= repeatedDaysOff;
   metrics.daysOffYearEnd = daysOffCoverage.carriedYearEnd.length
-    + sortedDays.filter(day => complianceDayMonthKey(day) === activeMonthKey && dayOffKind(day) === 'year-end').length;
+    + new Set(activeDaysOff.filter(day => dayOffKind(day) === 'year-end').map(day => day.date)).size;
   // Regular só com folgas comprovadas para a ACT (a DH não está). Falta de folga só quando nem a DH e os dias
   // pendentes, todos de folga, chegariam ao mínimo. No meio-termo a contagem fica a confirmar.
   const provenDaysOff = metrics.totalDaysOff - metrics.daysOffYearEnd;

@@ -12,6 +12,7 @@ on:
       - 'scripts/p0-623-regulatory-history-carry-in-final/**'
       - 'scripts/regression-p0-623-regulatory-history-carry-in.mjs'
       - 'scripts/regression-p1-623-regulatory-history-evidence.mjs'
+      - 'scripts/regression-month-days-off-hydration.mjs'
       - 'scripts/regression-p1-623-runtime-carry-in-cleanroom.mjs'
       - 'scripts/regression-p0-623-review-blockers.mjs'
       - 'scripts/regression-p1-623-regulatory-snapshot-fingerprint.mjs'
@@ -38,6 +39,8 @@ jobs:
         run: node scripts/regression-p1-623-regulatory-history-evidence.mjs
       - name: Regulatory history carry-in regression
         run: node scripts/regression-p0-623-regulatory-history-carry-in.mjs
+      - name: Month days off from saved rosters to Alertas and PDF
+        run: node scripts/regression-month-days-off-hydration.mjs
       - name: Clean-room runtime contract
         run: node scripts/regression-p1-623-runtime-carry-in-cleanroom.mjs
       - name: Review blockers regression
