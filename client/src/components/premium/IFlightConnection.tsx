@@ -4,7 +4,7 @@ import { Plane, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { alertAccount } from '@/lib/alertReviewStore';
 import {
-  IFLIGHT_PORTAL_URL, claimIFlightStaleNotice, disconnectIFlight, iflightStatus, readIFlightConnection, startIFlightRun, subscribeIFlightConnection,
+  IFLIGHT_PORTAL_URL, claimIFlightMissingNotice, claimIFlightStaleNotice, disconnectIFlight, iflightMissingMonth, iflightStatus, readIFlightConnection, startIFlightRun, subscribeIFlightConnection,
   type IFlightStatus,
 } from '@/lib/iflightConnection';
 import './iflight-connection.css';
@@ -18,10 +18,12 @@ function useIFlightConnection() {
     return () => { window.clearInterval(timer); unsubscribe(); };
   }, []);
   const state = readIFlightConnection();
-  return { state, status: iflightStatus(state), online: navigator.onLine !== false };
+  return { state, status: iflightStatus(state), missing: iflightMissingMonth(state), online: navigator.onLine !== false };
 }
 
 const instant = (value: number) => new Date(value).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+const monthName = (key: string) => new Date(Number(key.slice(0, 4)), Number(key.slice(5)) - 1, 1).toLocaleDateString('pt-BR', { month: 'long' });
 
 /** Abre o portal no navegador do usuário: o Google não aceita login dentro de aplicativos. */
 function openPortal() {
@@ -40,7 +42,7 @@ const TITLES: Record<IFlightStatus, string> = {
 };
 
 export function IFlightStatusBanner() {
-  const { state, status, online } = useIFlightConnection();
+  const { state, status, missing, online } = useIFlightConnection();
   // Um aviso por versão vencida; repetir a tela ou reabrir o app não gera outro.
   useEffect(() => {
     if (status !== 'stale' || !claimIFlightStaleNotice()) return;
@@ -50,6 +52,20 @@ export function IFlightStatusBanner() {
       systemNotification: 'background', action: { label: 'Reconectar', view: 'iflight' },
     });
   }, [status, state.owner, state.updatedAt]);
+  // Um aviso por mês que falta, mesmo reabrindo o app.
+  useEffect(() => {
+    const month = missing && claimIFlightMissingNotice();
+    if (!month) return;
+    publishCrewCheckNotice({
+      id: `iflight-missing:${state.owner}`, dedupeKey: `iflight-missing:${state.owner}:${month}`, account: alertAccount(), category: 'roster', tone: 'atencao',
+      title: `Falta a escala de ${monthName(month)}`, detail: 'Se já foi publicada, gere o relatório no iFlight e envie ao CrewCheck.',
+      systemNotification: 'background', action: { label: 'Buscar escala', view: 'iflight' },
+    });
+  }, [missing, state.owner]);
+  if (missing) return <section className="cc-iflight-status" role="status" aria-label="Escala que falta">
+    <p><strong>Falta a escala de {monthName(missing)}</strong>Se já foi publicada, gere o relatório desse mês no portal.{online ? '' : ' Sem internet agora.'}</p>
+    <button disabled={!online} onClick={openPortal}><RefreshCw/> Buscar escala</button>
+  </section>;
   if (status !== 'stale') return null;
   return <section className="cc-iflight-status" role="status" aria-label="Atualização do iFlight">
     <p><strong>{TITLES[status]}</strong>{state.updatedAt ? `Última versão válida do iFlight: ${instant(state.updatedAt)}.` : 'O último PDF não informa quando foi emitido.'}{online ? '' : ' Sem internet agora.'}</p>
