@@ -42,6 +42,28 @@ function fakePool({ broken = false } = {}) {
     assert.equal(result.gate, '12'); assert(now - result.sourceReceivedAt < 30 * MIN, 'gate never expires between reads');
   }
 }
+// First key exhausted, second answering: the 31-day limit holds, and an outage with restarts never reopens the spare key.
+{
+  const identity = flight('2026-12-27T17:40:00.000Z'), used = { airlabs: 0, airlabs_2: 0 };
+  const keys = () => { let paused = false; return [
+    { provider: 'airlabs', ready: () => !paused, call: async () => { used.airlabs++; paused = true; return { ok: false, tryNext: true }; } },
+    { provider: 'airlabs_2', ready: () => true, call: async () => { used.airlabs_2++; return { ok: true, gate: '12' }; } },
+  ]; };
+  const pool = fakePool(), env = { AIRLABS_2_MONTHLY_LIMIT: '3' }; now = Date.parse('2026-12-27T16:40:00Z');
+  for (let boot = 0; boot < 8; boot++) { const quota = createRadarQuota({ now: () => now, env, pool }); await quota.runKeys(identity, keys()); now += MIN; }
+  assert.equal(used.airlabs_2, 3, 'restarts keep the count of the spare key');
+  used.airlabs = used.airlabs_2 = 0;
+  for (let boot = 0; boot < 8; boot++) {
+    const quota = createRadarQuota({ now: () => now, env: {}, pool: fakePool({ broken: true }) });
+    assert.equal((await quota.runKeys(identity, keys())).ok, false); now += MIN;
+  }
+  assert.deepEqual(used, { airlabs: 8, airlabs_2: 0 }, 'no durable count, no spare key');
+  // A recent answer of the spare key is still shown while the database is away: reuse costs nothing.
+  let down = false; const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (down) throw new Error('offline'); return pool; } }), list = keys();
+  now = Date.parse('2026-12-27T17:00:00Z'); used.airlabs_2 = 0;
+  assert.equal((await quota.runKeys(identity, list)).gate, '12'); down = true; now += 16 * MIN;
+  const kept = await quota.runKeys(identity, list); assert.equal(kept.gate, '12'); assert.equal(kept.cached, true); assert.equal(used.airlabs_2, 1);
+}
 // Early copy older than 30 minutes is never presented as current, and costs nothing.
 {
   const guard = setup(), identity = flight('2026-12-27T17:40:00.000Z'); now = Date.parse('2026-12-27T09:00:00Z');
