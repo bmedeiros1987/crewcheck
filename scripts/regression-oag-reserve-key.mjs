@@ -106,4 +106,85 @@ assert.equal(lateReserved,1);assert.equal(lateCalls,0,'late reservation must nev
 const blocked=createOagRadarSource({env,now:movingNow,ledger:{reserve:async()=>{throw Error('must not reserve');}},fetchImpl:async()=>{lateCalls++;}});
 assert.equal(await blocked.run(identity,{admit:async()=>{await sleep(650);return true;},deadline:movingNow()+250}),null);
 assert.equal(lateCalls,0);
+
+// Reservation accounting against a synthetic database with a real row lock and slow steps.
+function slowDb(delays = {}, start = null) {
+  const db = { payload: start, commits: 0, delays, fail: {} }; let lock = Promise.resolve();
+  const step = async name => { if (db.delays[name]) await sleep(db.delays[name]); if (db.fail[name]) throw Error('synthetic ' + name); };
+  db.pool = { async getConnection() {
+    await step('connect'); let free = () => {}, draft;
+    return { async beginTransaction() {}, release() { free(); }, async rollback() { draft = undefined; free(); },
+      async commit() { await step('commit'); if (draft !== undefined) { db.payload = draft; db.commits++; } draft = undefined; if (db.fail.answer) throw Error('synthetic lost answer'); free(); },
+      async query(sql, params) {
+        if (sql.startsWith('INSERT')) db.payload ??= params[1];
+        if (sql.startsWith('SELECT')) {
+          if (sql.includes('FOR UPDATE')) { const before = lock; lock = new Promise(resolve => { free = resolve; }); await before; await step('lock'); }
+          return [db.payload ? [{ payload: db.payload }] : []];
+        }
+        if (sql.startsWith('UPDATE')) { await step('update'); draft = params[0]; }
+        return [[]];
+      } };
+  } };
+  db.today = () => Object.values(JSON.parse(db.payload ?? '{"days":{}}').days).reduce((a, b) => a + b, 0);
+  return db;
+}
+const slow = (db, answer = () => mockResponse(200), more = {}) => {
+  const sent = [], source = createOagRadarSource({ env: { ...env, OAG_RADAR_DAILY_LIMIT: '5', ...more }, now: movingNow, pool: db.pool,
+    fetchImpl: async (url, options) => { sent.push(options.headers['Subscription-Key']); return answer(sent.length); } });
+  return { sent, read: (options = {}) => source.run(options.identity ?? identity, { admit: allow, deadline: movingNow() + 300, ...options }) };
+};
+// Slow connection, lock, update or commit: no request, and no unit spent once the database settles.
+await Promise.all(['connect', 'lock', 'update', 'commit'].map(async name => {
+  const db = slowDb({ [name]: 450 }), route = slow(db), begun = Date.now();
+  assert.equal(await route.read(), null, name); assert(Date.now() - begun < 430, `${name} must not extend the response`);
+  db.delays = {}; await sleep(400);
+  assert.equal(route.sent.length, 0, name); assert.equal(db.today(), 0, `${name}: no request left, no unit spent`);
+  if (name !== 'commit') assert.equal(db.commits, 0, `${name}: refused before it was counted`);
+  assert.equal((await route.read()).gate, '7', `${name}: the next read still works`); assert.equal(db.today(), 1);
+}));
+// Authority lost while reserving: given back. Another account and another occurrence keep their own admission and count.
+{
+  const db = slowDb(), route = slow(db); let checks = 0;
+  assert.equal(await route.read({ admit: async () => ++checks <= 2 }), null); await sleep(30);
+  assert.equal(checks >= 3, true); assert.equal(route.sent.length, 0); assert.equal(db.today(), 0);
+  assert.equal(await route.read({ admit: async () => false }), null); assert.equal(db.commits, 2, 'a refused account never reaches the count');
+  assert.equal((await route.read()).gate, '7'); assert.equal(db.today(), 1);
+  await route.read({ identity: { ...identity, flight: 'LA200' } }); assert.equal(route.sent.length, 2); assert.equal(db.today(), 2, 'each occurrence is counted');
+}
+// The last admission may use up the time: under the minimum, nothing leaves and the unit returns.
+{
+  const db = slowDb(), route = slow(db); let checks = 0;
+  const outcome = await route.read({ admit: async () => { if (++checks === 3) await sleep(230); return true; } }); await sleep(30);
+  assert.notEqual(outcome?.ok, true);
+  assert.equal(checks >= 3, true); assert.equal(route.sent.length, 0, 'no request with less than the minimum time'); assert.equal(db.today(), 0);
+}
+// A request that may have left is never given back: timeout, network error, refusal, late authority loss.
+for (const [name, answer, spent] of [
+  ['timeout', async () => { await sleep(350); return mockResponse(200); }, 1], ['network', () => { throw Error('synthetic'); }, 2],
+  ['refused', () => mockResponse(429), 1], ['both keys', () => mockResponse(503), 2] ]) {
+  const db = slowDb(), route = slow(db, answer); await route.read(); await sleep(name === 'timeout' ? 120 : 30);
+  assert.equal(route.sent.length, spent, name); assert.equal(db.today(), spent, `${name}: the unit stays spent`);
+}
+{
+  const db = slowDb(); let sent = false; const route = slow(db, () => { sent = true; return mockResponse(200); });
+  assert.equal(await route.read({ admit: async () => !sent }), null); await sleep(30); assert.equal(db.today(), 1);
+}
+// Parallel reads: one occurrence costs one unit; many occurrences never pass the limit.
+{
+  const db = slowDb({ lock: 5 }), route = slow(db);
+  await Promise.all(Array.from({ length: 15 }, () => route.read())); assert.equal(route.sent.length, 1); assert.equal(db.today(), 1);
+  const many = slowDb({ lock: 5 }), other = slow(many);
+  await Promise.all(Array.from({ length: 12 }, (_, i) => other.read({ identity: { ...identity, flight: `LA${300 + i}` } })));
+  assert.equal(other.sent.length, 5); assert.equal(many.today(), 5);
+}
+// Giving back is single, exact by day, and errs upwards when the database fails or the answer to the commit is lost.
+{
+  const db = slowDb(), ledger = createOagQuotaLedger({ pool: db.pool, now: () => now }), policy = { daily: 5, monthly: 20 }, first = {}, second = {};
+  await ledger.reserve(policy, first); await ledger.reserve(policy, second);
+  assert.equal(await ledger.release(first), true); assert.equal(await ledger.release(first), false); assert.equal(await ledger.release({}), false); assert.equal(db.today(), 1);
+  now += 24 * 3600000; assert.equal(await ledger.release(second), true, 'returned to the day it was taken from'); now -= 24 * 3600000; assert.equal(db.today(), 0);
+  const third = {}; await ledger.reserve(policy, third); db.fail = { update: true }; assert.equal(await ledger.release(third), false); assert.equal(db.today(), 1);
+  const unsure = {}; db.fail = { answer: true }; assert.equal(await ledger.reserve(policy, unsure), false); db.fail = {};
+  assert.equal(await ledger.release(unsure), false); assert.equal(db.today(), 2, 'an unconfirmed save stays counted');
+}
 console.log('PASS OAG synthetic: exact occurrence; no gate proof; fallback; no retry on not-found, 403 or 429; shared cache, deadline, quota, fail-closed and restart');
