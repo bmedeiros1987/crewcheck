@@ -26,7 +26,7 @@ import { AlertCenter } from '@/components/alerts/AlertCenter';
 import { alertAccount, alertDigest, alertIsReviewed, complianceAlertIdentity, ALERT_REVIEW_EVENT } from '@/lib/alertReviewStore';
 import { alertLocale, alertText } from '@/lib/alertExperienceText';
 import { reconcileCrewCheckPulse } from '@/components/pulse/pulseRuntime';
-import { radarFailurePayload, radarAvailabilityLabel } from '@/lib/radarAvailability';
+import { radarFailurePayload, radarAvailabilityLabel, radarFailureKeepsReading } from '@/lib/radarAvailability';
 import { gateQueryDay, gateQuerySuppressed, originFlightDate, radarResultDecision, publishedGateDate, radarSourceEpoch } from '../../../shared/gate-query-day.mjs';
 import { evaluateWeatherObservation, weatherFlightWindow } from '../../../server/weather/critical-observation.mjs';
 import {NotificationCenter,openNotificationSettings} from '@/components/notifications/NotificationCenter';
@@ -71,7 +71,6 @@ import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import NotificationSoundSetting from '@/components/pulse/NotificationSoundSetting';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useLocation } from 'wouter';
-import JSZip from 'jszip';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -1774,6 +1773,7 @@ function KpiCard({ icon: Icon, title, value, detail, tone = '' }: { icon: any; t
   return <article className={`cz-kpi ${tone}`}><span><Icon size={24}/></span><div><small>{title}</small><strong><MoneyText value={value}/></strong><p>{detail}</p></div></article>;
 }
 type RadarSnapshot = {
+  refusedAt?: number;
   provider?: string;
   radarRouting?: string;
   sourceStatusUpdatedAt?: string;
@@ -1847,11 +1847,13 @@ function radarSnapshotMatchesEvent(snapshot: RadarSnapshot, event: ZeroLeg): boo
     && String(snapshot.origin || '').trim().toUpperCase() === String(event.origin || '').trim().toUpperCase()
     && String(snapshot.destination || '').trim().toUpperCase() === String(event.destination || '').trim().toUpperCase();
 }
-function readRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
+// A definitive refusal marks the saved reading (`refusedAt`) instead of deleting it: no screen,
+// alert or watch reads it again, and only the saver asks for it, for its update watermark.
+function readRadarSnapshot(event: ZeroLeg, refused = false): RadarSnapshot | null {
   if (event.kind !== 'flight' || event.placeholder) return null;
   try {
     const parsed = JSON.parse(storage.get(radarSnapshotKey(event), 'null')) as RadarSnapshot | null;
-    if (!parsed || !parsed.updatedAt || Date.now() - parsed.updatedAt > RADAR_CARD_CACHE_TTL_MS || !radarSnapshotMatchesEvent(parsed, event)) return null;
+    if (!parsed || !parsed.updatedAt || Boolean(parsed.refusedAt) !== refused || Date.now() - parsed.updatedAt > RADAR_CARD_CACHE_TTL_MS || !radarSnapshotMatchesEvent(parsed, event)) return null;
     return validatedRadarForEvent(event,originalOperationalRadarSnapshot(radarSnapshotKey(event),parsed));
   } catch {
     return null;
@@ -1965,6 +1967,8 @@ function confirmedRadarGate(value?: string): string {
 }
 function saveRadarSnapshot(event: ZeroLeg, payload: RadarSnapshot, readTicket: ReturnType<typeof beginOperationalRadarRead> = null, receipt = "", emitUpdate = true): RadarSnapshot {
   const previous = readRadarSnapshot(event);
+  const refusedWatermark = previous ? null : readRadarSnapshot(event, true)?.gateUpdateWatermark;
+  const history = refusedWatermark ? { gateUpdateWatermark: refusedWatermark } as RadarSnapshot : previous;
   // Âncora da janela de 30 min do portão: o recebimento original da fonte, o mesmo que a
   // admissão conferiu (nunca no futuro do celular; sem ele, agora). Gravar no celular não
   // renova a idade da fonte, e recebimento não é hora observada do portão.
@@ -1974,7 +1978,7 @@ function saveRadarSnapshot(event: ZeroLeg, payload: RadarSnapshot, readTicket: R
   const incoming = { ...payload, sourceReceivedAt: receivedAt, updatedAt: receivedAt };
   // A origem/destino da fonte ficam preservados para recusar portão de outro trecho.
   const evidence = previous?.gateUpdate ? retainLatestGateEvidence(event, previous, incoming) : incoming;
-  const snapshot = { ...evidence, gateUpdateWatermark: (payload.gateUpdate || previous?.gateUpdateWatermark) ? nextGateUpdateWatermark(event, previous, incoming) : null, operationalDeparture: evidence.operationalDeparture ?? evidence.departure, departure: evidence.scheduledDepartureUtc ?? evidence.departure, sourceOrigin: payload.origin, sourceDestination: payload.destination, flight: evidence.flight || event.flightNumber, operationalDate: radarEventOperationalDate(event), origin: event.origin, destination: event.destination, updatedAt: receivedAt };
+  const snapshot = { ...evidence, gateUpdateWatermark: (payload.gateUpdate || history?.gateUpdateWatermark) ? nextGateUpdateWatermark(event, history, incoming) : null, operationalDeparture: evidence.operationalDeparture ?? evidence.departure, departure: evidence.scheduledDepartureUtc ?? evidence.departure, sourceOrigin: payload.origin, sourceDestination: payload.destination, flight: evidence.flight || event.flightNumber, operationalDate: radarEventOperationalDate(event), origin: event.origin, destination: event.destination, updatedAt: receivedAt };
   const key = radarSnapshotKey(event);
   invalidateBrowserRadarResponse(key); // Generic saves revoke; they never create a presentation binding.
   storage.set(key, JSON.stringify(snapshot));
@@ -2055,8 +2059,19 @@ async function fetchRadarSnapshot(event: ZeroLeg, force = false): Promise<RadarS
     || (browserContext.signatures !== null && !browserRadarContextIsCurrent(browserContext)) || browserSignature !== browserRadarSignature(event)
     || (browserRadarInvalidations.get(browserKey) !== browserGeneration || browserGeneration.value !== browserInvalidation) || storage.get(browserKey, 'null') !== browserBytes)
     return { ...gateQuerySuppressed({ reason: 'response-context-expired' }), httpStatus: payload.httpStatus };
-  if (payload?.ok !== true || payload?.querySuppressed) return payload;
-  if (payload?.ok && !radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS).allowed) return gateQuerySuppressed(radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS));
+  const refuse = (answer: RadarSnapshot) => {
+    if (radarFailureKeepsReading(answer)) return answer;
+    invalidateBrowserRadarResponse(browserKey);
+    let saved: RadarSnapshot | null = null;
+    try { saved = JSON.parse(browserBytes); } catch { /* An unreadable reading is never shown. */ }
+    if (saved && !saved.refusedAt) {
+      storage.set(browserKey, JSON.stringify({ ...saved, refusedAt: Date.now() }));
+      window.dispatchEvent(new CustomEvent('crewcheck:radar-updated', { detail: { key: browserKey, snapshot: null, refused: true } }));
+    }
+    return answer;
+  };
+  if (payload?.ok !== true || payload?.querySuppressed) return refuse(payload);
+  if (payload?.ok && !radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS).allowed) return refuse(gateQuerySuppressed(radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS)));
   const snapshot = saveRadarSnapshot(event, payload, readTicket, new Date().toISOString(), false);
   const bytes = JSON.stringify(snapshot);
   // Sole writer: neither events, a generic saver nor caller-supplied owners can
@@ -2086,7 +2101,7 @@ function useRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
     };
     window.addEventListener('crewcheck:radar-updated', onRadar as EventListener);
     const needsRefresh = event.kind === 'flight' && !event.placeholder && (!cached?.updatedAt || Date.now() - cached.updatedAt > RADAR_CARD_REFRESH_MS);
-    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(next); }).catch(() => undefined);
+    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
     return () => { alive = false; window.removeEventListener('crewcheck:radar-updated', onRadar as EventListener); };
   }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
   return snapshot;
@@ -2166,6 +2181,7 @@ function UpdateCenterView() {
   async function loadUpdatePackage(file: File) {
     const name = file.name.toLowerCase();
     if (name.endsWith('.zip')) {
+      const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(file);
       const manifestEntry = zip.file('manifest.json') || Object.values(zip.files).find((entry) => entry.name.toLowerCase().endsWith('manifest.json') && !entry.dir);
       const cssEntry = zip.file('patch.css') || Object.values(zip.files).find((entry) => entry.name.toLowerCase().endsWith('.css') && !entry.dir);
@@ -2582,8 +2598,9 @@ function homeAllowancePayment(sources: readonly CrewRoster[], now: Date) {
 const FINANCIAL_CACHE_BUILD=import.meta.env.VITE_CREWCHECK_BUILD_COMMIT||'local';
 const financialCalculationCache=createFinancialCalculationCache();
 function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
-  const fence=captureAuthSession(),events=buildLegs(roster);
+  const fence=captureAuthSession();
   const calculate=()=>{
+    const events=buildLegs(roster);
     const {dsr,gross:_gross,net:_net,...salary}=calculateSalary(events,roster,salaryScope);
     // Cache only observed monetary inputs; never persist an ephemeral DSR receipt/fence.
     const dsrParts=dsr.components.map(component=>({key:component.key,amount:component.amountMinor===null?null:component.amountMinor/100,complete:component.amountMinor!==null,knownAmount:(dsr.observedParts.find(part=>part.key===component.key)?.amountMinor??null)===null?null:dsr.observedParts.find(part=>part.key===component.key)!.amountMinor!/100}));
@@ -2600,7 +2617,7 @@ function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
   };
   let initial:ReturnType<typeof context>=null;try{initial=context();}catch{}
   // Unavailable storage/identity cannot make caching a prerequisite for the existing calculator.
-  if(!initial)return {roster,perdiem:calculatePerDiem(events,roster),salary:calculateSalary(events,roster,salaryScope)};
+  if(!initial){const events=buildLegs(roster);return {roster,perdiem:calculatePerDiem(events,roster),salary:calculateSalary(events,roster,salaryScope)};}
   let first=true;const currentContext=()=>{if(first){first=false;return initial;}return context();};
   let cacheStorage:Storage|undefined;try{if(!['local','unknown'].includes(FINANCIAL_CACHE_BUILD))cacheStorage=localStorage;}catch{}
   const cached=financialCalculationCache.read(currentContext,calculate,cacheStorage,value=>Boolean(value&&Array.isArray(value.perdiem?.rows)&&Array.isArray(value.perdiem?.monthlyRows)&&value.perdiem?.nativeSummary&&Array.isArray(value.salary?.rows)&&value.salary?.config&&Array.isArray(value.dsrParts)&&value.dsrParts.length===7));
@@ -3649,6 +3666,7 @@ function FeatureHub({ bundle, events, setBundle, setView, actions }: { bundle: B
 function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry?: boolean }) {
   const [snapshot, setState] = useState<RadarSnapshot | null>(() => readBrowserRadarSnapshot(event));
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<RadarSnapshot | null>(null);
   const [displayTick, setDisplayTick] = useState(0);
   const [gateInfoOpenFor, setGateInfoOpenFor] = useState<string | null>(null);
   const flight = safe(event.flightNumber, '');
@@ -3668,6 +3686,11 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     if (!requestState.current.live || !sameContext()) return null;
     return readBrowserRadarSnapshot(event);
   }
+  function settle(payload: RadarSnapshot) {
+    const cached = payload.ok || radarFailureKeepsReading(payload) ? currentCache() : null;
+    setState(payload.ok ? cached : cached || payload);
+    setFailure(!payload.ok && cached ? payload : null);
+  }
   async function refresh(force = false) {
     if (!sameContext() || !token || owner === 'local' || (!requestState.current.live && !force)) return;
     requestState.current.live = true;
@@ -3676,9 +3699,9 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     setLoading(true);
     try {
       const payload = await fetchRadarSnapshot(event, force);
-      if (current()) setState(payload?.ok ? currentCache() : payload || { ok: false, message: 'Radar indisponível.' });
+      if (current()) settle(payload || { ok: false, message: 'Radar indisponível.' });
     } catch (error) {
-      if (current()) setState(radarFailurePayload(error));
+      if (current()) settle(radarFailurePayload(error));
     } finally {
       if (current()) setLoading(false);
     }
@@ -3690,7 +3713,10 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
     setLoading(false);
     const onRadar = (incoming: Event) => {
       if ((incoming as CustomEvent).detail?.key !== key || !sameContext() || !requestState.current.live) return;
+      // A refusal only removes; the read that received it still explains why.
+      if ((incoming as CustomEvent).detail.refused) { setFailure(null); setState(currentCache()); return; }
       requestState.current.serial += 1;
+      setFailure(null);
       const cached = currentCache();
       if (!cached) invalidateBrowserRadarResponse(key); // Removal/replacement also revokes a pending read when no binding exists yet.
       setState(cached); // The signal cannot supply or admit a snapshot.
@@ -3754,7 +3780,9 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
   const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
     : reportedGate ? ''
     : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
-  const queryDetail = (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
+  // The last refresh brought no answer: the reading shown is the earlier one, with its own receipt.
+  const keptGate = failure && verified && (operationalGate || reportedGate) && !loading ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(Number(verified.updatedAt)) : '';
+  const queryDetail = (verified && failure?.message) || (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
     || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
   return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>Voo da sua escala</p></section>
     <section className="cz-radar-screen" style={{gridTemplateColumns:'minmax(0,1fr)'}}>
@@ -3793,6 +3821,7 @@ function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry
         <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
       </div>
       {queryStatus && <p role="status">{queryStatus}</p>}
+      {keptGate && <p role="status">Não foi possível atualizar agora. Portão recebido às {keptGate} (Brasília).</p>}
       <details>
         <summary>Detalhes do voo e da consulta</summary>
         <p>{radarFlightDateLabel(event)}</p>
@@ -4690,10 +4719,9 @@ function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabe
   const privacy = useFinancialPrivacy();
   const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
   const moneyCurrency = (value: number, currency: PerDiemCurrency) => privacy.amount(new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(value));
-  const events = buildLegs(bundle.roster);
   const [revision, setRevision] = useState(0);
-  const calculated = useMemo(() => calculatePerDiem(events, bundle.roster), [bundle.roster, revision]);
-  const forecast = forecastOverride || calculated;
+  // A supplied scoped forecast is authoritative even when its coverage is partial.
+  const forecast = useMemo(() => forecastOverride || calculatePerDiem(buildLegs(bundle.roster), bundle.roster), [forecastOverride, bundle.roster, revision]);
 
   const pendingTaxiRows = forecast.monthlyUnclassifiedItems.filter(item => item.pendingKind === 'taxi_rate');
   const itemCount = forecast.monthlyRows.length + pendingTaxiRows.length;

@@ -61,10 +61,18 @@ function applyCrewThemeMode(mode: CrewThemeMode) {
 
 function CrewCheckOpeningSplash({ label, stage = "session" }: { label?: string; stage?: StartupStage }) {
   const copy = useStartupCopy();
-  return <div className="cc1270-loader" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="sync" fetchPriority="high" /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
+  return <div className="cc1270-loader cc-startup-shell" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="sync" fetchPriority="high" /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
 }
 
 async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: string) {
+  if (!isCurrent() || !accountKey) return;
+  // The prepared roster startup already refuses a demo whenever this owner's
+  // choice exists (explicit, automatic, cleared or corrupt). Looking up a partner
+  // profile cannot change that decision. Do not parse/promote the choice here.
+  // An unknown owner still follows the original verified-profile path below.
+  try {
+    if (window.localStorage.getItem(`crewcheck_roster_choice_v1_${encodeURIComponent(accountKey)}`) !== null) return;
+  } catch { return; } // Unreadable storage cannot authorize a demo.
   const controller = new AbortController();
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

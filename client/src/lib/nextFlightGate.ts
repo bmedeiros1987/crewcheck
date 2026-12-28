@@ -767,14 +767,14 @@ export function radarSnapshotStorageKey(event: Pick<NextFlightLike, 'id' | 'flig
     .join(':');
 }
 
-type RadarCacheRecord = RadarGateSnapshot & { flight?: string; operationalDate?: string; origin?: string; destination?: string };
+type RadarCacheRecord = RadarGateSnapshot & { refusedAt?: number; flight?: string; operationalDate?: string; origin?: string; destination?: string };
 
 /** Lê o cache Radar do mesmo voo, data e trecho. Não faz nenhuma consulta de rede. */
 export function readCachedRadarForFlight(storage: Pick<Storage, 'getItem'>, event: NextFlightLike, now = Date.now()): RadarGateSnapshot | null {
   if (event.kind !== 'flight' || event.placeholder || !flightOperationalDate(event)) return null;
   try {
     const parsed = JSON.parse(storage.getItem(radarSnapshotStorageKey(event)) || 'null') as RadarCacheRecord | null;
-    if (!parsed || !parsed.updatedAt || now - radarReceiptEpochMs(parsed) > RADAR_SNAPSHOT_TTL_MS) return null;
+    if (!parsed || !parsed.updatedAt || parsed.refusedAt || now - radarReceiptEpochMs(parsed) > RADAR_SNAPSHOT_TTL_MS) return null;
     if (canonicalFlightId(parsed.flight) !== canonicalFlightId(event.flightNumber)
       || parsed.operationalDate !== flightOperationalDate(event)
       || upper(parsed.origin) !== upper(event.origin)
