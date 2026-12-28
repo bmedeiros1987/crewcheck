@@ -177,6 +177,22 @@ test('sem relógio e sem fuso revisado: a ponta fica desconhecida, sem duração
   assert.equal(measure(roster([day('10/10/2032', '08:00', [leg(9020, 'BSB', '09:00', 'ZZZ', '10:55')], '11:25')], AIMS)).minutes, 205, 'com o relógio declarado nada depende do fuso');
 });
 
+test('jornada longa de BSB a estação sem fuso: nem duração, nem liberação, nem margem; com Brasília declarada, sim', () => {
+  // O mesmo par nos dois casos. Impresso: apresentação 08:00, liberação 21:55, três etapas.
+  const long = day('10/10/2032', '08:00', [leg(9041, 'BSB', '09:00', 'GRU', '10:45'), leg(9042, 'GRU', '12:00', 'BSB', '13:45'), leg(9043, 'BSB', '19:30', 'ZZZ', '21:25')], '21:55');
+  const read = text => { const value = roster([long], text), events = flights(value), context = contextOf(value);
+    return { minutes: measure(value).minutes, ...duty.publishedDutyEndpoints(events, events[0].id), presentation: context.form.presentation, release: context.form.plannedEnd,
+      margin: regulation.regulationAutomaticAssessment(context, context.form, null).marginMinutes,
+      summary: engine.getPublishedDutyLimitSummary(canonical.normalizeRosterDays(value).days.find(item => item.legs.length)),
+      excess: alertsOf(value).filter(title => /^Jornada (?:acima|próxima)/.test(title)).length }; };
+  const unknown = read(REPORT), declared = read(AIMS);
+  assert.deepEqual([unknown.minutes, unknown.end, unknown.release, unknown.margin, unknown.summary, unknown.excess], [null, null, '', null, null, 0]);
+  assert.deepEqual([unknown.start, unknown.presentation], [Date.parse('2032-10-10T11:00:00Z'), '2032-10-10T08:00'], 'a APZ em BSB é a mesma nos dois relógios');
+  assert.deepEqual([declared.minutes, declared.end, declared.release], [835, Date.parse('2032-10-11T00:55:00Z'), '2032-10-10T21:55']);
+  assert.notEqual(declared.margin, null);
+  assert.notEqual(declared.summary, null);
+});
+
 test('base impressa como cidade usa o fuso dos aeroportos dela', () => {
   const reserve = base => { const value = roster([day('10/10/2032', '08:00', [], '14:00', { type: 'ASB', pairingCode: 'ASB', base })], REPORT, base);
     const events = canonical.buildCanonicalRosterEvents(value); return duty.measureCanonicalDuty(events, events[0].id).minutes; };
