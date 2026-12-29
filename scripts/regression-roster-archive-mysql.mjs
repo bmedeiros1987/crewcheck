@@ -212,7 +212,7 @@ try {
   // Only the driver's destination and the pinned TLS certificate are replaced, for platform.mjs alone.
   const admin = await mysql.createConnection({ socketPath, user: 'root', multipleStatements: true });
   await admin.query('CREATE DATABASE platform_fixture; USE platform_fixture;');
-  for (const file of ['20260715_003_aiven_mysql_full_platform.sql', '20260715_005_v139_recovery_bids_crewlock.sql', '20261017_020_financial_ledger_mysql.sql', '20261227_022_roster_archive_mysql.sql']) {
+  for (const file of ['20260715_003_aiven_mysql_full_platform.sql', '20260715_005_v139_recovery_bids_crewlock.sql', '20260812_015_p1_auth_verification_artifacts.sql', '20261017_020_financial_ledger_mysql.sql', '20261227_022_roster_archive_mysql.sql']) {
     await admin.query(fs.readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
   let observeCredentialLock = null;
@@ -299,6 +299,16 @@ try {
   }
   const anonymous = await erase({}, cEmail);
   assert.ok([401, 403].includes(anonymous.status), 'the route keeps its own login check');
+  // Seed synthetic reset artifacts rather than dispatch any code/provider.
+  const syntheticResetCode='314159';
+  const seedRecovery = async email => {
+    const codeHash=createHmac('sha256',process.env.CREWCHECK_AUTH_SECRET).update('auth-artifact-code|password_reset|'+email+'|'+syntheticResetCode).digest('hex');
+    await admin.query("INSERT INTO crewcheck_platform_auth_artifacts(id,email,purpose,token_hash,code_hash,expires_at,correlation_id) VALUES(?,?,'password_reset',?,?,DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 15 MINUTE),?)",
+      ['reset-'+email,email,'a'.repeat(64),codeHash,'correlation-'+email]);
+    await admin.query("INSERT INTO crewcheck_platform_email_identity_state(email,verification_state) VALUES(?,'verified')",[email]);
+  };
+  for(const email of [cEmail,dEmail]) await seedRecovery(email);
+  const recover = (email,code,password) => request({'content-type':'application/json'},'POST','/api/auth/reset-password',{email,code,password,confirmPassword:password});
   // The check and the deletion must read the same session: the bearer of C, never the cookie of D.
   const deletion = await erase({ ...C, ...cookie(D) }, ` ${cEmail.toUpperCase()} `);
   assert.equal(deletion.status, 200, JSON.stringify(deletion.body));
@@ -316,6 +326,26 @@ try {
   assert.equal((await request(cookie(D),'GET','/api/auth/me')).body.user.id,'SYNTHD','B cookie remains valid');
   await admin.query("INSERT INTO crewcheck_platform_profiles(email,public_id,display_name) VALUES(?,'SYNTHC2','SYNTHETIC NEW')",[cEmail]);
   const replacement=signed(cEmail,'SYNTHC2');
+  for(const table of ['crewcheck_platform_auth_artifacts','crewcheck_platform_email_identity_state']) {
+    const [remaining]=await admin.query('SELECT email FROM '+table+' ORDER BY email');
+    assert.deepEqual(remaining.map(row=>row.email),[dEmail],'erasure removes only matching recovery state');
+  }
+  assert.equal((await recover(cEmail,syntheticResetCode,'synthetic-replacement-password')).status,400,'old recovery code cannot create a credential on the replacement');
+  const [[noReplacementCredential]]=await admin.query('SELECT COUNT(*) AS total FROM crewcheck_platform_accounts WHERE email=?',[cEmail]);
+  assert.equal(Number(noReplacementCredential.total),0);
+  // Real HTTP route: every failed code counts; even the valid code is refused
+  // at the five-attempt cap, with the independent credential unchanged.
+  const [[credentialBefore]]=await admin.query('SELECT password_hash,password_salt FROM crewcheck_platform_accounts WHERE email=?',[dEmail]);
+  for (let attempt=1;attempt<=5;attempt++) {
+    assert.equal((await recover(dEmail,'000000','synthetic-invalid-password')).status,400);
+    const [[artifact]]=await admin.query('SELECT attempts,used_at FROM crewcheck_platform_auth_artifacts WHERE email=?',[dEmail]);
+    assert.equal(Number(artifact.attempts),attempt);assert.equal(artifact.used_at,null);
+  }
+  assert.equal((await recover(dEmail,syntheticResetCode,'synthetic-valid-but-locked')).status,400);
+  const [[credentialAfter]]=await admin.query('SELECT password_hash,password_salt FROM crewcheck_platform_accounts WHERE email=?',[dEmail]);
+  assert.deepEqual(credentialAfter,credentialBefore);
+  console.log('PASS recovery: actual erasure removes canonical artifacts and verification state; old code rejected after replacement; HTTP five-attempt cap persisted.');
+
   assert.equal((await request(C,'GET','/api/auth/me')).status,401,'old session cannot enter replacement');
   assert.equal((await erase(C,cEmail)).status,401,'old session cannot delete replacement');
   assert.equal((await request(replacement,'GET','/api/auth/me')).body.user.id,'SYNTHC2','new session identifies replacement');

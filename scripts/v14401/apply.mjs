@@ -150,7 +150,9 @@ next = replaceOnce(
     if (!lockedProfiles[0]) {`,
   `    const consumed = await consumeAuthArtifact(db, { purpose: 'password_reset', email, code, connection });
     if (!consumed.ok) {
-      await connection.rollback();
+      // No identity writes have happened yet; persist a failed-code attempt.
+      // Rolling back here would let the HTTP caller bypass the five-attempt cap.
+      await connection.commit();
       return sendJson(res, 400, { ok: false, message: 'Código inválido ou expirado. Solicite outro.' });
     }
     if (!lockedProfiles[0]) {`,

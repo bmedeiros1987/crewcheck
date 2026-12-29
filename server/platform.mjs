@@ -2504,6 +2504,10 @@ async function handleAccountDeletion(req, res) {
     }
     if (subscription?.provider === 'asaas' && subscription.provider_ref) await deleteIfTableExists(client, 'DELETE FROM crewcheck_asaas_webhook_inbox WHERE subscription_ref=$1', [subscription.provider_ref]);
     if (subscription?.provider === 'asaas' && subscription.provider_ref) await deleteIfTableExists(client, 'DELETE FROM crewcheck_asaas_subscription_locks WHERE subscription_ref=$1', [subscription.provider_ref]);
+    // Reset artifacts and verification state belong to the erased identity.
+    // Delete under the same profile lock as reset issuance/consumption.
+    await deleteIfTableExists(client, 'DELETE FROM crewcheck_platform_auth_artifacts WHERE email=$1', [context.identity.email]);
+    await deleteIfTableExists(client, 'DELETE FROM crewcheck_platform_email_identity_state WHERE email=$1', [context.identity.email]);
     await client.query('DELETE FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
     await client.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1', [context.identity.email]);
     for (const [sql, params] of notificationStateDeletionStatements(context.identity.email)) {

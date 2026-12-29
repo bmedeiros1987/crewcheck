@@ -16,6 +16,10 @@ on:
       - 'server/v139/auth.mjs'
       - 'server/v139/common.mjs'
       - 'scripts/regression-deleted-session.mjs'
+      - 'scripts/regression-p0-legacy-identity-bridge.mjs'
+      - 'scripts/v14400/apply.mjs'
+      - 'scripts/v14401/apply.mjs'
+      - 'migrations/20260812_015_p1_auth_verification_artifacts.sql'
       - 'scripts/regression-roster-generation.mjs'
       - 'scripts/regression-financial-ledger-mysql.mjs'
       - 'server/financial-ledger-sql.mjs'
@@ -51,6 +55,7 @@ jobs:
       - run: node scripts/v139/apply.mjs
       - run: node scripts/p1-concierge-journey/compile.mjs
       - run: node scripts/regression-deleted-session.mjs
+      - run: node scripts/regression-p0-legacy-identity-bridge.mjs
       - run: node scripts/regression-roster-generation.mjs
       - run: npx tsc --noEmit
       - run: node scripts/regression-financial-history-sources.mjs
