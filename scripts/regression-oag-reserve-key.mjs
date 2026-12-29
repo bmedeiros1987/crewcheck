@@ -142,6 +142,17 @@ await Promise.all(['connect', 'lock', 'update', 'commit'].map(async name => {
   if (name !== 'commit') assert.equal(db.commits, 0, `${name}: refused before it was counted`);
   assert.equal((await route.read()).gate, '7', `${name}: the next read still works`); assert.equal(db.today(), 1);
 }));
+// The reservation timer fires while the clock is still short of the deadline: this read is over, one with more time goes on.
+{
+  let at = now, checks = 0, reserved = 0, settle; const returned = [], sent = [];
+  const source = createOagRadarSource({ env, now: () => at, fetchImpl: async () => { sent.push(1); return mockResponse(200); },
+    ledger: { reserve: () => ++reserved === 1 ? new Promise(resolve => { settle = resolve; }) : Promise.resolve(true), release: async ticket => { returned.push(ticket); } } });
+  const short = source.run(identity, { admit: async () => { if (++checks === 2) at += 40; return true; }, deadline: at + 200 }); // 40 ms pass, so the inner timer is the first.
+  const long = source.run(identity, { admit: allow, deadline: at + 5000 });
+  assert.equal(await short, null, 'an expired read is always null'); assert(at < now + 200, 'the clock had not reached the deadline');
+  assert.equal((await long).gate, '7', 'a read with more time is not refused with it'); assert.equal(sent.length, 1);
+  assert.equal(returned.length, 0); settle(true); await sleep(5); assert.equal(returned.length, 1, 'the late reservation is given back');
+}
 // Authority lost while reserving: given back. Another account and another occurrence keep their own admission and count.
 {
   const db = slowDb(), route = slow(db); let checks = 0;
