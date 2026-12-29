@@ -1,3 +1,4 @@
+import {installAllowanceDependencies} from './lib/shared-allowance-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -13,12 +14,13 @@ try {
   const functions = ast.statements.filter(n => ts.isFunctionDeclaration(n) && names.includes(n.name?.text));
   assert.equal(functions.length, names.length);
   const context = vm.createContext({ ...modules.load('financialIntervalEvidence'), ...policy, ...modules.load('financialJourneyGrouping'), ...modules.load('financialForecastPeriods'), ...modules.load('financialAmounts'),
-    perDiemConfig: () => ({ rates: { domestic: { mainMeal: 100, currency: 'BRL', label: 'SYNTHETIC' }, foreign: { mainMeal: 20, currency: 'USD', label: 'SYNTHETIC' } }, domesticBreakfast: 25, domesticMainMealSource: 'synthetic', domesticBreakfastSource: 'synthetic', breakfastPercent: .25, exchangeRates: { BRL: 1 }, source: 'SYNTHETIC — not a tariff', act: { version: 'SYNTHETIC' } }),
-    loadAirportPerDiemOverrides: () => ({}), resolvePerDiemRule: origin => ({ rateKey: origin === 'INT' ? 'foreign' : 'domestic', airport: origin, reason: 'synthetic fixture' }),
+    perDiemConfig: () => ({ rates: { domestic: { mainMeal: 100, currency: 'BRL', label: 'SYNTHETIC' }, other_international: { mainMeal: 20, currency: 'USD', label: 'SYNTHETIC' } }, domesticBreakfast: 25, domesticMainMealSource: 'synthetic', domesticBreakfastSource: 'synthetic', breakfastPercent: .25, exchangeRates: { BRL: 1 }, source: 'SYNTHETIC — not a tariff', act: { version: 'SYNTHETIC' } }),
+    loadAirportPerDiemOverrides: () => ({}), resolvePerDiemRule: origin => ({ rateKey: origin === 'INT' ? 'other_international' : 'domestic', airport: origin, reason: 'synthetic fixture' }),
     isOperationalEvent: () => true, financialEventCode: e => e.day.type, readOptionalNumberSetting: () => null,
     dateChip: d => d.toISOString().slice(0, 10), moneyCurrency: (v, c) => `${c} ${v}`,
   });
   vm.runInContext(ts.transpileModule(functions.map(n => n.getText(ast)).join('\n') + '\nglobalThis.calculate=calculatePerDiem;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+  installAllowanceDependencies(context,{stubConfig:true});
   const event = (id, start, end, report, kind = 'flight', origin = 'BSB') => ({ id, kind, origin, destination: 'BSB', presentation: report, day: { date: '05/10/2032', type: kind === 'flight' ? 'VOO' : 'ASB', dutyReport: report, dutyDebrief: end.slice(11,16), dutyReportSource:'published', dutyDebriefSource:'published' }, canonical: { kind, journeyId: id, startDateTime: start, endDateTime: end, leg:kind === 'flight' ? {departureTime:start.slice(11,16),arrivalTime:end.slice(11,16)} : undefined } });
   const roster = { year: 2032, month: 10, base: 'BSB' };
   const now = new Date('2032-10-08T00:30:00-03:00');
@@ -30,7 +32,9 @@ try {
     const reserve = event('SYN-ASB', '2032-10-09T04:10:00-03:00', '2032-10-09T10:10:00-03:00', '04:10', 'duty');
     const r = run([reserve]);
     assert.deepEqual(Array.from(r.rows, x => x.label), ['Café']);
-    assert.equal(r.monthly, 25);
+    assert.equal(r.monthly, null, 'eligible taxi has no confirmed tariff in this fixture');
+    assert.ok(r.unclassifiedItems.some(item => item.reason?.includes('Tarifa de táxi')));
+    assert.equal(r.rows.find(item => item.label === 'Café').value, 25);
     const night = event('SYN-NIGHT', '2032-10-05T00:13:00-03:00', '2032-10-05T07:05:00-03:00', '23:18');
     const n = run([night]);
     assert.equal(n.rows.find(x => x.label === 'Ceia').iso, '2032-10-05');
@@ -39,11 +43,17 @@ try {
     assert.equal(run([night, { ...night, id: 'SYN-DUPLICATE' }]).rows.length, n.rows.length);
     for (const bad of [{ ...night, presentation: '', day: {} }, { ...night, presentation: '99:99', day: {} }, { ...night, canonical: { ...night.canonical, endDateTime: '2032-10-04T01:00:00-03:00' } }]) {
       const pending = run([bad]);
-      assert.equal(pending.rows.length, 0);
+      if (!bad.day.dutyReport) {
+        assert.deepEqual(Array.from(pending.rows, row => row.label), ['Ceia'], 'literal night flight preserves supper only when APZ is unresolved');
+        assert.equal(pending.rows[0].value, 100);
+        assert.equal(pending.rows[0].calculationStart, new Date(night.canonical.startDateTime).toISOString());
+        assert.match(pending.rows[0].source, /subtotal parcial/);
+        assert.equal(pending.rows.some(row => ['Café', 'Táxi'].includes(row.label)), false);
+      } else assert.equal(pending.rows.length, 0);
       assert.equal(pending.monthly, null);
       assert.equal(pending.monthlySummary.state, 'unclassified');
       assert.match(pending.unclassifiedItems[0].reason, /Intervalo operacional incompleto/);
-      assert.equal(pending.currencySummary, 'Não calculável');
+      assert.equal(pending.currencySummary, !bad.day.dutyReport ? 'Subtotal estimado: BRL 100' : 'Não calculável');
     }
     const foreign = run([event('SYN-USD', '2032-10-05T11:00:00-03:00', '2032-10-05T11:30:00-03:00', '10:05', 'flight', 'INT')]);
     assert.equal(foreign.rows[0].currency, 'USD');
@@ -73,7 +83,7 @@ try {
       const normal=canonical.normalizeRosterDays({...roster,days});const e=canonical.buildCanonicalRosterEvents(normal).filter(e=>e.kind==='flight').map(e=>({...e,canonical:e,day:e.publishedDay}));const f=context.calculate(e,normal,now);assert.equal(f.monthly,null);assert.equal(f.monthlySummary.convertedComplete,false);assert.equal(f.rows.length,0,'dedup uncertainty preserved in both input orders');
     }
     const offsetDay={...rawDay,dutyReport:'21:10',dutyDebrief:'01:00(+1)',legs:[{flightNumber:'QA-OFFSET',origin:'GRU',destination:'BSB',departureTime:'22:00',arrivalTime:'00:30(+1)',duration:2.5,isNextDay:true}]};
-    const offsetRoster={...roster,days:[offsetDay]};const offsets=canonical.buildCanonicalRosterEvents(offsetRoster).filter(e=>e.kind==='flight').map(e=>({...e,canonical:e,day:e.publishedDay}));const of=context.calculate(offsets,offsetRoster,now);assert.equal(of.monthlySummary.convertedComplete,true);assert.equal(of.rows.some(row=>row.label==='Ceia'),true,'published(+1) arrival preserves supper eligibility');assert.equal(offsets[0].day.publishedClockEvidence.legs[0].arrivalTime,'00:30(+1)','offset source remains intact');
+    const offsetRoster={...roster,days:[offsetDay]};const offsets=canonical.buildCanonicalRosterEvents(offsetRoster).filter(e=>e.kind==='flight').map(e=>({...e,canonical:e,day:e.publishedDay}));const of=context.calculate(offsets,offsetRoster,now);assert.equal(of.monthlySummary.convertedComplete,true,'arrival does not generate taxi or pending');assert.equal(of.unclassifiedItems.some(item=>item.reason?.includes('Táxi')),false);assert.equal(of.rows.some(row=>row.label==='Ceia'),true,'published(+1) arrival preserves supper eligibility');assert.equal(offsets[0].day.publishedClockEvidence.legs[0].arrivalTime,'00:30(+1)','offset source remains intact');
     for(const raw of cases) {
       const actualRoster={...roster,days:[raw]};
       const normalized=canonical.normalizeRosterDays(actualRoster);

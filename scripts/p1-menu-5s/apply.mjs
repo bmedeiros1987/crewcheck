@@ -18,9 +18,9 @@ if (menuStart < 0 || menuEnd < 0) throw new Error('[p1-menu-5s] limite exato do 
 
 const allowedDeclaration = `const MENU_5S_ALLOWED_IDS: ZeroView[] = [
   'cockpit','roster','compare','departure','wakeup','weather','presentation','mycar',
-  'radar','alerts','regulation','load','emergency','import','iflight','bids','map','database','crewlocker',
-  'perdiem','salary','crew','concierge','hotels','gyms','routine','community','life',
-  'reports','calendar','exports','plans','settings','manual','guardian','support','crewlock',
+  'radar','alerts','regulation','load','emergency','import','iflight','bids','map','recap','database','crewlocker',
+  'perdiem','salary','currency','crew','concierge','hotels','gyms','routine','community','life',
+  'calendar','exports','plans','settings','notifications','manual','guardian','support','crewlock',
   'updates','maintenance','admin',
 ];
 

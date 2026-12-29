@@ -1,9 +1,18 @@
+import { captureAuthSession } from './authClient';
+import { requestBlobDownload } from './blobDownload';
+import { buildRosterFridgePdf } from './rosterFridgePdf';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { CrewRoster } from './pdfParser';
 import type { ComplianceResult, GymRecommendation } from './complianceEngine';
+import { daysOffText } from './monthDaysOff';
 import { isActionableComplianceAlert } from './complianceAlertSemantics';
-import { CREWCHECK_BRAND } from './brand';
+import { CREWCHECK_BRAND, crewCheckLogoDataUrl, addCrewCheckPdfLogo } from './brand';
+
+/** The account changed while the PDF was being made. Nothing was published; callers stay silent. */
+export class PdfExportSessionChanged extends Error {
+  constructor() { super('A conta mudou. A exportação foi cancelada.'); this.name = 'PdfExportSessionChanged'; }
+}
 
 export type CrewCheckPdfExportResult = {
   fileName: string;
@@ -11,8 +20,13 @@ export type CrewCheckPdfExportResult = {
   url: string;
   sizeKb: number;
   createdAt: string;
+  /** False once the account that asked for the PDF is no longer the open one. */
+  isCurrent: () => boolean;
+  /** Throws PdfExportSessionChanged instead, for steps that send the file. */
+  assertCurrent: () => void;
   open: () => void;
-  download: () => void;
+  /** Saves to Downloads and tells the user; false when it could not be saved. */
+  download: () => Promise<boolean>;
 };
 
 type RGB = [number, number, number];
@@ -39,18 +53,6 @@ const COLOR = {
 
 const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-function triggerBlobDownload(blob: Blob, fileName: string): string {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.rel = 'noopener';
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  window.setTimeout(() => { try { anchor.remove(); } catch {} }, 250);
-  return url;
-}
 
 function rememberLastPdfExport(fileName: string, blob: Blob) {
   try {
@@ -87,42 +89,15 @@ function drawTopAccent(doc: jsPDF, pageWidth: number) {
   doc.rect(segment * 2, 0, pageWidth - segment * 2, 2.4, 'F');
 }
 
-/**
- * Símbolo vetorial do CrewCheck para manter a identidade oficial também no PDF,
- * sem depender de internet, cache do navegador ou conversão externa de imagem.
- */
-function drawBrandIcon(doc: jsPDF, x: number, y: number, size: number) {
-  fill(doc, COLOR.magenta);
-  doc.roundedRect(x, y, size, size, size * 0.23, size * 0.23, 'F');
-
-  fill(doc, COLOR.violet);
-  doc.triangle(x, y, x + size * 0.72, y, x, y + size * 0.72, 'F');
-  fill(doc, COLOR.cyan);
-  doc.triangle(x + size, y + size, x + size * 0.38, y + size, x + size, y + size * 0.38, 'F');
-
-  stroke(doc, COLOR.white);
-  doc.setLineWidth(Math.max(0.9, size * 0.065));
-  doc.setLineCap('round');
-  doc.setLineJoin('round');
-  const points = [
-    [0.18, 0.46], [0.43, 0.49], [0.66, 0.27], [0.76, 0.23], [0.79, 0.27],
-    [0.58, 0.51], [0.61, 0.79], [0.55, 0.82], [0.43, 0.61], [0.33, 0.70],
-    [0.27, 0.79], [0.23, 0.76], [0.27, 0.65], [0.17, 0.60], [0.15, 0.56],
-    [0.18, 0.52], [0.29, 0.54], [0.16, 0.49], [0.15, 0.46], [0.18, 0.46],
-  ];
-  for (let index = 0; index < points.length - 1; index++) {
-    const from = points[index];
-    const to = points[index + 1];
-    doc.line(x + from[0] * size, y + from[1] * size, x + to[0] * size, y + to[1] * size);
-  }
-  doc.setLineWidth(0.2);
+function drawBrandIcon(doc: jsPDF, x: number, y: number, size: number, logo: string) {
+  addCrewCheckPdfLogo(doc, logo, x, y, size);
 }
 
-function drawMainHeader(doc: jsPDF, pageWidth: number, roster: CrewRoster, reportTitle: string) {
+function drawMainHeader(doc: jsPDF, pageWidth: number, roster: CrewRoster, reportTitle: string, logo: string) {
   fill(doc, COLOR.navy950);
   doc.rect(0, 0, pageWidth, 49, 'F');
   drawTopAccent(doc, pageWidth);
-  drawBrandIcon(doc, 14, 9, 25);
+  drawBrandIcon(doc, 14, 9, 25, logo);
 
   text(doc, COLOR.white);
   doc.setFont('helvetica', 'bold');
@@ -146,11 +121,11 @@ function drawMainHeader(doc: jsPDF, pageWidth: number, roster: CrewRoster, repor
   doc.text(`Gerado em ${new Date().toLocaleString('pt-BR')}`, pageWidth - 14, 42, { align: 'right' });
 }
 
-function drawContinuationHeader(doc: jsPDF, pageWidth: number, titleLabel: string) {
+function drawContinuationHeader(doc: jsPDF, pageWidth: number, titleLabel: string, logo: string) {
   fill(doc, COLOR.navy950);
   doc.rect(0, 0, pageWidth, 18, 'F');
   drawTopAccent(doc, pageWidth);
-  drawBrandIcon(doc, 14, 5, 9);
+  drawBrandIcon(doc, 14, 5, 9, logo);
   text(doc, COLOR.white);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
@@ -171,11 +146,11 @@ function sectionHeading(doc: jsPDF, y: number, titleLabel: string, accent: RGB =
   return y + 7;
 }
 
-function ensureSpace(doc: jsPDF, y: number, needed: number, pageWidth: number, continuationTitle: string): number {
+function ensureSpace(doc: jsPDF, y: number, needed: number, pageWidth: number, continuationTitle: string, logo: string): number {
   const pageHeight = doc.internal.pageSize.getHeight();
   if (y + needed <= pageHeight - 20) return y;
   doc.addPage();
-  drawContinuationHeader(doc, pageWidth, continuationTitle);
+  drawContinuationHeader(doc, pageWidth, continuationTitle, logo);
   return 27;
 }
 
@@ -247,7 +222,7 @@ function premiumTableDefaults(headColor: RGB) {
   };
 }
 
-function addDocumentFooter(doc: jsPDF, pageWidth: number) {
+function addDocumentFooter(doc: jsPDF, pageWidth: number, logo: string) {
   const totalPages = doc.getNumberOfPages();
   const pageHeight = doc.internal.pageSize.getHeight();
   for (let page = 1; page <= totalPages; page++) {
@@ -263,7 +238,7 @@ function addDocumentFooter(doc: jsPDF, pageWidth: number) {
     fill(doc, COLOR.cyan);
     doc.rect(46, pageHeight - 13.2, 16, 1.1, 'F');
 
-    drawBrandIcon(doc, 14, pageHeight - 11, 6);
+    drawBrandIcon(doc, 14, pageHeight - 11, 6, logo);
     text(doc, COLOR.muted);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
@@ -272,19 +247,35 @@ function addDocumentFooter(doc: jsPDF, pageWidth: number) {
   }
 }
 
-export function exportReport(
+function pendingWindow(day: CrewRoster['days'][number]): boolean {
+  return (!day.dutyReport || !day.dutyDebrief) && (day.dutyReportSource === 'unknown' || day.dutyDebriefSource === 'unknown');
+}
+
+export async function exportReport(
   roster: CrewRoster,
   compliance: ComplianceResult,
   gymRecommendations: GymRecommendation[],
-): CrewCheckPdfExportResult {
+  options: { mode?: 'regular' | 'fridge' } = {},
+): Promise<CrewCheckPdfExportResult> {
+  // Taken before any await: a roster never reaches the session that comes after its own.
+  const session = captureAuthSession();
+  if (options.mode && !['regular', 'fridge'].includes(options.mode)) throw new Error('Formato de PDF inválido.');
+  if (options.mode === 'fridge') {
+    const doc = buildRosterFridgePdf(roster, await crewCheckLogoDataUrl());
+    return pdfExportResult(doc, `CrewCheck_${roster.year}-${String(roster.month).padStart(2, '0')}_geladeira.pdf`, session);
+  }
+  const logo = await crewCheckLogoDataUrl();
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   const pageWidth = doc.internal.pageSize.getWidth();
 
   const actionableAlerts = compliance.alerts.filter(isActionableComplianceAlert);
+  const alertTableRow = ({ explain, title, description, legalReference }: ComplianceResult['alerts'][number]) => explain
+    ? [explain.headline, [explain.fact, explain.programming].filter(Boolean).join('\n'), explain.rule || '-']
+    : [title, description, legalReference || '-'];
   const irregularities = actionableAlerts.filter((alert) => alert.severity === 'error');
   const warnings = actionableAlerts.filter((alert) => alert.severity === 'warning');
 
-  drawMainHeader(doc, pageWidth, roster, 'Relatório Premium de Conformidade da Escala');
+  drawMainHeader(doc, pageWidth, roster, 'Relatório Premium de Conformidade da Escala', logo);
 
   let y = drawCrewCard(doc, pageWidth, 56, roster, compliance);
   const cardGap = 4;
@@ -299,7 +290,7 @@ export function exportReport(
     autoTable(doc, {
       startY: y,
       head: [['Problema', 'Descrição', 'Base legal']],
-      body: irregularities.map((item) => [item.title, item.description, item.legalReference || '-']),
+      body: irregularities.map(alertTableRow),
       ...premiumTableDefaults(COLOR.red),
       columnStyles: {
         0: { cellWidth: 43, fontStyle: 'bold' },
@@ -311,12 +302,12 @@ export function exportReport(
   }
 
   if (warnings.length > 0) {
-    y = ensureSpace(doc, y, 42, pageWidth, 'Pontos de atenção');
+    y = ensureSpace(doc, y, 42, pageWidth, 'Pontos de atenção', logo);
     y = sectionHeading(doc, y, `Pontos de atenção (${warnings.length})`, COLOR.amber);
     autoTable(doc, {
       startY: y,
       head: [['Ponto', 'Descrição', 'Base legal']],
-      body: warnings.map((item) => [item.title, item.description, item.legalReference || '-']),
+      body: warnings.map(alertTableRow),
       ...premiumTableDefaults(COLOR.amber),
       columnStyles: {
         0: { cellWidth: 43, fontStyle: 'bold' },
@@ -338,12 +329,12 @@ export function exportReport(
     y += 27;
   }
 
-  y = ensureSpace(doc, y, 64, pageWidth, 'Métricas regulatórias');
+  y = ensureSpace(doc, y, 64, pageWidth, 'Métricas regulatórias', logo);
   y = sectionHeading(doc, y, 'Métricas regulatórias', COLOR.violet);
   const metricsData = [
     ['Horas de voo', compliance.metrics.totalFlightHours === null ? 'Reimporte a origem' : `${compliance.metrics.totalFlightHours.toFixed(0)}h`, `${compliance.legalProfile.flightLimit28Days}h/28d`, compliance.legalProfile.actName],
     ['Horas de trabalho', compliance.metrics.totalDutyHours === null ? 'Dados pendentes' : `${compliance.metrics.totalDutyHours.toFixed(0)}h`, '176h (máx.)', 'Art. 41 - Lei 13.475'],
-    ['Folgas no mês', `${compliance.metrics.totalDaysOff} dias`, `${compliance.metrics.minDaysOffRequired} parâmetro / 9 atenção`, compliance.legalProfile.actName],
+    ['Folgas no mês', `${daysOffText(compliance.metrics.totalDaysOff, compliance.metrics.daysOffYearEnd)} dias${compliance.metrics.daysOffMissingDates?.length || compliance.metrics.daysOffConflictingDates?.length ? ' (contagem incompleta)' : ''}`, `${compliance.metrics.minDaysOffRequired} parâmetro / 9 atenção`, compliance.legalProfile.actName],
     ['Sobreavisos', `${compliance.metrics.totalStandby}`, `${compliance.metrics.maxStandbyMonth} máx.`, compliance.legalProfile.actName],
     ['Operações na madrugada', `${compliance.metrics.nightOperations}`, `${compliance.metrics.maxNightOps168h} por 168h`, compliance.legalProfile.actName],
     ['Folgas em fim de semana', `${compliance.metrics.weekendPairs} dia(s)`, '2 (mín.)', 'Art. 51 - Lei 13.475'],
@@ -357,21 +348,21 @@ export function exportReport(
   });
 
   doc.addPage();
-  drawContinuationHeader(doc, pageWidth, 'Timeline da escala');
+  drawContinuationHeader(doc, pageWidth, 'Timeline da escala', logo);
   y = sectionHeading(doc, 28, 'Timeline da escala', COLOR.magenta);
   const timelineData = roster.days.map((day) => {
     let details = '';
     if (day.type === 'VOO' && day.legs?.length) details = day.legs.map((leg) => `${leg.origin}-${leg.destination}`).join(', ');
-    else if (['HSB', 'HSBE'].includes(day.type)) details = `Sobreaviso ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
-    else if (day.type === 'ASB') details = `Reserva aeroportuária ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
+    else if (['HSB', 'HSBE'].includes(day.type)) details = pendingWindow(day) ? 'Sobreaviso · horário pendente (sem estação)' : `Sobreaviso ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
+    else if (day.type === 'ASB') details = pendingWindow(day) ? 'Reserva aeroportuária · horário pendente (sem estação)' : `Reserva aeroportuária ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
     else if (day.type === 'LAYOVER') details = `Pernoite ${day.hotel || ''}`.trim();
     else if (day.type === 'OFF') details = 'Folga / repouso';
     return [
       day.date,
       day.dayOfWeek,
       day.type,
-      day.dutyReport || '-',
-      day.dutyDebrief || '-',
+      day.dutyReport || (pendingWindow(day) ? 'pendente' : '-'),
+      day.dutyDebrief || (pendingWindow(day) ? 'pendente' : '-'),
       day.dutyHours ? `${day.dutyHours.toFixed(1)}h` : '-',
       details,
     ];
@@ -395,8 +386,18 @@ export function exportReport(
   });
 
   doc.addPage();
-  drawContinuationHeader(doc, pageWidth, 'Planejamento de bem-estar');
+  drawContinuationHeader(doc, pageWidth, 'Planejamento de bem-estar', logo);
   y = sectionHeading(doc, 28, 'Planejamento de academia e bem-estar', COLOR.cyan);
+  // Dates with unknown availability get no suggested time; say so instead of leaving them silently out.
+  const pendingGymDates = compliance.loadAnalysis?.pendingAvailabilityDates || [];
+  if (pendingGymDates.length) {
+    text(doc, COLOR.muted);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const note = doc.splitTextToSize(`Sem sugestão em ${pendingGymDates.join(', ')}: disponibilidade pendente (horários sem estação).${compliance.loadAnalysis?.aggregateStatus === 'indeterminate' ? ' Carga da escala indeterminada.' : compliance.loadAnalysis?.aggregateStatus === 'partial' ? ' Indicadores de carga parciais.' : ''}`, pageWidth - 28);
+    doc.text(note, 14, y + 3);
+    y += 3 + note.length * 4.2;
+  }
   if (gymRecommendations.length) {
     const gymData = gymRecommendations.map((recommendation) => {
       const status = recommendation.availability === 'ideal' ? 'IDEAL'
@@ -446,13 +447,23 @@ export function exportReport(
     doc.text('Nenhuma janela de academia foi calculada para este período.', 22, y + 13);
   }
 
-  addDocumentFooter(doc, pageWidth);
+  addDocumentFooter(doc, pageWidth, logo);
 
   const safeName = String(roster.crewName || 'Tripulante').split(' ')[0].replace(/[^A-Za-z0-9_-]/g, '') || 'Tripulante';
   const fileName = `CrewCheck_${MONTHS[roster.month - 1]}_${roster.year}_${safeName}.pdf`;
+  return pdfExportResult(doc, fileName, session);
+}
+
+function pdfExportResult(doc: jsPDF, fileName: string, session: ReturnType<typeof captureAuthSession>): CrewCheckPdfExportResult {
+  if (!session.isCurrent()) throw new PdfExportSessionChanged();
   const blob = doc.output('blob');
   const url = URL.createObjectURL(blob);
   rememberLastPdfExport(fileName, blob);
+  const current = () => {
+    if (session.isCurrent()) return true;
+    URL.revokeObjectURL(url);
+    return false;
+  };
 
   return {
     fileName,
@@ -460,7 +471,13 @@ export function exportReport(
     url,
     sizeKb: Math.max(1, Math.round(blob.size / 1024)),
     createdAt: new Date().toISOString(),
-    open: () => window.open(url, '_blank', 'noopener,noreferrer'),
-    download: () => { triggerBlobDownload(blob, fileName); rememberLastPdfExport(fileName, blob); },
+    isCurrent: current,
+    assertCurrent: () => { if (!current()) throw new PdfExportSessionChanged(); },
+    open: () => { if (current()) window.open(url, '_blank', 'noopener,noreferrer'); },
+    download: async () => {
+      if (!current()) return false;
+      rememberLastPdfExport(fileName, blob);
+      return requestBlobDownload(blob, fileName, { isCurrent: current });
+    },
   };
 }

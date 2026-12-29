@@ -1,0 +1,29 @@
+/* Local scroll owner: preserve measured shell clearance without changing Home. */
+.cc-stay-editor{height:calc(100dvh - var(--cc-fixed-header-height,0px) - var(--cc-operational-nav-clearance,0px) - 48px);min-height:0;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;color:inherit}
+.cc-stay-editor-header{flex:none;padding:8px 8px 0;background:inherit}
+.cc-stay-editor-header .cc139-head h1{font-size:clamp(1.2rem,4vw,2rem);line-height:1.15}
+.cc-stay-editor-header .cc139-head{margin-bottom:8px}
+.cc-stay-editor-header .cc139-head p{font-size:.8rem}
+.cc-stay-editor-content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:8px 8px max(24px,env(safe-area-inset-bottom));scroll-padding-block:16px}
+.cc-stay-editor-content>*{box-sizing:border-box;max-width:100%}
+.cc-stay-editor-content button,.cc-stay-editor-content summary{white-space:normal;overflow-wrap:anywhere}
+.cc-stay-editor-content .cc139-choices button{flex-wrap:wrap}
+.cc-stay-editor-content .cc139-choices small{width:100%}
+.cc-stay-editor-content input,.cc-stay-editor-content select{box-sizing:border-box}
+.cc-stay-editor-content [data-stay-editor-selected="true"]{outline:2px solid currentColor;outline-offset:3px}
+@media(max-height:640px){.cc-stay-editor-header .cc139-head p{display:none}.cc-stay-editor-header .cc139-brand{margin-bottom:6px}}
+.cc-stay-editor-anchor{width:100%;min-width:0}
+.cc-stay-editor{z-index:800;background:var(--cc-review-surface,#0c1d34)}
+.cc-stay-screenshot{margin-block:16px;padding:12px;border:1px solid currentColor;border-radius:12px;min-width:0}
+.cc-stay-screenshot img{display:block;max-width:100%;max-height:320px;object-fit:contain;margin-block:12px}
+.cc-stay-screenshot fieldset{min-width:0;margin-block:12px;padding:0;border:0}
+.cc-stay-screenshot legend label{display:flex;align-items:center;gap:8px;margin:0}
+.cc-stay-screenshot input[type=checkbox]{width:18px;height:18px;min-height:18px;margin:0;padding:0;flex:none}
+.cc-stay-screenshot input[type=checkbox]:focus-visible,.cc-stay-screenshot summary:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.cc-stay-screenshot label,.cc-stay-transport label{display:block;margin-block:8px;overflow-wrap:anywhere}
+.cc-stay-screenshot input:not([type=checkbox]),.cc-stay-transport input{display:block;width:100%;max-width:100%;min-height:40px}
+.cc-stay-screenshot button{min-height:44px;margin:4px;max-width:100%}
+/* Consent copy must not inherit the legacy globally muted paragraph palette. */
+.cc-stay-editor .cc-stay-editor-content .cc-stay-screenshot p{overflow-wrap:anywhere;color:inherit!important;opacity:1}
+/* Keep new OCR labels readable instead of inheriting legacy muted form labels. */
+.cc-stay-editor .cc-stay-editor-content .cc-stay-screenshot label{color:var(--cc-text,#163047)!important;opacity:1}

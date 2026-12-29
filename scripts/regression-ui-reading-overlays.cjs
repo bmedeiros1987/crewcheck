@@ -10,7 +10,7 @@ const serverSource = fs.readFileSync('server.mjs', 'utf8');
 const serverAst = ts.createSourceFile('server.mjs', serverSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 const responder = serverAst.statements.filter(n => ts.isFunctionDeclaration(n) && n.name?.text === 'serveStatic');
 assert.equal(responder.length, 1);
-const staticScope = vm.createContext({ fs, path, Buffer, distDir: dist, sendJson: (res, code, body) => { res.writeHead(code); res.end(JSON.stringify(body)); } });
+const staticScope = vm.createContext({guardStaticHtml: require('../server/static-html-guard.mjs').guardStaticHtml, fs, path, Buffer, distDir: dist, sendJson: (res, code, body) => { res.writeHead(code); res.end(JSON.stringify(body)); } });
 vm.runInContext(responder[0].getText(serverAst) + '\nglobalThis.respond = serveStatic;', staticScope);
 const server = http.createServer((req, res) => staticScope.respond(req, res, new URL(req.url, 'http://localhost')));
 
@@ -86,7 +86,7 @@ async function visibleTextBounds(page, selector) {
         if (url.pathname.startsWith('/api/')) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"items":[],"data":[],"enabled":false}' });
         return route.continue();
       });
-      await context.addInitScript(fixtureScope.qaSeed, { theme, kind: fixtureScope.qaRoster('multi'), amount: 1234567.89 });
+      await context.addInitScript(fixtureScope.qaSeed, { theme, kind: fixtureScope.qaRoster('multi'), amount: 1234567.89, language: 'pt' });
       await context.addInitScript(() => localStorage.setItem('crewcheck:home-layout:v1:financial-ui-qa', JSON.stringify({ version: 1, mode: 'personalized', order: ['summary', 'finance', 'next', 'limits', 'smart'], visible: ['summary', 'next', 'limits'] })));
       const page = await context.newPage();
       await page.goto(origin + '/app'); await page.locator('.cz-app').waitFor();
@@ -110,7 +110,9 @@ async function visibleTextBounds(page, selector) {
         await page.screenshot({ path: path.join(output, `${width}-${theme}-${size}-home.png`) });
         assert.ok(alertBounds.height >= 44 && (size > 100 || alertBounds.height <= 100), 'Operational alert link is compact with an accessible target: ' + JSON.stringify({ width, theme, size, bounds: alertBounds, style: alertStyle }));
         assert.deepEqual(await visibleTextBounds(page, '.cc-operational-alert-link'), [], 'Operational alert text fits at enlarged size');
-        await alertLink.click(); await page.locator('.cz-alert-detail').waitFor();
+        await alertLink.click(); await page.locator('.cc-alert-center').waitFor();
+        const alertDetails = page.locator('.cc-alert-center details').first();
+        await alertDetails.locator('summary').click(); await alertDetails.locator('p').first().waitFor();
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'settings' })));
         await page.reload(); await page.locator('.cz-app').waitFor();
         await page.waitForFunction(size => document.documentElement.dataset.crewTextSize === String(size), size);
@@ -165,7 +167,9 @@ async function visibleTextBounds(page, selector) {
         }
         await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'perdiem' })));
         await page.locator('.cc-per-diem-content').waitFor();
-        await page.locator('.cc-per-diem-items > summary').click(); await settle(page);
+        // Financial navigation preserves its screen across visits and reading-size changes.
+        if (await page.locator('.cc-payment-overview').getAttribute('data-financial-screen') !== 'statement') await page.getByRole('button',{name:'Extrato',exact:true}).click();
+        await settle(page); assert.equal(await page.locator('.cc-payment-overview').getAttribute('data-financial-screen'),'statement');
         const money = await fixtureScope.qaMoney(page);
         assert.ok(money.amounts.some(value => value.includes('1.234.567,89')), 'Exercise actual large synthetic currency amount');
         assert.ok(money.amounts.some(value => value.includes('US$') || value.includes('€') || value.includes('£')), 'Exercise actual multiple currencies');
@@ -243,6 +247,8 @@ async function visibleTextBounds(page, selector) {
       // Preferences must not leak across authenticated accounts, including logout; the mounted select must sync too.
       await page.evaluate(() => { localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'other-synthetic-account', name: 'OTHER', role: 'user' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); });
       await page.waitForFunction(() => document.documentElement.dataset.crewTextSize === '100');
+      await page.locator('.cz-app[data-view="cockpit"]').waitFor();
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'settings' })));
       assert.equal(await page.locator('#cc-text-size').inputValue(), '100', 'Mounted selector follows the new account preference');
       await context.close();
     }

@@ -3,10 +3,11 @@ const bodyOwners = new Set<number>();
 let previousOverflow = '';
 
 /** Own only this overlay's lock/history entry; closing a nested overlay keeps its parent locked. */
-export function acquireOverlayLifecycle(dismiss: () => void, restoreScroll: () => boolean = () => true, originalScrollY?: number, originalFocus?: HTMLElement | null): () => void {
+export function acquireOverlayLifecycle(dismiss: () => void, restoreScroll: () => boolean = () => true, originalScrollY?: number | (() => number), originalFocus?: HTMLElement | null): () => void {
   const id = ++sequence;
   const token = `${id}-${Math.random().toString(36).slice(2)}`;
   const y = originalScrollY ?? window.scrollY;
+  const targetY = () => typeof y === 'function' ? y() : y;
   if (!bodyOwners.size) previousOverflow = document.body.style.overflow;
   bodyOwners.add(id);
   document.body.style.overflow = 'hidden';
@@ -33,7 +34,7 @@ export function acquireOverlayLifecycle(dismiss: () => void, restoreScroll: () =
       if (!bodyOwners.size) requestAnimationFrame(() => {
         if (bodyOwners.size) return;
         if (restoreScroll()) {
-          window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+          window.scrollTo({ top: targetY(), left: 0, behavior: 'instant' });
           if (originalFocus?.isConnected) originalFocus.focus({ preventScroll: true });
         }
       });

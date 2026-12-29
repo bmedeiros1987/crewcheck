@@ -25,20 +25,20 @@
 /* Menu 5S nests destinations in rows; favorites reuse the same label/tone map.
    Keep the legacy direct-child path for unprepared menus. */
 /* Prepared menu labels are semantic anchors; the unprepared single list has a guarded fallback. */
-:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Planejado x atual'], [data-menu-label='BIDS / PBS'], [data-menu-label='Regulamentação'], [data-menu-label='Assinaturas'], [data-menu-label='Concierge'], [data-menu-label='Apresentação'], [data-menu-label='Hotéis'], [data-menu-label='Relatórios'], [data-menu-label='Histórico'], [data-menu-label='Crew Locker'], [data-menu-label='CrewLock'], [data-menu-label='Guardian']) {
+:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Publicada x executada'], [data-menu-label='BIDS / PBS'], [data-menu-label='Regulamentação'], [data-menu-label='Assinaturas'], [data-menu-label='Concierge'], [data-menu-label='Apresentação'], [data-menu-label='Hotéis'], [data-menu-label='Histórico'], [data-menu-label='CreWallet'], [data-menu-label='CrewLock'], [data-menu-label='Saúde']) {
   --cc-atlas-tone: var(--cc-atlas-violet);
 }
-:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Saída Inteligente'], [data-menu-label='Meu carro'], [data-menu-label='Radar de voos'], [data-menu-label='Locais próximos'], [data-menu-label='Rotina'], [data-menu-label='Tripulação e função'], [data-menu-label='Pessoas e visitantes'], [data-menu-label='CrewCheck Life']) {
+:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Saída Inteligente'], [data-menu-label='Meu carro'], [data-menu-label='Radar de voos'], [data-menu-label='Locais próximos'], [data-menu-label='Rotina'], [data-menu-label='Relatórios de Bordo'], [data-menu-label='Pessoas e visitantes'], [data-menu-label='CrewCheck Life']) {
   --cc-atlas-tone: var(--cc-atlas-positive);
 }
-:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Escala oficial'], [data-menu-label='Push iFlight'], [data-menu-label='Meteorologia'], [data-menu-label='Calendário'], [data-menu-label='Exportar'], [data-menu-label='Atualizações'], [data-menu-label='Importar escala'], [data-menu-label='Mapa do mês']) {
+:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Escala oficial'], [data-menu-label='Push iFlight'], [data-menu-label='Meteorologia'], [data-menu-label='Calendário'], [data-menu-label='Exportar'], [data-menu-label='Atualizações'], [data-menu-label='Importar escala'], [data-menu-label='Mapa do mês'], [data-menu-label='Retrospectiva']) {
   --cc-atlas-tone: var(--cc-atlas-flight);
 }
-:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Carga de trabalho'], [data-menu-label='Despertador'], [data-menu-label='Diárias'], [data-menu-label='Salário'], [data-menu-label='Manutenção']) {
+:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Carga de trabalho'], [data-menu-label='Despertador'], [data-menu-label='Diárias'], [data-menu-label='Salário'], [data-menu-label='Calculadora de moedas'], [data-menu-label='Manutenção']) {
   --cc-atlas-tone: var(--cc-atlas-attention);
 }
 :is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Irregularidades'], [data-menu-label='Emergência'], [data-menu-label='Admin']) { --cc-atlas-tone: var(--cc-atlas-alert); }
-:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Configurações'], [data-menu-label='Manual CrewCheck'], [data-menu-label='Suporte']) { --cc-atlas-tone: var(--cc-atlas-brand-2); }
+:is(.cz-menu-section > button, .cc-menu-index-row > .cc-menu-destination, .cc-menu-favorite-slot > .cc-menu-favorite-chip):is([data-menu-label='Notificações'], [data-menu-label='Configurações'], [data-menu-label='Manual CrewCheck'], [data-menu-label='Suporte']) { --cc-atlas-tone: var(--cc-atlas-brand-2); }
 
 .cz-menu-section:not(.cz-menu-group) > button:is(:nth-of-type(3), :nth-of-type(4), :nth-of-type(6), :nth-of-type(8), :nth-of-type(13), :nth-of-type(17), :nth-of-type(18), :nth-of-type(22), :nth-of-type(27)) { --cc-atlas-tone: var(--cc-atlas-violet); }
 .cz-menu-section:not(.cz-menu-group) > button:is(:nth-of-type(9), :nth-of-type(10), :nth-of-type(11), :nth-of-type(14), :nth-of-type(19), :nth-of-type(23), :nth-of-type(24)) { --cc-atlas-tone: var(--cc-atlas-positive); }
@@ -176,7 +176,6 @@
   background: color-mix(in srgb, var(--cc-atlas-tone) 15%, var(--cc1515-dark-surface)) !important;
   color: var(--cc1515-dark-title) !important;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cc-atlas-tone) 30%, transparent) !important;
-  transform: translateY(-1px);
 }
 
 [data-crew-theme='light'] .cz-bottom-nav > button.active {

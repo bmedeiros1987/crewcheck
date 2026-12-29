@@ -86,7 +86,7 @@ try {
 
   globalThis.localStorage = new MemoryStorage();
   globalThis.sessionStorage = new MemoryStorage();
-  globalThis.window = { location: { origin: 'https://crewcheck.test' }, dispatchEvent() {} };
+  globalThis.window = Object.assign(new EventTarget(), { location: { origin: 'https://crewcheck.test' } });
   localStorage.setItem('crewcheck_auth_token', 'test-token');
   localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'crew-623', email: 'crew@example.test' }));
 
@@ -192,6 +192,59 @@ try {
   assert.equal(boundary.history.complete, true, 'histórico anterior completo deve continuar completo mesmo com carry-out futuro');
   assert.equal(violation(boundary.compliance), false, 'dia exclusivamente da publicação seguinte não pode gerar violação atribuída à competência ativa');
   assert.equal(boundary.compliance.metrics.totalFlightHours, 10, 'KPI ativo deve ignorar horas do mês seguinte carregadas no PDF');
+
+  // Folgas do começo do mês: a escala nova começa no dia 4 e os dias 1 a 3 estão no fim da anterior.
+  const work = (day) => ({ date: civil(2032, 2, day), type: 'CRM', pairingCode: 'CRM', dutyReport: '08:00', dutyDebrief: '14:00', legs: [] });
+  const lateFeb = februaryRoster(0);
+  lateFeb.days = lateFeb.days.map((day, index) => [7, 8, 14, 15, 21, 22, 28, 29].includes(index + 1) ? day : work(index + 1)).slice(3);
+  const janTail = januaryRoster(0);
+  janTail.days.push({ ...off(civil(2032, 2, 1)), type: 'OTHER', pairingCode: 'DH' }, off(civil(2032, 2, 2)), off(civil(2032, 2, 3)));
+  const serve = (rosters, roster) => async (input) => {
+    const url = String(input);
+    if (url.startsWith('/api/rosters?')) return json({ ok: true, rosters });
+    if (url.includes('/api/rosters/jan-id')) return json({ ok: true, data: { roster, compliance: null, gym: [] } });
+    return json({ ok: false }, 404);
+  };
+  const daysOff = async (roster) => (await database.recomputeComplianceWithRegulatoryHistory(roster)).compliance.metrics;
+  const activeBefore = JSON.stringify(lateFeb);
+  globalThis.fetch = serve([febSummary, janSummary], janTail);
+  assert.equal((await daysOff(lateFeb)).totalDaysOff, 11, '8 folgas da escala nova + DH, DO e DO da anterior');
+  assert.equal((await daysOff(lateFeb)).totalDaysOff, 11, 'reabrir pelo resultado salvo não soma de novo');
+  assert.equal((await daysOff(clone(lateFeb))).totalDaysOff, 11, 'reimportar a mesma escala não duplica');
+  assert.equal(JSON.stringify(lateFeb), activeBefore, 'a escala ativa não recebe os dias da anterior');
+  const stale = clone(snapshotEntry().value);
+  stale.snapshotVersion = '1';
+  stale.compliance.metrics.totalDaysOff = 8;
+  localStorage.setItem(snapshotEntry().key, JSON.stringify(stale));
+  assert.equal((await daysOff(lateFeb)).totalDaysOff, 11, 'resultado salvo antes da correção é refeito');
+  const wholeFeb = clone(lateFeb);
+  wholeFeb.days = [...clone(janTail.days.slice(-3)), ...wholeFeb.days];
+  assert.equal((await daysOff(wholeFeb)).totalDaysOff, 11, 'reimportação já com os dias 1 a 3 não soma a escala anterior');
+  // Duas revisões da escala anterior: vale só a mais nova, em qualquer ordem da lista.
+  const janWork = clone(janTail);
+  janWork.days[janWork.days.length - 1] = work(3);
+  const revision = { ...janSummary, id: 'jan-new', checksum: 'jan-new', createdAt: '2032-02-02T12:00:00.000Z' };
+  for (const listed of [[febSummary, janSummary, revision], [revision, janSummary, febSummary]]) {
+    const opened = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith('/api/rosters?')) return json({ ok: true, rosters: listed });
+      const id = ['jan-new', 'jan-id'].find((value) => url.includes(`/api/rosters/${value}`));
+      if (!id) return json({ ok: false }, 404);
+      opened.push(id);
+      return json({ ok: true, data: { roster: id === 'jan-new' ? janWork : janTail, compliance: null, gym: [] } });
+    };
+    const revised = await daysOff(lateFeb);
+    assert.equal(revised.totalDaysOff, 10, 'a revisão mais nova diz trabalho no dia 3');
+    assert.equal(revised.daysOffYearEnd, 1, 'a DH fica identificada à parte');
+    assert.ok(!opened.includes('jan-id'), 'a revisão antiga nem é lida');
+  }
+  globalThis.fetch = serve([febSummary, { ...janSummary, crewId: 'BP87654321' }], { ...janTail, crewId: 'BP87654321' });
+  const otherCrew = await daysOff(lateFeb);
+  assert.equal(otherCrew.totalDaysOff, 8, 'escala de outra pessoa nunca completa a contagem');
+  assert.equal(otherCrew.daysOffMissingDates.length, 3);
+  globalThis.fetch = async () => json({ ok: false }, 503);
+  assert.deepEqual((await daysOff(lateFeb)).daysOffMissingDates, ['01/02/2032', '02/02/2032', '03/02/2032'], 'sem conexão a contagem fica incompleta');
 
   globalThis.fetch = async (input) => {
     const url = String(input);

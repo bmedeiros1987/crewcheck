@@ -1,21 +1,51 @@
 # Android store release
 
-Current correction release: **14.4.11** — P0 Roster Integrity Guard / midnight APZ continuity.
+Current build-only label: **14.4.11** — existing P0 Roster Integrity Guard / midnight APZ continuity.
 
 The terminal canonical preparation step applies `release-policy.json` after all legacy patches.
 The web version is independent of Android store version codes. Increment all applicable codes
 before each new upload; codes are unique across phone and Wear because they share a package.
 Known floors are a conservative snapshot, not a substitute for live Play validation.
+The shared-package floor 144159 records the latest supplied read-only QA snapshot:
+mobile 144158 is already used, and 144159 belongs to an existing open-test draft.
+This is an observed lower bound, not a complete current inventory or a reservation.
+Historical candidate 144157 and the uncertain 144156 draft remain historical evidence;
+this preparation does not resolve or replace any existing draft.
 
 | Artifact | Package | Code | Track |
 | --- | --- | --- | --- |
-| Mobile | com.crewcheck.app | 144110 | qa (internal testing) |
-| CrewWatch | com.crewcheck.app | 144111 | wear:qa |
+| Mobile | com.crewcheck.app | 144160 | qa (internal testing) |
+| CrewWatch | com.crewcheck.app | 144161 | wear:qa |
 | Watch face (WFF 1) | com.crewcheck.watch.app | 144112 | wear:qa |
 
 All target API 36. Minimum APIs remain 26/30/33. The resource-only WFF 1 face requires
 Wear OS 4; the companion remains compatible with Wear OS 3. The phone and companion
 retain their existing shared application ID and signing key for Data Layer compatibility.
+
+## Provisional build-only preparation
+
+Mobile 144160 and Wear 144161 are distinct provisional build codes above that observed
+shared-package floor. Neither code is confirmed free or reserved in Play. Watch face 144112
+and its package policy are unchanged; its current Play maximum has not been verified.
+No Watch Face upload or new code is selected by this change.
+
+Use the existing `Android signed store bundles` workflow only for build/validation,
+with `publish_internal_drafts=false` (also the default for manual dispatch). Normal PR
+builds already follow this build-only path. Live allocation and publication must remain
+skipped. The terminal `prepare.mjs` consumes this policy and updates generated Gradle
+versions; editing Gradle alone is not the source of truth. No workflow, allocator,
+journal, signing identity, native functionality or publication guard is changed here.
+
+Review the exact source/CI, then verify the resulting three AABs, effective manifests,
+signatures, `release-report.json`, `resolved-release-policy.json` and checksums. A green
+build establishes artifact correctness against this policy, not store eligibility,
+unused codes, physical-device behavior or resolution of policy findings.
+
+A final submission still requires a fresh complete package/track inventory, preserved
+drafts and review state, reviewed durable shared-package reservation/all-writer
+coordination and allocation before the final build. Keep the existing live shared-package
+writer guards OFF until those dependencies are proven. Do not use these provisional
+artifacts to bypass allocation or the mixed mobile/Wear/declaration review.
 
 ## CrewLife and policy rejection
 
@@ -65,3 +95,43 @@ the publisher.
 
 References: https://developer.android.com/health-and-fitness/health-connect/publish
 and https://developers.google.com/android-publisher/tracks.
+
+## Mobile-only preparation — publication remains disabled
+
+Recovery reuses the existing PR929; see [RECOVERY-HISTORY.md](RECOVERY-HISTORY.md)
+for verified upload history, intentional safety changes and exact enablement prerequisites.
+
+`mobile-only-internal.yml` accepts a full reviewed current-main merge SHA and its merged
+PR number. Exact Android/web main CI and phone/watch bridge PR-head CI must pass.
+The controller and source must receive independent review before execution. The
+existing bridge workflow now includes release-controller paths, so a controller PR
+cannot silently lack its mandatory bridge evidence.
+
+With publish=false, the workflow builds only `:app:assembleRelease :app:bundleRelease`.
+It does not read a Play credential, allocate a live version or open an edit. Exported
+artifacts use the policy version for build identification only and explicitly record
+`playSubmissionAllowed=false` and policy-only allocation. Both actual manifests,
+signatures and upload certificate must pass; provenance includes source PR/SHA,
+main/bridge CI, controller/run IDs and checksums. A build label is not an unused code.
+
+With publish=true, an initial step refuses execution before checkout or secrets.
+The CLI independently refuses live allocation and publication without a reviewed
+journal. No backend is configured and no store publication is enabled by this patch.
+A future publisher must consume approved immutable bytes instead of rebuilding on a
+second dispatch, reserve the shared package durably, allocate above all live phone/Wear
+codes and reconcile old edits/reviews before any mutation. The joint Android publisher
+is not a mobile-only shortcut. Do not remove the manual publication safety regression.
+
+An APK signed by the upload key is not established as compatible with Play App Signing
+installations. Compare the public app-signing certificate and verify an in-place update
+retains data before APK distribution. Otherwise use an authorized Play-delivered update;
+do not rotate keys, clear data or change package IDs. Production eligibility and current
+credential/lifecycle state remain unknown. The user's production/internal-fallback
+preference does not bypass code, review, durable-receipt or coordination gates.
+
+The follow-up in the same PR includes `artifact_consumer.py` (offline local ZIP
+verification) and `mysql_journal.mjs` (inactive existing-pool adapter and commit
+coordinator). See [EXISTING-JOURNAL-OPTIONS.md](EXISTING-JOURNAL-OPTIONS.md) for tested
+components, current wiring gaps and exact existing-access choices. Neither component
+is wired to the store publisher. The previous preparation-only approval does not
+cover this follow-up; its complete new HEAD requires independent review.

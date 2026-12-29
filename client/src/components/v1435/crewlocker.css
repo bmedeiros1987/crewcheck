@@ -7,4 +7,4 @@ html[data-crew-theme="light"] .cc-locker-shell{--bg:#eef6ff;--card:#fff;--ink:#0
 @media(max-width:900px){.cc-locker-list article{grid-template-columns:auto minmax(0,1fr)}.cc-validity-editor .actions{flex-wrap:wrap}}
 @media(max-width:520px){.cc-locker-list article{grid-template-columns:minmax(0,1fr)}.cc-validity-editor{padding:10px}.cc-validity-editor .actions button{width:auto;flex:1}.cc-validity-editor li button{margin:8px 0;max-width:100%}.cc-locker-shell input,.cc-locker-shell select{min-width:0;max-width:100%}}
 
-.cc-validity-editor .actions{display:flex;flex-wrap:wrap;gap:8px}.cc-validity-editor .actions button{width:auto;min-width:44px;flex:0 1 auto;padding:10px 14px}
+.cc-validity-editor .actions{display:flex;flex-wrap:wrap;gap:8px}.cc-validity-editor .actions button{width:auto;min-width:44px;min-height:44px;padding:10px 14px}

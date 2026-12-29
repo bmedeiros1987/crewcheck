@@ -1,19 +1,42 @@
+import { createOagRadarSource } from './server/oag-radar.mjs';
+import { oagRadarAccess, runOagRadarRoute } from './server/oag-radar-route.mjs';
+import { oagSequencePublicProjection } from './server/oag-airlabs-sequence.mjs';
+import { radarAttemptDiagnostics } from './server/radar-attempt-diagnostics.mjs';
+import { runCiriumFlightAwareSequence, sequentialRadarProjection } from './server/radar-sequential.mjs';
+import { configureRadarPaidSources } from './server/radar-paid-sources.mjs';
+import { AIRLABS_KEYS, createRadarQuota } from './server/radar-quota.mjs';
+import { formatWeatherNoticeDetails } from './shared/weatherNoticeDetails.mjs';
+import { buildCanonicalRosterEvents } from './server/concierge/generated/canonicalRoster.mjs';
+import { customGateSourceUpdate } from './server/gate-source-update.mjs';
+import { selectAeroDataBoxOccurrence } from './server/aerodatabox-occurrence.mjs';
+import { selectAviationstackOccurrence } from './server/aviationstack-occurrence.mjs';
+import { radarOperationalConflicts, radarFieldEvidenceGaps, verifiedRadarFields, radarEvidenceGapLabel, RADAR_FIELD_FRESH_MS, retainAgreeingRadarGateProof, radarDepartureEvidence } from './shared/radar-field-evidence.mjs';
+import { gateQueryDay, findPublishedGateOccurrence, findPublishedGateLeg, publishedGateDate, gateQuerySuppressed, originFlightDate, radarResultDecision } from './shared/gate-query-day.mjs';
+import { parseManualFlightQuery, matchManualFlightQuery } from './shared/concierge-flight-query.mjs';
+import {verifiedMysqlTls} from './server/mysql-verified-tls.mjs';
+import {assertNotProtectedReleaseKey} from './server/release-journal/namespace.mjs';
+import { defaultCiriumRadarOptions, ciriumRadarInjectionEnabled, ciriumRadarRegistration, ciriumRadarIdentity, runCiriumRadarInjection, ciriumRadarProjection } from './server/cirium-radar-injection.mjs';
 import { weatherCanaryRecipientHash, weatherConsentCommand, sameWeatherCanaryConsent, writeWeatherCanaryConsent, weatherMonitorSettings, weatherMonitorReadiness, weatherCanaryConsent, createWeatherCanaryPolicy, findWeatherCanarySnapshots, acquireWeatherCanaryLease } from './server/weather/monitor-readiness.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluateCriticalWeatherDelivery } from './server/weather/critical-observation.mjs';
+import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from './server/weather/critical-observation.mjs';
 import './server/telegram-fast-ack.mjs';
+import { createDownloadRelay } from './server/download-relay.mjs';
 import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
+import { loadOwnedPlatformRoster } from './server/platform.mjs';
 import { handleV139Route, handleV139Telegram } from './server/v139/index.mjs';
 import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } from './server/v1396/infobip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(__dirname, 'dist');
 const port = Number(process.env.PORT || 4173);
+// Create Radar adapters outside the legacy live-location source preparation anchor.
+const radarQuota = createRadarQuota({ pool: () => conciergeDbPool() });
+const oagRadarSource = createOagRadarSource({ pool: () => conciergeDbPool() });
 const radarHealth = new Map();
 
 // CrewCheck Reliability crash guard — logs only sanitized messages.
@@ -48,8 +71,14 @@ function buildFlightContext(value) {
   if (/^JJ\d+$/i.test(raw)) icao = `TAM${raw.replace(/^JJ/i, '')}`;
   return { raw, iata, icao, flightAware: icao };
 }
-function publicRadarPayload(item = {}) {
+function publicRadarPayload(item = {}, now = Date.now()) {
+  if (item.querySuppressed) return gateQuerySuppressed({reason:item.queryReason || 'source-unverified'});
   return {
+    // Unproven gate/status/registration carry a fixed reason; proof itself stays in gateUpdate.
+    ...radarFieldEvidenceGaps(item, now),
+    ...ciriumRadarProjection(item),
+    ...(item.radarRouting ? sequentialRadarProjection(item) : {}),
+    ...(typeof oagSequencePublicProjection==='function' ? oagSequencePublicProjection(item,now) : {}),
     ok: Boolean(item.ok),
     configured: Boolean(item.configured),
     flight: firstKnown(item.flight, item.ident),
@@ -57,6 +86,14 @@ function publicRadarPayload(item = {}) {
     gate: firstKnown(item.gate),
     terminal: firstKnown(item.terminal),
     departure: firstKnown(item.departure),
+    departureEvidence: radarDepartureEvidence(item, now),
+    // Public key of the answering source, so the app can name a reported gate.
+    ...(['flightaware', 'custom', 'aviationstack', 'airlabs', 'aerodatabox', 'cirium-sky', 'cirium-flex', 'oag'].includes(item.provider) ? { provider: item.provider } : {}),
+    scheduledDepartureUtc: item.scheduledDepartureUtc,
+    sourceReceivedAt: item.sourceReceivedAt,
+    ...(item.gateEvidenceReceivedAt !== undefined ? { gateEvidenceReceivedAt: item.gateEvidenceReceivedAt } : {}),
+    gateUpdate: item.gateUpdate?.provider === 'custom' ? item.gateUpdate : null,
+    operationalConflicts: Array.isArray(item.operationalConflicts) ? item.operationalConflicts.filter(field => ['gate','status','registration'].includes(field)) : [],
     arrival: firstKnown(item.arrival),
     origin: firstKnown(item.origin),
     destination: firstKnown(item.destination),
@@ -65,7 +102,7 @@ function publicRadarPayload(item = {}) {
     latencyMs: Number(item.latencyMs || 0),
     quality: Number(item.quality || item.score || 0),
     alternatives: Number(item.alternatives || 0),
-    message: firstKnown(item.message, item.ok ? 'Radar atualizado.' : 'Radar aguardando fonte operacional.'),
+    message: item.ok ? 'Resposta da fonte recebida; confirmação operacional depende da evidência de cada campo.' : firstKnown(item.message, 'Radar aguardando fonte operacional.'),
   };
 }
 function scoreRadar(item = {}, ctx = {}) {
@@ -89,13 +126,70 @@ function scoreRadar(item = {}, ctx = {}) {
   if (item.cancelled) score += 8;
   return Math.max(0, Math.min(100, score));
 }
-async function jsonFetch(url, options = {}, timeoutMs = 2200) {
+async function jsonFetch(url, options = {}, timeoutMs = 2200, radarProvider = '', identity, health = radarProvider) {
+  const tracked = ['flightaware','custom','aviationstack','airlabs','aerodatabox'].includes(radarProvider);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let reported = false;
+  const report = value => {
+    if (tracked && !reported) { reported = true; radarAttemptDiagnostics.result(radarProvider, value, radarResultDecision(value, identity, Date.now())); }
+    return value;
+  };
   try {
-    const response = await fetch(url, { ...options, signal: controller.signal });
-    const payload = await response.json().catch(() => null);
-    return { response, payload };
+    if (tracked) radarAttemptDiagnostics.transport(radarProvider, 'attempt');
+    let response;
+    try { response = await fetch(url, { ...options, signal: controller.signal }); }
+    catch (error) {
+      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : 'transport'); noteProviderError(health); }
+      throw error;
+    }
+    if (tracked) {
+      radarAttemptDiagnostics.transport(radarProvider, 'http', response.status);
+      markProvider(health, response.ok, response.status);
+    }
+    const payload = await response.json().catch((error) => {
+      if (tracked) { radarAttemptDiagnostics.transport(radarProvider, controller.signal.aborted ? 'timeout' : error?.name === 'SyntaxError' ? 'invalid-json' : 'transport'); noteProviderError(health); }
+      return null;
+    });
+    // The following two providers document JSON errors (even on HTTP 200).
+    // Retain only fixed categories, never error messages, request bodies or headers.
+    // Longer backoff cannot be cancelled by an already in-flight success.
+    if (radarProvider === 'aviationstack' || radarProvider === 'airlabs') {
+      const code = payload?.error?.code;
+      let kind = null;
+      let waitMs = 30_000;
+      if (radarProvider === 'aviationstack') {
+        switch (code) {
+          case 'rate_limit_reached': kind = 'rate-limit'; waitMs = 60_000; break;
+          case 'daily_usage_limit_reached': kind = 'daily-quota'; waitMs = 6 * 3_600_000; break;
+          case 'usage_limit_reached': kind = 'monthly-quota'; waitMs = 24 * 3_600_000; break;
+        }
+      } else {
+        switch (code) {
+          case 'minute_limit_exceeded': kind = 'rate-limit'; waitMs = 60_000; break;
+          case 'hour_limit_exceeded': kind = 'hourly-quota'; waitMs = 3_600_000; break;
+          case 'month_limit_exceeded': kind = 'monthly-quota'; waitMs = 24 * 3_600_000; break;
+          case 'unknown_api_key': case 'expired_api_key': kind = 'access-error'; waitMs = 3_600_000; break;
+          case 'not_found': kind = 'no-data'; break;
+          case 'wrong_params': case 'unknown_method': kind = 'request-error'; break;
+          case 'internal_error': kind = 'upstream-error'; break;
+        }
+      }
+      if (response.status === 429 && kind !== 'rate-limit' && !kind?.includes('quota')) { kind = 'limit-unknown'; waitMs = 5 * 60_000; }
+      if (!kind && (response.status === 401 || response.status === 403)) { kind = 'access-error'; waitMs = 3_600_000; }
+      if (!kind && payload?.error) kind = 'application-error';
+      if (!kind && !response.ok) kind = 'http-error';
+      if (kind) {
+        // Retry-After only lengthens suppression and is never returned or logged.
+        const retry = response.headers?.get?.('retry-after');
+        if (typeof retry === 'string' && (response.status === 429 || kind.includes('quota') || kind === 'rate-limit')) {
+          const delay = /^\d{1,10}$/.test(retry.trim()) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+          if (Number.isFinite(delay) && delay > 0) waitMs = Math.max(waitMs, Math.min(delay, 24 * 3_600_000));
+        }
+        markProvider(health, false, response.status, kind, waitMs);
+      }
+    }
+    return { response, payload, report };
   } finally {
     clearTimeout(timer);
   }
@@ -106,25 +200,41 @@ function providerAvailable(name, keys) {
   const state = radarHealth.get(name);
   if (!state) return true;
   const now = Date.now();
-  if (state.lastOk && now - state.lastOk < 10 * 60_000) return true;
-  if (state.lastFail && now - state.lastFail < 30_000) return false;
+  // An already in-flight success cannot cancel the fixed failure cooldown.
+  if ((state.lastFail && now - state.lastFail < 30_000) || (state.cooldownUntil && now < state.cooldownUntil)) return false;
   return true;
 }
-function markProvider(name, ok) {
+function markProvider(name, ok, httpStatus, kind, waitMs) {
   const state = radarHealth.get(name) || {};
   if (ok) state.lastOk = Date.now();
-  else state.lastFail = Date.now();
+  else {
+    state.lastFail = Date.now();
+    if (kind && Number.isFinite(waitMs)) {
+      state.lastProviderErrorKind = kind;
+      state.cooldownUntil = Math.max(state.cooldownUntil || 0, state.lastFail + waitMs);
+    }
+  }
+  if (Number.isInteger(httpStatus)) state.lastHttpStatus = httpStatus;
+  radarHealth.set(name, state);
+}
+// Admin diagnostics only: whether each source was actually called and how it answered.
+function noteProviderError(name) {
+  const state = radarHealth.get(name) || {};
+  state.lastError = Date.now();
+  state.lastFail = state.lastError;
   radarHealth.set(name, state);
 }
 function normalizeFlightAwareFlight(row = {}, ctx) {
   return {
     ok: true,
     configured: true,
-    flight: firstKnown(row.ident, row.fa_flight_id, ctx.icao),
-    status: firstKnown(row.status, row.cancelled ? 'Cancelado' : '', row.progress_percent === 100 ? 'Finalizado' : '', 'Monitorando'),
+    flight: firstKnown(row.ident, row.fa_flight_id),
+    status: firstKnown(row.status, row.cancelled ? 'Cancelado' : '', row.progress_percent === 100 ? 'Finalizado' : ''),
     gate: firstKnown(row.gate_origin, row.departure_gate),
     terminal: firstKnown(row.terminal_origin, row.departure_terminal),
+    scheduledDepartureUtc: firstKnown(row.scheduled_out, row.filed_departure_time),
     departure: firstKnown(row.estimated_out, row.actual_out, row.scheduled_out, row.filed_departure_time),
+    departureReported: firstKnown(row.estimated_out, row.actual_out),
     arrival: firstKnown(row.estimated_in, row.actual_in, row.scheduled_in, row.filed_arrival_time),
     origin: firstKnown(row.origin?.code_iata, row.origin?.code, row.origin?.airport_code),
     destination: firstKnown(row.destination?.code_iata, row.destination?.code, row.destination?.airport_code),
@@ -135,75 +245,93 @@ function normalizeFlightAwareFlight(row = {}, ctx) {
   };
 }
 async function providerFlightAware(ctx, timeoutMs) {
+  // FlightAware is not licensed for distribution to end users: no transport from any entry
+  // point (HTTP, Concierge, legacy race) without the exact permission, and with the paid Flex
+  // routing on only through its budget guard (ledger reservation and admission already done).
+  if (process.env.RADAR_FLIGHTAWARE_FALLBACK_ENABLED !== 'true'
+    || (process.env.CIRIUM_FLEX_RADAR_ENABLED === 'true' && ctx?.flightAwareBudgetGranted !== true)) return null;
   const key = envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY']);
   if (!key || !providerAvailable('flightaware', ['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) return null;
   const started = Date.now();
   const url = `https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(ctx.flightAware)}?max_pages=1`;
-  const { response, payload } = await jsonFetch(url, { headers: { accept: 'application/json', 'x-apikey': key } }, timeoutMs);
+  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json', 'x-apikey': key } }, timeoutMs, 'flightaware', ctx?.gateQueryEvidence);
   if (!response.ok) {
-    markProvider('flightaware', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional configurada, mas sem dados agora.' };
+    markProvider('flightaware', false, response.status);
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional configurada, mas sem dados agora.' });
   }
-  const flights = Array.isArray(payload?.flights) ? payload.flights : [];
+  const sourceFlights = Array.isArray(payload?.flights) ? payload.flights : [];
+  // Reuse #1143's response-owned occurrence filter on the existing production path.
+  const exactFlights = ctx.gateQueryEvidence ? sourceFlights.filter(item => radarResultDecision(normalizeFlightAwareFlight(item, ctx), ctx.gateQueryEvidence, Date.now()).allowed) : null;
+  const flights = exactFlights ? exactFlights.length === 1 ? exactFlights : [] : sourceFlights;
   const row = flights.find((item) => !item.cancelled && !item.actual_in) || flights[0];
   if (!row) {
-    markProvider('flightaware', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' };
+    // Successful no-data/ambiguity is not a provider outage.
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' });
   }
   markProvider('flightaware', true);
-  return { ...normalizeFlightAwareFlight(row, ctx), latencyMs: Date.now() - started };
+  return report({ ...normalizeFlightAwareFlight(row, ctx), latencyMs: Date.now() - started });
 }
 async function providerCustom(ctx, timeoutMs, origin, destination) {
   const template = envAny(['CREWCHECK_FLIGHT_STATUS_URL']);
-  if (!template) return null;
+  if (!template || !providerAvailable('custom', ['CREWCHECK_FLIGHT_STATUS_URL'])) return null;
   const started = Date.now();
   const apiUrl = template
     .replaceAll('{flight}', encodeURIComponent(ctx.iata || ctx.raw))
     .replaceAll('{flight_icao}', encodeURIComponent(ctx.icao || ctx.raw))
     .replaceAll('{origin}', encodeURIComponent(origin || ''))
     .replaceAll('{destination}', encodeURIComponent(destination || ''));
-  const { response, payload } = await jsonFetch(apiUrl, { headers: { accept: 'application/json' } }, timeoutMs);
-  if (!response.ok) return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte configurável sem dados agora.' };
-  return {
+  const { response, payload, report = value => value } = await jsonFetch(apiUrl, { headers: { accept: 'application/json' } }, timeoutMs, 'custom', ctx?.gateQueryEvidence);
+  if (!response.ok) return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte configurável sem dados agora.' });
+  return report({
     ok: true,
     configured: true,
-    flight: firstKnown(payload?.flight, payload?.flight_iata, payload?.flight_icao, ctx.iata),
+    flight: firstKnown(payload?.flight, payload?.flight_iata, payload?.flight_icao),
     status: firstKnown(payload?.status, payload?.flight_status, 'Monitorando'),
     gate: firstKnown(payload?.gate, payload?.departure?.gate),
+    gateUpdate: payload?.departureGateUpdate?.schema === 'crewcheck.departure-gate-update.v1' ? customGateSourceUpdate(payload) : null,
     terminal: firstKnown(payload?.terminal, payload?.departure?.terminal),
+    scheduledDepartureUtc: firstKnown(payload?.scheduledDepartureUtc, payload?.departure?.scheduled),
     departure: firstKnown(payload?.departure?.estimated, payload?.departure?.actual, payload?.departure?.scheduled, payload?.departure),
     arrival: firstKnown(payload?.arrival?.estimated, payload?.arrival?.actual, payload?.arrival?.scheduled, payload?.arrival),
-    origin: firstKnown(payload?.origin, payload?.departure?.iata, origin),
-    destination: firstKnown(payload?.destination, payload?.arrival?.iata, destination),
+    origin: firstKnown(payload?.origin, payload?.departure?.iata),
+    destination: firstKnown(payload?.destination, payload?.arrival?.iata),
     aircraft: firstKnown(payload?.aircraft, payload?.aircraft?.iata, payload?.aircraft?.icao),
     registration: firstKnown(payload?.registration, payload?.aircraft?.registration),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
-  };
+  });
 }
 async function providerAviationstack(ctx, timeoutMs) {
   const key = envAny(['AVIATIONSTACK_API_KEY']);
-  if (!key || !providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY'])) return null;
+  if (!key) return null;
+  return radarQuota.run('aviationstack', ctx?.gateQueryEvidence, {
+    force: ctx?.radarForce === true,
+    ready: () => providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY']),
+    call: () => requestAviationstack(ctx, timeoutMs, key),
+  });
+}
+async function requestAviationstack(ctx, timeoutMs, key) {
   const started = Date.now();
   const url = `https://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(key)}&flight_iata=${encodeURIComponent(ctx.iata)}`;
-  const { response, payload } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs);
-  if (!response.ok) {
-    markProvider('aviationstack', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' };
+  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'aviationstack', ctx?.gateQueryEvidence);
+  if (!response.ok || payload?.error) {
+    markProvider('aviationstack', false, response.status);
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   }
-  const row = Array.isArray(payload?.data) ? payload.data[0] : null;
+  const row = selectAviationstackOccurrence(payload, ctx?.gateQueryEvidence);
   if (!row) {
-    markProvider('aviationstack', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' };
+    // As in AeroDataBox: a valid response without this occurrence is not a provider failure.
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' });
   }
   markProvider('aviationstack', true);
-  return {
+  return report({
     ok: true,
     configured: true,
-    flight: firstKnown(row.flight?.iata, row.flight?.icao, ctx.iata),
+    flight: firstKnown(row.flight?.iata, row.flight?.icao),
     status: firstKnown(row.flight_status, 'Monitorando'),
     gate: firstKnown(row.departure?.gate),
     terminal: firstKnown(row.departure?.terminal),
+    scheduledDepartureUtc: firstKnown(row.departure?.scheduled),
     departure: firstKnown(row.departure?.estimated, row.departure?.actual, row.departure?.scheduled),
     arrival: firstKnown(row.arrival?.estimated, row.arrival?.actual, row.arrival?.scheduled),
     origin: firstKnown(row.departure?.iata, row.departure?.icao),
@@ -212,28 +340,82 @@ async function providerAviationstack(ctx, timeoutMs) {
     registration: firstKnown(row.aircraft?.registration),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
-  };
+  });
 }
 async function providerAirLabs(ctx, timeoutMs) {
-  const key = envAny(['AIRLABS_API_KEY']);
-  if (!key || !providerAvailable('airlabs', ['AIRLABS_API_KEY'])) return null;
+  // A configured key is not proof of independent entitlement: the reserve stays off until
+  // the operator has verified each subscription and turned on both flags.
+  const reservesAllowed = process.env.AIRLABS_RESERVES_ENABLED === 'true'
+    && process.env.AIRLABS_RESERVES_INDEPENDENT_QUOTAS === 'true';
+  const configured = reservesAllowed ? AIRLABS_KEYS.slice(0, 2) : AIRLABS_KEYS.slice(0, 1);
+  const seen = new Set();
+  const keys = configured.map(item => ({ ...item, value: envAny([item.env]) })).filter(item => {
+    if (!item.value || seen.has(item.value)) return false;
+    seen.add(item.value); return true;
+  });
+  if (!keys.length) return null;
+  // Share ONE deadline across the sequential credentials. If the surrounding race has
+  // already settled, a spare must not start, including after async quota reservation.
+  const started = Date.now();
+  const deadline = Math.min(started + timeoutMs, Number.isFinite(ctx?.radarDeadline) ? ctx.radarDeadline : Infinity);
+  const canContinue = () => Date.now() < deadline && (typeof ctx?.radarCanContinue !== 'function' || ctx.radarCanContinue() === true);
+  // Shared answer, refresh interval and quota: never call the source outside this guard.
+  let transportStarted=false;
+  return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }, index) => ({
+    provider,
+    ready: () => canContinue() && providerAvailable(provider, [env]),
+    // `notSent` gives the reservation back: only for exits where no request has started.
+    call: async notSent => {
+      if (!canContinue()) return notSent;
+      if(typeof ctx?.radarBeforeTransport==='function'){
+        try{if(await ctx.radarBeforeTransport()!==true)return notSent;}catch{return notSent;}
+        if(!canContinue())return notSent;
+      }
+      const remaining = deadline - Date.now();
+      // Reserve time only for spares that can currently leave. Configured
+      // credentials in cooldown must not take time away from a working key.
+      const eligibleSpareCount = keys.slice(index + 1).filter(item => providerAvailable(item.provider, [item.env])).length;
+      const slice = Math.floor(remaining / (1 + eligibleSpareCount));
+      if(slice<100)return notSent; // Too short for any answer: do not spend the quota on it.
+      transportStarted=true;
+      return requestAirLabs(ctx, slice, value, provider);
+    },
+  })), ctx?.radarForce === true).then(result=>result && ctx?.radarMaxKeys===2
+    ? {...result,provider:'airlabs',networkAttempted:transportStarted,...(typeof result.cached==='boolean'?{cached:result.cached}:{})}
+    : result);
+}
+async function requestAirLabs(ctx, timeoutMs, key, health) {
   const started = Date.now();
   const url = `https://airlabs.co/api/v9/flight?flight_iata=${encodeURIComponent(ctx.iata)}&api_key=${encodeURIComponent(key)}`;
-  const { response, payload } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs);
+  const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json' } }, timeoutMs, 'airlabs', ctx?.gateQueryEvidence, health);
   if (!response.ok || payload?.error) {
-    markProvider('airlabs', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' };
+    markProvider(health, false, response.status);
+    // Another key would get the same answer to an unknown flight or a wrong request.
+    const tryNext = !['not_found', 'wrong_params', 'unknown_method'].includes(payload?.error?.code);
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.', ...(tryNext ? { tryNext } : {}) });
   }
+  // jsonFetch returns null when a successful HTTP response cannot be read or
+  // parsed (including a body timeout). That is a transport failure, not a
+  // definitive "flight not found"; let the next key use only remaining time.
+  if (payload == null) return report({ ok: false, configured: true, tryNext: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   const row = payload?.response || payload;
-  markProvider('airlabs', true);
-  return {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
+  markProvider(health, true);
+  // Only the explicitly UTC-named field can omit its zone suffix. Never
+  // reinterpret dep_time (origin-local), estimated or actual clocks as UTC.
+  const namedUtc = typeof row.dep_time_utc === 'string' ? row.dep_time_utc.trim() : row.dep_time_utc;
+  const scheduledUtc = typeof namedUtc === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?$/.test(namedUtc)
+    ? namedUtc.replace(' ', 'T') + 'Z' : namedUtc;
+  return report({
     ok: true,
     configured: true,
-    flight: firstKnown(row.flight_iata, row.flight_icao, ctx.iata),
+    flight: firstKnown(row.flight_iata, row.flight_icao),
     status: firstKnown(row.status, 'Monitorando'),
     gate: firstKnown(row.dep_gate),
     terminal: firstKnown(row.dep_terminal),
+    scheduledDepartureUtc: firstKnown(scheduledUtc, row.dep_time),
     departure: firstKnown(row.dep_estimated, row.dep_actual, row.dep_time),
+    departureReported: firstKnown(row.dep_estimated, row.dep_actual),
     arrival: firstKnown(row.arr_estimated, row.arr_actual, row.arr_time),
     origin: firstKnown(row.dep_iata, row.dep_icao),
     destination: firstKnown(row.arr_iata, row.arr_icao),
@@ -241,34 +423,44 @@ async function providerAirLabs(ctx, timeoutMs) {
     registration: firstKnown(row.reg_number),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
-  };
+  });
 }
 async function providerAeroDataBox(ctx, timeoutMs) {
   const key = envAny(['AERODATABOX_API_KEY']);
-  if (!key || !providerAvailable('aerodatabox', ['AERODATABOX_API_KEY'])) return null;
+  if (!key) return null;
+  return radarQuota.run('aerodatabox', ctx?.gateQueryEvidence, {
+    force: ctx?.radarForce === true,
+    ready: () => providerAvailable('aerodatabox', ['AERODATABOX_API_KEY']),
+    call: () => requestAeroDataBox(ctx, timeoutMs, key),
+  });
+}
+async function requestAeroDataBox(ctx, timeoutMs, key) {
   const started = Date.now();
   const host = envAny(['AERODATABOX_RAPIDAPI_HOST']) || 'aerodatabox.p.rapidapi.com';
   const template = envAny(['AERODATABOX_URL_TEMPLATE']) || `https://${host}/flights/number/{flight}?withAircraftImage=false&withLocation=false`;
   const apiUrl = template.replaceAll('{flight}', encodeURIComponent(ctx.iata)).replaceAll('{flight_icao}', encodeURIComponent(ctx.icao));
-  const { response, payload } = await jsonFetch(apiUrl, { headers: { accept: 'application/json', 'x-rapidapi-key': key, 'x-rapidapi-host': host } }, timeoutMs);
+  const { response, payload, report = value => value } = await jsonFetch(apiUrl, { headers: { accept: 'application/json', 'x-rapidapi-key': key, 'x-rapidapi-host': host } }, timeoutMs, 'aerodatabox', ctx?.gateQueryEvidence);
   if (!response.ok) {
-    markProvider('aerodatabox', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' };
+    markProvider('aerodatabox', false, response.status);
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Fonte operacional sem resposta agora.' });
   }
-  const row = Array.isArray(payload) ? payload[0] : Array.isArray(payload?.items) ? payload.items[0] : payload;
+  const row = selectAeroDataBoxOccurrence(payload, ctx.gateQueryEvidence);
   if (!row) {
-    markProvider('aerodatabox', false);
-    return { ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' };
+    // A valid response without this exact occurrence is not a provider failure:
+    // backing off here would skip AeroDataBox for every other flight.
+    return report({ ok: false, configured: true, latencyMs: Date.now() - started, message: 'Voo não localizado na fonte operacional.' });
   }
   markProvider('aerodatabox', true);
-  return {
+  return report({
     ok: true,
     configured: true,
-    flight: firstKnown(row.number, row.flightNumber, ctx.iata),
+    flight: firstKnown(row.number, row.flightNumber),
     status: firstKnown(row.status, row.statusCode, 'Monitorando'),
     gate: firstKnown(row.departure?.gate),
     terminal: firstKnown(row.departure?.terminal),
+    scheduledDepartureUtc: firstKnown(row.departure?.scheduledTime?.utc, row.departure?.scheduledTime?.local),
     departure: firstKnown(row.departure?.revisedTime?.local, row.departure?.predictedTime?.local, row.departure?.scheduledTime?.local),
+    departureReported: firstKnown(row.departure?.revisedTime?.local, row.departure?.predictedTime?.local),
     arrival: firstKnown(row.arrival?.revisedTime?.local, row.arrival?.predictedTime?.local, row.arrival?.scheduledTime?.local),
     origin: firstKnown(row.departure?.airport?.iata, row.departure?.airport?.icao),
     destination: firstKnown(row.arrival?.airport?.iata, row.arrival?.airport?.icao),
@@ -276,47 +468,100 @@ async function providerAeroDataBox(ctx, timeoutMs) {
     registration: firstKnown(row.aircraft?.reg),
     latencyMs: Date.now() - started,
     message: 'Radar atualizado.',
-  };
+  });
 }
 function configuredProviders() {
   return [
+    ciriumRadarRegistration(),
     { key: 'flightaware', available: Boolean(envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) },
     { key: 'custom', available: Boolean(envAny(['CREWCHECK_FLIGHT_STATUS_URL'])) },
     { key: 'aviationstack', available: Boolean(envAny(['AVIATIONSTACK_API_KEY'])) },
-    { key: 'airlabs', available: Boolean(envAny(['AIRLABS_API_KEY'])) },
+    ...AIRLABS_KEYS.map(({ provider, env }) => ({ key: provider, available: Boolean(envAny([env])) })).filter((item) => item.key === 'airlabs' || item.available),
     { key: 'aerodatabox', available: Boolean(envAny(['AERODATABOX_API_KEY'])) },
   ];
 }
-async function runRadarRace(ctx, origin, destination) {
+async function runRadarRace(ctx, origin, destination, scheduledDeparture = '') {
+  // Trusted caller must derive this occurrence from the authorized published roster.
+  const evidence = ctx.gateQueryEvidence;
+  scheduledDeparture = evidence?.scheduledDepartureUtc || ''; // Never device time/URL override.
+  const decision = gateQueryDay(evidence);
+  if (!decision.allowed || evidence?.origin !== origin || evidence?.destination !== destination || evidence?.flight !== ctx.raw)
+    return gateQuerySuppressed(decision.allowed ? { reason: 'occurrence-unverified' } : decision);
+  // The new opt-in route owns this request; NEVER launch the legacy provider race as well.
+  if (ctx.oagRadarAccess && typeof runOagRadarRoute==='function') {
+    const result=await runOagRadarRoute({ctx,source:oagRadarSource,
+      // Only a merged multi-key quota guard can serve the ordered fallback. The
+      // owner canary never reaches it; the adapter re-admits after reservation.
+      airlabs:typeof radarQuota!=='undefined'&&typeof radarQuota.runKeys==='function'
+        ? async ({deadline,admit}) => providerAirLabs({...ctx,radarForce:false,radarMaxKeys:2,
+          radarDeadline:deadline,radarCanContinue:()=>Date.now()<deadline,radarBeforeTransport:admit},
+          Math.max(1,deadline-Date.now())) : null});
+    if(result)return publicRadarPayload(result);
+    return gateQuerySuppressed({reason:'source-unavailable'});
+  }
+  if (ciriumRadarInjectionEnabled(ctx.ciriumRadarOptions)) {
+    let result;
+    const options = ctx.ciriumRadarOptions;
+    if (options.sequential === true || options.flightAwareFallback === true) {
+      // Paid routing (Cirium Flex) selects the sequence by itself and supplies its own budgeted
+      // primary; FlightAware is a separate permission and, for paid routing, only through its
+      // budget guard. Without it the fallback is null: no cache, reservation or call.
+      const paidRouting = typeof options.primary === 'function';
+      const fallbackAllowed = options.flightAwareFallback === true && (!paidRouting || typeof options.guardFallback === 'function');
+      result = await runCiriumFlightAwareSequence({ identity: evidence, admit: ctx.radarReadAdmission,
+        primary: paidRouting ? () => options.primary(evidence, ctx.radarReadAdmission) : () => runCiriumRadarInjection(ctx.ciriumRadarIdentity, options, ctx.raw),
+        fallback: fallbackAllowed ? async () => {
+          const call = async () => {
+            const response = await providerFlightAware(paidRouting ? { ...ctx, flightAwareBudgetGranted: true } : ctx, Math.max(800, Math.min(5000, Number(process.env.CREWCHECK_RADAR_TIMEOUT_MS || 2400))));
+            return response ? { ...response, sourceReceivedAt: Date.now() } : null;
+          };
+          // Pre-admission before the ledger: no key or a provider in cooldown cannot leave.
+          const ready = () => Boolean(envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) && providerAvailable('flightaware', ['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY']);
+          return paidRouting ? options.guardFallback(evidence, call, ctx.radarReadAdmission, ready) : call();
+        } : null });
+    } else {
+      result = await runCiriumRadarInjection(ctx.ciriumRadarIdentity, ctx.ciriumRadarOptions, ctx.raw);
+    }
+    if (result?.ok && !radarResultDecision(result,evidence,Date.now()).allowed) return gateQuerySuppressed(radarResultDecision(result,evidence,Date.now()));
+    // Keep the original receipt: a cached answer must not look newer than it is.
+    return publicRadarPayload({...result,sourceReceivedAt:result?.sourceReceivedAt ?? Date.now()});
+  }
   const timeoutMs = Math.max(800, Math.min(5000, Number(process.env.CREWCHECK_RADAR_TIMEOUT_MS || 2400)));
   const started = Date.now();
+  let settled = false;
+  const airlabsContext = { ...ctx, radarDeadline: started + timeoutMs, radarCanContinue: () => !settled };
   const providers = [
-    () => providerFlightAware(ctx, timeoutMs),
-    () => providerCustom(ctx, timeoutMs, origin, destination),
-    () => providerAviationstack(ctx, timeoutMs),
-    () => providerAirLabs(ctx, timeoutMs),
-    () => providerAeroDataBox(ctx, timeoutMs),
+    ['flightaware', () => providerFlightAware(ctx, timeoutMs)],
+    ['custom', () => providerCustom(ctx, timeoutMs, origin, destination)],
+    ['aviationstack', () => providerAviationstack(ctx, timeoutMs)],
+    ['airlabs', () => providerAirLabs(airlabsContext, timeoutMs)],
+    ['aerodatabox', () => providerAeroDataBox(ctx, timeoutMs)],
   ];
   const results = [];
-  let settled = false;
   return await new Promise((resolve) => {
     const finish = () => {
       if (settled) return;
       settled = true;
       const okResults = results.filter((item) => item && item.ok);
       const candidates = okResults.length ? okResults : results.filter(Boolean);
+      if (!okResults.length && results.some(item=>item?.querySuppressed)) { resolve(results.find(item=>item?.querySuppressed)); return; }
       const best = candidates.sort((a, b) => (b.quality - a.quality) || (a.latencyMs - b.latencyMs))[0];
       if (!best) {
         resolve({ ok: false, configured: configuredProviders().some((p) => p.available), status: 'Aguardando', message: 'Nenhuma fonte respondeu dentro do limite operacional.', latencyMs: Date.now() - started, quality: 0, alternatives: 0 });
         return;
       }
-      resolve(publicRadarPayload({ ...best, alternatives: okResults.length || results.filter(Boolean).length }));
+      const operationalConflicts = radarOperationalConflicts(okResults);
+      resolve(publicRadarPayload(retainAgreeingRadarGateProof({ ...best, operationalConflicts, alternatives: okResults.length || results.filter(Boolean).length }, okResults, evidence, Date.now())));
     };
     const timer = setTimeout(finish, timeoutMs + 250);
     let pending = providers.length;
-    providers.forEach((run) => {
+    providers.forEach(([provider, run]) => {
       run().then((raw) => {
         if (raw) {
+          raw = { ...raw, provider: raw.provider || provider };
+          const sourceDecision = radarResultDecision(raw,evidence,Date.now());
+          if (raw.ok && !sourceDecision.allowed) { results.push(gateQuerySuppressed(sourceDecision)); return; }
+          raw = {...raw,sourceReceivedAt:raw.sourceReceivedAt ?? Date.now(),gate:raw.ok ? raw.gate : ''};
           const latencyMs = Number(raw.latencyMs || Date.now() - started);
           const quality = scoreRadar({ ...raw, latencyMs }, ctx);
           const item = { ...raw, latencyMs, quality };
@@ -327,6 +572,7 @@ async function runRadarRace(ctx, origin, destination) {
           }
         }
       }).catch(() => {
+        if (typeof noteProviderError === 'function') noteProviderError(provider);
         results.push({ ok: false, configured: true, latencyMs: Date.now() - started, quality: 0, message: 'Fonte operacional sem resposta agora.' });
       }).finally(() => {
         pending -= 1;
@@ -338,34 +584,106 @@ async function runRadarRace(ctx, origin, destination) {
     });
   });
 }
-async function handleRadar(req, res, url) {
+async function handleRadar(req, res, url, radarOptions = {}) {
   const ctx = buildFlightContext(url.searchParams.get('flight') || '');
   const origin = String(url.searchParams.get('origin') || '').trim();
   const destination = String(url.searchParams.get('destination') || '').trim();
   if (!ctx.raw) return sendJson(res, 200, { ok: false, configured: false, message: 'Voo não identificado na escala.', quality: 0 });
-  const payload = await runRadarRace(ctx, origin, destination);
+  ctx.radarForce = url.searchParams.get('force') === '1';
   const radarUser = telegramRequestUser(req, { email: url.searchParams.get('email') || '', name: url.searchParams.get('name') || '', conciergeKey: url.searchParams.get('conciergeKey') || '' });
   const email = telegramAppRequestAllowed(radarUser) ? conciergeSafeKey(radarUser.email) : '';
-  let exportedToConcierge = false;
-  if (email) {
-    const profile = { email, name: radarUser.name || String(url.searchParams.get('name') || ''), authenticated: radarUser.authenticated, accessKeyHash: radarUser.accessKeyHash };
+  const authorityCurrent = () => { const user=telegramRequestUser(req,{email:url.searchParams.get('email') || '',name:url.searchParams.get('name') || '',conciergeKey:url.searchParams.get('conciergeKey') || ''}); return telegramAppRequestAllowed(user) && conciergeSafeKey(user.email) === email && user.authenticated === radarUser.authenticated && user.accessKeyHash === radarUser.accessKeyHash; };
+  const profile = { email, name: radarUser.name || '', authenticated: radarUser.authenticated, accessKeyHash: radarUser.accessKeyHash };
+  if(typeof oagRadarAccess==='function')ctx.oagRadarAccess=oagRadarAccess({email,authenticated:profile.authenticated,manual:ctx.radarForce,channel:'http'});
+  const occurrenceRequest = { flight: ctx.raw, origin, destination, departureDate: url.searchParams.get('departureDate') || '', scheduledDepartureUtc: url.searchParams.get('scheduledDepartureUtc') || '' };
+  const loadAuthority = async () => {
+    if (!email || !authorityCurrent()) return null;
     const snapshot = await conciergeLoadSnapshot(profile);
-    const info = snapshot?.roster && conciergeAccessMatches(profile, snapshot) ? conciergeFindFlight(snapshot.roster, ctx.raw) : null;
-    if (info) {
-      conciergeApplyRadar(snapshot, info, payload);
-      await conciergeSaveSnapshotAsync(profile, snapshot.roster, { source: snapshot.source || 'app-radar', lastRadar: { ...payload, updatedAt: new Date().toISOString() } });
-      exportedToConcierge = true;
+    if (!authorityCurrent()) return null;
+    if (snapshot?.roster) {
+      if (!conciergeAccessMatches(profile, snapshot) || conciergeSafeKey(snapshot.email || snapshot.key || '') !== email || (snapshot.key && conciergeSafeKey(snapshot.key) !== email)) return null;
+      if (authority?.kind === 'concierge' || findPublishedGateOccurrence(snapshot.roster, occurrenceRequest, buildCanonicalRosterEvents(snapshot.roster)))
+        return { kind:'concierge', snapshot, roster:snapshot.roster, id:'', revision:'' };
     }
+    if (!profile.authenticated || !authorityCurrent()) return null;
+    const active = await loadOwnedPlatformRoster(req, email);
+    if (!authorityCurrent() || !active) return null;
+    const activeOccurrence = findPublishedGateOccurrence(active.roster, occurrenceRequest, buildCanonicalRosterEvents(active.roster));
+    const activePeriod = `${Number(active.roster.year)}-${String(Number(active.roster.month)).padStart(2, '0')}`;
+    if (activeOccurrence?.publishedDate.slice(0, 7) === activePeriod)
+      return { ...active, kind:'platform', snapshot:null };
+    const publication = await loadOwnedPlatformRoster(req, email, occurrenceRequest, buildCanonicalRosterEvents);
+    return authorityCurrent() && publication ? { ...publication, kind:'platform', snapshot:null } : null;
+  };
+  let authority;
+  try { authority = await loadAuthority(); }
+  catch (error) { return sendJson(res, error?.status === 401 ? 401 : error?.status === 403 ? 403 : 503, { ...gateQuerySuppressed({reason:'source-unavailable'}), exportedToConcierge:false }); }
+  ctx.gateQueryEvidence = authority
+    ? findPublishedGateOccurrence(authority.roster, occurrenceRequest, buildCanonicalRosterEvents(authority.roster)) : null;
+  if (!authorityCurrent()) return sendJson(res,200,{...gateQuerySuppressed({reason:'account-unverified'}),exportedToConcierge:false});
+  const queryDecision = gateQueryDay(ctx.gateQueryEvidence);
+  if (!queryDecision.allowed) return sendJson(res, 200, { ...gateQuerySuppressed(queryDecision), exportedToConcierge: false });
+  ctx.radarReadAdmission = async () => {
+    try {
+      if (!authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return false;
+      const current = await loadAuthority();
+      return Boolean(authorityCurrent() && gateQueryDay(ctx.gateQueryEvidence).allowed && current && current.kind === authority.kind && current.id === authority.id && current.revision === authority.revision
+        && findPublishedGateLeg(current.roster, ctx.gateQueryEvidence, buildCanonicalRosterEvents(current.roster)));
+    } catch { return false; }
+  };
+  radarOptions = { ...radarOptions, cirium: radarOptions.cirium || defaultCiriumRadarOptions() };
+  if (ciriumRadarInjectionEnabled(radarOptions.cirium)) {
+    ctx.ciriumRadarOptions = radarOptions.cirium;
+    ctx.ciriumRadarIdentity = ciriumRadarIdentity(url.searchParams);
   }
+  if (authority.kind === 'platform' && !await ctx.radarReadAdmission())
+    return sendJson(res, 200, { ...gateQuerySuppressed({reason: authorityCurrent() && gateQueryDay(ctx.gateQueryEvidence).allowed ? 'response-occurrence-changed' : 'response-context-expired'}), exportedToConcierge:false });
+  const payload = await runRadarRace(ctx, origin, destination);
+  if (!gateQueryDay(ctx.gateQueryEvidence).allowed) return sendJson(res, 200, { ...gateQuerySuppressed({ reason: 'response-context-expired' }), exportedToConcierge: false });
+  if (payload.querySuppressed || (payload.provider === 'cirium-sky' && payload.radarRouting !== 'cirium-flightaware-v1')) return sendJson(res, 200, { ...payload, exportedToConcierge: false });
+  let exportedToConcierge = false;
+  let currentAuthority;
+  try { currentAuthority = await loadAuthority(); }
+  catch (error) { return sendJson(res, error?.status === 401 ? 401 : error?.status === 403 ? 403 : 503, { ...gateQuerySuppressed({reason:'source-unavailable'}), exportedToConcierge:false }); }
+  if (!authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed)
+    return sendJson(res, 200, {...gateQuerySuppressed({reason:'response-context-expired'}),exportedToConcierge:false});
+  if (!currentAuthority || currentAuthority.kind !== authority.kind || currentAuthority.id !== authority.id || currentAuthority.revision !== authority.revision)
+    return sendJson(res,200,{...gateQuerySuppressed({reason:'response-occurrence-changed'}),exportedToConcierge:false});
+  const info = findPublishedGateLeg(currentAuthority.roster, ctx.gateQueryEvidence, buildCanonicalRosterEvents(currentAuthority.roster));
+  if (!info) return sendJson(res,200,{...gateQuerySuppressed({reason:'response-occurrence-changed'}),exportedToConcierge:false});
+  if (!payload.ok || payload.radarRouting === 'cirium-flightaware-v1') return sendJson(res,200,{...payload,exportedToConcierge:false});
+  if (payload.canonicalReadOnly === true) return sendJson(res,200,{...payload,exportedToConcierge:false});
+  if (currentAuthority.snapshot) {
+    const snapshot = currentAuthority.snapshot;
+    conciergeApplyRadar(snapshot, info, payload);
+    await conciergeSaveSnapshotAsync(profile, snapshot.roster, { source:snapshot.source || 'app-radar', lastRadar:{...payload,updatedAt:new Date().toISOString()} });
+    exportedToConcierge = true;
+  }
+  if (!authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return sendJson(res, 200, {...gateQuerySuppressed({reason:'response-context-expired'}),exportedToConcierge:false});
   return sendJson(res, 200, { ...payload, exportedToConcierge });
 }
-function handleRadarHealth(req, res) {
+function radarHealthAdmin(req) {
+  try { const payload = cc1371Verify(cc1371RequestToken(req)); return Boolean(payload?.admin || cc1371IsAdmin(payload?.email)); }
+  catch { return false; }
+}
+async function handleRadarHealthWithOag(req,res) {
+  // Read only durable counters; never query a flight provider from the Admin screen.
+  const oag=radarHealthAdmin(req)?await oagRadarSource.adminUsage():null;
+  return handleRadarHealth(req,res,oag);
+}
+function handleRadarHealth(req, res, oag=null) {
   const configured = configuredProviders();
+  const iso = at => Number.isFinite(at) ? new Date(at).toISOString() : null;
   return sendJson(res, 200, {
     ok: configured.some((item) => item.available),
     configured: configured.filter((item) => item.available).length,
     message: configured.some((item) => item.available) ? 'Fontes configuradas para teste automático.' : 'Nenhuma fonte de radar configurada.',
     timeoutMs: Number(process.env.CREWCHECK_RADAR_TIMEOUT_MS || 2400),
+    // Admin only, since the last restart: configured flag and call outcomes, never keys or flights.
+    ...(radarHealthAdmin(req) ? { attemptDiagnostics: radarAttemptDiagnostics.snapshot(), providers: [...configured.map(({ key, available }) => {
+      const state = radarHealth.get(key) || {};
+      return { key, configured: Boolean(available), lastOkAt: iso(state.lastOk), lastFailAt: iso(state.lastFail), lastHttpStatus: state.lastHttpStatus ?? null, lastErrorAt: iso(state.lastError), ...(state.lastProviderErrorKind ? { lastProviderErrorKind: state.lastProviderErrorKind, cooldownUntil: iso(state.cooldownUntil) } : {}), ...(radarQuota.usage(key) ? { usage: radarQuota.usage(key) } : {}) };
+    }),...(oag?[oag]:[])] } : {}),
   });
 }
 
@@ -1074,6 +1392,8 @@ async function handleAviationWeather(req, res, url) {
         tafDecoded: decodeTafPtBr(taf.raw, icao),
         source: { metar: metar.source || '', taf: taf.source || '' },
         provider: { metar: metar.provider || '', taf: taf.provider || '' },
+        official: { metar: metar.official === true, taf: taf.official === true },
+        available: { metar: metar.ok === true, taf: taf.ok === true },
         observedAt: { metar: metar.observedAt || '', taf: taf.observedAt || '' },
         cache: { metar: metar.cache, taf: taf.cache },
         monitoring: aviationReportMetrics(metar.raw),
@@ -2032,7 +2352,7 @@ async function conciergeDbPool() {
           connectionLimit: 3,
           connectTimeout: 3500,
           waitForConnections: true,
-          ssl: { rejectUnauthorized: false },
+          ssl: verifiedMysqlTls(parsed.hostname,Number(parsed.port||3306),envAny(['MYSQL_SSL_MODE'])),
         });
         await pool.query('SELECT 1');
         const [schema] = await pool.query(
@@ -2057,6 +2377,7 @@ async function conciergeDbPool() {
 }
 async function conciergeDbPut(key, payload) {
   try {
+    assertNotProtectedReleaseKey(key);
     const pool = await conciergeDbPool();
     if (!pool || !key) return false;
     await pool.query(
@@ -2070,6 +2391,7 @@ async function conciergeDbPut(key, payload) {
 }
 async function conciergeDbGet(key) {
   try {
+    assertNotProtectedReleaseKey(key);
     const pool = await conciergeDbPool();
     if (!pool || !key) return null;
     const [rows] = await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? LIMIT 1', [String(key)]);
@@ -2082,6 +2404,7 @@ async function conciergeDbGet(key) {
 }
 async function conciergeDbDelete(key) {
   try {
+    assertNotProtectedReleaseKey(key);
     const pool = await conciergeDbPool();
     if (!pool || !key) return false;
     await pool.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?', [String(key)]);
@@ -2370,41 +2693,105 @@ function conciergeFindFlight(roster = {}, requested = '') {
 }
 function conciergeApplyRadar(snapshot, flightInfo, radar) {
   if (!snapshot?.roster || !flightInfo?.leg || !radar) return snapshot;
+  // Radar never overwrites the published gate/status/registration. A proven gate is
+  // kept apart with its source instant and expiry, so it cannot outlive its proof.
+  const verified = verifiedRadarFields(radar, flightInfo.identity, Date.now());
+  const observed = verified.gate ? Date.parse(verified.observedAt.gate) : NaN;
   Object.assign(flightInfo.leg, {
-    gate: radar.gate || flightInfo.leg.gate || '',
     terminal: radar.terminal || flightInfo.leg.terminal || '',
-    status: radar.status || flightInfo.leg.status || '',
     aircraft: radar.aircraft || flightInfo.leg.aircraft || flightInfo.leg.aircraftType || '',
-    registration: radar.registration || flightInfo.leg.registration || '',
+    radarEvidence: Number.isFinite(observed) ? { gate: verified.gate, sourceObservedAt: verified.observedAt.gate, validUntil: new Date(observed + RADAR_FIELD_FRESH_MS).toISOString() } : null,
     radarUpdatedAt: new Date().toISOString(),
     radarQuality: Number(radar.quality || 0),
   });
   return snapshot;
 }
 async function conciergeRadarReply(text, profile, snapshot) {
+  if (!snapshot || !conciergeAccessMatches(profile,snapshot)) return gateQuerySuppressed({reason:'account-unverified'}).message;
   const roster = snapshot?.roster;
-  const requested = conciergeExtractFlight(text);
+  const gateCommand = /^(?:\/port[aã]o(?:@\w+)?|port[aã]o)\s+([\s\S]+)$/i.exec(String(text).trim());
+  const manualQuery = gateCommand ? parseManualFlightQuery(gateCommand[1]) : null;
+  if (gateCommand && !manualQuery) return 'Portão não confirmado aqui. Informe o voo, origem e data completa.';
+  const requested = manualQuery?.flight || conciergeExtractFlight(text);
   const next = conciergeNextProgram(roster);
   const firstFlight = requested ? conciergeFindFlight(roster, requested) : (next?.legs?.length ? { record: next, leg: next.legs[0] } : conciergeFindFlight(roster));
   const flight = requested || firstFlight?.leg?.flightNumber || '';
   if (!flight) return 'Não encontrei um voo na escala ativa. Envie o PDF ou informe o número, por exemplo: /radar LA3730.';
-  const info = firstFlight || conciergeFindFlight(roster, flight);
-  const radar = await runRadarRace(buildFlightContext(flight), info?.leg?.origin || '', info?.leg?.destination || '');
-  if (snapshot && info?.leg) {
+  const queryContext = buildFlightContext(flight);
+  const canonicalEvents = buildCanonicalRosterEvents(roster);
+  const bindings = new Map();
+  for (const event of canonicalEvents) {
+    if (event.kind !== 'flight' || event.flightNumber !== queryContext.raw) continue;
+    const binding = findPublishedGateLeg(roster, {flight:queryContext.raw,origin:event.origin,destination:event.destination,
+      departureDate:originFlightDate(Date.now(),event.origin),scheduledDepartureUtc:event.startDateTime},canonicalEvents);
+    if (binding && gateQueryDay(binding.identity).allowed) bindings.set(binding.identity.eventId,binding);
+  }
+  if (bindings.size !== 1) return gateQuerySuppressed({reason:'occurrence-unverified'}).message;
+  let info = [...bindings.values()][0];
+  // The web/Telegram request may include a contextual origin/date. Validate
+  // again in the actual producer before any provider or budget admission.
+  if (manualQuery && !matchManualFlightQuery(manualQuery,[{...info.identity,unique:true}]))
+    return 'Portão não confirmado aqui para a origem e data solicitadas. Confira a ocorrência na escala ou no aeroporto.';
+  queryContext.gateQueryEvidence = info.identity;
+  // Same paid routing as the HTTP radar: with Cirium Flex on, the Concierge goes through the
+  // Flex budget, cache and ledger, with account/occurrence re-admission around each paid call,
+  // never through the unbudgeted legacy race. Off (no paid primary), the legacy race is unchanged.
+  const paidOptions = defaultCiriumRadarOptions();
+  if(typeof oagRadarAccess==='function')queryContext.oagRadarAccess=oagRadarAccess({email:profile.email,
+    authenticated:profile.authenticated===true || (profile.linked===true && Boolean(profile.chatId) && Boolean(profile.accessKeyHash)),
+    channel:'telegram'});
+  const paidRoute=ciriumRadarInjectionEnabled(paidOptions) && typeof paidOptions.primary === 'function';
+  if (queryContext.oagRadarAccess || paidRoute) {
+    if(paidRoute)queryContext.ciriumRadarOptions = paidOptions;
+    queryContext.radarReadAdmission = async () => {
+      try {
+        if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return false;
+        const current = await conciergeLoadSnapshot(profile);
+        return Boolean(current?.roster && conciergeAccessMatches(profile,current) && gateQueryDay(queryContext.gateQueryEvidence).allowed
+          && findPublishedGateLeg(current.roster,queryContext.gateQueryEvidence,buildCanonicalRosterEvents(current.roster)));
+      } catch { return false; }
+    };
+  }
+  const radar = await runRadarRace(queryContext, info?.leg?.origin || '', info?.leg?.destination || '');
+  if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({ reason: 'response-context-expired' }).message;
+  if (radar.querySuppressed) return radar.message;
+  const currentSnapshot = await conciergeLoadSnapshot(profile);
+  if (!currentSnapshot || !conciergeAccessMatches(profile,currentSnapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed)
+    return gateQuerySuppressed({reason:'response-context-expired'}).message;
+  const currentBinding = findPublishedGateLeg(currentSnapshot.roster,queryContext.gateQueryEvidence,buildCanonicalRosterEvents(currentSnapshot.roster));
+  if (!currentBinding) return gateQuerySuppressed({reason:'response-occurrence-changed'}).message;
+  snapshot = currentSnapshot;
+  info = currentBinding;
+  // Paid/Cirium answers are read-only (as in the HTTP radar): shown, never written to the Concierge.
+  if (snapshot && info?.leg && radar.canonicalReadOnly !== true) {
     conciergeApplyRadar(snapshot, info, radar);
     await conciergeSaveSnapshotAsync(profile, snapshot.roster, { source: snapshot.source || 'radar', lastRadar: { ...radar, updatedAt: new Date().toISOString() } });
   }
+  if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({reason:'response-context-expired'}).message;
+  const verified = verifiedRadarFields(radar, queryContext.gateQueryEvidence, Date.now());
+  const reportedRoute=radar.radarRouting==='oag-airlabs-v1';
+  const source=radar.provider==='oag'?'OAG':radar.provider==='airlabs'?'AirLabs':'Fonte operacional';
+  const shown = field => verified[field] || (reportedRoute && radar.ok && ['gate','status'].includes(field) && radar[field]
+    ? `${radar[field]} · informado por ${source}, a confirmar`
+    : (verified.gaps[field] ? `indisponível (${radarEvidenceGapLabel(verified.gaps[field])})` : 'a confirmar'));
   const lines = [
     `Radar ${buildFlightContext(flight).iata || flight}`,
     `${info?.leg?.origin || radar.origin || '—'} → ${info?.leg?.destination || radar.destination || '—'}`,
-    `Status: ${radar.status || 'a confirmar'}`,
-    `Portão: ${radar.gate || 'a confirmar'}${radar.terminal ? ` · Terminal ${radar.terminal}` : ''}`,
+    `Status: ${shown('status')}`,
+    `Portão: ${shown('gate')}${radar.terminal ? ` · Terminal ${radar.terminal}` : ''}`,
     `Partida: ${radar.departure || info?.leg?.departureTime || 'a confirmar'}`,
     `Chegada: ${radar.arrival || info?.leg?.arrivalTime || 'a confirmar'}`,
     `Qualidade da consulta: ${Number(radar.quality || 0)}% · ${Number(radar.alternatives || 0)} fonte(s) útil(eis)`,
   ];
+  if(reportedRoute){
+    for(const entry of radar.sourceTrail||[]){
+      const label=entry.provider==='oag'?'OAG':entry.provider==='airlabs'?'AirLabs':'';
+      if(label)lines.push(`Fonte: ${label} · ${entry.cached===true?'cache':entry.networkAttempted===true?'consultada agora':'sem nova consulta confirmada'} · ${entry.outcome==='reported-gate'?'portão informado':entry.outcome==='no-gate'?'sem portão':entry.outcome==='terminal-state'?'operação irregular/cancelada':'sem resposta útil'}`);
+    }
+    if(radar.ok&&Number.isFinite(radar.sourceReceivedAt))lines.push(`Recebido às ${new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(radar.sourceReceivedAt)} (Brasília). Confira no painel do aeroporto.`);
+  }
   if (!radar.ok) lines.push(radar.message || 'As fontes não confirmaram dados ao vivo agora.');
-  else if (radar.gate) lines.push('O portão foi sincronizado com o card da próxima programação.');
+  else if (verified.gate) lines.push('Portão comprovado pela fonte nesta consulta; a escala publicada não foi alterada.');
   return lines.join('\n');
 }
 async function conciergeWeatherReply(text, snapshot) {
@@ -2718,8 +3105,23 @@ async function handleTelegramRosterSync(req, res, url) {
   }
   const roster = body.roster;
   if (!roster || !Array.isArray(roster.days) || !roster.days.length) return sendJson(res, 400, { ok: false, message: 'Escala sem dias válidos.' });
-  const snapshot = await conciergeSaveSnapshotAsync(profile, roster, { source: String(body.source || 'app'), fileName: String(body.fileName || ''), diagnostics: body.diagnostics || null });
-  return sendJson(res, 200, { ok: true, linked: profile.linked, diagnostics: snapshot?.diagnostics, updatedAt: snapshot?.updatedAt, message: profile.linked ? 'Escala sincronizada com o Concierge Telegram.' : 'Escala preparada. Vincule o Telegram para consultar pelo bot.' });
+  // This receipt belongs only to app roster-sync. Other writer/loader contracts
+  // remain unchanged. A failed ACK does not prove the durable write was absent.
+  let snapshot = null;
+  let cache = 'unconfirmed', persistence = 'unconfirmed';
+  try {
+    snapshot = conciergeSaveSnapshot(profile, roster, { source: String(body.source || 'app'), fileName: String(body.fileName || ''), diagnostics: body.diagnostics || null, premiumAccess: user.premiumAccess, subscriptionPlan: user.subscriptionPlan, subscriptionStatus: user.subscriptionStatus, preferences: { premiumAccess: user.premiumAccess, subscriptionPlan: user.subscriptionPlan, subscriptionStatus: user.subscriptionStatus, userRole: user.role || body.rank || body.role || '', conciergeName: existingSnapshot?.preferences?.conciergeName || DEFAULT_CONCIERGE_NAME } });
+    if (snapshot) {
+      try {
+        if (JSON.stringify(conciergeSnapshotForProfile(profile)) === JSON.stringify(snapshot)) cache = 'updated';
+      } catch { /* Local readback is unconfirmed; still attempt durable persistence. */ }
+      if (await conciergeDbPut(`snapshot:${snapshot.key}`, snapshot) === true) persistence = 'confirmed';
+    }
+    if (cache !== 'updated' || persistence !== 'confirmed') throw Error('CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED');
+  } catch {
+    return sendJson(res, 503, { ok: false, code: 'CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED', cache, persistence, message: 'Sincronização do Concierge não confirmada. A escala continua no app.' });
+  }
+  return sendJson(res, 200, { ok: true, cache, persistence: 'confirmed', linked: profile.linked, diagnostics: snapshot.diagnostics, updatedAt: snapshot.updatedAt, message: 'Escala salva no Concierge.' });
 }
 async function handleTelegramConciergeAsk(req, res) {
   if (req.method !== 'POST') return sendJson(res, 200, { ok: true, commands: ['/hoje','/amanha','/proximo','/escala','/radar','/saida','/metar','/hoteis','/academias','/rotina','/diarias','/conformidade'], message: 'Concierge pronto.' });
@@ -3200,7 +3602,11 @@ async function handleTelegramSetupWebhook(req, res) {
     const data = await response.json().catch(() => ({}));
     const menu = await configureTelegramBotMenu();
     const diagnostic = await telegramWebhookDiagnostic();
-    return sendJson(res, 200, { ok: Boolean(response.ok && data.ok !== false && diagnostic.ok), configured: true, expectedWebhookUrl: webhookUrl, telegramDescription: safeText(data?.description).slice(0, 180), menu, diagnostic, message: response.ok && data.ok !== false ? 'Webhook e menu do bot atualizados.' : safeText(data?.description || 'Webhook não atualizado agora.') });
+    const webhookOk = Boolean(response.ok && data.ok === true && diagnostic.ok);
+    const menuOk = Boolean(menu.commands && menu.menuButton);
+    const message = !webhookOk ? safeText(data?.description || 'Webhook não validado agora.')
+      : menuOk ? 'Webhook e menu do bot atualizados.' : 'Webhook validado; menu do bot não configurado por completo.';
+    return sendJson(res, 200, { ok: webhookOk && menuOk, configured: true, expectedWebhookUrl: webhookUrl, telegramDescription: safeText(data?.description).slice(0, 180), menu, diagnostic, message });
   } catch {
     return sendJson(res, 200, { ok: false, configured: true, expectedWebhookUrl: webhookUrl, message: 'Webhook não atualizado agora.' });
   }
@@ -3233,11 +3639,11 @@ async function configureTelegramBotMenu() {
     try {
       const response = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
       const result = await response.json().catch(() => ({}));
-      return Boolean(response.ok && result.ok !== false);
+      return Boolean(response.ok && result.ok === true && result.result === true);
     } catch { return false; }
   };
   const [commandsOk, buttonOk] = await Promise.all([
-    call('setMyCommands', { commands, language_code: 'pt-br' }),
+    call('setMyCommands', { commands, language_code: 'pt' }),
     call('setChatMenuButton', { menu_button: { type: 'commands' } }),
   ]);
   return { commands: commandsOk, menuButton: buttonOk };
@@ -3393,10 +3799,10 @@ function conciergeWeatherCandidates(snapshot = {}, now = new Date()) {
       const key = `${conciergeRecordDateKey(record)}:${flight}:${index}`;
       const origin = airportIcao(leg?.origin || '');
       const destination = airportIcao(leg?.destination || '');
-      if (/^[A-Z]{4}$/.test(origin) && now.getTime() >= departure.getTime() - 180 * 60_000 && now.getTime() <= departure.getTime() + 30 * 60_000) {
+      if (/^[A-Z]{4}$/.test(origin) && weatherFlightWindow({ departure: departure.getTime(), arrival: arrival.getTime(), role: 'origin', now: now.getTime() }).eligible) {
         candidates.push({ key, role: 'origem', station: origin, flight, scheduledAt: departure, route: `${leg?.origin || origin} → ${leg?.destination || destination}` });
       }
-      if (/^[A-Z]{4}$/.test(destination) && now.getTime() >= arrival.getTime() - 120 * 60_000 && now.getTime() <= arrival.getTime() + 45 * 60_000) {
+      if (/^[A-Z]{4}$/.test(destination) && weatherFlightWindow({ departure: departure.getTime(), arrival: arrival.getTime(), role: 'destination', now: now.getTime() }).eligible) {
         candidates.push({ key, role: 'destino', station: destination, flight, scheduledAt: arrival, route: `${leg?.origin || origin} → ${leg?.destination || destination}` });
       }
     }
@@ -3524,11 +3930,13 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
           : await conciergeDbPut(stateKey, nextState);
         if (canary && !observationPersisted) { summary.failures += 1; continue; }
         if (!shouldSend) continue;
-        messages.push({ stateKey, nextState, text: [
-          `${candidate.role === 'origem' ? 'Origem' : 'Destino'} ${candidate.station} · ${candidate.flight} · ${candidate.route}`,
-          ...alertReasons.slice(0, 4).map((reason) => `• ${reason}`),
-          `METAR/SPECI: ${report.raw}`,
-          `Fonte: ${report.source || 'fonte meteorológica oficial disponível'}`,
+        // Bound display only: keep full evidence/state and room for all three blocks + opt-out.
+        const excerpt = (value, limit, marker = '…') => { const text = String(value); return text.length > limit ? `${text.slice(0, limit - marker.length)}${marker}` : text; };
+        messages.push({ stateKey, nextState, report: { ...report }, candidate, previous, change, text: [
+          excerpt(`${candidate.role === 'origem' ? 'Origem' : 'Destino'} ${candidate.station} · ${candidate.flight} · ${candidate.route}`, 120),
+          `• ${formatWeatherNoticeDetails({ raw: report.raw, observedAt: report.observedAt, station: candidate.station })}`,
+          `METAR/SPECI: ${excerpt(report.raw, 600, '… [boletim abreviado]')}`,
+          `Fonte: ${excerpt(report.source || 'fonte meteorológica oficial disponível', 80)}`,
         ].join('\n') });
       } catch {
         summary.failures += 1;
@@ -3548,6 +3956,18 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
         if (!reserved) { summary.failures += 1; continue; }
         // Recheck after durable intent writes. A later revocation can still race transport.
         if (!await canaryLease.isHeld() || !await canary.canDispatch(selection)) { summary.skipped += 1; continue; }
+      }
+      if (canary) {
+        // No await between this final evidence/window check and transport. A
+        // later airport query or consent/intent write may have consumed the TTL.
+        const dispatchNow = observationNow();
+        const currentCandidates = conciergeWeatherCandidates(snapshot, new Date(dispatchNow));
+        const valid = Number.isFinite(dispatchNow) && messages.slice(0, 3).every((message) =>
+          currentCandidates.some((candidate) => candidate.key === message.candidate.key &&
+            candidate.role === message.candidate.role && candidate.station === message.candidate.station) &&
+          evaluateCriticalWeatherDelivery({ report: message.report, station: message.candidate.station,
+            previous: message.previous, change: message.change, now: dispatchNow }).accepted);
+        if (!valid) { summary.skipped += 1; continue; }
       }
       const result = await sendTelegramMessage(snapshot.chatId, [
         '⚠️ Mudança meteorológica crítica na sua escala',
@@ -4026,6 +4446,14 @@ function serveStatic(req, res, url) {
     res.end(data);
   });
 }
+configureRadarPaidSources({ pool: conciergeDbPool });
+const handleDownloadRelay = createDownloadRelay({
+  identify: (req) => {
+    const identity = cc1371Verify(cc1371RequestToken(req));
+    if (identity) return String(identity.email || identity.sub || 'conta').toLowerCase();
+    return cc1371AuthRequired() ? '' : String(req.socket?.remoteAddress || 'local');
+  },
+});
 http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const incomingHost = String(req.headers.host || '').split(':')[0].toLowerCase();
@@ -4033,6 +4461,7 @@ http.createServer(async (req, res) => {
     res.writeHead(308, { location: `https://crewcheck.online${url.pathname}${url.search}`, 'cache-control': 'public, max-age=3600' });
     return res.end();
   }
+  if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay(req, res, url)) return;
   if (await handleV139Route(req, res, url)) return;
   if (['/crewcheck-repair','/repair','/safe-start','/emergency'].includes(url.pathname) || /^\/__crewcheck_boot_rescue_\d+\.html$/.test(url.pathname)) return handleCrewCheckStaticShell(req, res);
 
@@ -4084,7 +4513,7 @@ if (url.pathname === '/api/telegram/link/start') return handleTelegramLinkStart(
   if (url.pathname === '/api/alarm/test') return handleAlarmTest(req, res, url);
   if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true, app: 'CrewCheck', version:'14.1.7', reliability: true, platform: true, encoding: 'UTF-8', defaultTimezone: 'America/Sao_Paulo' });
   if (url.pathname === '/api/radar-flight') return handleRadar(req, res, url);
-  if (url.pathname === '/api/radar-health') return handleRadarHealth(req, res, url);
+  if (url.pathname === '/api/radar-health') return handleRadarHealthWithOag(req, res);
   if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { ok: false, message: 'Recurso operacional indisponível agora.' });
   return serveStatic(req, res, url);
 }).listen(port, () => {

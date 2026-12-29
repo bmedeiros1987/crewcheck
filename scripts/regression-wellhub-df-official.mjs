@@ -79,14 +79,15 @@ assert.match(response, /2026-10-09/);
 assert.match(response, /https:\/\/wellhub.com/);
 assert.doesNotMatch(response, /Acesso: ✓/);
 const missing = await context.reply(snapshot, 'academia Panobianco na cidade de Brasília/DF');
-assert.match(missing, /Isso não significa que não exista parceria ou acesso/);
+assert.match(missing, /Catálogo parcial: unidades não confirmadas em Brasília\/DF/);
+assert.doesNotMatch(missing, /nenhuma academia|não existe|Acesso: ✓/);
 assert.match(missing, /https:\/\/wellhub.com\/pt-br\/search\//);
 assert.match(await context.reply(snapshot, '/academias'), /Não tenho uma cidade\/UF confirmada/);
 const unknownActivity = await context.reply(snapshot, 'academia Corpo e Saúde na cidade de Brasília/DF', {});
 assert.match(unknownActivity, /https:\/\/wellhub.com/);
 const snapshotPilates = { preferences: { ...snapshot.preferences, gymActivity: 'Pilates' } };
 const unconfirmed = await context.reply(snapshotPilates, 'academia Ultra na cidade de Brasília/DF');
-assert.match(unconfirmed, /modalidade não confirmada/);
+assert.match(unconfirmed, /Modalidade não confirmada/);
 assert.match(unconfirmed, /Acesso: não confirmado/);
 assert.doesNotMatch(unconfirmed, /modalidade confirmada na página oficial/);
 

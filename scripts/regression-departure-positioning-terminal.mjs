@@ -19,8 +19,8 @@ const names = ['positioningContext', 'positioningSearchKey', 'readPositioningSea
 const constants = source.statements.filter(ts.isVariableStatement).filter(node => node.declarationList.declarations.some(decl => ['POSITIONING_ERROR_CACHE_MS', 'SMART_DEPARTURE_FLIGHT_THRESHOLD_KM'].includes(decl.name.getText(source))));
 const cached = new Map();
 const storage = { get: (key, fallback) => cached.get(key) ?? fallback, set: (key, value) => cached.set(key, value) };
-const runtime = new Function('storage', 'getStoredUser', 'departureConfirmedSameDayPositioning', 'departurePresentationDateTime', 'nearestDepartureAirport', 'eventRouteOrigin', compile([...names.map(name => functions.get(name).getText(source)), ...constants.map(node => node.getText(source))].join('\n')) + '; return { readPositioningSearch, writePositioningSearch, departurePositioningPlan, POSITIONING_ERROR_CACHE_MS };')(
-  storage, () => ({id:'synthetic-A'}), event => Boolean(event.confirmed), () => new Date('2026-10-03T12:00:00Z'), () => null, () => 'synthetic-origin',
+const runtime = new Function('storage', 'getStoredUser', 'departureConfirmedSameDayPositioning', 'departurePresentationDateTime', 'nearestDepartureAirport', 'eventRouteOrigin', 'departureAreaKey', compile([...names.map(name => functions.get(name).getText(source)), ...constants.map(node => node.getText(source))].join('\n')) + '; return { readPositioningSearch, writePositioningSearch, departurePositioningPlan, POSITIONING_ERROR_CACHE_MS };')(
+  storage, () => ({id:'synthetic-A'}), event => Boolean(event.confirmed), () => new Date('2026-10-03T12:00:00Z'), () => null, () => 'synthetic-origin', () => 'synthetic-origin',
 );
 // Execute the actual component decision expressions, including their confirmed-record precedence.
 const departureFunction = functions.has('AirportDeparture') ? 'AirportDeparture' : 'Departure';
@@ -29,6 +29,7 @@ const { readPositioningSearch, departurePositioningPlan } = runtime;
 const positioningPlan = departurePositioningPlan(event, route);
 const positioningSearch = readPositioningSearch(event);
 const positioningRecord = event.confirmed ? { flightNumber: 'FIX101' } : null;
+const positioningDeparture = event.leave ? { clock: event.leave } : null;
 const estimate = { leaveLabel: '09:00' };
 const routeMismatch = false;
 const transitPresentation = ${expression(departureFunction, 'transitPresentation')};
@@ -53,12 +54,14 @@ try {
     check(runtime.readPositioningSearch(event)?.status === status, `${status} remains cached until TTL`);
     for (const busy of [false, true]) {
       const result = see(far, busy);
-      const pending = status === 'checking';
-      check(result.positioningUnresolved === pending, `${status} busy=${busy}: only checking is pending`);
-      check(pending ? result.detail !== 'Dia anterior' && result.card !== 'Dia anterior' : result.detail === 'Dia anterior' && result.card === 'Dia anterior', `${status} busy=${busy}: both surfaces preserve terminal fallback`);
+      const pending = status !== 'found';
+      check(result.positioningUnresolved === pending, `${status} busy=${busy}: inconclusive lookup remains pending`);
+      check(pending ? result.detail !== 'Dia anterior' && result.card !== 'Dia anterior' : result.detail === 'Dia anterior' && result.card === 'Dia anterior', `${status} busy=${busy}: both surfaces distinguish inconclusive from found`);
     }
     check(see({ ok:true, distanceMeters:12000 }).detail === '09:00', `${status}: near route no prior-day fallback`);
     check(see(far, false, { ...event, confirmed:true }).detail === 'FIX101', `${status}: confirmed flight wins`);
+    const flying = see(far, false, { ...event, confirmed:true, leave:'05:40' });
+    check(flying.detail === '05:40' && flying.card === '05:40', `${status}: a confirmed flight shows when to leave`);
     now = started + runtime.POSITIONING_ERROR_CACHE_MS + 1;
     check(runtime.readPositioningSearch(event) === null && see().positioningUnresolved, `${status}: expired cache returns unresolved`);
   }
