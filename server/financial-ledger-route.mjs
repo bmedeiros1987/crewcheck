@@ -23,8 +23,9 @@ export function createFinancialLedgerHandler({ enabled = () => false, identityPr
     if (upcoming && req.method !== 'GET') { res.setHeader('Allow', 'GET'); send(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED' }); return true; }
     if (!['GET', 'POST'].includes(req.method)) { res.setHeader('Allow', 'GET, POST'); send(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED' }); return true; }
     try {
-      const identity = await identityProvider(req); ledgerOwner(identity);
-      if (!enabled()) { send(res, 503, { ok: false, state: 'unavailable', code: 'FINANCIAL_LEDGER_NOT_ENABLED' }); return true; }
+      const active = enabled();
+      const identity = await identityProvider(req, { disabled: !active }); ledgerOwner(identity);
+      if (!active) { send(res, 503, { ok: false, state: 'unavailable', code: 'FINANCIAL_LEDGER_NOT_ENABLED' }); return true; }
       if (upcoming) {
         const query = [...url.searchParams];
         if (query.length > 1 || query.some(([key, value]) => key !== 'category' || !['allowance', 'advance', 'payroll', 'vacation'].includes(value))) throw new FinancialLedgerError('FINANCIAL_INVALID_QUERY');

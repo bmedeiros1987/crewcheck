@@ -48,6 +48,7 @@ async function run(token, entry='me', cookie=false) {
   const req={method:'GET', headers};
   const res={setHeader(){},writeHead(v){status=v;},end(v){body=JSON.parse(v);}};
   if(entry==='me') await handleAuthRoute(req,res,new URL('https://fixture.invalid/api/auth/me'));
+  else if(entry==='admin') await handleAuthRoute(req,res,new URL('https://fixture.invalid/api/auth/admin/diagnose-credential'));
   else {const context = await (entry==='identity'?requireIdentity:requireExistingIdentity)(req,res);if(context) {status=200;body={id:context.profile.public_id};}}
   return {status,body};
 }
@@ -67,7 +68,15 @@ for(const entry of ['me','identity','existing']) {
 }
 assert.equal((await run(issueJwt({id:freshA.id,email:A,role:'visitor'}),'me')).status,401,'visitor role cannot access main session');
 assert.deepEqual(writes,[A]);
+// Verify the admin dispatcher too: GET diagnose yields 405 only after
+// identity approval, so the test never touches another account or diagnosis.
+const revokedAdmin=issueJwt({id:'CC-OLD-ADMIN',email:A,admin:true});
+assert.equal((await run(revokedAdmin,'admin')).status,401);
+const activeAdmin=issueJwt({id:freshA.id,email:A,admin:true});
+assert.equal((await run(activeAdmin,'admin')).status,405);
+assert.equal((await run(validB,'admin')).status,403);
 fail=true;
 assert.equal((await run(validB)).status,503,'database query outage is not a revoked session');
 assert.equal((await run(validB,'identity')).status,503,'identity query outage is not a revoked session');
+assert.equal((await run(activeAdmin,'admin')).status,503,'admin query outage is not a revoked session');
 console.log('PASS deleted session regression: three real gates, bearer/cookie, profile absence/replacement, unbound token, legitimate account construction, B isolation and outage; no real account.');

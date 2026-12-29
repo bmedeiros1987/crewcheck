@@ -38,7 +38,7 @@ const helperEnd=commonSource.indexOf('\n}\n',helperStart)+3;
 assert(helperStart>=0&&helperEnd>helperStart);
 let identityQueries=0, identityResponse;
 const profileFailureDb={query:async(sql)=>{identityQueries++;assert.match(sql,/^SELECT \* FROM crewcheck_platform_profiles/);throw new Error('SQL private fixture token');}};
-const bindingStart=commonSource.indexOf('export function matchesSessionProfile(');
+const bindingStart=commonSource.indexOf('export function hasMainSessionClaims(');
 const bindingEnd=commonSource.indexOf('export async function requireIdentity(', bindingStart);
 assert(bindingStart>=0&&bindingEnd>bindingStart);
 const bindings=commonSource.slice(bindingStart,bindingEnd).replaceAll('export ','');

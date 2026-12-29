@@ -275,18 +275,24 @@ export function userFromProfile(profile, email, mustChangePassword = false) {
   };
 }
 
-// Only a verified, current main-account session may identify an existing profile.
-export function matchesSessionProfile(payload, profile) {
+// Shape validation is not authentication: callers must verify the signature first.
+export function hasMainSessionClaims(payload) {
   return Boolean(payload?.iss === 'crewcheck' && payload?.aud === 'crewcheck-web'
     && payload?.role !== 'visitor' && typeof payload?.sub === 'string' && payload.sub
-    && Number.isFinite(payload.exp) && payload.exp > Math.floor(Date.now() / 1000)
+    && safeEmail(payload.email)
+    && Number.isFinite(payload.exp) && payload.exp > Math.floor(Date.now() / 1000));
+}
+
+// Only a verified, current main-account session may identify an existing profile.
+export function matchesSessionProfile(payload, profile) {
+  return Boolean(hasMainSessionClaims(payload)
     && profile && safeEmail(profile.email) === safeEmail(payload.email)
     && String(profile.public_id || '') === payload.sub);
 }
 
 export async function currentSessionProfile(db, payload) {
   const email = safeEmail(payload?.email);
-  if (!email || !payload?.sub) return null;
+  if (!hasMainSessionClaims(payload)) return null;
   const [rows] = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1', [email]);
   return matchesSessionProfile(payload, rows[0]) ? rows[0] : null;
 }

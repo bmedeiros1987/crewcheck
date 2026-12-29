@@ -1,4 +1,4 @@
-import { matchesSessionProfile } from './v139/common.mjs';
+import { hasMainSessionClaims, matchesSessionProfile } from './v139/common.mjs';
 import {resolveOwnedGatePublication} from './radar-publication-authority.mjs';
 import { PLATFORM_PLAN_IDS as PLAN_IDS, readPlatformEntitlement } from './platform-entitlement.mjs';
 import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-webhook-inbox.mjs';
@@ -477,7 +477,7 @@ function revokedPlatformSession() {
 }
 
 async function existingPlatformSessionProfile(db, token, email) {
-  if (!email || !token?.sub) return null;
+  if (!email || !hasMainSessionClaims(token)) return null;
   const result = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [email]);
   return matchesSessionProfile(token, result.rows[0]) ? result.rows[0] : null;
 }
@@ -2565,10 +2565,13 @@ export async function deleteIfTableExists(client, sql, params) {
 // Unlike legacy development routes, this path never accepts an email header/body.
 const financialLedgerRoute = createOwnerRecordHandlers({
   enabled: () => env('CREWCHECK_FINANCIAL_LEDGER_ENABLED', 'false') === 'true',
-  identityProvider: async (req) => {
+  identityProvider: async (req, { disabled = false } = {}) => {
     const claims = verifyJwt(requestToken(req));
     const email = safeEmail(claims?.email);
-    if (!email || claims?.aud === 'crewcheck-visitor' || claims?.role === 'visitor') return null;
+    if (!hasMainSessionClaims(claims)) return null;
+    // Only the ledger handler passes disabled=true, captured from its feature
+    // gate. This branch returns the unavailable response without reading data.
+    if (disabled) return { authenticated: true, role: 'owner', ownerId: email };
     const db = await pool();
     if (!db) throw Object.assign(new Error('Banco indisponível.'), { status: 503, code: 'DATABASE_OFFLINE' });
     if (!await existingPlatformSessionProfile(db, claims, email)) return null;

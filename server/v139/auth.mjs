@@ -1306,6 +1306,25 @@ export async function handleAuthRoute(req, res, url) {
     sendJson(res, 503, { ok: false, message: 'Banco Aiven indisponível.' });
     return true;
   }
+  // All admin auth endpoints must first prove that the signed session still
+  // names the current account generation. Their existing role checks remain.
+  if (url.pathname.startsWith('/api/auth/admin/')) {
+    try {
+      const payload = verifyJwt(requestToken(req));
+      const email = safeEmail(payload?.email);
+      if (!email || !(payload?.admin || isAdminEmail(email))) {
+        sendJson(res, 403, { ok:false, message:'Acesso restrito ao administrador.' });
+        return true;
+      }
+      if (!await currentSessionProfile(db, payload)) {
+        sendJson(res, 401, { ok:false, message:'Sessão da conta não é mais válida.' });
+        return true;
+      }
+    } catch {
+      sendJson(res, 503, { ok:false, message:'Não foi possível confirmar sua sessão agora. Tente novamente.' });
+      return true;
+    }
+  }
   if (url.pathname === '/api/auth/register') await register(req, res, db);
   else if (url.pathname === '/api/auth/login') await login(req, res, db);
   else if (url.pathname === '/api/auth/request-reset') await requestReset(req, res, db);

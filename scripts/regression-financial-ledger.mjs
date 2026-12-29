@@ -130,12 +130,16 @@ const composed = token => (req,res,url) => { req.headers = {...req.headers,'x-cr
 assert.equal((await request(composed())).status,403,'development identity fallback forbidden');
 assert.equal((await request(composed('invalid'))).status,403);
 assert.equal((await request(composed(sign({email:A.ownerId,role:'visitor',aud:'crewcheck-visitor'})))).status,403);
-assert.equal((await request(composed(sign({email:A.ownerId,role:'free'})))).body.code,'FINANCIAL_LEDGER_NOT_ENABLED');
+assert.equal((await request(composed(sign({email:A.ownerId,role:'free'})))).status,403,'unbound signed session cannot access ledger');
+const currentClaims={email:A.ownerId,role:'free',iss:'crewcheck',aud:'crewcheck-web',sub:'CC-SYNTHETIC'};
+assert.equal((await request(composed(sign(currentClaims)))).body.code,'FINANCIAL_LEDGER_NOT_ENABLED');
 const platform = readFileSync(new URL('../server/platform.mjs',import.meta.url),'utf8');
 const rosterDelete = platform.slice(platform.indexOf('async function handleLegacyDatabase'),platform.indexOf('async function handleAccountDeletion'));
 assert(!rosterDelete.includes('financialLedgerErasureStatements'), 'roster removal cannot erase financial history');
 const accountDelete = platform.slice(platform.indexOf('async function handleAccountDeletion'),platform.indexOf('export function accountHealthDeletionStatements'));
-assert(accountDelete.indexOf('SELECT email FROM crewcheck_platform_profiles') < accountDelete.indexOf('financialLedgerErasureStatements(context.identity.email)'));
+const lockAt=accountDelete.indexOf('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE');
+assert(lockAt>=0 && lockAt < accountDelete.indexOf('financialLedgerErasureStatements(context.identity.email)'));
+assert(accountDelete.includes('lockedProfile.rows[0].public_id !== context.profile.public_id'));
 // Reviewed synthetic producer uses the same SQL adapter and idempotency path.
 const producerDb=database(),producerStore=createFinancialSqlStore(producerDb);
 const producerSource={kind:'reviewed_financial_forecast',ownerId:A.ownerId,scopeId:'synthetic-stable-income',reviewReference:'synthetic-reviewed-snapshot',ruleVersion:'synthetic-v1',fingerprint:'b'.repeat(64),items:[{key:'meal-logical-1',expectedRevision:0,record:{periodStart:'2032-02-01',periodEnd:'2032-02-01',currency:'USD',timezone:'America/Sao_Paulo',amountMinor:1234,category:'allowance',aggregationLevel:'item'}}]};

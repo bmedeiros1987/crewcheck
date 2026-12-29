@@ -6,15 +6,22 @@ import { notificationStateDeletionStatements } from '../../server/v139/notificat
 import { financialLedgerErasureStatements } from '../../server/financial-ledger-erasure.mjs';
 import { rosterArchiveErasureStatements } from '../../server/roster-archive.mjs';
 import { eraseWhatsAppAccountState } from '../../server/whatsapp-lifecycle.mjs';
+import { matchesSessionProfile } from '../../server/v139/common.mjs';
 
 const source = fs.readFileSync(new URL('../../server/platform.mjs', import.meta.url), 'utf8');
 const start = source.indexOf('async function handleAccountDeletion(req, res) {');
 const end = source.indexOf('\n}\n', start) + 2;
 assert(start >= 0 && end > start);
+const revokedStart=source.indexOf('function revokedPlatformSession() {');
+const revokedEnd=source.indexOf('\n}',revokedStart)+2;
+assert(revokedStart>=0&&revokedEnd>revokedStart);
+const revokedPlatformSession=vm.runInNewContext('('+source.slice(revokedStart,revokedEnd)+')');
 
-test('existing account-deletion transaction removes new weather consent only for that account', async () => {
+for(const state of ['same','missing','replacement']) test('existing account-deletion transaction preserves other account; profile '+state, async () => {
   const email = 'synthetic@example.test';
   const other = 'other@example.test';
+  const profile={email,public_id:'CC-SYNTH-A'};
+  const token={email,sub:profile.public_id,iss:'crewcheck',aud:'crewcheck-web',exp:Math.floor(Date.now()/1000)+3600};
   const financialTables = ['crewcheck_financial_channel_consents', 'crewcheck_financial_source_observations', 'crewcheck_financial_revisions', 'crewcheck_financial_heads'];
   const financialKey = (table, owner) => `${table}:${owner}`;
   const otherFinancial = financialTables.map(table => financialKey(table, other));
@@ -24,6 +31,10 @@ test('existing account-deletion transaction removes new weather consent only for
   const client = {
     async query(sql, values = []) {
       queries.push({ sql, values });
+      if(sql==='SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE') {
+        assert.deepEqual([...values],[email]);
+        return {rows:state==='missing'?[]:[state==='replacement'?{...profile,public_id:'CC-NEW-A'}:profile]};
+      }
       if (sql.startsWith('DELETE FROM crewcheck_telegram_state')) for (const key of values) records.delete(key);
       if (sql.startsWith('DELETE FROM crewcheck_financial_')) {
         const match = /^DELETE FROM (crewcheck_financial_[a-z_]+) WHERE owner_id=\$1$/.exec(sql);
@@ -37,7 +48,8 @@ test('existing account-deletion transaction removes new weather consent only for
   };
   const context = {
     readBody: async () => ({ confirmation: 'EXCLUIR' }),
-    requireMain: async () => ({ identity: { email }, db: { query: async () => ({ rows: [] }), connect: async () => client } }),
+    requireMain: async () => ({ identity: { email, token }, profile, db: { query: async () => ({ rows: [] }), connect: async () => client } }),
+    matchesSessionProfile, revokedPlatformSession,
     normalizeText: value => String(value),
     platformTableReady: async () => false,
     accountHealthDeletionStatements: () => [],
@@ -55,6 +67,12 @@ test('existing account-deletion transaction removes new weather consent only for
     Set,
   };
   const handler = vm.runInNewContext(`(${source.slice(start, end)})`, context);
+  if(state!=='same') {
+    const before=[...records];
+    await assert.rejects(handler({method:'POST'},{setHeader(){}}),{status:401,code:'AUTH_REQUIRED'});
+    assert.deepEqual([...records],before);assert.equal(lifecycleCalls,0);assert.equal(queries.at(-1).sql,'ROLLBACK');assert.equal(reply,undefined);
+    return;
+  }
   await handler({ method: 'POST' }, { setHeader() {} });
   assert.equal(reply.status, 200); assert.equal(reply.data.deleted, true);
   assert.equal(lifecycleCalls, 1);
