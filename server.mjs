@@ -364,22 +364,23 @@ async function providerAirLabs(ctx, timeoutMs) {
   return radarQuota.runKeys(ctx?.gateQueryEvidence, keys.map(({ provider, env, value }, index) => ({
     provider,
     ready: () => canContinue() && providerAvailable(provider, [env]),
-    call: async () => {
-      if (!canContinue()) return null;
+    // `notSent` gives the reservation back: only for exits where no request has started.
+    call: async notSent => {
+      if (!canContinue()) return notSent;
       if(typeof ctx?.radarBeforeTransport==='function'){
-        try{if(await ctx.radarBeforeTransport()!==true)return null;}catch{return null;}
-        if(!canContinue())return null;
+        try{if(await ctx.radarBeforeTransport()!==true)return notSent;}catch{return notSent;}
+        if(!canContinue())return notSent;
       }
       const remaining = deadline - Date.now();
       // Reserve time only for spares that can currently leave. Configured
       // credentials in cooldown must not take time away from a working key.
       const eligibleSpareCount = keys.slice(index + 1).filter(item => providerAvailable(item.provider, [item.env])).length;
       const slice = Math.floor(remaining / (1 + eligibleSpareCount));
-      if(slice<=0)return null;
+      if(slice<100)return notSent; // Too short for any answer: do not spend the quota on it.
       transportStarted=true;
       return requestAirLabs(ctx, slice, value, provider);
     },
-  })), ctx?.radarForce === true, ctx?.radarMaxKeys===2).then(result=>result && ctx?.radarMaxKeys===2
+  })), ctx?.radarForce === true).then(result=>result && ctx?.radarMaxKeys===2
     ? {...result,provider:'airlabs',networkAttempted:transportStarted,...(typeof result.cached==='boolean'?{cached:result.cached}:{})}
     : result);
 }

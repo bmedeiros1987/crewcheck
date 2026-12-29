@@ -5,6 +5,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { CrewRoster } from './pdfParser';
 import type { ComplianceResult, GymRecommendation } from './complianceEngine';
+import { daysOffText } from './monthDaysOff';
 import { isActionableComplianceAlert } from './complianceAlertSemantics';
 import { CREWCHECK_BRAND, crewCheckLogoDataUrl, addCrewCheckPdfLogo } from './brand';
 
@@ -333,7 +334,7 @@ export async function exportReport(
   const metricsData = [
     ['Horas de voo', compliance.metrics.totalFlightHours === null ? 'Reimporte a origem' : `${compliance.metrics.totalFlightHours.toFixed(0)}h`, `${compliance.legalProfile.flightLimit28Days}h/28d`, compliance.legalProfile.actName],
     ['Horas de trabalho', compliance.metrics.totalDutyHours === null ? 'Dados pendentes' : `${compliance.metrics.totalDutyHours.toFixed(0)}h`, '176h (máx.)', 'Art. 41 - Lei 13.475'],
-    ['Folgas no mês', `${compliance.metrics.totalDaysOff} dias`, `${compliance.metrics.minDaysOffRequired} parâmetro / 9 atenção`, compliance.legalProfile.actName],
+    ['Folgas no mês', `${daysOffText(compliance.metrics.totalDaysOff, compliance.metrics.daysOffYearEnd)} dias${compliance.metrics.daysOffMissingDates?.length || compliance.metrics.daysOffConflictingDates?.length ? ' (contagem incompleta)' : ''}`, `${compliance.metrics.minDaysOffRequired} parâmetro / 9 atenção`, compliance.legalProfile.actName],
     ['Sobreavisos', `${compliance.metrics.totalStandby}`, `${compliance.metrics.maxStandbyMonth} máx.`, compliance.legalProfile.actName],
     ['Operações na madrugada', `${compliance.metrics.nightOperations}`, `${compliance.metrics.maxNightOps168h} por 168h`, compliance.legalProfile.actName],
     ['Folgas em fim de semana', `${compliance.metrics.weekendPairs} dia(s)`, '2 (mín.)', 'Art. 51 - Lei 13.475'],
