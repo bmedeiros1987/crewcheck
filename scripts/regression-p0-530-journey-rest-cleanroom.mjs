@@ -156,6 +156,87 @@ const journeyRest = (events) => events.filter((event) => event.kind === 'journey
   assert.equal(rest[0].restMinutes, undefined, 'unknown debrief must not fabricate duration');
 }
 
+// Overnight-length interval inside one published day: the label may say it is
+// away from the base, but the event stays a journey-rest with the same evidence.
+{
+  const intervalAt = (base, departureTime = '23:30', presentationTime = '22:40', station = 'GRU') => journeyRest(buildCanonicalRosterEvents({
+    ...roster([day(syntheticDate, [
+      leg('AWAY-A', 'FLN', station, '07:20', '08:30'),
+      leg('AWAY-B', station, 'REC', departureTime, '23:59', { presentationTime }),
+    ], { dutyReport: '06:20', dutyDebrief: null, base })]),
+    base,
+  }))[0];
+  const away = intervalAt('BSB');
+  assert.equal(away.awayFromBase, true, 'GRU interval of a BSB crew member is away from base');
+  assert.equal(away.kind, 'journey-rest', 'the label never changes the canonical kind');
+  assert.equal(away.publishedDay.hotel, null, 'away from base never proves a hotel');
+  const { awayFromBase, ...evidence } = away;
+  assert.deepEqual({ ...evidence, publishedDay: { ...evidence.publishedDay, base: '' } }, { ...intervalAt('GRU'), publishedDay: { ...intervalAt('GRU').publishedDay, base: '' } }, 'only the label differs from the same interval at base');
+  assert.equal(intervalAt('GRU').awayFromBase, undefined, 'rest at the published base is not away');
+  const awayAt = (base, station) => intervalAt(base, undefined, undefined, station).awayFromBase;
+  for (const [base, station] of [['GRU', 'GRU'], ['CGH/GRU', 'GRU'], ['CGH/GRU', 'CGH'], ['SDU/GIG', 'GIG']]) {
+    assert.equal(awayAt(base, station), undefined, `${station} is a published base in ${base}`);
+  }
+  for (const [base, station] of [['SAO', 'GRU'], ['SAO', 'CGH'], ['SAO', 'VCP'], ['RIO', 'GIG'], ['RIO', 'SDU']]) {
+    assert.equal(awayAt(base, station), undefined, `city code ${base} does not say whether ${station} is the base`);
+  }
+  for (const [base, station] of [['BSB', 'GRU'], ['BSB', 'CNF'], ['GRU', 'VCP'], ['GRU', 'CGH'], ['CGH/GRU', 'VCP'], ['GIG', 'SDU'], ['SAO', 'SDU'], ['RIO', 'CGH']]) {
+    assert.equal(awayAt(base, station), true, `${station} is not the published base ${base}`);
+  }
+  for (const base of [null, '—', 'N/A', 'BASE', 'A CONFIRMAR']) assert.equal(awayAt(base, 'GRU'), undefined, `unreadable base ${base} claims nothing`);
+  assert.equal(intervalAt('').awayFromBase, undefined, 'without a published base nothing is claimed');
+  assert.equal(intervalAt('BSB', '15:00', '14:10').awayFromBase, undefined, 'an interval shorter than an overnight keeps its neutral label');
+}
+
+// The overnight length must hold in every clock the sources may have used; what the roster prints wins over the inference.
+{
+  const build = (days, base = 'BSB') => buildCanonicalRosterEvents({ ...roster(days), base });
+  const inDay = (station, departureTime, extra = {}) => day(syntheticDate, [
+    leg('CLOCK-A', 'BSB', station, '07:20', '08:30'),
+    leg('CLOCK-B', station, 'BSB', departureTime, '23:59', { presentationTime: departureTime.replace(/:30$/, ':00') }),
+  ], { dutyReport: '06:20', base: 'BSB', ...extra });
+  const away = (...args) => journeyRest(build([inDay(...args)]))[0].awayFromBase;
+  assert.equal(away('MAO', '21:30', { clockBasis: 'unknown' }), true, 'one source and one airport: the length is the same in any clock');
+  assert.equal(away('QQQ', '21:30', { clockBasis: 'unknown' }), undefined, 'airport without a reviewed time zone: nothing is claimed');
+  assert.equal(away('QQQ', '21:30', { clockBasis: 'airport-local' }), undefined, 'unproven endpoints never become an overnight');
+  assert.equal(away('QQQ', '21:30', { clockBasis: 'brasilia' }), true, 'a printed Brasilia clock needs no airport time zone');
+
+  // Two imported files, clock not stated, airport one hour behind Brasilia: the 12h30 between flights may be 11h30.
+  const twoFiles = (documents) => {
+    const events = build([
+      day(syntheticDate, [leg('FILE-A', 'BSB', 'MAO', '18:00', '20:30')], { base: 'BSB', dutyDebrief: '21:00', clockBasis: 'unknown', clockDocument: documents[0] }),
+      day(nextSyntheticDate, [leg('FILE-B', 'MAO', 'BSB', '09:00', '13:00', { presentationTime: '08:00' })], { base: 'BSB', dutyReport: '08:00', clockBasis: 'unknown', clockDocument: documents[1] }),
+    ]);
+    assert.equal(events.filter(event => event.kind !== 'flight').length, 1, 'one interval, shown once');
+    return journeyRest(events)[0];
+  };
+  assert.equal(twoFiles(['a', 'a']).awayFromBase, true, 'the same file: 12h30 in any clock');
+  const mixed = twoFiles(['a', 'b']);
+  assert.equal(mixed.awayFromBase, undefined, 'two files: the length is not proven, so the label stays neutral');
+  assert.equal(mixed.restMinutes, undefined, 'and no duration is shown');
+
+  // Same base rule when the interval falls between two published days.
+  const between = (base, station) => {
+    const events = build([day(syntheticDate, [leg('BASE-A', 'REC', station, '16:00', '18:00')], { base }), day(nextSyntheticDate, [leg('BASE-B', station, 'REC', '12:00', '14:00')], { base })], base);
+    assert.equal(journeyRest(events).length, 0);
+    const stays = events.filter(event => event.kind === 'stay');
+    assert.equal(stays.length, 1, 'one interval, shown once');
+    return stays[0].publishedDay.type;
+  };
+  for (const [base, station, type] of [['SAO', 'CGH', 'DESCANSO'], ['SAO', 'GRU', 'DESCANSO'], ['RIO', 'SDU', 'DESCANSO'], ['CGH/GRU', 'GRU', 'DESCANSO_BASE_CONTINUIDADE'], ['GRU', 'GRU', 'DESCANSO_BASE_CONTINUIDADE'], ['GRU', 'CGH', 'PERNOITE_CONTINUIDADE'], ['BSB', 'GRU', 'PERNOITE_CONTINUIDADE'], ['SAO', 'SDU', 'PERNOITE_CONTINUIDADE']]) {
+    assert.equal(between(base, station), type, `base ${base}, night at ${station}`);
+  }
+
+  // A stay or day off printed inside the interval stays as published and is not repeated as a second overnight.
+  for (const [type, kind, hotel] of [['HOTEL', 'stay', 'Hotel sintético'], ['LAYOVER', 'stay', null], ['DO', 'rest', null]]) {
+    const events = build([inDay('GRU', '23:30'), day(syntheticDate, [], { type, pairingCode: type, hotel, base: 'GRU', dutyReport: '10:00', dutyDebrief: '20:00' })]);
+    const printed = events.filter(event => event.kind === kind);
+    assert.equal(printed.length, 1, `${type} stays once`);
+    assert.equal(printed[0].publishedDay.hotel, hotel, `${type} keeps its published data`);
+    assert.equal(journeyRest(events)[0].awayFromBase, undefined, `${type} is not repeated as an inferred overnight`);
+  }
+}
+
 // A legitimate overnight remains a stay and must not be duplicated by rest.
 {
   const events = buildCanonicalRosterEvents(roster([

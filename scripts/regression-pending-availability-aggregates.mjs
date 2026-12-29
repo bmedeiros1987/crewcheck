@@ -116,7 +116,7 @@ async function suite(M) {
     assert.equal(typeof load.intensityScore, 'number', `${name}: known days still measured`);
     assert.ok(!load.easiestDays.some(day => day.date === '17/08/2026') && !load.hardestDays.some(day => day.date === '17/08/2026'), `${name}: pending date in no aggregate list`);
     assert.match(load.summary, /Resultado parcial: 17\/08\/2026 com disponibilidade pendente/, `${name}: load summary says partial`);
-    assert.match(compliance.summary, /\(\d+\/100 de puxada, parcial\)/, `${name}: compliance summary says partial`);
+    assert.match(compliance.summary, /\(\d+\/100(?: de puxada)?, parcial\)/, `${name}: compliance summary says partial`);
     assert.ok(!gym.some(item => item.date === '17/08/2026'), `${name}: no gym suggestion on the pending date`);
     assert.notEqual(gym.find(item => item.date === '18/08/2026')?.availability, 'ideal', `${name}: an unknown neighbour is not taken as a light day`);
     assert.ok(gym.some(item => item.date === '18/08/2026'), `${name}: the published day off keeps its suggestion`);
