@@ -3,7 +3,7 @@
 // Synthetic data only: no URL, credential or environment database is accepted.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -215,9 +215,25 @@ try {
   for (const file of ['20260715_003_aiven_mysql_full_platform.sql', '20260715_005_v139_recovery_bids_crewlock.sql', '20261017_020_financial_ledger_mysql.sql', '20261227_022_roster_archive_mysql.sql']) {
     await admin.query(fs.readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
   }
+  let observeCredentialLock = null;
   globalThis.syntheticPlatformPool = ({ host, port, ssl, user, password, database, ...options }) => {
     assert.equal(host, 'database.invalid');
     const connection = mysql.createPool({ ...options, socketPath, user: 'root', database: 'platform_fixture' });
+    const getConnection = connection.getConnection.bind(connection);
+    connection.getConnection = async () => {
+      const conn = await getConnection();
+      const query = conn.query.bind(conn);
+      // Observe the actual locking call; leave driver and SQL unchanged.
+      conn.query = (sql, args) => {
+        if (observeCredentialLock && typeof sql === 'string' && sql.includes('crewcheck_platform_profiles') && sql.includes('FOR UPDATE') && args?.[0] === observeCredentialLock.email) {
+          observeCredentialLock.admit();
+        }
+        return query(sql,args);
+      };
+      const release = conn.release.bind(conn);
+      conn.release = () => { conn.query = query; conn.release = release; release(); };
+      return conn;
+    };
     routePools.push(connection); return connection;
   };
   const stub = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
@@ -309,6 +325,56 @@ try {
   const cookieOnly = await erase(cookie(D), dEmail);
   assert.deepEqual([cookieOnly.status, cookieOnly.body.deleted], [200, true], 'a cookie-only session deletes the account it names');
   assert.equal((await profiles()).includes(dEmail), false);
+  // Login must lock the profile before reading the password; an attempt that
+  // arrives during replacement must not validate against the old hash and mint
+  // a token whose subject is the replacement account.
+  const eEmail = 'synthetic-e@example.invalid', fEmail = 'synthetic-f@example.invalid';
+  const oldPassword='synthetic-old-password', newPassword='synthetic-new-password';
+  const register = (email,password) => request({'content-type':'application/json'},'POST','/api/auth/register',{email,password,confirmPassword:password,name:'Synthetic',rank:'Chefe de cabine'});
+  const login = (email,password) => request({'content-type':'application/json'},'POST','/api/auth/login',{email,password});
+  const initial = await register(eEmail,oldPassword);
+  const control = await register(fEmail,newPassword);
+  assert.equal(initial.status,200); assert.equal(control.status,200);
+  assert.equal(initial.body.user.rank,'Chefe de cabine');
+  assert.equal((await register(eEmail,newPassword)).status,409);
+  const holderAccount = await mysql.createConnection({socketPath,user:'root',database:'platform_fixture'});
+  try {
+    await holderAccount.beginTransaction();
+    await holderAccount.query('SELECT * FROM crewcheck_platform_profiles WHERE email=? FOR UPDATE',[eEmail]);
+    await holderAccount.query('SELECT * FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE',[eEmail]);
+    const salt='c'.repeat(32), digest=scryptSync(newPassword,salt,64).toString('hex');
+    await holderAccount.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',['SYNTH-E2',eEmail]);
+    await holderAccount.query('UPDATE crewcheck_platform_accounts SET password_hash=?,password_salt=?,last_login_at=NULL WHERE email=?',[digest,salt,eEmail]);
+    let admitted; const reached = new Promise(resolve=>{admitted=resolve;});
+    observeCredentialLock={email:eEmail,admit:admitted};
+    const pending=login(eEmail,oldPassword);
+    let timer;
+    try {
+      await Promise.race([reached,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('login did not acquire generation lock')),5000);})]);
+      await holderAccount.commit();
+    } finally { clearTimeout(timer); observeCredentialLock=null; }
+    const stale=await pending;
+    assert.deepEqual([stale.status,stale.body.code,stale.body.token],[401,'password_mismatch',undefined]);
+    const [[updated]]=await admin.query('SELECT last_login_at FROM crewcheck_platform_accounts WHERE email=?',[eEmail]);
+    assert.equal(updated.last_login_at,null,'old password cannot update replacement');
+    const activeLogin=await login(eEmail,newPassword);
+    assert.equal(activeLogin.status,200);assert.equal(activeLogin.body.user.id,'SYNTH-E2');
+    assert.equal((await request({authorization:'Bearer '+activeLogin.body.token},'GET','/api/auth/me')).body.user.id,'SYNTH-E2');
+    assert.equal((await request({authorization:'Bearer '+initial.body.token},'GET','/api/auth/me')).status,401);
+    assert.equal((await login(fEmail,newPassword)).body.user.id,control.body.user.id,'independent account untouched');
+  } finally { await holderAccount.rollback(); await holderAccount.end(); }
+  // Failure persisting the rank rolls back the profile and credential together.
+  const failEmail='synthetic-registration-failure@example.invalid';
+  await admin.query("CREATE TRIGGER synthetic_rank_failure BEFORE INSERT ON crewcheck_platform_profile_functions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic registration rollback'");
+  try {
+    const refused=await register(failEmail,newPassword);
+    assert.deepEqual([refused.status,refused.body.code,refused.body.token],[503,'BACKEND_UNAVAILABLE',undefined]);
+    for(const table of ['crewcheck_platform_profiles','crewcheck_platform_accounts']) {
+      const [[record]]=await admin.query('SELECT COUNT(*) AS total FROM '+table+' WHERE email=?',[failEmail]);
+      assert.equal(Number(record.total),0,'registration leaves no partial identity');
+    }
+  } finally { await admin.query('DROP TRIGGER synthetic_rank_failure'); }
+  console.log('PASS credential transaction: actual HTTP login blocked on generation lock; old password rejected, fresh session valid; failed registration rolled back.');
   await admin.end();
   console.log('PASS roster archive account copy: migration replay, dedupe, concurrency, byte fidelity, isolation, limits, removal, erasure race, platform route and account deletion');
 } finally {

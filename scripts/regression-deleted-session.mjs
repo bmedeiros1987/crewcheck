@@ -137,3 +137,59 @@ assert.ok(prepared.indexOf('if (!await guardLegacySession(req, res, url)) return
 assert.ok(prepared.indexOf('if (!await guardLegacySession(req, res, url)) return;') < prepared.indexOf("if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay"),'gate before downloads');
 assert.ok(prepared.indexOf('if (!await guardLegacySession(req, res, url)) return;') < prepared.indexOf('if (await handleV139Route(req, res, url)) return;'),'gate before v139');
 console.log('PASS legacy dispatch gate: '+guarded.length+' paths, revoked bearer/cookie, valid replacement, B, outage, public routes and service token; no real delivery.');
+
+// Actual credential route, with database transaction events under deterministic
+// fixture control. In particular, neither a failed COMMIT nor a rolled-back
+// registration may issue a token or Set-Cookie.
+const { scryptSync } = await import('node:crypto');
+const { EventEmitter } = await import('node:events');
+const emailCred='synthetic-credential@fixture.invalid';
+const pwd='synthetic-existing-password', salt='b'.repeat(32);
+const credential={password_salt:salt,password_hash:scryptSync(pwd,salt,64).toString('hex'),must_change_password:0};
+let loginProfile={email:emailCred,public_id:'GEN-CREDENTIAL',display_name:'Synthetic',plan:'free'};
+let loginAccount=credential, failCommit=false, failRank=false, trace=[];
+fixtureDb.query=async(sql)=>{assert(sql.includes('CREATE TABLE IF NOT EXISTS crewcheck_platform_profile_functions'));trace.push('prepare');return [[]];};
+fixtureDb.getConnection=async()=>{
+  let pendingProfile=loginProfile,pendingAccount=loginAccount;
+  return {
+    async beginTransaction(){trace.push('begin');},
+    async query(sql,params){
+      assert(!sql.includes('CREATE TABLE'),'DDL cannot run in the transaction');
+      if(sql.includes('FROM crewcheck_platform_profiles')){trace.push(sql.includes('FOR UPDATE')?'lock-profile':'read-profile');return [[pendingProfile].filter(Boolean)];}
+      if(sql.includes('FROM crewcheck_platform_accounts')){assert(trace.includes('lock-profile'));trace.push('lock-account');return [[pendingAccount].filter(Boolean)];}
+      if(sql.includes('INSERT INTO crewcheck_platform_profiles')){pendingProfile={email:params[0],public_id:params[1],display_name:params[2],plan:'free'};trace.push('insert-profile');return [{affectedRows:1}];}
+      if(sql.includes('INSERT INTO crewcheck_platform_accounts')){pendingAccount={email:params[0],password_hash:params[1],password_salt:params[2]};trace.push('insert-account');return [{affectedRows:1}];}
+      if(sql.includes('INSERT INTO crewcheck_platform_profile_functions')){trace.push('insert-rank');if(failRank)throw Error('SYNTHETIC_RANK_FAILURE');return [{affectedRows:1}];}
+      if(sql.includes('SELECT crew_function')){trace.push('read-rank');return [[{crew_function:'Chefe de cabine'}]];}
+      if(sql.includes('UPDATE crewcheck_platform_accounts')){trace.push('last-login');return [{affectedRows:1}];}
+      throw Error('unexpected test statement');
+    },
+    async commit(){trace.push('commit');if(failCommit)throw Error('SYNTHETIC_COMMIT_FAILURE');loginProfile=pendingProfile;loginAccount=pendingAccount;},
+    async rollback(){trace.push('rollback');},
+    release(){trace.push('release');},
+    destroy(){trace.push('destroy');}
+  };
+};
+async function credentialRequest(path,payload){
+  trace=[];let status,body,cookieSet=false;
+  const req=new EventEmitter();req.method='POST';req.headers={};
+  const res={setHeader(name){if(name.toLowerCase()==='set-cookie'){assert(trace.includes('commit'));cookieSet=true;}},writeHead(v){status=v;},end(v){body=JSON.parse(v);}};
+  const task=handleAuthRoute(req,res,new URL('https://fixture.invalid/api/auth/'+path));
+  await new Promise(resolve=>setImmediate(resolve));req.emit('data',JSON.stringify(payload));req.emit('end');await task;
+  return {status,body,cookieSet,trace:[...trace]};
+}
+let loginResult=await credentialRequest('login',{email:emailCred,password:pwd});
+assert.equal(loginResult.status,200);assert.equal(loginResult.body.user.id,loginProfile.public_id);assert(loginResult.cookieSet);
+assert.deepEqual(loginResult.trace,['prepare','begin','lock-profile','lock-account','last-login','read-rank','commit','release']);
+failCommit=true;
+loginResult=await credentialRequest('login',{email:emailCred,password:pwd});
+assert.deepEqual([loginResult.status,loginResult.body.token,loginResult.cookieSet],[503,undefined,false]);
+assert(loginResult.trace.includes('rollback'));
+failCommit=false;loginProfile=null;loginAccount=null;failRank=true;
+const registration={email:emailCred,password:pwd,confirmPassword:pwd,name:'Synthetic',rank:'Chefe de cabine'};
+let created=await credentialRequest('register',registration);
+assert.deepEqual([created.status,created.body.token,created.cookieSet],[503,undefined,false]);assert.equal(loginProfile,null);assert.equal(loginAccount,null);assert(created.trace.includes('rollback'));
+failRank=false;created=await credentialRequest('register',registration);
+assert.equal(created.status,200);assert(created.cookieSet);assert.equal(created.body.user.id,loginProfile.public_id);assert.equal(created.body.user.rank,'Chefe de cabine');
+assert.equal((await credentialRequest('register',registration)).status,409);
+console.log('PASS actual credential HTTP handler: profile-first locking, commit-before-cookie, failure rollback, signup atomicity.');

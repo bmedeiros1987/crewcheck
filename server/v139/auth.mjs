@@ -17,7 +17,6 @@ import {
   secureCompare,
   sendJson,
   setAuthCookie,
-  userFromAccount,
   userFromProfile,
   verifyJwt,
 } from './common.mjs';
@@ -103,7 +102,6 @@ async function ensureCrewFunctionTable(db) {
 }
 
 async function saveCrewFunction(db, email, crewFunction) {
-  await ensureCrewFunctionTable(db);
   await db.query(
     `INSERT INTO crewcheck_platform_profile_functions (email, crew_function)
      VALUES(?,?)
@@ -112,14 +110,18 @@ async function saveCrewFunction(db, email, crewFunction) {
   );
 }
 
+async function readCrewFunction(db, email, user) {
+  const [rows] = await db.query(
+    'SELECT crew_function FROM crewcheck_platform_profile_functions WHERE email=? LIMIT 1',
+    [email],
+  );
+  return { ...user, rank: normalizeCrewFunction(rows[0]?.crew_function) || null };
+}
+
 async function enrichCrewFunction(db, email, user) {
   try {
     await ensureCrewFunctionTable(db);
-    const [rows] = await db.query(
-      'SELECT crew_function FROM crewcheck_platform_profile_functions WHERE email=? LIMIT 1',
-      [email],
-    );
-    return { ...user, rank: normalizeCrewFunction(rows[0]?.crew_function) || null };
+    return await readCrewFunction(db, email, user);
   } catch (error) {
     console.warn('[crewcheck:auth:crew-function]', String(error?.code || 'PROFILE_FUNCTION_UNAVAILABLE'));
     return { ...user, rank: null };
@@ -144,6 +146,39 @@ async function config(res) {
   });
 }
 
+async function withCredentialTransaction(db, email, operation) {
+  const connection = await db.getConnection();
+  let discard = false;
+  try {
+    await connection.beginTransaction();
+    const [profiles] = await connection.query(
+      'SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email],
+    );
+    const [accounts] = await connection.query(
+      'SELECT * FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email],
+    );
+    const result = await operation(connection, profiles[0], accounts[0]);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    try { await connection.rollback(); }
+    catch { discard = true; connection.destroy(); }
+    throw error;
+  } finally {
+    if (!discard) connection.release();
+  }
+}
+
+function credentialResult(res, result) {
+  return result.user
+    ? loginResponse(res, result.user, result.message)
+    : sendJson(res, result.status, result.body);
+}
+
+function credentialUnavailable(res) {
+  return sendJson(res, 503, { ok:false, code:'BACKEND_UNAVAILABLE', message:'Não foi possível confirmar sua conta agora. Tente novamente.' });
+}
+
 async function register(req, res, db) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método não permitido.' });
   const body = await readBody(req, 300_000);
@@ -157,17 +192,26 @@ async function register(req, res, db) {
   }
   if (password.length < 8) return sendJson(res, 400, { ok: false, message: 'Use pelo menos 8 caracteres.' });
   if (!crewFunction) return sendJson(res, 400, { ok: false, message: 'Informe sua função para aplicar corretamente as regras e valores do seu perfil.' });
-  const [existing] = await db.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1', [email]);
-  if (existing[0]) return sendJson(res, 409, { ok: false, message: 'Este e-mail já possui cadastro. Use Recuperar senha.' });
-  const digest = passwordDigest(password);
-  await ensureProfile(db, email, name);
-  await db.query(
-    'INSERT INTO crewcheck_platform_accounts (email,password_hash,password_salt,must_change_password) VALUES(?,?,?,0)',
-    [email, digest.hash, digest.salt],
-  );
-  await saveCrewFunction(db, email, crewFunction);
-  const user = await enrichCrewFunction(db, email, await userFromAccount(db, email));
-  return loginResponse(res, user, 'Cadastro concluído.');
+  const conflict = { status:409, body:{ok:false,message:'Este e-mail já possui cadastro. Use Recuperar senha.'} };
+  try {
+    // DDL implicitly commits MySQL transactions; prepare before acquiring locks.
+    await ensureCrewFunctionTable(db);
+    const digest = passwordDigest(password);
+    const result = await withCredentialTransaction(db, email, async (connection, profile, account) => {
+      if (account) return conflict;
+      const current = profile || await ensureProfile(connection, email, name);
+      await connection.query(
+        'INSERT INTO crewcheck_platform_accounts (email,password_hash,password_salt,must_change_password) VALUES(?,?,?,0)',
+        [email, digest.hash, digest.salt],
+      );
+      await saveCrewFunction(connection, email, crewFunction);
+      return { user:{...userFromProfile(current, email), rank:crewFunction}, message:'Cadastro concluído.' };
+    });
+    return credentialResult(res, result);
+  } catch (error) {
+    if (error?.code === 'ER_DUP_ENTRY') return credentialResult(res, conflict);
+    return credentialUnavailable(res);
+  }
 }
 
 async function login(req, res, db) {
@@ -176,60 +220,71 @@ async function login(req, res, db) {
   const email = safeEmail(body.email || body.username || body.login);
   const password = String(body.password || '');
   if (!email || !password) return sendJson(res, 400, { ok: false, message: 'Informe e-mail e senha.' });
-  const [accounts] = await db.query('SELECT * FROM crewcheck_platform_accounts WHERE email=? LIMIT 1', [email]);
-  const account = accounts[0];
-  const emergencyPassword = env('CREWCHECK_TEST_ACCOUNT_PASSWORD');
-  if (!account && isAdminEmail(email) && emergencyPassword && secureCompare(password, emergencyPassword)) {
-    return loginResponse(res, await enrichCrewFunction(db, email, await userFromAccount(db, email)), 'Administrador conectado.');
+  try {
+    // Rank is optional at login, and its table must not be created under the lock.
+    let rankAvailable = false;
+    try { await ensureCrewFunctionTable(db); rankAvailable = true; }
+    catch (error) { console.warn('[crewcheck:auth:crew-function]', String(error?.code || 'PROFILE_FUNCTION_UNAVAILABLE')); }
+    const result = await withCredentialTransaction(db, email, async (connection, profile, account) => {
+      const withRank = user => rankAvailable ? readCrewFunction(connection, email, user) : {...user, rank:null};
+      const emergencyPassword = env('CREWCHECK_TEST_ACCOUNT_PASSWORD');
+      if (!account && isAdminEmail(email) && emergencyPassword && secureCompare(password, emergencyPassword)) {
+        const current = profile || await ensureProfile(connection, email);
+        return {user: await withRank(userFromProfile(current, email)), message:'Administrador conectado.'};
+      }
+      if (!account) {
+        // Uma conta antiga (identidade com perfil, mas sem hash de senha no padrão
+        // atual) não tem nenhuma senha conhecida para validar. Aceitar qualquer valor
+        // enfraqueceria a autenticação; negar com a mesma mensagem genérica de senha
+        // incorreta engana quem acredita ter digitado a senha certa. A identidade é
+        // preservada (nada é criado/alterado aqui) e o usuário é direcionado à
+        // recuperação verificada, que já cria a credencial no padrão atual somente
+        // após confirmação (ver requestReset/resetPassword).
+        if (profile) {
+          return {status:401, body:{
+            ok: false,
+            code: 'legacy_credential',
+            message: 'Esta conta existe, mas ainda não tem uma senha definida no padrão atual. Toque em "Esqueci minha senha" para criar uma nova senha e continuar.',
+          }};
+        }
+        return {status:401, body:{ ok: false, code: 'account_not_found', message: 'E-mail ou senha inválidos.' }};
+      }
+      if (!passwordMatches(password, account.password_salt, account.password_hash)) {
+        // An account row existing is not enough to prove a "wrong password" - two other
+        // structural states collapse into the same passwordMatches() failure and deserve
+        // their own classification, never a fallback accept:
+        //  - must_change_password=1: the stored hash is a KNOWN placeholder (requestReset's
+        //    account-creation-on-request path) or a system-generated temp password
+        //    (partner invite) that the user could never legitimately type. Whatever they
+        //    enter will correctly fail forever until they complete recovery.
+        //  - a hash/salt that doesn't match the current scheme's own shape can only have
+        //    been written outside this code path; passwordMatches() can never succeed
+        //    against it regardless of what password is correct.
+        if (account.must_change_password) {
+          return {status:401, body:{
+            ok: false,
+            code: 'account_state',
+            message: 'Esta conta precisa concluir a definição de senha. Toque em "Esqueci minha senha" para criar uma nova senha e continuar.',
+          }};
+        }
+        if (!isCurrentScryptFormat(account.password_salt, account.password_hash)) {
+          return {status:401, body:{
+            ok: false,
+            code: 'unknown_hash_state',
+            message: 'Não foi possível validar esta senha no padrão atual. Toque em "Esqueci minha senha" para criar uma nova senha e continuar.',
+          }};
+        }
+        return {status:401, body:{ ok: false, code: 'password_mismatch', message: 'E-mail ou senha inválidos.' }};
+      }
+      const current = profile || await ensureProfile(connection, email);
+      await connection.query('UPDATE crewcheck_platform_accounts SET last_login_at=CURRENT_TIMESTAMP(3) WHERE email=?', [email]);
+      const user = await withRank(userFromProfile(current, email, Boolean(account.must_change_password)));
+      return {user, message:account.must_change_password ? 'Entre e defina uma nova senha.' : 'Login realizado.'};
+    });
+    return credentialResult(res, result);
+  } catch {
+    return credentialUnavailable(res);
   }
-  if (!account) {
-    // Uma conta antiga (identidade com perfil, mas sem hash de senha no padrão
-    // atual) não tem nenhuma senha conhecida para validar. Aceitar qualquer valor
-    // enfraqueceria a autenticação; negar com a mesma mensagem genérica de senha
-    // incorreta engana quem acredita ter digitado a senha certa. A identidade é
-    // preservada (nada é criado/alterado aqui) e o usuário é direcionado à
-    // recuperação verificada, que já cria a credencial no padrão atual somente
-    // após confirmação (ver requestReset/resetPassword).
-    const [profiles] = await db.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1', [email]);
-    if (profiles[0]) {
-      return sendJson(res, 401, {
-        ok: false,
-        code: 'legacy_credential',
-        message: 'Esta conta existe, mas ainda não tem uma senha definida no padrão atual. Toque em "Esqueci minha senha" para criar uma nova senha e continuar.',
-      });
-    }
-    return sendJson(res, 401, { ok: false, code: 'account_not_found', message: 'E-mail ou senha inválidos.' });
-  }
-  if (!passwordMatches(password, account.password_salt, account.password_hash)) {
-    // An account row existing is not enough to prove a "wrong password" - two other
-    // structural states collapse into the same passwordMatches() failure and deserve
-    // their own classification, never a fallback accept:
-    //  - must_change_password=1: the stored hash is a KNOWN placeholder (requestReset's
-    //    account-creation-on-request path) or a system-generated temp password
-    //    (partner invite) that the user could never legitimately type. Whatever they
-    //    enter will correctly fail forever until they complete recovery.
-    //  - a hash/salt that doesn't match the current scheme's own shape can only have
-    //    been written outside this code path; passwordMatches() can never succeed
-    //    against it regardless of what password is correct.
-    if (account.must_change_password) {
-      return sendJson(res, 401, {
-        ok: false,
-        code: 'account_state',
-        message: 'Esta conta precisa concluir a definição de senha. Toque em "Esqueci minha senha" para criar uma nova senha e continuar.',
-      });
-    }
-    if (!isCurrentScryptFormat(account.password_salt, account.password_hash)) {
-      return sendJson(res, 401, {
-        ok: false,
-        code: 'unknown_hash_state',
-        message: 'Não foi possível validar esta senha no padrão atual. Toque em "Esqueci minha senha" para criar uma nova senha e continuar.',
-      });
-    }
-    return sendJson(res, 401, { ok: false, code: 'password_mismatch', message: 'E-mail ou senha inválidos.' });
-  }
-  await db.query('UPDATE crewcheck_platform_accounts SET last_login_at=CURRENT_TIMESTAMP(3) WHERE email=?', [email]);
-  const user = await enrichCrewFunction(db, email, await userFromAccount(db, email, Boolean(account.must_change_password)));
-  return loginResponse(res, user, account.must_change_password ? 'Entre e defina uma nova senha.' : 'Login realizado.');
 }
 
 async function requestReset(req, res, db) {
