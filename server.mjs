@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from './server/weather/critical-observation.mjs';
 import './server/telegram-fast-ack.mjs';
 import { createDownloadRelay } from './server/download-relay.mjs';
+import { guardLegacySession } from './server/legacy-session-gate.mjs';
 import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
@@ -4461,6 +4462,7 @@ http.createServer(async (req, res) => {
     res.writeHead(308, { location: `https://crewcheck.online${url.pathname}${url.search}`, 'cache-control': 'public, max-age=3600' });
     return res.end();
   }
+  if (!await guardLegacySession(req, res, url)) return;
   if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay(req, res, url)) return;
   if (await handleV139Route(req, res, url)) return;
   if (['/crewcheck-repair','/repair','/safe-start','/emergency'].includes(url.pathname) || /^\/__crewcheck_boot_rescue_\d+\.html$/.test(url.pathname)) return handleCrewCheckStaticShell(req, res);

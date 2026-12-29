@@ -9,7 +9,7 @@ import { build } from 'esbuild';
 // same-email re-registration; no filesystem or network credentials.
 const require = createRequire(import.meta.url);
 const compiled = await build({
-  stdin: { contents: "export { handleAuthRoute } from './server/v139/auth.mjs'; export { issueJwt, requireIdentity, requireExistingIdentity, userFromAccount } from './server/v139/common.mjs';", resolveDir: process.cwd() },
+  stdin: { contents: "export { guardLegacySession } from './server/legacy-session-gate.mjs'; export { handleAuthRoute } from './server/v139/auth.mjs'; export { issueJwt, requireIdentity, requireExistingIdentity, userFromAccount } from './server/v139/common.mjs';", resolveDir: process.cwd() },
   bundle: true, write: false, platform: 'node', format: 'cjs',
   plugins: [{ name: 'isolated-pool', setup(build) {
     // No recovery delivery is in scope. Stop any accidental side effect.
@@ -27,10 +27,10 @@ const compiled = await build({
 });
 const A = 'synthetic-a@fixture.invalid', B = 'synthetic-b@fixture.invalid';
 const profiles = new Map([[B, {email: B, public_id: 'CC-TEST-BBBB', display_name: 'B', plan: 'free'}]]);
-let fail = false; const writes = [];
+let fail = false; let profileReads=0; const writes = [];
 const fixtureDb = { query: async (sql, values = []) => {
   if (fail) throw Object.assign(new Error('synthetic unavailable'), {code:'ER_CONNECTION_LOST'});
-  if (sql.startsWith('SELECT * FROM crewcheck_platform_profiles')) return [[profiles.get(values[0])].filter(Boolean)];
+  if (sql.startsWith('SELECT * FROM crewcheck_platform_profiles')) { profileReads++; return [[profiles.get(values[0])].filter(Boolean)]; }
   if (sql.startsWith('SELECT must_change_password FROM crewcheck_platform_accounts')) return [[{must_change_password: 0}]];
   if (sql.includes('crewcheck_platform_profile_functions')) return [[]];
   if (sql.includes('INSERT INTO crewcheck_platform_profiles')) {
@@ -41,7 +41,7 @@ const fixtureDb = { query: async (sql, values = []) => {
 const module = { exports: {} };
 const sandbox = { module, exports: module.exports, require, Buffer, console, fixtureDb, process: {env:{CREWCHECK_AUTH_SECRET:'synthetic-erasure-fixture-not-a-deployed-key',CREWCHECK_ADMIN_EMAILS:'synthetic-admin@fixture.invalid'}} };
 vm.runInNewContext(compiled.outputFiles[0].text, sandbox);
-const {handleAuthRoute, issueJwt, requireIdentity, requireExistingIdentity, userFromAccount} = module.exports;
+const {guardLegacySession, handleAuthRoute, issueJwt, requireIdentity, requireExistingIdentity, userFromAccount} = module.exports;
 const oldA = issueJwt({id:'CC-OLD-AAAA', email:A, name:'A'}), validB=issueJwt({id:'CC-TEST-BBBB',email:B,name:'B'});
 async function run(token, entry='me', cookie=false) {
   let status, body; const headers = cookie ? {cookie:'crewcheck_auth_token='+encodeURIComponent(token)} : {authorization:'Bearer '+token};
@@ -80,3 +80,60 @@ assert.equal((await run(validB)).status,503,'database query outage is not a revo
 assert.equal((await run(validB,'identity')).status,503,'identity query outage is not a revoked session');
 assert.equal((await run(activeAdmin,'admin')).status,503,'admin query outage is not a revoked session');
 console.log('PASS deleted session regression: three real gates, bearer/cookie, profile absence/replacement, unbound token, legitimate account construction, B isolation and outage; no real account.');
+
+// Use the actual dispatcher gate, not a mock of the authorization decision.
+// On denial no downstream handler can run, reserve quota or issue delivery.
+fail=false;
+const guarded = [
+  '/api/radar-flight','/api/radar-health','/api/maps/provider/status','/api/maps/route-preview',
+  '/api/platform/admin/diagnostics/asaas-webhooks','/api/platform/admin/diagnostics/asaas',
+  '/api/platform/admin/diagnostics/cirium','/api/platform/admin/diagnostics/cirium/flight',
+  '/api/telegram/roster-sync','/api/telegram/roster','/api/telegram/concierge/ask',
+  '/api/telegram/link/start','/api/telegram/link/status','/api/telegram/callmebot/authorize',
+  '/api/telegram/callmebot/verify','/api/telegram/send',
+  '/api/alarm/health','/api/alarm/preview','/api/alarm/test',
+  '/api/google-calendar/oauth/start','/api/google-calendar/oauth/status',
+  '/api/google-calendar/oauth/proxy','/api/google-calendar/oauth/disconnect',
+  '/api/admin/partner-accounts','/api/admin/partner-accounts/resend','/api/partner/demo-profile',
+  '/api/admin/runtime-patch','/api/admin/runtime-patch/clear','/api/email/share','/api/downloads',
+];
+let downstream = 0;
+async function legacy(path, token, cookie=false, method='POST') {
+  let status;
+  const headers = token == null ? {} : cookie ? {cookie:'crewcheck_auth_token='+encodeURIComponent(token)} : {authorization:'Bearer '+token};
+  const req = {method,headers};
+  const res = {writeHead(v){status=v},end(){}};
+  if (await guardLegacySession(req,res,new URL('https://fixture.invalid'+path))) { downstream++; status=204; }
+  return status;
+}
+for(const path of guarded) {
+  const before=downstream;
+  assert.equal(await legacy(path,oldA),401,path+' revoked bearer');
+  assert.equal(await legacy(path,oldA,true),401,path+' revoked cookie');
+  assert.equal(await legacy(path,issueJwt({id:freshA.id,email:A,role:'visitor'})),401,path+' visitor not main');
+  assert.equal(downstream,before,path+' no provider or handler on denial');
+  const currentProfile = profiles.get(A); profiles.delete(A);
+  assert.equal(await legacy(path,oldA),401,path+' deleted account');
+  profiles.set(A,currentProfile);
+  const readsBefore=profileReads;
+  assert.equal(await legacy(path,newA),204,path+' current account');
+  assert.equal(profileReads-readsBefore,1,path+' only one identity lookup');
+  assert.equal(await legacy(path,validB,true),204,path+' B cookie');
+  fail=true;
+  assert.equal(await legacy(path,validB),503,path+' DB outage');
+  fail=false;
+}
+for (const path of ['/api/health','/api/release','/api/telegram/webhook','/api/google-calendar/oauth/callback','/api/google-calendar/oauth/health','/api/downloads/abcdefghijklmnopqrstuvwx/data','/','/api/auth/login']) {
+  assert.equal(await legacy(path,oldA),204,path+' existing public/webhook handler unaffected');
+}
+assert.equal(await legacy('/api/radar-health',null,false,'GET'),204,'public radar health remains available without session');
+assert.equal(await legacy('/api/telegram/roster-sync',null),204,'legacy access-key/anonymous authorization remains in handler');
+assert.equal(await legacy('/api/email/share',oldA,false,'GET'),204,'public email health untouched');
+sandbox.process.env.CREWCHECK_ADMIN_UPDATE_TOKEN='synthetic-service-token';
+assert.equal(await legacy('/api/admin/runtime-patch',oldA),204,'explicit service-token handler retains its separate authorization');
+delete sandbox.process.env.CREWCHECK_ADMIN_UPDATE_TOKEN;
+const prepared = fs.readFileSync('server.mjs','utf8');
+assert.ok(prepared.indexOf('if (!await guardLegacySession(req, res, url)) return;') >= 0, 'guard wired into dispatcher');
+assert.ok(prepared.indexOf('if (!await guardLegacySession(req, res, url)) return;') < prepared.indexOf("if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay"),'gate before downloads');
+assert.ok(prepared.indexOf('if (!await guardLegacySession(req, res, url)) return;') < prepared.indexOf('if (await handleV139Route(req, res, url)) return;'),'gate before v139');
+console.log('PASS legacy dispatch gate: '+guarded.length+' paths, revoked bearer/cookie, valid replacement, B, outage, public routes and service token; no real delivery.');

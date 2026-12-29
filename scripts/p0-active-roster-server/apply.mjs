@@ -20,7 +20,7 @@ if (!source.includes(marker)) {
 
   const beginAnchor = "    await client.query('BEGIN');\n    await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);";
   if (!save.includes(beginAnchor)) throw new Error('[p0-active-roster-server] transação de ativação não localizada.');
-  save = save.replace(beginAnchor, `    await client.query('BEGIN');\n    ${marker}\n    // Serializa importações concorrentes da mesma conta antes de trocar a escala ativa.\n    await client.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);\n    await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);`);
+  save = save.replace(beginAnchor, `    await client.query('BEGIN');\n    ${marker}\n    // Serializa importações concorrentes da mesma conta antes de trocar a escala ativa.\n    const lockedProfile = await client.query('SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);\n    if (!context.profile?.public_id || String(lockedProfile.rows[0]?.public_id || '') !== String(context.profile.public_id)) throw revokedPlatformSession();\n    await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);`);
 
   const commitAnchor = "    await client.query('COMMIT');\n    return { saved: saved.rows[0], full: full.rows[0] };";
   if (!save.includes(commitAnchor)) throw new Error('[p0-active-roster-server] commit da escala não localizado.');

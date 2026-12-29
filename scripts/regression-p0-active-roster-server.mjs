@@ -12,7 +12,7 @@ function slice(startNeedle, endNeedle) {
 }
 
 const save = slice('async function saveRosterMysql(', '\nasync function handleRosterSync(');
-const lockAt = save.indexOf("SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE");
+const lockAt = save.indexOf("SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE");
 const deactivateAt = save.indexOf("UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1");
 const upsertAt = save.indexOf('INSERT INTO crewcheck_platform_rosters');
 const invariantAt = save.indexOf('ACTIVE_ROSTER_INVARIANT');
@@ -20,6 +20,7 @@ const commitAt = save.indexOf("client.query('COMMIT')");
 
 assert.ok(save.includes('// [p0-active-roster-server] serialized canonical activation'), 'sync precisa carregar o marcador de ativação serializada');
 assert.ok(lockAt >= 0, 'sync precisa serializar concorrência da mesma conta com FOR UPDATE');
+assert.ok(save.indexOf('throw revokedPlatformSession()') > lockAt && save.indexOf('throw revokedPlatformSession()') < deactivateAt, 'generation must match before writes');
 assert.ok(deactivateAt > lockAt, 'desativação anterior deve ocorrer depois do lock por conta');
 assert.ok(upsertAt > deactivateAt, 'novo snapshot deve ser salvo depois de desativar o anterior');
 assert.ok(invariantAt > upsertAt, 'invariante deve ser validada depois do upsert');
