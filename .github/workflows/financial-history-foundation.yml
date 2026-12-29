@@ -103,6 +103,7 @@ on:
       - 'scripts/regression-payroll-payment-coverage.mjs'
       - 'scripts/regression-next-financial-payment.mjs'
       - 'scripts/regression-financial-payment-preview.cjs'
+      - 'scripts/regression-allowance-cycle-browser.cjs'
       - 'scripts/regression-financial-theme-contrast-browser.mjs'
       - 'client/src/lib/financialComparisonPeriods.ts'
       - 'client/src/lib/salaryCalculationDiagnostic.ts'
@@ -436,6 +437,7 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-financial-payment-preview.cjs
+          CREWCHECK_QA_SHA=$(git rev-parse HEAD) node scripts/regression-allowance-cycle-browser.cjs
           node scripts/regression-financial-theme-contrast-browser.mjs
           node scripts/regression-financial-calculation-pending.mjs
           node scripts/regression-financial-home-consumers.mjs
@@ -446,6 +448,7 @@ jobs:
           name: financial-payment-preview-synthetic
           path: |
             artifacts/financial-payment-preview/
+            artifacts/allowance-cycle-browser/
             artifacts/financial-calculation-pending/
           if-no-files-found: ignore
       - name: Save financial privacy evidence
