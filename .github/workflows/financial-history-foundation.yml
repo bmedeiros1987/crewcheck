@@ -437,7 +437,9 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-financial-payment-preview.cjs
-          CREWCHECK_QA_SHA=$(git rev-parse HEAD) node scripts/regression-allowance-cycle-browser.cjs
+          # Ubuntu 24.04 grants user namespaces to the packaged Chrome stable binary.
+          # Keep chromiumSandbox enabled; do not change the runner security policy.
+          PLAYWRIGHT_CHROMIUM_CHANNEL=chrome CREWCHECK_QA_SHA=$(git rev-parse HEAD) node scripts/regression-allowance-cycle-browser.cjs
           node scripts/regression-financial-theme-contrast-browser.mjs
           node scripts/regression-financial-calculation-pending.mjs
           node scripts/regression-financial-home-consumers.mjs

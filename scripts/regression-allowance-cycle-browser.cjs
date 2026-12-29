@@ -91,7 +91,7 @@ function staticServer() {
   const handlers = ast.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === 'serveStatic');
   assert.equal(handlers.length, 1);
   const context = vm.createContext({ fs, path, Buffer, distDir: path.join(root, 'dist'),
-    guardStaticHtml: appRequire('./server/static-html-guard.mjs').guardStaticHtml,
+    guardStaticHtml: require(path.join(root, 'server/static-html-guard.mjs')).guardStaticHtml,
     sendJson(res, status, body) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); } });
   vm.runInContext(handlers[0].getText(ast) + '\nglobalThis.respond=serveStatic;', context);
   return http.createServer((req, res) => {
