@@ -209,6 +209,8 @@ jobs:
         run: node scripts/regression-dependency-dev-security.mjs
       - name: Audit all dependencies including development and iOS
         run: npm audit --audit-level=high --loglevel=http 2>&1 | tee "$RUNNER_TEMP/npm-audit-all.log"
+      - name: Validate real Capacitor template add and sync in isolated fixture
+        run: node scripts/regression-capacitor-native-template.mjs
       - name: Validate notification safety with fictional recipients before preparation
         run: |
           node scripts/regression-bids-delivery.mjs
