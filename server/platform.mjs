@@ -1,3 +1,4 @@
+import { matchesSessionProfile } from './v139/common.mjs';
 import {resolveOwnedGatePublication} from './radar-publication-authority.mjs';
 import { PLATFORM_PLAN_IDS as PLAN_IDS, readPlatformEntitlement } from './platform-entitlement.mjs';
 import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-webhook-inbox.mjs';
@@ -471,6 +472,16 @@ function isPublicIdConflict(error) {
   return (code === 'ER_DUP_ENTRY' || Number(error?.errno) === 1062) && detail.includes('public_id');
 }
 
+function revokedPlatformSession() {
+  return Object.assign(new Error('Sessão da conta não é mais válida.'), { status: 401, code: 'AUTH_REQUIRED' });
+}
+
+async function existingPlatformSessionProfile(db, token, email) {
+  if (!email || !token?.sub) return null;
+  const result = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [email]);
+  return matchesSessionProfile(token, result.rows[0]) ? result.rows[0] : null;
+}
+
 async function ensureProfile(db, identity, patch = {}) {
   const forcedUnlimited = identity.admin || unlimitedEmails().includes(identity.email);
   const requestedPlan = PLAN_IDS.has(patch.plan) ? patch.plan : null;
@@ -482,6 +493,9 @@ async function ensureProfile(db, identity, patch = {}) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const existing = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [identity.email]);
     const current = existing.rows[0] || null;
+    // A signed session is not a request to create a new identity. Bind both
+    // the read and any profile update to the exact account incarnation.
+    if (identity.token && !matchesSessionProfile(identity.token, current)) throw revokedPlatformSession();
     const candidate = current?.public_id || publicId();
     try {
       if (current) {
@@ -494,10 +508,11 @@ async function ensureProfile(db, identity, patch = {}) {
             share_presence=IF($13, $7, share_presence),
             plan=IF($9, 'premium_unlimited', IF($10, $6, plan)),
             updated_at=CURRENT_TIMESTAMP(3)
-          WHERE email=$1`, [
+          WHERE email=$1${identity.token ? ' AND public_id=$14' : ''}`, [
           identity.email, candidate, displayName, locale, timezone, requestedPlan || defaultPlan,
           Boolean(patch.sharePresence), Boolean(patch.apply && Object.hasOwn(patch, 'displayName')), forcedUnlimited, Boolean(requestedPlan && identity.admin),
           Boolean(patch.apply && Object.hasOwn(patch, 'locale')), Boolean(patch.apply && Object.hasOwn(patch, 'timezone')), Boolean(patch.apply && Object.hasOwn(patch, 'sharePresence')),
+          ...(identity.token ? [identity.token.sub] : []),
         ]);
       } else {
         await db.query(`
@@ -509,6 +524,7 @@ async function ensureProfile(db, identity, patch = {}) {
       }
       const result = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [identity.email]);
       const profile = result.rows[0];
+      if (identity.token && !matchesSessionProfile(identity.token, profile)) throw revokedPlatformSession();
       if (!profile?.public_id) throw Object.assign(new Error('O perfil não recebeu um ID público.'), { code: 'PROFILE_ID_MISSING' });
       return profile;
     } catch (error) {
@@ -2448,7 +2464,11 @@ async function handleAccountDeletion(req, res) {
   try {
     await client.query('BEGIN');
     // Same first lock as financial append: erasure cannot race new history.
-    await client.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);
+    const lockedProfile = await client.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);
+    if (!lockedProfile.rows[0] || lockedProfile.rows[0].public_id !== context.profile.public_id
+        || (context.identity.token && !matchesSessionProfile(context.identity.token, lockedProfile.rows[0]))) {
+      throw revokedPlatformSession();
+    }
     await eraseWhatsAppAccountState(context.identity.email, {client});
     const visitorRows = await client.query('SELECT id FROM crewcheck_platform_visitors WHERE owner_email=$1 OR email=$1', [context.identity.email]);
     const visitorKeys = new Set(visitorRows.rows.map((row) => `visitor:${row.id}`));
@@ -2545,10 +2565,13 @@ export async function deleteIfTableExists(client, sql, params) {
 // Unlike legacy development routes, this path never accepts an email header/body.
 const financialLedgerRoute = createOwnerRecordHandlers({
   enabled: () => env('CREWCHECK_FINANCIAL_LEDGER_ENABLED', 'false') === 'true',
-  identityProvider: (req) => {
+  identityProvider: async (req) => {
     const claims = verifyJwt(requestToken(req));
     const email = safeEmail(claims?.email);
     if (!email || claims?.aud === 'crewcheck-visitor' || claims?.role === 'visitor') return null;
+    const db = await pool();
+    if (!db) throw Object.assign(new Error('Banco indisponível.'), { status: 503, code: 'DATABASE_OFFLINE' });
+    if (!await existingPlatformSessionProfile(db, claims, email)) return null;
     return { authenticated: true, role: 'owner', ownerId: email };
   },
   poolProvider: pool,

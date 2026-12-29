@@ -28,7 +28,7 @@ const asRoot = process.getuid?.() === 0 ? ['--user=root'] : [];
 const pdf = (name) => Buffer.from(`%PDF-1.4\nsynthetic ${name}\n%%EOF`);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const A = 'synthetic-a@example.invalid', B = 'synthetic-b@example.invalid';
-let child, pool, server, platformPool;
+let child, pool, server; const routePools = [];
 try {
   assert.equal(spawnSync(binary, ['--no-defaults', ...asRoot, '--initialize-insecure', `--datadir=${data}`]).status, 0, 'disposable initialization');
   child = spawn(binary, ['--no-defaults', ...asRoot, `--datadir=${data}`, `--socket=${socketPath}`, `--pid-file=${root}/pid`, '--skip-networking', '--secure-file-priv=NULL', '--mysqlx=OFF', '--skip-log-bin'], { stdio: 'ignore' });
@@ -175,19 +175,26 @@ try {
   }
   globalThis.syntheticPlatformPool = ({ host, port, ssl, user, password, database, ...options }) => {
     assert.equal(host, 'database.invalid');
-    return platformPool = mysql.createPool({ ...options, socketPath, user: 'root', database: 'platform_fixture' });
+    const connection = mysql.createPool({ ...options, socketPath, user: 'root', database: 'platform_fixture' });
+    routePools.push(connection); return connection;
   };
   const stub = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
   register(stub(`const stubs = ${JSON.stringify({
     'mysql2/promise': stub('export const createPool = (options) => globalThis.syntheticPlatformPool(options);'),
     './mysql-verified-tls.mjs': stub('export const verifiedMysqlTls = () => undefined;'),
+    '../mysql-verified-tls.mjs': stub('export const verifiedMysqlTls = () => undefined;'),
   })};
-  export const resolve = (specifier, context, next) => stubs[specifier] && context.parentURL?.endsWith('/server/platform.mjs')
+  export const resolve = (specifier, context, next) => stubs[specifier] && (context.parentURL?.endsWith('/server/platform.mjs') || context.parentURL?.endsWith('/server/v139/common.mjs'))
     ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context);`));
   Object.assign(process.env, { NODE_ENV: 'test', CREWCHECK_AUTH_SECRET: 'synthetic-archive-test-only', DATABASE_URL: 'mysql://synthetic:synthetic@database.invalid/synthetic' });
   const { handlePlatformRoute } = await import('../server/platform.mjs');
+  const { handleAuthRoute } = await import('../server/v139/auth.mjs');
+  const { issueJwt } = await import('../server/v139/common.mjs');
   server.close();
-  server = http.createServer(async (req, res) => { if (!await handlePlatformRoute(req, res, new URL(req.url, 'http://localhost'))) res.writeHead(404).end('{}'); });
+  server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (!await handleAuthRoute(req, res, url) && !await handlePlatformRoute(req, res, url)) res.writeHead(404).end('{}');
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const session = (claims) => {
     const body = [{ alg: 'HS256', typ: 'JWT' }, claims].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.');
@@ -197,10 +204,13 @@ try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${route}`, { method, headers, body: body && JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
-  const C = session({ email: 'synthetic-c@example.invalid', role: 'free' }), D = session({ email: 'synthetic-d@example.invalid', role: 'free' });
+  const signed = (email,id) => ({ authorization: 'Bearer '+issueJwt({email,id,role:'free',name:'Synthetic'}) });
+  const C = signed('synthetic-c@example.invalid','SYNTHC'), D = signed('synthetic-d@example.invalid','SYNTHD');
   for (const headers of [C, D]) {
     // The profile exists once the account has used the platform.
     await admin.query("INSERT INTO crewcheck_platform_profiles(email,public_id,display_name) VALUES(?,?,'SYNTHETIC')", headers === C ? ['synthetic-c@example.invalid', 'SYNTHC'] : ['synthetic-d@example.invalid', 'SYNTHD']);
+    await admin.query('INSERT INTO crewcheck_platform_accounts(email,password_hash,password_salt) VALUES(?,?,?)',[headers===C?'synthetic-c@example.invalid':'synthetic-d@example.invalid','a'.repeat(128),'b'.repeat(32)]);
+    assert.equal((await request(headers, 'GET', '/api/auth/me')).status, 200);
     assert.equal((await request(headers, 'POST', ROSTER_ARCHIVE_PATH, upload('plataforma'))).status, 201);
   }
   const sha = hash(pdf('plataforma')), item = await request(C, 'GET', `${ROSTER_ARCHIVE_PATH}/${sha}`);
@@ -237,6 +247,21 @@ try {
   const [kept] = await admin.query('SELECT owner_id FROM crewcheck_roster_archive');
   assert.deepEqual(kept.map((row) => row.owner_id), [dEmail], 'account deletion erases only its own archive');
   assert.equal((await profiles()).includes(dEmail), true, 'the other account stays');
+  const [[removedAccount]] = await admin.query('SELECT COUNT(*) AS count FROM crewcheck_platform_accounts WHERE email=?',[cEmail]);
+  assert.equal(Number(removedAccount.count),0,'deleted credentials removed');
+  for(const headers of [C,cookie(C)]) {
+    assert.equal((await request(headers,'GET','/api/auth/me')).status,401,'old session rejected');
+    assert.equal((await request(headers,'GET','/api/platform/profile')).status,401,'old profile session rejected');
+    assert.equal((await request(headers,'GET',ROSTER_ARCHIVE_PATH)).status,403,'old archive session rejected');
+  }
+  assert.deepEqual(await profiles(),[dEmail],'previous session cannot recreate profile');
+  assert.equal((await request(cookie(D),'GET','/api/auth/me')).body.user.id,'SYNTHD','B cookie remains valid');
+  await admin.query("INSERT INTO crewcheck_platform_profiles(email,public_id,display_name) VALUES(?,'SYNTHC2','SYNTHETIC NEW')",[cEmail]);
+  const replacement=signed(cEmail,'SYNTHC2');
+  assert.equal((await request(C,'GET','/api/auth/me')).status,401,'old session cannot enter replacement');
+  assert.equal((await erase(C,cEmail)).status,401,'old session cannot delete replacement');
+  assert.equal((await request(replacement,'GET','/api/auth/me')).body.user.id,'SYNTHC2','new session identifies replacement');
+  assert.equal((await erase(replacement,cEmail)).status,200,'new session can complete intended erasure');
   const cookieOnly = await erase(cookie(D), dEmail);
   assert.deepEqual([cookieOnly.status, cookieOnly.body.deleted], [200, true], 'a cookie-only session deletes the account it names');
   assert.equal((await profiles()).includes(dEmail), false);
@@ -245,7 +270,7 @@ try {
 } finally {
   server?.close();
   await pool?.end();
-  await platformPool?.end();
+  for (const routePool of routePools) await routePool.end();
   if (child && child.exitCode === null) { child.kill('SIGTERM'); await once(child, 'exit'); }
   fs.rmSync(root, { recursive: true, force: true });
 }

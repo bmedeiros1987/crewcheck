@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import {
   authSecret,
   cleanText,
+  currentSessionProfile,
   clearAuthCookie,
   dbPool,
   ensureProfile,
@@ -17,6 +18,7 @@ import {
   sendJson,
   setAuthCookie,
   userFromAccount,
+  userFromProfile,
   verifyJwt,
 } from './common.mjs';
 import {
@@ -377,12 +379,14 @@ async function me(req, res, db) {
   // client's request hangs indefinitely instead of failing fast with a status the client
   // can classify as "backend unavailable" rather than "log out".
   try {
+    const profile = await currentSessionProfile(db, payload);
+    if (!profile) return sendJson(res, 401, { ok: false, authenticated: false, message: 'Sessão da conta não é mais válida.' });
     const [accounts] = await db.query('SELECT must_change_password FROM crewcheck_platform_accounts WHERE email=? LIMIT 1', [email]);
     return sendJson(res, 200, {
       ok: true,
       authenticated: true,
       stayAlarmLease: verifiedStayLease({ exp: payload.exp }),
-      user: await enrichCrewFunction(db, email, await userFromAccount(db, email, Boolean(accounts[0]?.must_change_password))),
+      user: await enrichCrewFunction(db, email, userFromProfile(profile, email, Boolean(accounts[0]?.must_change_password))),
     });
   } catch (error) {
     console.error('[crewcheck:auth:me]', String(error?.code || error?.message || 'ME_QUERY_FAILED'));

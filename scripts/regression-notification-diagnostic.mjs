@@ -38,7 +38,11 @@ const helperEnd=commonSource.indexOf('\n}\n',helperStart)+3;
 assert(helperStart>=0&&helperEnd>helperStart);
 let identityQueries=0, identityResponse;
 const profileFailureDb={query:async(sql)=>{identityQueries++;assert.match(sql,/^SELECT \* FROM crewcheck_platform_profiles/);throw new Error('SQL private fixture token');}};
-const actualIdentify=new Function('verifyJwt','requestToken','dbPool','safeEmail','sendJson','isAdminEmail',commonSource.slice(helperStart,helperEnd).replace('export ','')+'; return requireExistingIdentity;')(
+const bindingStart=commonSource.indexOf('export function matchesSessionProfile(');
+const bindingEnd=commonSource.indexOf('export async function requireIdentity(', bindingStart);
+assert(bindingStart>=0&&bindingEnd>bindingStart);
+const bindings=commonSource.slice(bindingStart,bindingEnd).replaceAll('export ','');
+const actualIdentify=new Function('verifyJwt','requestToken','dbPool','safeEmail','sendJson','isAdminEmail',bindings+commonSource.slice(helperStart,helperEnd).replace('export ','')+'; return requireExistingIdentity;')(
   ()=>({sub:ownerId,email,iss:'crewcheck',aud:'crewcheck-web',exp:Math.floor(Date.now()/1000)+3600}),()=> 'synthetic',async()=>profileFailureDb,value=>value,()=>assert.fail('helper must not mask failed profile read'),()=>false);
 await handleNotificationDiagnostic({method:'GET'},{setHeader:()=>{}},{identify:actualIdentify,reply:(_res,status,body)=>identityResponse={status,body}});
 assert.equal(identityQueries,1);assert.equal(identityResponse.status,503);assert.equal(identityResponse.body.code,'IDENTITY_UNAVAILABLE');assert(!JSON.stringify(identityResponse).includes('SQL private'));
