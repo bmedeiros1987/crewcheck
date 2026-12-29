@@ -32,7 +32,9 @@ values.set(home.homeLayoutKey('A'),'{malformed');assert.equal(home.readHomeLayou
 
 const shell = fs.readFileSync('client/src/components/v1391/HomeLayoutShell.tsx', 'utf8');
 assert.match(shell, /PRÉVIA E PREFERÊNCIAS/);
-assert.match(shell, /Padrão CrewCheck/);
+assert.match(shell, /Resumo completo/);
+assert.doesNotMatch(shell, /Padrão CrewCheck/, 'only the real default may be called default');
+assert.match(shell, /mode === DEFAULT_HOME_LAYOUT\.mode && <em className="cc-home-mode-default">Padrão/);
 assert.match(shell, /Personalizada/);
 assert.match(shell, /Mista/);
 assert.match(shell, /Restaurar padrão/);

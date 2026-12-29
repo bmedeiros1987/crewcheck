@@ -22,3 +22,6 @@ html body .cc-home-layout-editor>footer.cc-home-editor-actions>button.restore{gr
 html body #root .cc-home-layout-editor>footer.cc-home-editor-actions>button.primary{background:linear-gradient(135deg,#7c3aed,#2563eb)!important;color:#fff!important}
 html body #root .cc-home-layout-editor>footer.cc-home-editor-actions>button.primary svg{color:#fff!important}
 .cz-app .cc-home-shortcuts button.cc-home-shortcuts-edit{display:grid;place-items:center;width:48px;min-height:48px;padding:0}
+
+/* Marks the option every account starts with. */
+.cc-home-mode-options .cc-home-mode-default{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid currentColor;border-radius:999px;font-size:.68rem;font-style:normal;font-weight:700;vertical-align:middle;opacity:.8}
