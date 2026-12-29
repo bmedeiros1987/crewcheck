@@ -60,7 +60,7 @@ try {
       // Wait for font and short visual feedback, without turning off animations or altering CSS.
       const settle = async () => {
         await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(550);
       };
       const measure = () => nav.evaluate(element => {
         const box = node => {
