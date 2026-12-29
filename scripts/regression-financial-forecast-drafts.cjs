@@ -358,7 +358,7 @@ async function main(){
      if(!session.isCurrent())return {status:'changed'};
      if(scenario==='unproven-owner')return {status:'unavailable'};
      const owner=session.token.slice('fixture-'.length);
-     return owner===currentUser()?.id?{status:'confirmed',owner,email:owner+'@example.invalid'}:{status:'mismatch'};
+     return owner===currentUser()?.id?{status:'confirmed',owner,email:owner+'@example.invalid',generation:owner}:{status:'mismatch'};
     };
     if(scenario==='diverged-session')store.setItem(tokenKey,'fixture-'+ownerB);
     const messages=[];
@@ -403,12 +403,12 @@ async function main(){
 
      window:{localStorage:store,location,confirm,prompt,open:()=>assert.fail('no external links')},localStorage:store,confirm,prompt,
      alert:text=>messages.push(text),toast:{error:text=>messages.push(text)},
-     expectedAccountHeader:email=>({'x-crewcheck-expected-account':email}),
-     deleteCrewCheckAccount:(confirmation,account)=>{assert.equal(account,ownerA+'@example.invalid');return request();},
+     expectedAccountHeader:(email,generation)=>({'x-crewcheck-expected-account':email,'x-crewcheck-expected-generation':generation}),
+     deleteCrewCheckAccount:(confirmation,account,generation)=>{assert.equal(account,ownerA+'@example.invalid');assert.equal(generation,ownerA);return request();},
      fetch:async(url,options)=>{
       assert.equal(url,'/api/platform/account/delete');
       assert.equal(options.headers.authorization,'Bearer fixture-'+ownerA);
-      assert.equal(options.headers['x-crewcheck-expected-account'],ownerA+'@example.invalid');
+      assert.equal(options.headers['x-crewcheck-expected-account'],ownerA+'@example.invalid');assert.equal(options.headers['x-crewcheck-expected-generation'],ownerA);
       const payload=await request();
       return {status:payload.ok?200:503,ok:payload.ok,json:async()=>payload};
      },
@@ -493,19 +493,19 @@ async function main(){
    const storage=new StorageFixture();
    const cachedOwners=[],draftOwners=[],archiveOwners=[],recordOwners=[],notices=[];
    await vm.runInNewContext(handler,{
-    captureAuthSession:()=>({token,isCurrent:()=>true}),confirmDeletionOwner:async()=>({status:'identified',email:'server@example.invalid'}),DELETION_MISMATCH_TEXT:'',DELETION_UNAVAILABLE_TEXT:'',expectedAccountHeader:email=>({'x-crewcheck-expected-account':email}),
+    captureAuthSession:()=>({token,isCurrent:()=>true}),confirmDeletionOwner:async()=>({status:'identified',email:'server@example.invalid',generation:'server-generation'}),DELETION_MISMATCH_TEXT:'',DELETION_UNAVAILABLE_TEXT:'',expectedAccountHeader:(email,generation)=>({'x-crewcheck-expected-account':email,'x-crewcheck-expected-generation':generation}),
     getStoredUser:()=>({id:'synthetic-local-owner'}),getToken:()=>token,
     eraseFinancialCalculationCache:owner=>{cachedOwners.push(owner);return true;},
     eraseDeletedOwnerForecastDrafts:async owner=>{draftOwners.push(owner);return false;},
     eraseRosterArchive:async owner=>{archiveOwners.push(owner);return false;},
     eraseDeletedAccountRecords:owner=>{recordOwners.push(owner);return {cleared:false,unidentified:true};},deletedAccountNotice:()=>'pendente',eraseOpenRoster:()=>assert.fail('unproven session'),
-    financialRateOwner:()=>'synthetic-local-owner',localStorage:storage,confirm:()=>true,prompt:()=>'EXCLUIR',deleteCrewCheckAccount:async(_confirmation,account)=>{assert.equal(account,'server@example.invalid');return {ok:true,deleted:true};},toast:{error:assert.fail,message:assert.fail},
+    financialRateOwner:()=>'synthetic-local-owner',localStorage:storage,confirm:()=>true,prompt:()=>'EXCLUIR',deleteCrewCheckAccount:async(_confirmation,account,generation)=>{assert.equal(account,'server@example.invalid');assert.equal(generation,'server-generation');return {ok:true,deleted:true};},toast:{error:assert.fail,message:assert.fail},
     window:{confirm:()=>true,prompt:()=>'EXCLUIR',localStorage:storage,location:{href:'',assign(){}}},
     alert:text=>notices.push(text),
     fetch:async(_url,request)=>{
      assert.equal(request.credentials,'include');
      assert.equal(request.headers.authorization,undefined);
-     assert.equal(request.headers['x-crewcheck-expected-account'],'server@example.invalid','the account the server named');
+     assert.equal(request.headers['x-crewcheck-expected-account'],'server@example.invalid','the account the server named');assert.equal(request.headers['x-crewcheck-expected-generation'],'server-generation');
      return {status:200,ok:true,json:async()=>({ok:true,deleted:true})};
     },
    });

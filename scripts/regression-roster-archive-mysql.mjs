@@ -268,7 +268,7 @@ try {
   const cEmail = 'synthetic-c@example.invalid', dEmail = 'synthetic-d@example.invalid';
   const profiles = async () => (await admin.query('SELECT email FROM crewcheck_platform_profiles ORDER BY email'))[0].map((row) => row.email);
   const cookie = (headers) => ({ cookie: `crewcheck_auth_token=${headers.authorization.slice(7)}` });
-  const erase = (headers, account) => request({ ...headers, 'content-type': 'application/json', ...(account === undefined ? {} : { 'x-crewcheck-expected-account': encodeURIComponent(account) }) }, 'POST', '/api/platform/account/delete', { confirmation: 'EXCLUIR' });
+  const erase = (headers, account, generation = String(account||'').trim().toLowerCase()===dEmail?'SYNTHD':'SYNTHC') => request({ ...headers, 'content-type': 'application/json', 'x-crewcheck-expected-generation': generation, ...(account === undefined ? {} : { 'x-crewcheck-expected-account': encodeURIComponent(account) }) }, 'POST', '/api/platform/account/delete', { confirmation: 'EXCLUIR' });
   for (const [name, headers, account, code] of [
     ['the session became D after the app confirmed C', D, cEmail, 'ACCOUNT_OWNER_MISMATCH'],
     ['the session became C after the app confirmed D', C, dEmail, 'ACCOUNT_OWNER_MISMATCH'],
@@ -303,7 +303,9 @@ try {
   assert.equal((await request(C,'GET','/api/auth/me')).status,401,'old session cannot enter replacement');
   assert.equal((await erase(C,cEmail)).status,401,'old session cannot delete replacement');
   assert.equal((await request(replacement,'GET','/api/auth/me')).body.user.id,'SYNTHC2','new session identifies replacement');
-  assert.equal((await erase(replacement,cEmail)).status,200,'new session can complete intended erasure');
+  assert.equal((await erase(cookie(replacement),cEmail)).body.code,'ACCOUNT_OWNER_MISMATCH','new cookie with old generation cannot delete replacement');
+  assert.equal((await erase(cookie(replacement),cEmail,'')).body.code,'ACCOUNT_OWNER_UNCONFIRMED');
+  assert.equal((await erase(replacement,cEmail,'SYNTHC2')).status,200,'new session can complete intended erasure');
   const cookieOnly = await erase(cookie(D), dEmail);
   assert.deepEqual([cookieOnly.status, cookieOnly.body.deleted], [200, true], 'a cookie-only session deletes the account it names');
   assert.equal((await profiles()).includes(dEmail), false);
