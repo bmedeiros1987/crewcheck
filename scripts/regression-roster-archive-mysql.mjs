@@ -330,13 +330,13 @@ try {
   // a token whose subject is the replacement account.
   const eEmail = 'synthetic-e@example.invalid', fEmail = 'synthetic-f@example.invalid';
   const oldPassword='synthetic-old-password', newPassword='synthetic-new-password';
-  const register = (email,password) => request({'content-type':'application/json'},'POST','/api/auth/register',{email,password,confirmPassword:password,name:'Synthetic',rank:'Chefe de cabine'});
+  const registerAccount = (email,password) => request({'content-type':'application/json'},'POST','/api/auth/register',{email,password,confirmPassword:password,name:'Synthetic',rank:'Chefe de cabine'});
   const login = (email,password) => request({'content-type':'application/json'},'POST','/api/auth/login',{email,password});
-  const initial = await register(eEmail,oldPassword);
-  const control = await register(fEmail,newPassword);
+  const initial = await registerAccount(eEmail,oldPassword);
+  const control = await registerAccount(fEmail,newPassword);
   assert.equal(initial.status,200); assert.equal(control.status,200);
   assert.equal(initial.body.user.rank,'Chefe de cabine');
-  assert.equal((await register(eEmail,newPassword)).status,409);
+  assert.equal((await registerAccount(eEmail,newPassword)).status,409);
   const holderAccount = await mysql.createConnection({socketPath,user:'root',database:'platform_fixture'});
   try {
     await holderAccount.beginTransaction();
@@ -367,7 +367,7 @@ try {
   const failEmail='synthetic-registration-failure@example.invalid';
   await admin.query("CREATE TRIGGER synthetic_rank_failure BEFORE INSERT ON crewcheck_platform_profile_functions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic registration rollback'");
   try {
-    const refused=await register(failEmail,newPassword);
+    const refused=await registerAccount(failEmail,newPassword);
     assert.deepEqual([refused.status,refused.body.code,refused.body.token],[503,'BACKEND_UNAVAILABLE',undefined]);
     for(const table of ['crewcheck_platform_profiles','crewcheck_platform_accounts']) {
       const [[record]]=await admin.query('SELECT COUNT(*) AS total FROM '+table+' WHERE email=?',[failEmail]);
