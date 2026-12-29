@@ -67,14 +67,29 @@ function dayEnd(day: RosterDay, roster: CrewRoster) {
 function airport(value?: string | null) { return String(value || '').trim().toUpperCase(); }
 function lastLocation(day: RosterDay) { return airport(day.legs?.at(-1)?.destination || day.base); }
 function firstLocation(day: RosterDay) { return airport(day.legs?.[0]?.origin || day.base); }
+// A city code as base does not say which of its airports is the base.
+const CITY_CODE_AIRPORTS: Record<string, readonly string[]> = { SAO: ['GRU', 'CGH', 'VCP'], RIO: ['GIG', 'SDU'] };
+
+/**
+ * A published airport, or list (CGH/GRU), is compared as printed: another airport of the same city is
+ * still another airport. A city code against one of its airports, or an unreadable base, claims nothing.
+ */
+export function baseRelation(base: string | null | undefined, station: string): 'base' | 'away' | 'city' | 'unknown' {
+  const homes = airport(base).split('/').map(code => code.trim());
+  if (homes.includes(station)) return 'base';
+  if (homes.some(code => CITY_CODE_AIRPORTS[code]?.includes(station))) return 'city';
+  return homes.every(code => /^[A-Z]{3}$/.test(code)) ? 'away' : 'unknown';
+}
 function isPublishedRest(day: RosterDay) { return REST_CODES.has(String(day.type || day.pairingCode || '').trim().toUpperCase()); }
 
 // One shared formatter: creating one per inferred stay froze the app on multi-month rosters.
 const weekdayLabel = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
 
 function syntheticStay(date: Date, end: Date, start: Date, location: string, gapHours: number, roster: CrewRoster, suffix: string, clockBasis: RosterDay['clockBasis'], gapProven: boolean): RosterDay {
-  const atBase = location === airport(roster.base);
-  const type = atBase ? 'DESCANSO_BASE_CONTINUIDADE' : 'PERNOITE_CONTINUIDADE';
+  const relation = baseRelation(roster.base, location), atBase = relation === 'base';
+  // Base SAO e noite em CGH: a escala não diz se é a base, então nem "pernoite" nem "na base".
+  const [type, code, label] = atBase ? ['DESCANSO_BASE_CONTINUIDADE', 'DESCANSO BASE', 'Descanso na base']
+    : relation === 'city' ? ['DESCANSO', 'DESCANSO', 'Descanso'] : ['PERNOITE_CONTINUIDADE', 'PERNOITE', 'Pernoite'];
   return {
     date: dateKey(date),
     dayNumber: date.getUTCDate(),
@@ -82,7 +97,7 @@ function syntheticStay(date: Date, end: Date, start: Date, location: string, gap
     year: date.getUTCFullYear(),
     dayOfWeek: weekdayLabel.format(date),
     type,
-    pairingCode: `${atBase ? 'DESCANSO BASE' : 'PERNOITE'} ${suffix}`.trim(),
+    pairingCode: `${code} ${suffix}`.trim(),
     dutyReport: publishedTime(end, location, clockBasis),
     dutyDebrief: publishedTime(start, location, clockBasis),
     legs: [],
@@ -91,7 +106,7 @@ function syntheticStay(date: Date, end: Date, start: Date, location: string, gap
     isNextDay: operationalDateKey(start) !== operationalDateKey(end),
     hotel: null,
     base: location,
-    rawText: `${atBase ? 'Descanso na base' : 'Pernoite'} inferido por continuidade física em ${location}. ${gapProven ? `Intervalo total ${gapHours.toFixed(2)} h` : 'Intervalo a confirmar: a escala não prova o relógio dos horários'}. Não é folga publicada.`,
+    rawText: `${label} inferido por continuidade física em ${location}. ${gapProven ? `Intervalo total ${gapHours.toFixed(2)} h` : 'Intervalo a confirmar: a escala não prova o relógio dos horários'}. Não é folga publicada.`,
     continuityInferred: true,
     continuityLocation: location,
     continuityHours: gapProven ? gapHours : null,

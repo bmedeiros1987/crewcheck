@@ -4,7 +4,7 @@ const root=process.cwd(),out=fs.mkdtempSync(path.join(os.tmpdir(),'salary-tariff
 const require=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||import.meta.url),{chromium}=require('playwright');
 const mocks={
  '@/components/finance/FinancialPrivacy':`export const useFinancialPrivacy=()=>({text:x=>x,amount:x=>x});export const FinancialPrivacyToggle=()=>null;`,
- './useRosterLayout':`export const useRosterLayout=()=>({layout:'list',zoom:'month',choose:()=>{},chooseZoom:()=>{},message:''});`,
+ './useRosterLayout':`export const useRosterLayout=()=>({layout:'cards',zoom:'month',choose:()=>{},chooseZoom:()=>{},message:''});`,
  '@/lib/navigationContext':`export const peekPendingNavigationContext=()=>null;export const setPendingNavigationContext=()=>{};`,
  '@/lib/rosterFocus':`export const consumePendingRosterFocus=()=>null;`,
  '../alerts/AlertRosterNavigation':`export const AlertRosterNavigation=()=>null;`,

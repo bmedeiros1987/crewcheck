@@ -9,20 +9,20 @@ const MIN = 60_000, HOUR = 60 * MIN;
 const flight = (utc, number = 'LA9901') => ({ flight: number, origin: 'GRU', destination: 'REC', scheduledDepartureUtc: utc });
 let now, calls;
 const answer = async () => { calls++; return { ok: true, gate: '12', latencyMs: 5 }; };
-const setup = (options = {}) => { calls = 0; return createRadarQuotaGuard({ provider: 'airlabs', now: () => now, env: {}, ...options }); };
+const setup = (options = {}) => { calls = 0; return createRadarQuotaGuard({ provider: 'airlabs', now: () => now, env: {}, pool: fakePool(), ...options }); };
 function fakePool({ broken = false } = {}) {
   const table = new Map(); let lock = Promise.resolve();
   return { table, async getConnection() {
     if (broken) throw new Error('offline');
-    let release = () => {};
+    let release = () => {}, draft = null;
     return {
       async query(sql, args) {
         if (sql.startsWith('INSERT')) { if (!table.has(args[0])) table.set(args[0], args[1]); return [{}]; }
         if (sql.startsWith('SELECT')) return [[{ payload: table.get(args[0]) }]];
-        table.set(args[1], args[0]); return [{}];
+        draft = [args[1], args[0]]; return [{}];
       },
       async beginTransaction() { const before = lock; lock = new Promise(resolve => { release = resolve; }); await before; },
-      async commit() { release(); }, async rollback() { release(); }, release() {},
+      async commit() { if (draft) table.set(...draft); draft = null; release(); }, async rollback() { draft = null; release(); }, release() {},
     };
   } };
 }
@@ -57,12 +57,80 @@ function fakePool({ broken = false } = {}) {
     const quota = createRadarQuota({ now: () => now, env: {}, pool: fakePool({ broken: true }) });
     assert.equal((await quota.runKeys(identity, keys())).ok, false); now += MIN;
   }
-  assert.deepEqual(used, { airlabs: 8, airlabs_2: 0 }, 'no durable count, no spare key');
+  assert.deepEqual(used, { airlabs: 0, airlabs_2: 0 }, 'no durable count, no key is read');
+  // The first key answering: an outage reuses its recent answer too, and an older one is not shown as current.
+  {
+    let away = false, calls = 0; now = Date.parse('2026-12-27T17:00:00Z');
+    const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (away) throw new Error('offline'); return pool; } });
+    const first = [{ provider: 'airlabs', ready: () => true, call: async () => { calls++; return { ok: true, gate: '7' }; } }];
+    assert.equal((await quota.runKeys(identity, first)).gate, '7'); away = true; now += 16 * MIN;
+    assert.equal((await quota.runKeys(identity, first, true)).gate, '7'); now += 15 * MIN;
+    const old = await quota.runKeys(identity, first, true); assert.equal(old.ok, false); assert.equal(old.gate, undefined); assert.match(old.message, /franquia/); assert.equal(calls, 1);
+  }
   // A recent answer of the spare key is still shown while the database is away: reuse costs nothing.
   let down = false; const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (down) throw new Error('offline'); return pool; } }), list = keys();
   now = Date.parse('2026-12-27T17:00:00Z'); used.airlabs_2 = 0;
   assert.equal((await quota.runKeys(identity, list)).gate, '12'); down = true; now += 16 * MIN;
   const kept = await quota.runKeys(identity, list); assert.equal(kept.gate, '12'); assert.equal(kept.cached, true); assert.equal(used.airlabs_2, 1);
+}
+// A reservation is spent only when a request may have left.
+{
+  const identity = flight('2026-12-27T17:40:00.000Z'), sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const count = pool => Object.values(JSON.parse(pool.table.get('radar-quota:v1:airlabs') ?? '{"days":{}}').days).reduce((a, b) => a + b, 0);
+  now = Date.parse('2026-12-27T16:40:00Z');
+  const once = async (call, ready = () => true) => { const pool = fakePool(), quota = createRadarQuota({ now: () => now, env: {}, pool });
+    const result = await quota.runKeys(identity, [{ provider: 'airlabs', ready, call }]); await sleep(5); return { result, spent: count(pool), usage: quota.usage('airlabs') }; };
+  let seen = await once(async notSent => notSent); assert.equal(seen.result, null); assert.equal(seen.spent, 0); assert.equal(seen.usage.today, 0);
+  for (const call of [async () => null, async () => { throw new Error('timeout'); }, async () => ({ ok: false })]) assert.equal((await once(call)).spent, 1, 'any doubt stays counted');
+  for (const until of [1, 2, 3]) { let asked = 0, left = 0; seen = await once(async () => { left++; return { ok: true }; }, () => ++asked <= until); assert.equal(left, 0); assert.equal(seen.spent, 0, `time ran out at check ${until + 1}`); }
+  // Given back once, on the day it was taken from.
+  const ledgerPool = fakePool(), ledger = createRadarQuotaLedger({ provider: 'airlabs', pool: ledgerPool, now: () => now, env: {} }), ticket = {};
+  await ledger.reserve(false, ticket); now += 24 * HOUR;
+  assert.deepEqual((await Promise.all([1, 2, 3].map(() => ledger.release(ticket)))).filter(Boolean).length, 1); assert.equal(count(ledgerPool), 0); assert.equal(await ledger.release({}), false);
+}
+// First key without a usable answer and the database away: a recent gate of the second key is shown, with no request and no count.
+{
+  const identity = flight('2026-12-27T17:40:00.000Z');
+  for (const negative of [false, true]) {
+    let down = false, first = 0, second = 0; const db = fakePool(); now = Date.parse('2026-12-27T16:40:00Z');
+    const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (down) throw new Error('offline'); return db; } });
+    const read = (ready, force) => quota.runKeys(identity, [
+      { provider: 'airlabs', ready: () => ready, call: async () => { first++; return { ok: false, tryNext: true }; } },
+      { provider: 'airlabs_2', ready: () => true, call: async () => { second++; return { ok: true, gate: '12' }; } } ], force);
+    if (negative) { await read(true); now += 5 * MIN; second = 0; await read(false, true); assert.equal(second, 1); now += 26 * MIN; } // First key failed 31 min ago, second answered 26 min ago.
+    else { await read(false); now += 26 * MIN; }
+    const saved = JSON.stringify([...db.table]), before = [first, second], receipt = now - 26 * MIN; down = true;
+    for (const force of [false, true]) { const kept = await read(true, force); assert.equal(kept.gate, '12'); assert.equal(kept.cached, true); assert.equal(kept.sourceReceivedAt, receipt, 'the receipt is the original one'); }
+    now += 5 * MIN; const old = await read(true, true);
+    assert.equal(old.ok, false); assert.equal(old.gate, undefined); assert.equal('ledgerDown' in old, false); assert.match(old.message, /franquia/, 'older than 30 minutes is not shown');
+    assert.deepEqual([first, second], before); assert.equal(JSON.stringify([...db.table]), saved, 'nothing was counted');
+  }
+  // The database coming back between the two keys does not turn the reuse into a new request.
+  let tries = 0, reads = 0; const back = fakePool(), flicker = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (++tries === 1) throw new Error('offline'); return back; } });
+  assert.equal((await flicker.runKeys(identity, ['airlabs', 'airlabs_2'].map(provider => ({ provider, ready: () => true, call: async () => { reads++; return { ok: true }; } })))).ok, false); assert.equal(reads, 0);
+}
+// The count shown to the Admin comes from the ledger: a late give-back never lowers a newer count or another day.
+{
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5)), at = n => flight('2026-12-28T04:00:00.000Z', `LA99${n}`);
+  const db = fakePool(); let hold = null, gate = null;
+  const slowRelease = { async getConnection() { const real = await db.getConnection(); let giving = false; return { ...real,
+    async query(sql, args) { if (sql.startsWith('INSERT')) giving = true; return real.query(sql, args); }, async beginTransaction() { if (!giving && gate) await gate; return real.beginTransaction(); } }; } };
+  const quota = createRadarQuota({ now: () => now, env: {}, pool: slowRelease }), saved = day => JSON.parse(db.table.get('radar-quota:v1:airlabs')).days[day];
+  const read = (n, call) => quota.runKeys(at(n), [{ provider: 'airlabs', ready: () => true, call }]), used = async () => ({ ok: true });
+  // Unused reservation, then newer ones before it is given back.
+  now = Date.parse('2026-12-28T02:30:00Z'); gate = new Promise(resolve => { hold = resolve; });
+  await read(10, async notSent => notSent); await Promise.all([11, 12, 13].map(n => read(n, used)));
+  assert.equal(quota.usage('airlabs').today, 4, 'errs upwards until the return is saved'); hold(); await settle();
+  assert.equal(saved('2026-12-27'), 3); assert.deepEqual([quota.usage('airlabs').today, quota.usage('airlabs').last31Days], [3, 3]);
+  // Taken before midnight in Brasilia (03:00 UTC), given back after a new reservation of the next day.
+  now = Date.parse('2026-12-28T02:59:00Z'); gate = new Promise(resolve => { hold = resolve; });
+  await read(14, async notSent => notSent); now += 2 * MIN; assert.equal(quota.usage('airlabs'), null, 'yesterday is never shown as today');
+  await read(15, used); assert.equal(quota.usage('airlabs').today, 1); hold(); await settle();
+  assert.deepEqual([saved('2026-12-27'), saved('2026-12-28')], [3, 1]); assert.deepEqual([quota.usage('airlabs').today, quota.usage('airlabs').last31Days], [1, 4]);
+  // An older answer arriving last does not replace the newer count.
+  const ledger = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool(), now: () => now, env: {} }), ticket = {};
+  const older = await ledger.reserve(false, ticket), newer = await ledger.reserve(false); await ledger.release(ticket);
+  assert(older.count.order < newer.count.order && newer.count.order < ticket.count.order); assert.deepEqual([older.count.today, newer.count.today, ticket.count.today], [1, 2, 1]);
 }
 // Early copy older than 30 minutes is never presented as current, and costs nothing.
 {
@@ -105,22 +173,51 @@ function fakePool({ broken = false } = {}) {
   assert.equal(total, 950, 'any 31 days stay under the 1,000 plan');
   assert.equal((await ledger().reserve()).reason, 'monthly-limit');
   now += 24 * HOUR; assert.equal((await ledger().reserve()).ok, true, 'the oldest day leaves the window');
-  const early = createRadarQuotaLedger({ provider: 'airlabs', now: () => now, env: {} }); let used = 0;
+  const early = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool(), now: () => now, env: {} }); let used = 0;
   while ((await early.reserve(true)).ok) used++;
   assert.equal(used, 20, 'early reads leave most of the day for flights near departure');
   assert.equal((await early.reserve(false)).ok, true);
-  const offline = createRadarQuotaLedger({ provider: 'airlabs', pool: fakePool({ broken: true }), now: () => now, env: { AIRLABS_DAILY_LIMIT: '2' } });
+  // Sources without a known plan keep their limit per process while the database is away.
+  const offline = createRadarQuotaLedger({ provider: 'aviationstack', pool: fakePool({ broken: true }), now: () => now, env: { AVIATIONSTACK_DAILY_LIMIT: '2' } });
   assert.deepEqual([(await offline.reserve()).ok, (await offline.reserve()).ok, (await offline.reserve()).ok], [true, true, false], 'database outage keeps a limit');
   // Calls made during an outage are added to the saved count when the database returns.
-  const flaky = fakePool(), env = { AIRLABS_DAILY_LIMIT: '3' }; let down = false;
-  const recovering = createRadarQuotaLedger({ provider: 'airlabs', pool: () => { if (down) throw new Error('offline'); return flaky; }, now: () => now, env });
+  const flaky = fakePool(), env = { AVIATIONSTACK_DAILY_LIMIT: '3' }; let down = false;
+  const recovering = createRadarQuotaLedger({ provider: 'aviationstack', pool: () => { if (down) throw new Error('offline'); return flaky; }, now: () => now, env });
   const outcomes = [];
   for (const state of [false, true, false, false]) { down = state; outcomes.push((await recovering.reserve()).ok); }
   assert.deepEqual(outcomes, [true, true, true, false], 'an outage does not forget calls');
   down = true; assert.equal((await recovering.reserve()).ok, false, 'a new outage keeps the known count');
-  const restarted = createRadarQuotaLedger({ provider: 'airlabs', pool: flaky, now: () => now, env });
+  const restarted = createRadarQuotaLedger({ provider: 'aviationstack', pool: flaky, now: () => now, env });
   assert.equal((await restarted.reserve()).ok, false, 'the recovered count was saved');
   assert.deepEqual(radarQuotaLimits('airlabs', { AIRLABS_DAILY_LIMIT: 'x', AIRLABS_MONTHLY_LIMIT: '500' }), { monthly: 500, daily: 60 });
+}
+// Every AirLabs key needs the saved count, also when called directly and whatever the caller passes. Other sources keep their own rule.
+{
+  const identity = flight('2026-12-27T17:40:00.000Z'), away = [undefined, null, {}, fakePool({ broken: true }), async () => { throw new Error('offline'); }];
+  for (const { provider } of AIRLABS_KEYS) {
+    for (const pool of away) {
+      now = Date.parse('2026-12-27T16:40:00Z'); calls = 0;
+      const quota = createRadarQuota({ now: () => now, env: {}, pool }), guard = createRadarQuotaGuard({ provider, now: () => now, env: {}, pool }), ledger = createRadarQuotaLedger({ provider, now: () => now, env: {}, pool });
+      for (const extra of [{}, { force: true }, { requireDurable: false }, { force: true, requireDurable: false }]) {
+        const direct = await quota.run(provider, identity, { call: answer, ...extra });
+        assert.equal(direct.ok, false); assert.equal(direct.gate, undefined); assert.match(direct.message, /franquia/); assert.equal('ledgerDown' in direct, false);
+        assert.equal((await guard.run(identity, { call: answer, ...extra })).ok, false);
+      }
+      for (const args of [[], [false, false], [true, {}]]) assert.equal((await ledger.reserve(...args)).reason, 'ledger-unavailable');
+      assert.equal(calls, 0, `${provider}: nothing leaves without the saved count`); assert.equal(quota.usage(provider), null);
+    }
+    // A direct call still shows its answer of up to 30 minutes, with the original receipt, and reads again when the database returns.
+    now = Date.parse('2026-12-27T16:40:00Z'); calls = 0; let down = false; const db = fakePool();
+    const quota = createRadarQuota({ now: () => now, env: {}, pool: async () => { if (down) throw new Error('offline'); return db; } }), receipt = now;
+    await quota.run(provider, identity, { call: answer }); down = true; now += 26 * MIN;
+    const kept = await quota.run(provider, identity, { call: answer }); assert.equal(kept.gate, '12'); assert.equal(kept.sourceReceivedAt, receipt); assert.equal(calls, 1);
+    now += 5 * MIN; assert.equal((await quota.run(provider, identity, { call: answer })).gate, undefined); assert.equal(calls, 1);
+    down = false; assert.equal((await quota.run(provider, identity, { call: answer })).gate, '12'); assert.equal(calls, 2); assert.equal(quota.usage(provider).today, 2);
+  }
+  for (const provider of ['aviationstack', 'aerodatabox']) {
+    calls = 0; const quota = createRadarQuota({ now: () => now, env: { [`${provider.toUpperCase()}_DAILY_LIMIT`]: '1' }, pool: fakePool({ broken: true }) });
+    assert.equal((await quota.run(provider, identity, { call: answer })).ok, true); assert.match((await quota.run(provider, flight('2026-12-27T17:40:00.000Z', 'LA9902'), { call: answer })).message, /Limite diário/); assert.equal(calls, 1);
+  }
 }
 // The limit message replaces the call, never a gate.
 {
@@ -153,12 +250,13 @@ function fakePool({ broken = false } = {}) {
   const row = { response: { flight_iata: 'LA9901', dep_iata: 'GRU', arr_iata: 'REC', dep_gate: '12', dep_time_utc: '2026-12-27 17:40' } };
   const server = (env, answers) => {
     now = Date.parse('2026-12-27T16:40:00Z');
-    const used = [], timeouts = [], health = new Map();
-    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env, pool:fakePool({broken:env.TEST_LEDGER_OFFLINE==='true'}) }), radarHealth: health, process: { env:{AIRLABS_RESERVES_ENABLED:'true',AIRLABS_RESERVES_INDEPENDENT_QUOTAS:'true',...env} }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
+    const used = [], timeouts = [], health = new Map(), pool = fakePool({ broken: env.TEST_LEDGER_OFFLINE === 'true' });
+    const spent = provider => Object.values(JSON.parse(pool.table.get(`radar-quota:v1:${provider}`) ?? '{"days":{}}').days).reduce((a, b) => a + b, 0);
+    const scope = vm.createContext({ AIRLABS_KEYS, radarQuota: createRadarQuota({ now: () => now, env, pool }), radarHealth: health, process: { env:{AIRLABS_RESERVES_ENABLED:'true',AIRLABS_RESERVES_INDEPENDENT_QUOTAS:'true',...env} }, AbortController, setTimeout: (fn, ms) => { timeouts.push(ms); return setTimeout(fn, ms); }, clearTimeout,
       radarAttemptDiagnostics: { transport() {}, result() {} }, radarResultDecision: () => ({}), Date: class extends Date { static now() { return now; } },
       fetch: async (url,opts) => { const key = new URL(url).searchParams.get('api_key'); used.push(key); const answer = answers[key]; const body = typeof answer === 'function' ? answer() : answer; if (body === 'offline') throw new Error('offline'); return { ok: true, status: 200, json: async () => { if(body==='slow-but-good')return await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{now+=300;resolve(row);},300);opts.signal.addEventListener('abort',()=>{clearTimeout(timer);reject(new Error('aborted body'));},{once:true});}); if(body==='invalid-json')throw new SyntaxError('bad JSON'); if(body==='body-timeout')return await new Promise((_,reject)=>opts.signal.addEventListener('abort',()=>{now+=400;reject(new Error('aborted body'));},{once:true})); return body; } }; } });
     vm.runInContext(code, scope);
-    return { used, timeouts, health, read: (extra = {}, timeout = 100) => scope.providerAirLabs({ ...ctx, radarMaxKeys:2, ...extra }, timeout) };
+    return { used, timeouts, health, spent, read: (extra = {}, timeout = 800) => scope.providerAirLabs({ ...ctx, radarMaxKeys:2, ...extra }, timeout) };
   };
   const failure = code => ({ error: { code } }), two = { AIRLABS_API_KEY: 'k1', AIRLABS_API_KEY_2: 'k2' };
   let run = server(two, { k1: row, k2: row });
@@ -206,6 +304,12 @@ function fakePool({ broken = false } = {}) {
   await run.read({},800); assert.deepEqual(run.used,['k1'],'same credential never queried twice');
   run=server(four,{k1:spent,k2:spent,k3:row,k4:row});
   await run.read({radarMaxKeys:2},800); assert.deepEqual(run.used,['k1','k2'],'OAG route permits just the two chosen AirLabs keys');
+  // Under 100 ms nothing leaves, and a refused re-admission gives the unit back.
+  for (const [extra, timeout] of [[{}, 90], [{ radarBeforeTransport: async () => false }, 800]]) {
+    run = server(two, { k1: row, k2: row }); await run.read(extra, timeout); await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(run.used, []); assert.equal(run.spent('airlabs'), 0); assert.equal(run.spent('airlabs_2'), 0);
+  }
+  run = server(two, { k1: 'offline', k2: row }); await run.read({}, 800); assert.equal(run.spent('airlabs'), 1); assert.equal(run.spent('airlabs_2'), 1);
   // A healthy primary gets the full budget if every configured reserve is cooling down.
   // The actual abort timer, not just the timeout argument, decides if 300ms succeeds.
   run=server(four,{k1:'slow-but-good',k2:row,k3:row,k4:row});
