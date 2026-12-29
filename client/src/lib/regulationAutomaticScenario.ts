@@ -6,6 +6,7 @@ import type {CanonicalRosterEvent} from './canonicalRoster';
 import type {LegalProfileSummary} from './actRules';
 import {explicitInstant} from '../../../shared/regulationTemporalScenario.mjs';
 import {publishedDutyEndpoints} from './canonicalDutyMeasurement';
+import {endInBrasiliaClock,startInBrasiliaClock} from './rosterClockBasis';
 
 export const REGULATION_AUTOMATIC_REFERENCE_VERSION='existing-compliance-B1-PS-conditional-2026-11-09.1';
 const clock=(v:unknown):v is string=>typeof v==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -37,11 +38,13 @@ export function regulationAutomaticContext(day:(RosterDay&{regulationJourney?:Ca
  const postFlight=operation==='domestic'?'30':operation==='international'?'45':'';
  const endpoints=scoped&&program?publishedDutyEndpoints(journey,program.id):null;
  const end=endpoints?.end;
- const last=journey.at(-1),scheduledArrival=last&&clock(last.leg?.arrivalTime)?Date.parse(last.endDateTime):NaN;
- const publishedEnd=typeof end==='number'&&Number.isFinite(end)?civil(end):'';
+ // The form is on the Brasília clock: a printed time whose instant is not proven never enters it.
+ const last=journey.at(-1),startProven=Boolean(journey[0]&&startInBrasiliaClock(journey[0])),endProven=Boolean(last&&endInBrasiliaClock(last));
+ const scheduledArrival=last&&clock(last.leg?.arrivalTime)&&endProven?Date.parse(last.endDateTime):NaN;
+ const publishedEnd=typeof end==='number'&&Number.isFinite(end)&&endProven?civil(end):'';
  const plannedEnd=publishedEnd||(Number.isFinite(scheduledArrival)&&postFlight?civil(scheduledArrival+Number(postFlight)*60_000):'');
- const form:AutomaticRegulationForm={presentation:report&&date?date+'T'+report:'',offset:'-03:00',composition:automaticCompositionDefault(legs),acclimatization:'acclimatized',postFlight,tasks:'0',taxi:'',delay:'0',operation,plannedEnd,timingChange:'flight-delay',equipment:legs.map(leg=>leg.aircraftType||''),workTypes:legs.map(leg=>leg.workType||'')};
- return {scoped,journey,legs,aircraft,publicationReport,unverifiedReport,form,plannedEndSource:publishedEnd?'published_release':plannedEnd?'scheduled_arrival_plus_scenario_postflight':'missing',scheduledArrival:Number.isFinite(scheduledArrival)?scheduledArrival:null};
+ const form:AutomaticRegulationForm={presentation:report&&date&&startProven?date+'T'+report:'',offset:'-03:00',composition:automaticCompositionDefault(legs),acclimatization:'acclimatized',postFlight,tasks:'0',taxi:'',delay:'0',operation,plannedEnd,timingChange:'flight-delay',equipment:legs.map(leg=>leg.aircraftType||''),workTypes:legs.map(leg=>leg.workType||'')};
+ return {scoped,startProven,journey,legs,aircraft,publicationReport,unverifiedReport,form,plannedEndSource:publishedEnd?'published_release':plannedEnd?'scheduled_arrival_plus_scenario_postflight':'missing',scheduledArrival:Number.isFinite(scheduledArrival)?scheduledArrival:null};
 }
 
 // One existing engine produces the numeric reference. This function does not
@@ -52,7 +55,7 @@ export function regulationAutomaticAssessment(context:ReturnType<typeof regulati
  const legs=context.legs.map((leg,index)=>({...leg,aircraftType:form.equipment[index]??leg.aircraftType,workType:form.workTypes[index]??leg.workType}));
  const aircraft=regulationAircraftEvidence(legs);
  if(!context.scoped)missing.push('Selecione uma jornada publicada');
- if(stamp===null||!clock(report))missing.push('Apresentação com data e fuso');
+ if(stamp===null||!clock(report))missing.push(context.scoped&&!context.startProven?'Apresentação no horário de Brasília: a escala não informa se o horário é local':'Apresentação com data e fuso');
  if(!legs.length)missing.push('Etapas publicadas da jornada');
  const classifications=legs.map(leg=>String(leg.workType||'').toUpperCase());
  if(classifications.some(type=>!['OP','PS'].includes(type)))missing.push('Classificação OP/PS das etapas');

@@ -190,7 +190,7 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
     const admitted = async () => { try { return typeof admit === 'function' && await beforeRadarDeadline(admit, deadline, now) === true; } catch { return false; } };
     if (!policy || !query || !Number.isFinite(deadline) || deadline <= now() || !await admitted()) return null;
     // One cache across primary and secondary; do not re-query merely because a valid response has no gate.
-    let startedTransport = false, performedWork = false;
+    let startedTransport = false, performedWork = false, expired = false;
     const result = await beforeRadarDeadline(() => cache.run(radarOccurrenceKey('oag', identity), async () => {
       performedWork = true;
       for (let i = 0; i < policy.keys.length; i++) {
@@ -203,7 +203,11 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
         const reserved = await beforeRadarDeadline(() => (reserving = Promise.resolve(quota.reserve(policy, ticket))), deadline, now);
         if (reserved !== true) {
           // This read is over, so a reservation that still lands late has no request behind it.
-          if (reserved === RADAR_DEADLINE) reserving?.then(late => { if (late === true) giveBack(ticket); }, () => {});
+          if (reserved === RADAR_DEADLINE) {
+            // A timer may fire just before the clock reaches the deadline. Only this read expired: others sharing it try again.
+            expired = true;
+            reserving?.then(late => { if (late === true) giveBack(ticket); }, () => {});
+          }
           return failed('quota-or-ledger-unavailable', { cacheable: false });
         }
         // No new transport after expiry or authority loss during reservation.
@@ -239,7 +243,7 @@ export function createOagRadarSource({ env = process.env, now = Date.now, ledger
       }
       return failed('provider-unavailable');
     }), deadline, now);
-    if (result === RADAR_DEADLINE || !await admitted() || now() >= deadline || !gateQueryDay(identity, now()).allowed) return null;
+    if (result === RADAR_DEADLINE || expired || !await admitted() || now() >= deadline || !gateQueryDay(identity, now()).allowed) return null;
     if (result?.ok && (!radarResultDecision(result, identity, now()).allowed ||
         now() - radarSourceEpoch(result.sourceStatusUpdatedAt) > 30 * MIN)) return failed('status-stale');
     // Tag this particular read, not the original cached or coalesced transport.

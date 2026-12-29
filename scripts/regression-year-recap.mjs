@@ -2,8 +2,35 @@
 import assert from 'node:assert/strict';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
 
-const modules = loadClientModules({ files: ['client/src/lib/airports.ts', 'client/src/lib/archivedMonths.ts', 'client/src/lib/yearRecap.ts'], stubs: { pdfParser: '' }, prefix: 'year-recap-' });
+const modules = loadClientModules({ files: ['client/src/lib/airports.ts', 'client/src/lib/archivedMonths.ts', 'client/src/lib/yearRecap.ts', 'client/src/lib/recapMilestones.ts'], stubs: { pdfParser: '' }, prefix: 'year-recap-' });
 try {
+  const { recapDistanceMilestones, recapFlightTime, EARTH_CIRCUMFERENCE_KM, MOON_MEAN_DISTANCE_KM } = modules.load('recapMilestones');
+  assert.equal(EARTH_CIRCUMFERENCE_KM, 40075);
+  assert.equal(MOON_MEAN_DISTANCE_KM, 384400);
+  for (const km of [undefined, null, NaN, Infinity, -1, 0]) assert.equal(recapDistanceMilestones(km), null, 'unknown or zero measured distance is not a reached milestone');
+  const before = recapDistanceMilestones(384399);
+  assert.equal(before.next.id, 'moon');
+  assert.equal(before.last.id, 'earth-five');
+  assert.equal(before.remainingKm, 1);
+  assert.ok(before.stagePercent < 100, 'never call an unachieved milestone complete');
+  const moon = recapDistanceMilestones(MOON_MEAN_DISTANCE_KM);
+  assert.equal(moon.last.id, 'moon');
+  assert.equal(moon.next.id, 'earth-ten');
+  assert.equal(moon.moonTrips, 1);
+  assert.equal(moon.stagePercent, 0, 'new stage starts at threshold; accumulated distance is preserved');
+  assert.equal(moon.remainingKm, EARTH_CIRCUMFERENCE_KM * 10 - MOON_MEAN_DISTANCE_KM);
+  assert.equal(recapDistanceMilestones(EARTH_CIRCUMFERENCE_KM).last.id, 'earth-one');
+  assert.equal(recapDistanceMilestones(900000).last.id, 'moon-return', 'crossed multiple thresholds in order');
+  assert.equal(recapDistanceMilestones(900000).next.id, 'million');
+  assert.ok(recapDistanceMilestones(900000).moonTrips > 2);
+  const huge = recapDistanceMilestones(1e8);
+  assert.equal(huge.last.id, 'mars-min');
+  assert.equal(huge.next, null);
+  assert.equal(huge.remainingKm, null);
+  assert.equal(huge.stagePercent, null);
+  assert.deepEqual(recapFlightTime(48.5), { days: 2, hours: 0, minutes: 30 });
+  for (const hours of [NaN, Infinity, -1, null, undefined]) assert.equal(recapFlightTime(hours), null);
+  assert.deepEqual(recapFlightTime(0), { days: 0, hours: 0, minutes: 0 });
   const { archivedRosterByMonth, isUtcCopyOf } = modules.load('archivedMonths');
   const { buildYearRecap, recapDays, recapChanges, recapOpening, recapPeriods, yearRecapText } = modules.load('yearRecap');
   const leg = (flightNumber, origin, destination, departureTime, arrivalTime, extra = {}) => ({ flightNumber, origin, destination, departureTime, arrivalTime, workType: 'OP', aircraftType: 'A320', ...extra });
@@ -59,6 +86,11 @@ try {
   assert.deepEqual(recap.missingMonths, [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   assert.equal(recap.records[0].value, '3h00');
   assert.ok(recap.totals.km > 0);
+
+  // A source without a proved clock can currently fall back to printed times.
+  // Retrospectiva shows the equivalent as estimated; no timezone correction is invented here.
+  const unprovenClock = buildYearRecap([day('01/04/2031', [leg('LA901', 'BSB', 'MAO', '09:00', '10:55')], { clockBasis: 'unknown' })], { period: '2031-04', now: '2031-04-30T20:00' });
+  assert.deepEqual(recapFlightTime(unprovenClock.totals.hours), { days: 0, hours: 1, minutes: 55 });
 
   // Same city, two airports: Congonhas is home for a Guarulhos base.
   const saoPaulo = buildYearRecap([day('01/04/2031', [leg('LA1', 'GRU', 'CGH', '08:00', '09:00')], { base: 'GRU' }), day('02/04/2031', [leg('LA2', 'CGH', 'BSB', '08:00', '09:00')], { base: 'GRU' })], { period: '2031', now: '2032-01-01T00:00' });

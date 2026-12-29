@@ -103,6 +103,7 @@ on:
       - 'scripts/regression-payroll-payment-coverage.mjs'
       - 'scripts/regression-next-financial-payment.mjs'
       - 'scripts/regression-financial-payment-preview.cjs'
+      - 'scripts/regression-financial-theme-contrast-browser.mjs'
       - 'client/src/lib/financialComparisonPeriods.ts'
       - 'client/src/lib/salaryCalculationDiagnostic.ts'
       - 'client/src/lib/salaryActivityEvidence.ts'
@@ -435,6 +436,7 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-financial-payment-preview.cjs
+          node scripts/regression-financial-theme-contrast-browser.mjs
           node scripts/regression-financial-calculation-pending.mjs
           node scripts/regression-financial-home-consumers.mjs
       - name: Save financial payment preview

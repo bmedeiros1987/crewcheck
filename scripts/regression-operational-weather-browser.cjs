@@ -20,7 +20,7 @@ function packet(now, stale = false) { const observed = stale ? '2032-10-19T12:00
     const results = [];
     try {
         for (const timezoneId of ['UTC', 'America/Sao_Paulo', 'Pacific/Auckland'])
-            for (const spec of [{ name: 'distant', now: '2032-10-12T15:00:00Z', calls: 0, notice: false, manual: true }, { name: 'origin-window', now: '2032-10-20T12:00:00Z', calls: 1, notice: true }, { name: 'expired-observation', now: '2032-10-20T12:00:00Z', calls: 1, notice: false, stale: true }, { name: 'expired-flight', now: '2032-10-20T17:16:00Z', calls: 0, notice: false },
+            for (const spec of [{ name: 'distant', now: '2032-10-12T15:00:00Z', calls: 0, notice: false, manual: true }, { name: 'origin-window', now: '2032-10-20T12:00:00Z', calls: 1, notice: true }, { name: 'late-last-arrival', now: '2032-10-20T16:50:00Z', airport: 'CGH', calls: 1, notice: true }, { name: 'late-arrival-closed', now: '2032-10-20T17:15:01Z', calls: 0, notice: false }, { name: 'expired-observation', now: '2032-10-20T12:00:00Z', calls: 1, notice: false, stale: true }, { name: 'expired-flight', now: '2032-10-20T17:16:00Z', calls: 0, notice: false },
                 ...[
                     ['overnight-departure-tight','23:00(+1)','02:00','2032-10-21T01:00:00Z','BSB'],
                     ['overnight-departure-spaced','23:00 (+1)','02:00','2032-10-21T01:00:00Z','BSB'],

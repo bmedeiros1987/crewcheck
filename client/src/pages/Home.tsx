@@ -149,6 +149,7 @@ import { YearRecap } from '@/components/roster/YearRecap';
 import type { MonthChange } from '@/lib/yearRecap';
 import { buildCanonicalRosterEvents, normalizeRosterDays, selectNextRosterEvent, rosterCounters, type CanonicalRosterEvent } from '@/lib/canonicalRoster';
 import { isOperationalCanonicalEvent } from '@/lib/canonicalRoster';
+import { startInBrasiliaClock, withImportedDocument } from '@/lib/rosterClockBasis';
 import { isSmartDepartureEligible, publishedPresentationOf } from '@/lib/scheduleActivityClassification';
 import { resolveActFinancialRules, resolvePerDiemRule, type AirportPerDiemOverrides, type PerDiemCurrency, type PerDiemRateKey } from '@/lib/financialRules';
 import { SalaryCalculationStatus } from '@/components/finance/SalaryCalculationStatus';
@@ -207,6 +208,7 @@ import CrewCheckPulse from '@/components/pulse/CrewCheckPulse';
 import { crewCheckNotificationPermission, publishCrewCheckNotice, publishCrewCheckPulse, requestCrewCheckNotificationPermission, setCrewCheckDeviceNotificationsEnabled } from '@/components/pulse/pulseRuntime';
 import ManualRegulationView from '@/components/v1392/ManualRegulationView';
 import { isActionableComplianceAlert, informationalComplianceDiagnostics } from '@/lib/complianceAlertSemantics';
+import { criticalAlertDays } from '@/lib/rosterListAlerts';
 import '@/components/v1393/weather.css';
 import '@/components/v1394/v1394.css';
 import '@/components/v1399/premium.css';
@@ -1551,7 +1553,7 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
   useEffect(() => {
     if (mapsMode !== 'driving') { setMonitor(null); return; }
     const presentationAt = eventClockDate(event, event.presentation);
-    if (presentationAt.getTime() <= Date.now() || presentationAt.getTime() > Date.now() + 7 * 86_400_000) return;
+    if (!Number.isFinite(presentationAt.getTime()) || presentationAt.getTime() <= Date.now() || presentationAt.getTime() > Date.now() + 7 * 86_400_000) return;
     let alive = true;
     authFetch<any>('/api/commute/monitor', {
       method: 'POST',
@@ -2678,7 +2680,13 @@ function weatherEventWindow(event: ZeroLeg, role: 'origin' | 'destination', now:
     return Boolean(match && ((Number(match[1]) < 24 && Number(match[2]) < 60) || (Number(match[1]) === 24 && Number(match[2]) === 0)));
   };
   if (!publishedClock(event.canonical.leg?.departureTime) || !publishedClock(event.canonical.leg?.arrivalTime)) return { eligible: false };
-  return weatherFlightWindow({ departure: event.canonical.startDateTime, arrival: event.canonical.endDateTime, role, now });
+  // A roster whose clock the source did not prove: the window only counts when it is
+  // open under every reading of the printed times, and never around an unproven endpoint.
+  const { clockUnproven, localReading } = event.canonical;
+  if (clockUnproven?.includes(role === 'origin' ? 'start' : 'end')) return { eligible: false };
+  const windowOf = (reading: { startDateTime: string; endDateTime: string }) => weatherFlightWindow({ departure: reading.startDateTime, arrival: reading.endDateTime, role, now });
+  if (localReading && !windowOf(localReading).eligible) return { eligible: false };
+  return windowOf(event.canonical);
 }
 
 function useWeatherLandingMonitor(event: ZeroLeg) {
@@ -2740,25 +2748,59 @@ function useOperationalRadarPulse(events: ZeroLeg[]) {
   }, [events]);
 }
 
-function useOperationalWeatherPulse(event: ZeroLeg) {
+/** Last flight whose published arrival has passed while its destination window is
+ * still open. A late flight is still airborne then, but the roster selection has
+ * already moved on, so its destination would silently stop being watched. */
+function weatherArrivalTail(events: readonly ZeroLeg[], now: number): ZeroLeg | null {
+  let tail: ZeroLeg | null = null, latest = -Infinity;
+  for (const event of events) {
+    const arrival = Date.parse(event?.canonical?.endDateTime || '');
+    if (!(arrival < now) || arrival <= latest || !weatherEventWindow(event, 'destination', now).eligible) continue;
+    tail = event; latest = arrival;
+  }
+  return tail;
+}
+
+function useOperationalWeatherPulse(selected: ZeroLeg, events: readonly ZeroLeg[] = []) {
+  const roster = useRef(events);
+  roster.current = events;
+  const tailId = weatherArrivalTail(events, Date.now())?.id || '';
   useEffect(() => {
-    if (!event || event.placeholder || event.kind !== 'flight') return;
-    if (storage.get('crewcheck_weather_hourly', '1') === '0') return;
-    const targets = [{ airport: event.origin, role: 'origin' as const }, { airport: event.destination, role: 'destination' as const }];
+    const selectedIsFlight = Boolean(selected && !selected.placeholder && selected.kind === 'flight');
+    if (!selectedIsFlight && !roster.current.length) return;
+    // Selected flight first: an airport it already covers is never watched twice.
+    // Read on every use: turning the notice off also stops the timer and an answer on its way.
+    const eligibleTargets = () => {
+      if (storage.get('crewcheck_weather_hourly', '1') === '0') return [];
+      const now = Date.now();
+      const tail = weatherArrivalTail(roster.current, now);
+      const targets = [
+        ...(selectedIsFlight ? [{ event: selected, airport: selected.origin, role: 'origin' as const }, { event: selected, airport: selected.destination, role: 'destination' as const }] : []),
+        ...(tail && tail.id !== selected?.id ? [{ event: tail, airport: tail.destination, role: 'destination' as const }] : []),
+      ];
+      const seen = new Set<string>();
+      return targets.flatMap(target => {
+        const airport = String(target.airport || '').trim().toUpperCase();
+        if (!airport || seen.has(airport) || !weatherEventWindow(target.event, target.role, now).eligible) return [];
+        seen.add(airport);
+        return [{ event: target.event, airport }];
+      });
+    };
 
     let alive = true;
     const check = async () => {
       try {
         if (!alive) return;
-        const eligible = targets.filter(target => target.airport && weatherEventWindow(event, target.role, Date.now()).eligible);
-        const airports = Array.from(new Set(eligible.map(target => target.airport.trim().toUpperCase())));
+        const requested = eligibleTargets();
+        const airports = requested.map(target => target.airport);
         if (!airports.length) return;
         const response = await fetch(`/api/aviation-weather?airports=${encodeURIComponent(airports.join(','))}&type=all&view=decoded&v=1393`, { cache: 'no-store' });
         const payload = await response.json().catch(() => null);
         if (!alive || !payload?.stations) return;
 
-        for (const airport of airports) {
-          if (!eligible.some(target => target.airport.trim().toUpperCase() === airport && weatherEventWindow(event, target.role, Date.now()).eligible)) continue;
+        for (const { event, airport } of requested) {
+          // The answer may arrive after the window closed or the flight changed.
+          if (!eligibleTargets().some(target => target.airport === airport && target.event.id === event.id)) continue;
           const station = payload.stations?.[airport];
           const severity = Number(station?.monitoring?.severity || 0);
           if (!station || !Number.isInteger(severity) || severity < 2 || severity > 3) continue;
@@ -2767,9 +2809,12 @@ function useOperationalWeatherPulse(event: ZeroLeg) {
           const hazards = Array.isArray(station.monitoring?.hazards) ? station.monitoring.hazards : [];
           const hazardText = hazards.map((item: any) => String(item?.label || item?.code || '').trim()).filter(Boolean).slice(0, 3).join(' · ');
           const signature = [severity, station.metar || '', hazardText].join('|');
-          const signatureKey = `crewcheck_weather_pulse_signature_${event.id}_${airport}`;
-          if (storage.get(signatureKey, '') === signature) continue;
-          storage.set(signatureKey, signature);
+          const signatureKey = (flight: ZeroLeg) => `crewcheck_weather_pulse_signature_${flight.id}_${airport}`;
+          // On a connection two flights share this airport: the same report is shown once, a new one still shows.
+          const sharing = roster.current.filter(flight => [flight?.origin, flight?.destination].some(code => String(code || '').trim().toUpperCase() === airport));
+          const alreadyShown = [event, ...sharing].some(flight => storage.get(signatureKey(flight), '') === signature);
+          storage.set(signatureKey(event), signature);
+          if (alreadyShown) continue;
 
           publishCrewCheckNotice({
             id: `weather:${event.id}:${airport}:${signature}`,
@@ -2796,7 +2841,7 @@ function useOperationalWeatherPulse(event: ZeroLeg) {
     void check();
     const timer = window.setInterval(() => { void check(); }, 60 * 60_000);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination, event.canonical?.startDateTime, event.canonical?.endDateTime]);
+  }, [selected?.id, selected?.kind, selected?.placeholder, selected?.flightNumber, selected?.origin, selected?.destination, selected?.canonical?.startDateTime, selected?.canonical?.endDateTime, tailId]);
 }
 
 function Roster({ roster, events, setView }: { roster: CrewRoster; events: ZeroLeg[]; setView: (v: ZeroView) => void }) {
@@ -3111,6 +3156,8 @@ function eventClockDate(event: ZeroLeg, clock: string): Date {
   const match = String(clock || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
   const base = eventStartDateTime(event).getTime();
   if (!match || !Number.isFinite(base)) return new Date(NaN);
+  // Unproven source clock: no time to leave, traffic monitor or notice is set from it.
+  if (event.canonical && !startInBrasiliaClock(event.canonical)) return new Date(NaN);
   // canonicalRoster publishes its civil clock in UTC-03. Never reinterpret it
   // with device-local setters (or borrow a presentation from another day).
   const civilDate = new Date(base - 3 * 60 * 60_000).toISOString().slice(0, 10);
@@ -3138,7 +3185,7 @@ function Departure({ event }: { event: ZeroLeg }) {
   if (!smartDepartureEligible(event)) return <><Brand back/><article className="cz-empty-real"><Car/><h2>Esta programação não exige planejamento de saída</h2><p>Este compromisso não possui apresentação ou deslocamento operacional publicável. A próxima atividade elegível aparecerá automaticamente.</p></article></>;
   const travelMinutes = routeDurationMinutes(route);
   const presentationDate = eventClockDate(event, event.presentation);
-  const leaveDate = travelMinutes ? new Date(presentationDate.getTime() - (travelMinutes + margin) * 60000) : null;
+  const leaveDate = travelMinutes && Number.isFinite(presentationDate.getTime()) ? new Date(presentationDate.getTime() - (travelMinutes + margin) * 60000) : null;
   const leaveLabel = leaveDate ? new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(leaveDate) : 'Calcular';
   const modeLabel = departureModes.find((item) => item.id === mode)?.label || 'Automático';
   function chooseMode(next: string) { setMode(next); storage.set('crewcheck_departure_mode', next); }
@@ -6220,7 +6267,7 @@ export default function Home() {
   useWeatherLandingMonitor(flightEvent);
   useOperationalRadarPulse(events);
   useDutyMarginPulse(events, compliance?.legalProfile, readRadarSnapshot);
-  useOperationalWeatherPulse(flightEvent);
+  useOperationalWeatherPulse(flightEvent, events);
 
 
   useEffect(() => {
@@ -6396,7 +6443,7 @@ export default function Home() {
     try {
       const parsed = await parsePDFResilient(file);
       if (!plannedImport.canCommit()) return;
-      const roster = parsed.roster;
+      const roster = withImportedDocument(parsed.roster);
       const decision = confirmRosterImport(roster, file.name);
       if (!decision.ok) {
         toast.message(decision.toastText || 'Importação cancelada.');
