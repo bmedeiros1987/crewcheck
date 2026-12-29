@@ -3,7 +3,7 @@
 // Synthetic data only: no URL, credential or environment database is accepted.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -38,11 +38,17 @@ try {
   }
   pool = mysql.createPool({ socketPath, user: 'root', database: 'fixture', connectionLimit: 8 });
   const db = mysqlAdapter(pool);
-  await pool.query('CREATE TABLE crewcheck_platform_profiles(email VARCHAR(254) PRIMARY KEY) ENGINE=InnoDB');
-  await pool.query('INSERT INTO crewcheck_platform_profiles VALUES (?),(?)', [A, B]);
+  await pool.query('CREATE TABLE crewcheck_platform_profiles(email VARCHAR(254) PRIMARY KEY,public_id VARCHAR(64) NOT NULL) ENGINE=InnoDB');
+  await pool.query('INSERT INTO crewcheck_platform_profiles VALUES (?,?),(?,?)', [A, 'GEN-A', B, 'GEN-B']);
 
+  let holdGeneration = null;
   const handler = createOwnerRecordHandlers({
-    identityProvider: async (req) => ({ authenticated: true, role: req.headers['x-role'] || 'owner', ownerId: req.headers['x-owner'] }),
+    identityProvider: async (req) => {
+      const ownerId = req.headers['x-owner'];
+      const identity = { authenticated: true, role: req.headers['x-role'] || 'owner', ownerId, publicId: req.headers['x-synthetic-generation'] || (ownerId === A ? 'GEN-A' : 'GEN-B') };
+      if(req.headers['x-hold-generation'] === 'yes') { holdGeneration.admit(); await holdGeneration.release; }
+      return identity;
+    },
     poolProvider: async () => db,
   });
   server = http.createServer(async (req, res) => { if (!await handler(req, res, new URL(req.url, 'http://localhost'))) res.writeHead(404).end('{}'); });
@@ -143,7 +149,11 @@ try {
   await holder.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [A]);
   const delayed = [call(A, 'POST', '', upload('antigo', at(0))), call(A, 'POST', '', upload('antigo', { restore: current }))];
   await new Promise((resolve) => setTimeout(resolve, 100));
-  const latest = await removedOne();
+  const latest = randomUUID();
+  // Simulate the earlier removal while owning the same transaction's profile lock.
+  // A separate HTTP remove now correctly takes this lock too, so awaiting it
+  // before commit would deadlock the fixture rather than test concurrency.
+  await holder.query('UPDATE crewcheck_roster_archive SET deleted_at=CURRENT_TIMESTAMP(3),roster=$3,pdf=NULL WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL',[A,old,JSON.stringify({removal:latest})]);
   await holder.query('COMMIT'); holder.release();
   for (const answer of await Promise.all(delayed)) assert.deepEqual(answer.body, { ok: false, code: 'ARCHIVE_REMOVED', revision: latest }, 'a delayed upload does not undo the removal');
   const both = await Promise.all([1, 2, 3].map(() => call(A, 'POST', '', upload('antigo', { restore: latest }))));
@@ -162,9 +172,41 @@ try {
   for (const [sql, params] of rosterArchiveErasureStatements(A)) await eraser.query(sql, params);
   await eraser.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1', [A]);
   await eraser.query('COMMIT'); eraser.release();
-  assert.equal((await late).status, 404);
+  assert.equal((await late).status, 403);
   const [owners] = await pool.query('SELECT DISTINCT owner_id FROM crewcheck_roster_archive');
   assert.deepEqual(owners.map((row) => row.owner_id), [B], 'erasure removes only that account');
+
+  // Deterministic barrier: all four requests hold a previously admitted old
+  // identity. Create a replacement before they reach the store; the same
+  // account email must not let old reads/writes cross into that generation.
+  let admitCount=0, allAdmitted, releaseRequests;
+  const admitted=new Promise(resolve=>{allAdmitted=resolve});
+  holdGeneration={admit(){if(++admitCount===4)allAdmitted()},release:new Promise(resolve=>{releaseRequests=resolve})};
+  await pool.query('INSERT INTO crewcheck_platform_profiles VALUES (?,?)',[A,'GEN-A']);
+  const marker=hash(pdf('replacement'));
+  const hold={'x-hold-generation':'yes'};
+  const oldRequests=[
+    call(A,'GET','',undefined,hold),
+    call(A,'GET','/'+marker,undefined,hold),
+    call(A,'POST','',upload('forbidden-old'),hold),
+    call(A,'DELETE','/'+marker,undefined,hold),
+  ];
+  await admitted;
+  await pool.query('DELETE FROM crewcheck_platform_profiles WHERE email=?',[A]);
+  await pool.query('INSERT INTO crewcheck_platform_profiles VALUES (?,?)',[A,'GEN-A2']);
+  const fresh={'x-synthetic-generation':'GEN-A2'};
+  assert.equal((await call(A,'POST','',upload('replacement'),fresh)).status,201);
+  releaseRequests();
+  for(const reply of await Promise.all(oldRequests)) {
+    assert.equal(reply.status,403,'old admitted generation rejected');
+    assert.equal(reply.body.code,'ARCHIVE_OWNER_REQUIRED');
+  }
+  const replacementList=await call(A,'GET','',undefined,fresh);
+  assert.deepEqual(replacementList.body.items.map(x=>x.sha256),[marker]);
+  assert.deepEqual(replacementList.body.removed,[]);
+  assert.equal((await call(A,'GET','/'+marker,undefined,fresh)).status,200);
+  assert.equal((await call(B,'GET')).body.items.length,1,'other account remains isolated');
+
 
   // The same route through the real platform: signed session, its own pool options, account deletion.
   // Only the driver's destination and the pinned TLS certificate are replaced, for platform.mjs alone.

@@ -2574,8 +2574,9 @@ const financialLedgerRoute = createOwnerRecordHandlers({
     if (disabled) return { authenticated: true, role: 'owner', ownerId: email };
     const db = await pool();
     if (!db) throw Object.assign(new Error('Banco indisponível.'), { status: 503, code: 'DATABASE_OFFLINE' });
-    if (!await existingPlatformSessionProfile(db, claims, email)) return null;
-    return { authenticated: true, role: 'owner', ownerId: email };
+    const profile = await existingPlatformSessionProfile(db, claims, email);
+    if (!profile) return null;
+    return { authenticated: true, role: 'owner', ownerId: email, publicId: profile.public_id };
   },
   poolProvider: pool,
   allowedOrigin: () => {

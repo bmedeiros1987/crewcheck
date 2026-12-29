@@ -1,3 +1,4 @@
+import {guardLegacySession} from '../server/legacy-session-gate.mjs';
 import {withConciergeConversationWritesOnly,restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly} from '../server/concierge-read-only-scope.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -116,7 +117,7 @@ async function makeServer(f,off=false){
   const start=source.indexOf('const infobipHttpServer = createInfobipRenderHttpServer(async (req, res) => {');
   const end=source.indexOf('\nawait infobipWhatsAppRuntime.start(infobipHttpServer);',start);assert(start>=0&&end>start);
   const declaration=source.match(/const infobipWhatsAppRuntime = createInfobipWhatsAppHost\(\);/)[0];
-  const context={URL,createInfobipRenderHttpServer,createInfobipWhatsAppHost:()=>(f.singleTest?createInfobipWhatsAppSingleTestHost:createInfobipWhatsAppApplicationHost)(off?{}:applicationOptions(f)),applyCrewCheckSecurityHeaders:()=>{}};
+  const context={URL,guardLegacySession,createInfobipRenderHttpServer,createInfobipWhatsAppHost:()=>(f.singleTest?createInfobipWhatsAppSingleTestHost:createInfobipWhatsAppApplicationHost)(off?{}:applicationOptions(f)),applyCrewCheckSecurityHeaders:()=>{}};
   vm.createContext(context);vm.runInContext(declaration+'\n'+source.slice(start,end),context);
   await vm.runInContext('(async()=>{await infobipWhatsAppRuntime.start(infobipHttpServer);})()',context);
   server=vm.runInContext('infobipHttpServer',context);host=vm.runInContext('infobipWhatsAppRuntime',context);

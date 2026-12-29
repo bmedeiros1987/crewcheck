@@ -55,21 +55,31 @@ const REVISION = "IF(deleted_at IS NULL,NULL,COALESCE(JSON_UNQUOTE(JSON_EXTRACT(
 const ITEM = 'sha256,file_name,size,roster_year,roster_month,archived_at';
 const item = (row) => ({ sha256: row.sha256, fileName: row.file_name, size: Number(row.size), year: row.roster_year, month: row.roster_month, archivedAt: new Date(row.archived_at).toISOString() });
 
-export function createRosterArchiveStore(db) {
+export function createRosterArchiveStore(db, identity) {
+  const ownerId = ledgerOwner(identity), publicId = identity?.publicId;
+  if (typeof publicId !== 'string' || !publicId) throw new ArchiveError('ARCHIVE_OWNER_REQUIRED', 403);
+  const locked = (owner, action) => {
+    if (owner !== ownerId) throw new ArchiveError('ARCHIVE_OWNER_REQUIRED', 403);
+    return withProfileLocks(db, [owner], action, { expectedPublicId: publicId });
+  };
   return {
     async list(owner) {
-      const { rows } = await db.query(`SELECT ${ITEM},${REVISION} FROM crewcheck_roster_archive WHERE owner_id=$1 ORDER BY sha256`, [owner]);
-      const removed = rows.filter((row) => row.revision);
-      return { items: rows.filter((row) => !row.revision).map(item), removed: removed.map((row) => row.sha256), revisions: Object.fromEntries(removed.map((row) => [row.sha256, row.revision])) };
+      return locked(owner, async (client) => {
+        const { rows } = await client.query(`SELECT ${ITEM},${REVISION} FROM crewcheck_roster_archive WHERE owner_id=$1 ORDER BY sha256`, [owner]);
+        const removed = rows.filter((row) => row.revision);
+        return { items: rows.filter((row) => !row.revision).map(item), removed: removed.map((row) => row.sha256), revisions: Object.fromEntries(removed.map((row) => [row.sha256, row.revision])) };
+      });
     },
     async read(owner, sha256) {
-      const { rows } = await db.query(`SELECT ${ITEM},roster,pdf FROM crewcheck_roster_archive WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL`, [owner, sha256]);
-      if (!rows.length) throw new ArchiveError('ARCHIVE_NOT_FOUND', 404);
-      return { ...item(rows[0]), roster: rows[0].roster, pdf: Buffer.from(rows[0].pdf).toString('base64') };
+      return locked(owner, async (client) => {
+        const { rows } = await client.query(`SELECT ${ITEM},roster,pdf FROM crewcheck_roster_archive WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL`, [owner, sha256]);
+        if (!rows.length) throw new ArchiveError('ARCHIVE_NOT_FOUND', 404);
+        return { ...item(rows[0]), roster: rows[0].roster, pdf: Buffer.from(rows[0].pdf).toString('base64') };
+      });
     },
     // The profile lock is the first lock of account erasure too: an upload cannot outlive the account.
     async add(owner, entry) {
-      return withProfileLocks(db, [owner], async (client) => {
+      return locked(owner, async (client) => {
         const { rows } = await client.query(`SELECT sha256,size,${REVISION} FROM crewcheck_roster_archive WHERE owner_id=$1 FOR UPDATE`, [owner]);
         const live = rows.filter((row) => !row.revision);
         if (live.some((row) => row.sha256 === entry.sha256)) return false;
@@ -85,7 +95,7 @@ export function createRosterArchiveStore(db) {
       });
     },
     async remove(owner, sha256) {
-      await db.query('UPDATE crewcheck_roster_archive SET deleted_at=CURRENT_TIMESTAMP(3),roster=$3,pdf=NULL WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL', [owner, sha256, JSON.stringify({ removal: randomUUID() })]);
+      return locked(owner, (client) => client.query('UPDATE crewcheck_roster_archive SET deleted_at=CURRENT_TIMESTAMP(3),roster=$3,pdf=NULL WHERE owner_id=$1 AND sha256=$2 AND deleted_at IS NULL', [owner, sha256, JSON.stringify({ removal: randomUUID() })]));
     },
   };
 }
@@ -97,7 +107,8 @@ export function createRosterArchiveHandler({ identityProvider, poolProvider, ena
   return async (req, res, url) => {
     if (url.pathname !== ROSTER_ARCHIVE_PATH && !url.pathname.startsWith(`${ROSTER_ARCHIVE_PATH}/`)) return false;
     try {
-      const owner = ledgerOwner(await identityProvider(req));
+      const identity = await identityProvider(req);
+      const owner = ledgerOwner(identity);
       // Uploads and removals need the app's bearer token; a cookie alone never authorizes them.
       if (req.method !== 'GET' && !/^Bearer\s+\S+$/i.test(req.headers.authorization || '')) throw new ArchiveError('ARCHIVE_TOKEN_REQUIRED', 403);
       if (!enabled()) throw new ArchiveError('ARCHIVE_DISABLED', 503);
@@ -105,7 +116,7 @@ export function createRosterArchiveHandler({ identityProvider, poolProvider, ena
       if (sha256 && !/^[0-9a-f]{64}$/.test(sha256)) throw new ArchiveError('ARCHIVE_NOT_FOUND', 404);
       const db = await poolProvider();
       if (!db) throw new ArchiveError('ARCHIVE_UNAVAILABLE', 503);
-      const store = createRosterArchiveStore(db), action = `${req.method} ${sha256 ? 'item' : 'list'}`;
+      const store = createRosterArchiveStore(db, identity), action = `${req.method} ${sha256 ? 'item' : 'list'}`;
       if (action === 'GET list') send(res, 200, { ok: true, ...await store.list(owner) });
       else if (action === 'GET item') send(res, 200, { ok: true, item: await store.read(owner, sha256) });
       else if (action === 'POST list') {

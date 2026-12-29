@@ -16,6 +16,8 @@ on:
       - 'server/v139/auth.mjs'
       - 'server/v139/common.mjs'
       - 'scripts/regression-deleted-session.mjs'
+      - 'scripts/regression-roster-generation.mjs'
+      - 'server/profile-locks.mjs'
       - 'migrations/*_roster_archive_mysql.sql'
       - 'client/src/lib/pdfParser.ts'
       - 'client/src/lib/authClient.ts'
@@ -46,6 +48,7 @@ jobs:
       - run: node scripts/v139/apply.mjs
       - run: node scripts/p1-concierge-journey/compile.mjs
       - run: node scripts/regression-deleted-session.mjs
+      - run: node scripts/regression-roster-generation.mjs
       - run: npx tsc --noEmit
       - run: node scripts/regression-financial-history-sources.mjs
       - run: node scripts/regression-account-deletion-owner.mjs

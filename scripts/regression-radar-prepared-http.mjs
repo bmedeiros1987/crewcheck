@@ -20,13 +20,25 @@ await new Promise((resolve,reject)=>socket.close(err=>err?reject(err):resolve())
 const secret='SYNTHETIC_PREPARED_ADMIN_TEST';
 const owner='owner@example.invalid';
 const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
-function jwt(email,admin) {
-  const h=encode({alg:'HS256',typ:'JWT'}), b=encode({email,admin,exp:Math.floor(Date.now()/1000)+60});
+function jwt(email,admin,id=email===owner?'CC-SYNTHETIC-OWNER':'CC-SYNTHETIC-OTHER') {
+  const h=encode({alg:'HS256',typ:'JWT'}), b=encode({iss:'crewcheck',aud:'crewcheck-web',sub:id,email,admin,exp:Math.floor(Date.now()/1000)+60});
   return h+'.'+b+'.'+createHmac('sha256',secret).update(h+'.'+b).digest('base64url');
 }
-// The actual child server has no inherited credentials or database. Block
-// every application-level outbound fetch, including any unexpected provider call.
-const preloader='data:text/javascript,'+encodeURIComponent("globalThis.fetch=async()=>{throw Error('Unexpected outbound transport in Admin test')};");
+// The actual child server has no inherited credentials or real database.
+// Replace only the shared identity DB pool in the synthetic child, retaining
+// real signature/profile validation; the separate OAG counters remain offline.
+const authLoader = `export async function load(url,context,nextLoad) {
+  const result=await nextLoad(url,context);
+  if (!url.endsWith('/server/v139/common.mjs')) return result;
+  const source=String(result.source);
+  const start=source.indexOf('export async function dbPool() {');
+  const end=source.indexOf('export function parseJsonColumn(',start);
+  if(start<0||end<0)throw Error('identity fixture anchor missing');
+  const pool = "export async function dbPool(){return {query:async(sql,params)=>{if(sql!=='SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1')throw Error('Unexpected identity fixture SQL');const email=params[0];return [[{email,public_id:email==='owner@example.invalid'?'CC-SYNTHETIC-OWNER':'CC-SYNTHETIC-OTHER'}]];}};}\\n";
+  return {...result,source:source.slice(0,start)+pool+source.slice(end)};
+}`;
+const loaderUrl='data:text/javascript,'+encodeURIComponent(authLoader);
+const preloader='data:text/javascript,'+encodeURIComponent("import {register} from 'node:module';register("+JSON.stringify(loaderUrl)+");globalThis.fetch=async()=>{throw Error('Unexpected outbound transport in Admin test')};");
 const child=spawn(process.execPath,['--import',preloader,'server.mjs'],{
   env:{PATH:process.env.PATH,HOME:process.env.HOME,PORT:String(port),NODE_ENV:'test',
     CREWCHECK_AUTH_SECRET:secret,CREWCHECK_ADMIN_EMAIL:owner,CREWCHECK_WEATHER_MONITOR_ENABLED:'false',
@@ -48,11 +60,14 @@ try {
     if(child.exitCode!==null)break;
     try{await get('/api/health');ready=true;break;}catch{await sleep(100);}
   }
-  assert(ready,'prepared server startup failed');
+  assert(ready,'prepared server startup failed: '+errors);
   const guest=await get('/api/radar-health');
   assert.equal(guest.providers,undefined,'public route never exposes detailed counters');
   const nonadmin=await get('/api/radar-health',{Cookie:'crewcheck_auth_token='+jwt('other@example.invalid',false)});
   assert.equal(nonadmin.providers,undefined);
+  const revoked=await fetch(origin+'/api/radar-health',{headers:{Cookie:'crewcheck_auth_token='+jwt(owner,true,'CC-DELETED-OWNER')},signal:AbortSignal.timeout(3000)});
+  assert.equal(revoked.status,401);
+  assert.equal((await revoked.json()).providers,undefined,'deleted admin must not see counters');
   const admin=await get('/api/radar-health',{Cookie:'crewcheck_auth_token='+jwt(owner,true)});
   const oag=admin.providers.find(x=>x.key==='oag');
   assert.equal(oag.accessMode,'owner');
