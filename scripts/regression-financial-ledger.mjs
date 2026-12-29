@@ -15,7 +15,7 @@ function database() {
   const calls = [];
   const execute = async (sql, p = [], tx) => {
     calls.push({ sql, p }); const s = tx?.state || state, key = JSON.stringify(p.slice(0, 2));
-    if (sql.startsWith('SELECT email FROM crewcheck_platform_profiles')) return { rows: db.deletedOwners?.has(p[0]) ? [] : [{email:p[0]}] };
+    if (sql.startsWith('SELECT email,public_id FROM crewcheck_platform_profiles')) return { rows: db.deletedOwners?.has(p[0]) ? [] : [{email:p[0],public_id:db.generations?.get(p[0])??p[0]+':gen1'}] };
     if (sql.startsWith('INSERT INTO crewcheck_financial_heads')) { s.heads[key] ??= 0; return { rows: [], rowCount: 1 }; }
     if (sql.startsWith('SELECT latest_revision')) return { rows: [{ latest_revision: s.heads[key] }] };
     if (sql.startsWith('SELECT request_hash')) return { rows: s.revisions.filter(x => x.owner_id === p[0] && x.idempotency_key === p[1]).map(x => ({ request_hash: x.request_hash, receipt: x.receipt })) };
@@ -39,10 +39,14 @@ function database() {
     }, release() { unlock(); } };
   } }; return db;
 }
-const A = { authenticated: true, role: 'owner', ownerId: 'synthetic-a@example.invalid' };
-const B = { ...A, ownerId: 'synthetic-b@example.invalid' };
+const A = { authenticated: true, role: 'owner', ownerId: 'synthetic-a@example.invalid', publicId:'synthetic-a@example.invalid:gen1' };
+const B = { ...A, ownerId: 'synthetic-b@example.invalid', publicId:'synthetic-b@example.invalid:gen1' };
 const input = (changes = {}) => ({ expectedRevision: 0, idempotencyKey: 'capture-1', sourceFingerprint: 'a'.repeat(64), action: 'capture_forecast', provenance: { kind: 'roster_snapshot', reference: 'roster-revision-1' }, record: { periodStart: '2032-04-07', periodEnd: '2032-04-13', currency: 'BRL', timezone: 'America/Sao_Paulo', amountMinor: 82500, category: 'allowance', aggregationLevel: 'week', status: 'forecast', sourceId: 'allowance:2032-04-07', ruleVersion: 'synthetic-v1' }, ...changes });
-const db = database(), store = createFinancialSqlStore(db);
+const fixtureStore = db => ({
+  list: owner => createFinancialSqlStore(db, owner === A.ownerId ? A : B).list(owner),
+  append: (write, validate) => createFinancialSqlStore(db, write.ownerId === A.ownerId ? A : B).append(write, validate)
+});
+const db = database(), store = fixtureStore(db);
 const write = (value, identity = A) => appendFinancialRecord({ store, identity, input: value });
 const read = (identity = A) => readFinancialLedger({ store, identity, periodStart: '2032-04-01', periodEnd: '2032-04-30', aggregationLevel: 'week' });
 const first = await write(input()); assert.equal(first.revision, 1);
@@ -54,7 +58,7 @@ for (const identity of [null, { ...A, role: 'visitor' }, { ...A, authenticated: 
 for (const bad of [{ ownerId: B.ownerId }, { record: { ...input().record, ownerId: B.ownerId } }, { record: { ...input().record, paymentDate: '2032-04-20' } }, { record: { ...input().record, amountMinor: 1.5 } }, { sourceFingerprint: 'unknown' }]) await assert.rejects(write(input(bad)));
 // Independent persisted snapshot survives both removal and replacement of source.
 // Reconstruct storage (simulated process restart), with no roster repository.
-assert.equal((await createFinancialSqlStore(db).list(A.ownerId))[0].amountMinor, 82500);
+assert.equal((await createFinancialSqlStore(db,A).list(A.ownerId))[0].amountMinor, 82500);
 assert.equal((await read()).totals[0].amountMinor, 82500);
 const review = input({ expectedRevision: 1, idempotencyKey: 'review-2', action: 'report_statement', provenance: { kind: 'statement', reference: 'document-reviewed-2' }, record: { ...input().record, status: 'statement_reported', amountMinor: 83000 } });
 assert.equal((await write(review)).id, first.id);
@@ -133,6 +137,37 @@ assert.equal((await request(composed(sign({email:A.ownerId,role:'visitor',aud:'c
 assert.equal((await request(composed(sign({email:A.ownerId,role:'free'})))).status,403,'unbound signed session cannot access ledger');
 const currentClaims={email:A.ownerId,role:'free',iss:'crewcheck',aud:'crewcheck-web',sub:'CC-SYNTHETIC'};
 assert.equal((await request(composed(sign(currentClaims)))).body.code,'FINANCIAL_LEDGER_NOT_ENABLED');
+// Deterministic stale admission: the route identity is already captured, then
+// the profile is replaced before the store's lock. No ledger query may follow.
+const generationDb=database(), newGeneration={...A,publicId:'synthetic-A-gen2'};
+const newGenerationHandler=createFinancialLedgerHandler({...options,poolProvider:async()=>{generationDb.generations=new Map([[A.ownerId,newGeneration.publicId]]);return generationDb;}});
+for(const requestOptions of [{},{...post}]){
+  generationDb.calls.length=0;
+  const result=await request(newGenerationHandler,requestOptions);
+  assert.equal(result.status,403);
+  assert(!generationDb.calls.some(x=>x.sql.includes('crewcheck_financial_')));
+}
+assert.equal((await request(newGenerationHandler,{identity:{...A,publicId:undefined}})).status,403);
+const newGenerationStore=createFinancialSqlStore(generationDb,newGeneration);
+await appendFinancialRecord({store:newGenerationStore,identity:newGeneration,input:input()});
+assert.equal((await newGenerationStore.list(A.ownerId)).length,1);
+await assert.rejects(newGenerationStore.list(B.ownerId),{code:'FINANCIAL_OWNER_REQUIRED'});
+await assert.rejects(createFinancialSqlStore(generationDb,A).list(A.ownerId),{code:'FINANCIAL_OWNER_REQUIRED'});
+// Simulate duplicate insertion and generation change between rollback/replay.
+const replayDb=database();
+const duplicateDb={...replayDb,connect:async()=>{
+  const c=await replayDb.connect();
+  return {...c,query:async(sql,p)=>{
+    if(sql.startsWith('INSERT INTO crewcheck_financial_revisions'))throw Object.assign(Error('synthetic duplicate'),{code:'ER_DUP_ENTRY'});
+    const result=await c.query(sql,p);
+    if(sql==='ROLLBACK')replayDb.generations=new Map([[A.ownerId,newGeneration.publicId]]);
+    return result;
+  }};
+}};
+await assert.rejects(appendFinancialRecord({store:createFinancialSqlStore(duplicateDb,A),identity:A,input:input()}),{code:'FINANCIAL_OWNER_REQUIRED'});
+assert.equal(replayDb.calls.filter(x=>x.sql.startsWith('SELECT request_hash')).length,1,'no post-rollback receipt lookup for replaced generation');
+console.log('PASS scoped financial route/store: stale admission, owner binding, post-rollback duplicate generation check; synthetic only');
+
 const platform = readFileSync(new URL('../server/platform.mjs',import.meta.url),'utf8');
 const rosterDelete = platform.slice(platform.indexOf('async function handleLegacyDatabase'),platform.indexOf('async function handleAccountDeletion'));
 assert(!rosterDelete.includes('financialLedgerErasureStatements'), 'roster removal cannot erase financial history');
@@ -141,7 +176,7 @@ const lockAt=accountDelete.indexOf('SELECT * FROM crewcheck_platform_profiles WH
 assert(lockAt>=0 && lockAt < accountDelete.indexOf('financialLedgerErasureStatements(context.identity.email)'));
 assert(accountDelete.includes('lockedProfile.rows[0].public_id !== context.profile.public_id'));
 // Reviewed synthetic producer uses the same SQL adapter and idempotency path.
-const producerDb=database(),producerStore=createFinancialSqlStore(producerDb);
+const producerDb=database(),producerStore=fixtureStore(producerDb);
 const producerSource={kind:'reviewed_financial_forecast',ownerId:A.ownerId,scopeId:'synthetic-stable-income',reviewReference:'synthetic-reviewed-snapshot',ruleVersion:'synthetic-v1',fingerprint:'b'.repeat(64),items:[{key:'meal-logical-1',expectedRevision:0,record:{periodStart:'2032-02-01',periodEnd:'2032-02-01',currency:'USD',timezone:'America/Sao_Paulo',amountMinor:1234,category:'allowance',aggregationLevel:'item'}}]};
 const produce=source=>captureReviewedFinancialForecast({identity:A,source,store:producerStore});
 const produced=await produce(producerSource),replayed=await produce(producerSource);
@@ -169,7 +204,7 @@ console.log('PASS offline financial ledger: persisted snapshots independent of r
 const {canonicalAllowanceCapture,canonicalCreditTiming}=await import('../shared/financialCanonicalCapture.mjs');
 const {canonicalCaptureRequest}=await import('../server/financial-canonical-capture.mjs');
 const {queryUpcomingFinancialForecast}=await import('../shared/financialUpcoming.mjs');
-const canonicalDb=database(),canonicalStore=createFinancialSqlStore(canonicalDb);
+const canonicalDb=database(),canonicalStore=fixtureStore(canonicalDb);
 const canonicalInput={ownerId:A.ownerId,crewId:'synthetic-crew',airline:'LA',rows:[{iso:'2026-06-01',label:'Almoço',currency:'BRL',value:23.45,source:'synthetic-canonical-calculator',rateVersion:'synthetic-v1'}],coveredDays:['2026-06-01'],range:{start:'2026-06-01',end:'2026-06-01'},complete:true,review:{reference:'synthetic-owner-review',ownerConfirmed:true,brlConfirmed:true,brlCycleDate:'2026-06-04'}};
 for(const brlCycleDate of ['2026-05-28','2026-06-11'])await assert.rejects(canonicalAllowanceCapture({...canonicalInput,review:{...canonicalInput.review,brlCycleDate}}),/DATE_MISMATCH/);
 for(const brlCycleDate of ['',undefined]){const pending=await canonicalAllowanceCapture({...canonicalInput,review:{...canonicalInput.review,brlCycleDate}});assert(pending.items.every(item=>!item.schedule),'policy confirmed without date remains pending');}

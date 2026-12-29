@@ -17,6 +17,9 @@ on:
       - 'server/v139/common.mjs'
       - 'scripts/regression-deleted-session.mjs'
       - 'scripts/regression-roster-generation.mjs'
+      - 'scripts/regression-financial-ledger-mysql.mjs'
+      - 'server/financial-ledger-sql.mjs'
+      - 'server/financial-ledger-route.mjs'
       - 'server/profile-locks.mjs'
       - 'migrations/*_roster_archive_mysql.sql'
       - 'client/src/lib/pdfParser.ts'
@@ -57,6 +60,7 @@ jobs:
           # A copy outside /usr/sbin, because the packaged AppArmor profile only allows /var/lib/mysql.
           cp /usr/sbin/mysqld "$RUNNER_TEMP/mysqld"
           ROSTER_ARCHIVE_TEST_MYSQLD="$RUNNER_TEMP/mysqld" node scripts/regression-roster-archive-mysql.mjs
+          FINANCIAL_TEST_MYSQLD="$RUNNER_TEMP/mysqld" FINANCIAL_TEST_MYSQL_BASEDIR=/usr node scripts/regression-financial-ledger-mysql.mjs
       - run: npx vite build
       - name: Prefer Ubuntu archive for browser system dependencies
         run: |

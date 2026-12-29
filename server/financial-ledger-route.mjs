@@ -26,12 +26,13 @@ export function createFinancialLedgerHandler({ enabled = () => false, identityPr
       const active = enabled();
       const identity = await identityProvider(req, { disabled: !active }); ledgerOwner(identity);
       if (!active) { send(res, 503, { ok: false, state: 'unavailable', code: 'FINANCIAL_LEDGER_NOT_ENABLED' }); return true; }
+      if (typeof identity.publicId !== 'string' || !identity.publicId.trim()) throw new FinancialLedgerError('FINANCIAL_OWNER_REQUIRED', 403);
       if (upcoming) {
         const query = [...url.searchParams];
         if (query.length > 1 || query.some(([key, value]) => key !== 'category' || !['allowance', 'advance', 'payroll', 'vacation'].includes(value))) throw new FinancialLedgerError('FINANCIAL_INVALID_QUERY');
         const db = await poolProvider();
         if (!db) throw new FinancialLedgerError('FINANCIAL_HISTORY_UNAVAILABLE', 503);
-        const records = await storeFactory(db).list(ledgerOwner(identity));
+        const records = await storeFactory(db, identity).list(ledgerOwner(identity));
         send(res, 200, { ok: true, ...queryUpcomingFinancialForecast({ identity, records, now: now(), category: url.searchParams.get('category') ?? undefined }) });
         return true;
       }
@@ -45,7 +46,7 @@ export function createFinancialLedgerHandler({ enabled = () => false, identityPr
       }
       const db = await poolProvider();
       if (!db) throw new FinancialLedgerError('FINANCIAL_HISTORY_UNAVAILABLE', 503);
-      const store = storeFactory(db);
+      const store = storeFactory(db, identity);
       if (capture) { send(res,200,{ok:true,...await canonicalCaptureRequest({identity,input:await readInput(req,262144),store})}); return true; }
       if (req.method === 'GET') {
         const result = await readFinancialLedger({ store, identity, periodStart: url.searchParams.get('periodStart'), periodEnd: url.searchParams.get('periodEnd'), aggregationLevel: url.searchParams.get('aggregationLevel') || 'item' });

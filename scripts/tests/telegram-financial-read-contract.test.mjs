@@ -5,8 +5,8 @@ import { currencyMinorDigits, formatFinancialMinor } from '../../shared/financia
 
 // Characterization of the published read contract, not a Telegram integration,
 // forecast calculator, new identity authority or assertion of production enablement.
-const A = { authenticated: true, role: 'owner', ownerId: 'contract-a@example.invalid' };
-const B = { authenticated: true, role: 'owner', ownerId: 'contract-b@example.invalid' };
+const A = { authenticated: true, role: 'owner', ownerId: 'contract-a@example.invalid', publicId:'contract-a@example.invalid:gen1' };
+const B = { authenticated: true, role: 'owner', ownerId: 'contract-b@example.invalid', publicId:'contract-b@example.invalid:gen1' };
 const now = new Date('2032-12-20T12:00:00Z');
 const record = (id, extra = {}) => ({ id: id.toString(16).padStart(64, '0'), ownerId: A.ownerId, revision: 1,
   category: 'allowance', aggregationLevel: 'item', periodStart: '2032-12-01', periodEnd: '2032-12-01',
