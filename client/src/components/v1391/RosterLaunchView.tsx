@@ -38,6 +38,7 @@ import {
   ShieldCheck,
   Sparkles,
   Table2,
+  TriangleAlert,
   Utensils,
   WalletCards,
 } from 'lucide-react';
@@ -51,7 +52,9 @@ import { setPendingNavigationContext } from '@/lib/navigationContext';
 import '@/components/v1397/roster-premium.css';
 import { useRosterLayout } from './useRosterLayout';
 import { TodayCalendarIcon } from '@/components/navigation/HeaderSymbols';
+import { RosterListRow } from './RosterListRow';
 import './roster-layout.css';
+import './roster-list.css';
 
 type RosterEvent = {
   id: string;
@@ -207,7 +210,7 @@ function readableHours(value: number) {
 const formatMoney = money;
 const formatCurrencyMoney = currencyMoney;
 
-export default function RosterLaunchView({ events, finance, financeMonth, setView, roster }: { events: RosterEvent[]; finance?: RosterFinance; financeMonth?: string; setView: (view: any) => void; roster?: CrewRoster }) {
+export default function RosterLaunchView({ events, finance, financeMonth, setView, roster, alertDays }: { alertDays?: Record<string, string>; events: RosterEvent[]; finance?: RosterFinance; financeMonth?: string; setView: (view: any) => void; roster?: CrewRoster }) {
   const privacy = useFinancialPrivacy();
   const money = (value: number | null) => privacy.text(formatMoney(value));
   const currencyMoney = (value: number, currency = 'BRL') => privacy.text(formatCurrencyMoney(value, currency));
@@ -222,6 +225,9 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const years = Array.from(new Set(months.map((month) => month.slice(0, 4))));
   const selectedYear = selectedMonth.slice(0, 4);
   const [selectedDay, setSelectedDay] = useState('');
+  // List is the quick read: one compact row per activity, optional details on tap. Actions and money stay in Cards.
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set());
+  const listed = layout === 'list';
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const [focusedEventId,setFocusedEventId] = useState<string>();
   const [pendingRosterFocusIso, setPendingRosterFocusIso] = useState<string | null>(null);
@@ -307,7 +313,20 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   }, new Map<string, { iso: string; date: Date | null; events: RosterEvent[] }>()).values());
   const activeDay = selectedDay.startsWith(`${selectedMonth}-`) ? selectedDay : groups[0]?.iso || `${selectedMonth}-01`;
   const periodEvents = zoom === 'day' ? ordered.filter(event => isoOf(event) === activeDay) : ordered;
-  const visibleEvents = filterRosterEvents(periodEvents, categoryFilter.filter);
+  // The inferred gap between duties is not a row of its own; it opens with the duty before it, and its legend filter still lists it.
+  // An interval shown as an overnight away from base is a row, like every other stay.
+  const gapOnly = (event: RosterEvent) => event.canonical?.kind === 'journey-rest' && workMode(event) === 'journey-rest';
+  const inLayout = (event: RosterEvent) => !listed || categoryFilter.filter !== 'all' || !gapOnly(event);
+  const visibleEvents = filterRosterEvents(periodEvents, categoryFilter.filter).filter(inLayout);
+  const restAfter = new Map<RosterEvent, RosterEvent>();
+  if (listed) {
+    let duty: RosterEvent | undefined;
+    for (const event of allOrdered) {
+      if (gapOnly(event)) { if (duty) restAfter.set(duty, event); }
+      else if (!['stay', 'rest', 'journey-rest'].includes(workMode(event))) duty = event;
+    }
+  }
+  const countedEvents = periodEvents.filter(inLayout);
   const timedEvents = periodEvents.filter(event => rosterDisplaySortInstant(event) !== null);
   const civilOnlyEvents = visibleEvents.filter(event => rosterDisplaySortInstant(event) === null && workMode(event) !== 'rest');
   // Consecutive runs retain canonical chronology when published dates recur
@@ -331,8 +350,11 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     group.events.push(event);
   }
   const visibleGroups = timelineGroups
-    .map(group => ({ ...group, allEvents: group.events, events: filterRosterEvents(group.events, categoryFilter.filter) }))
+    .map(group => ({ ...group, allEvents: group.events, events: filterRosterEvents(group.events, categoryFilter.filter).filter(inLayout) }))
     .filter(group => group.events.length > 0);
+  function toggleRow(key: string) {
+    setOpenRows(current => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; });
+  }
   function selectDay(iso: string) {
     setSelectedDay(iso);
     chooseZoom('day');
@@ -373,7 +395,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
       <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
       {years.length > 1 && <label><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
       <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
-      <p className="cc-roster-period-count" role="status">{periodEvents.length} {periodEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
+      <p className="cc-roster-period-count" role="status">{countedEvents.length} {countedEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
 
     <div className="cc-roster-top-controls cc-roster-compact-actions">
@@ -431,11 +453,11 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         const showPerDiemTotal = groupPerDiems.length > 0 && !singlePerDiemShown;
         const showEarningTotal = groupEarnings.length > 0 && !singleEarningShown;
         return <section className="cc-roster-day-v1397" key={`${group.iso}:${groupIndex}`} data-roster-iso={group.iso}>
-          <header className="cc-roster-day-header-v1397">
+          {listed ? <><h2 className="cc-roster-list-day">{longDate.format(group.date!)}</h2>{alertDays?.[group.iso] && <p className="cc-roster-list-alert"><TriangleAlert aria-hidden="true"/>{alertDays[group.iso]}</p>}</> : <header className="cc-roster-day-header-v1397">
             <time dateTime={group.iso}><b>{group.iso.slice(8).padStart(2, '0')}</b><span>{shortMonth.format(group.date!)}</span></time>
             <div><small>{longWeekday.format(group.date!)}</small><h2>{group.events.length} {group.events.length === 1 ? 'programação' : 'programações'}</h2></div>
 
-          </header>
+          </header>}
 
           <div className="cc-roster-programs-v1397">
             {group.events.map((event, eventIndex) => {
@@ -446,6 +468,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
               const hours = card.nonOperational ? 0 : duration(event);
               const ground = Number(event.canonical?.groundBeforeMinutes || 0);
               const eventPerDiems = perDiemForEvent(event);
+              const rest = restAfter.get(event), restCard = rest && rosterCardPresentation(rest, group.iso), restHours = rest ? duration(rest) : null;
+              const rowKey = `${group.iso}:${event.id}`, rowOpen = openRows.has(rowKey);
               const earning = salaryByEvent.get(event.id);
               const pendingTariff = scopedFinance?.salary?.config?.pendingTariff;
               const awaitingDecemberTariff = pendingTariff?.reason === 'awaiting_december_2026_inpc'
@@ -455,34 +479,36 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                   || (earning.nightKm > 0 && !Number.isFinite(earning.nightRateApplied)));
 
               return <article key={`${event.id}:${allOrdered.indexOf(event)}:${eventIndex}`} className="cc-roster-program-v1397 cc-roster-event-v1394 cc-roster-token" data-roster-mode={mode} data-mode={mode} data-work-mode={mode} data-event-kind={event.kind || ''} data-roster-event-id={event.id} aria-label={(mode === 'operating' || mode === 'extra') ? `${card.title} · ${card.context || 'Rota não informada'} · ${formatDate(rosterLabelDate(event))}` : undefined}>
-                <header className="cc-roster-program-head-v1397">
+                {listed && <RosterListRow card={card} label={meta.shortLabel} untimed={mode === 'rest' && rosterDisplaySortInstant(event) === null} open={rowOpen} onToggle={() => toggleRow(rowKey)}/>}
+                {(!listed || rowOpen) && <>
+                {listed ? <p className="cc-roster-list-kind">{carePresentation?.label || meta.label}{hours !== null && hours > 0 && ` · ${readableHours(hours)}`}{card.detail && ['operating', 'extra'].includes(mode) && ` · ${card.detail}`}{restCard && <span className="cc-roster-list-rest">Descanso depois da jornada · {restHours ? `${readableHours(restHours)} · ${restCard.start} → ${restCard.end}${restCard.endDate && ` (${restCard.endDate})`}` : 'duração a confirmar'}<small>{restCard.note}</small></span>}</p> : <header className="cc-roster-program-head-v1397">
                   <span className="cc-roster-program-icon-v1397"><RosterActivityIcon mode={mode}/></span>
                   <div>{(mode === 'operating' || mode === 'extra')
                     ? <><h3>{card.context || 'Rota não informada'}</h3><small>{card.title} · {meta.label}{rosterDisplayIso(event) !== group.iso && ` · ${formatDate(rosterLabelDate(event))}`}</small></>
                     : <><small>{carePresentation?.label || meta.label} · {formatDate(rosterLabelDate(event))}</small><h3>{card.title}</h3></>}</div>
                   {hours !== null && hours > 0 && <span className="cc-roster-duration-v1397"><Clock/><b>{readableHours(hours)}</b></span>}
-                </header>
-                {mode === 'rest' && rosterDisplaySortInstant(event) === null && <p>Data publicada; ordem no dia não confirmada.</p>}
-                {(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397">
+                </header>}
+                {!listed && mode === 'rest' && rosterDisplaySortInstant(event) === null && <p>Data publicada; ordem no dia não confirmada.</p>}
+                {!listed && (mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397">
                   {card.presentation && <span><small>Apresentação</small><b>{card.presentation}</b></span>}
                   <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
                   <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
                   {card.detail && <span className="wide"><small>Detalhes da etapa</small><b>{card.detail}</b></span>}
                 </div>}
 
-                {!(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397 cc-roster-program-time-grid-v1397" aria-label="Horários publicados da programação">
+                {!listed && !(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397 cc-roster-program-time-grid-v1397" aria-label="Horários publicados da programação">
                   <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
                   <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
                 </div>}
 
                 {card.nonOperational && <p className="cc-roster-summary-v1397">{card.note}{card.context && ` · ${card.context}`}{card.hotel && ` · Hotel: ${card.hotel}`}</p>}
-                {card.datesUnconfirmed && <p>Virada de dia indicada; datas a confirmar.</p>}
-                {['reserve', 'standby', 'training', 'duty'].includes(mode) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}
+                {!listed && card.datesUnconfirmed && <p>Virada de dia indicada; datas a confirmar.</p>}
+                {['reserve', 'standby', 'training', 'duty'].includes(mode) && (!listed || event.subtitle) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}
 
                 {['operating','extra'].includes(mode) && <FlightCrewDetails leg={event.leg}/> }
                 {!card.codeIsTitle && <details className="cc-roster-source-code"><summary>Dados da fonte</summary><small className="cc-roster-published-code">Código da fonte: {card.code}</small></details>}
 
-                {(eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
+                {!listed && (eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
                   {eventPerDiems.length > 0 && <div className="cc-roster-meals-v1397">
                     <small><WalletCards/> Diárias desta programação</small>
                     <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}{allowanceRowMark(row) && ' · ' + allowanceRowMark(row)}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
@@ -501,15 +527,16 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                   {card.hotel && <span><Hotel/> {card.hotel}</span>}
                 </div>
 
-                <div className="cc-roster-actions-v1397">
+                {!listed && <div className="cc-roster-actions-v1397">
                   {mode === 'stay' && <button type="button" onClick={() => setView('presentation')}><Building2/> Hotel e apresentação</button>}
                   {(mode === 'operating' || mode === 'extra') && <button type="button" onClick={() => setView('departure')}><MapPin/> Saída Inteligente</button>}
                   {(eventPerDiems.length > 0 || earning) && <button type="button" onClick={() => setView(earning ? 'salary' : 'perdiem')}><Banknote/> Ver memória de cálculo</button>}
-                </div>
+                </div>}
+                </>}
               </article>;
             })}
           </div>
-            {(showPerDiemTotal || showEarningTotal) && <div className="cc-roster-day-money-v1397" role="group" aria-label="Totais do dia, sem filtro de categoria">
+            {!listed && (showPerDiemTotal || showEarningTotal) && <div className="cc-roster-day-money-v1397" role="group" aria-label="Totais do dia, sem filtro de categoria">
               <strong>Total do dia</strong>
               {showPerDiemTotal && <span><Utensils/><small>Diárias</small><b>{groupPerDiemTotal === null ? 'Não calculável' : groupPendingCurrencies.length ? `${groupPendingCurrencies.join('/')} pendente` : money(groupPerDiemTotal)}</b></span>}
               {showEarningTotal && <span><Route/><small>{groupKm} km</small><b>{scopedFinance?.salary?.configured ? money(groupProduction) : 'A calibrar'}</b></span>}
@@ -527,7 +554,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     </section>}
 
     {/* The eye (values only) sits beside the month summary instead of taking a row of its own. */}
-    <div className="cc-roster-finance-row"><FinancialPrivacyToggle iconOnly/><details className="cc-roster-finance-summary">
+    {!listed && <div className="cc-roster-finance-row"><FinancialPrivacyToggle iconOnly/><details className="cc-roster-finance-summary">
       <summary>Resumo do mês · Diárias {financeAvailable ? money(perDiemTotal) : 'Indisponível'} · KM {financeAvailable ? (scopedFinance?.salary?.configured ? money(production) : 'Calibrar tarifa') : 'Indisponível'}</summary>
       <section className="cc-roster-hero-v1397">
       <div className="cc-roster-hero-copy-v1397">
@@ -553,8 +580,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         </button>
       </div>
     </section>
-    </details></div>
+    </details></div>}
 
-    {ordered.length > 0 && <footer className="cc-roster-estimate-note-v1397"><ShieldCheck/><p><strong>Estimativa conferível.</strong> Diárias e produção por KM usam as regras ACT, tarifas administrativas e dados aprendidos já configurados no CrewCheck. Não substituem o demonstrativo oficial.</p></footer>}
+    {!listed && ordered.length > 0 && <footer className="cc-roster-estimate-note-v1397"><ShieldCheck/><p><strong>Estimativa conferível.</strong> Diárias e produção por KM usam as regras ACT, tarifas administrativas e dados aprendidos já configurados no CrewCheck. Não substituem o demonstrativo oficial.</p></footer>}
   </div>;
 }
