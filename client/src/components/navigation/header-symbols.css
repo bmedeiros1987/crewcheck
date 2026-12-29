@@ -1,0 +1,24 @@
+.cc-today-calendar { flex-shrink: 0; }
+.cc-today-calendar text { font: 800 9.5px/1 Inter, system-ui, sans-serif; fill: currentColor; stroke: none; letter-spacing: -.4px; }
+
+.cc-back-symbol { display: inline-flex; align-items: center; justify-content: center; }
+html body .cz-app[data-version] > .cz-global-header .cz-menu-btn .cc-back-symbol svg:first-child { width: 16px !important; height: 16px !important; margin-inline: -3px -1px; opacity: .7; }
+html body .cz-app[data-version] > .cz-global-header .cz-menu-btn .cc-back-symbol svg:last-child { width: 21px !important; height: 21px !important; }
+
+/* The action row used to clip its own buttons: the 1px hover lift cut the top
+   border and the shadow. Rows never clip and buttons never move on hover. */
+html body #root .cz-app[data-version] .cz-tool-actions { overflow: visible !important; }
+html body #root .cz-app[data-version] :is(.cz-tool-actions, [data-followed-flights]) button:is(:hover, :active) { transform: none !important; }
+
+html body #root .cz-app[data-version] .cz-toolbox[aria-label="Ações do Radar"] > * + * { margin-top: 12px; }
+
+html body #root .cz-app[data-version] [data-followed-flights] { display: grid; gap: 12px; }
+html body #root .cz-app[data-version] [data-followed-flights] :is(h2, p, small) { margin: 0 !important; }
+html body #root .cz-app[data-version] [data-followed-flights] .cc-follow-add { display: inline-flex; align-items: center; justify-content: center; gap: 8px; justify-self: start; max-width: 100%; min-height: 48px; padding: 10px 16px !important; font-size: .95rem; font-weight: 700; white-space: normal; }
+html body #root .cz-app[data-version] [data-followed-flights] .cc-follow-add svg { flex: 0 0 20px; }
+html body #root .cz-app[data-version] [data-followed-flights] article { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--cc-review-border, var(--cc-border)); border-radius: 14px; }
+html body #root .cz-app[data-version] [data-followed-flights] article > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+html body #root .cz-app[data-version] [data-followed-flights] .cc-follow-stop { display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0 !important; }
+
+html body #root .cz-app[data-version] .cc-manual-gate form { display: grid; gap: 8px; margin-top: 16px; }
+html body #root .cz-app[data-version] .cc-manual-gate form :is(p, label) { margin: 0; }

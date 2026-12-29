@@ -1,4 +1,6 @@
 import { authFetch, captureAuthSession, getStoredUser } from './authClient';
+import { expectedAccountHeader } from './expectedAccount';
+import { rememberGymVisit } from './gymVisits';
 
 export type CrewCheckLocale = 'pt-BR' | 'en-US' | 'es-ES';
 export type CrewCheckPlanId = 'free' | 'premium_monthly' | 'premium_annual' | 'premium_unlimited';
@@ -397,6 +399,7 @@ export async function sendVisitorChat(visitorId: string, message: string) {
 
 export async function gymCheckIn(payload: { gymName: string; chainName?: string; location?: string; sharePresence: boolean; durationMinutes?: number }) {
   const checkedInAt = new Date().toISOString();
+  rememberGymVisit(payload.gymName);
   const expiresAt = new Date(Date.now() + Math.min(240, Math.max(15, Number(payload.durationMinutes || 90))) * 60_000).toISOString();
   const localEntry = { ...payload, id: 'local-' + Date.now(), checkedInAt, expiresAt };
   const current = readLocal<any[]>(LOCAL_GYM_KEY, []).filter((item) => new Date(item.expiresAt || 0).getTime() > Date.now());
@@ -449,6 +452,6 @@ export async function deleteParkingPosition(): Promise<{ ok: boolean; localOnly?
   }
 }
 
-export async function deleteCrewCheckAccount(confirmation: string) {
-  return authFetch<any>('/api/platform/account/delete', { method: 'POST', body: JSON.stringify({ confirmation }) });
+export async function deleteCrewCheckAccount(confirmation: string, account: string) {
+  return authFetch<any>('/api/platform/account/delete', { method: 'POST', headers: expectedAccountHeader(account), body: JSON.stringify({ confirmation }) });
 }

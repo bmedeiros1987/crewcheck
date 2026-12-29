@@ -44,7 +44,7 @@ const expectOwner = (ids, owner) => {
 
 // Product contracts already decided in #568: these prevent future menu drift while
 // leaving runtime navigation untouched in this inventory-only slice.
-expectOwner(['roster', 'roster-compare', 'import', 'iflight', 'bids', 'monthly-map', 'calendar'], 'escala');
+expectOwner(['roster', 'roster-compare', 'import', 'iflight', 'bids', 'monthly-map', 'year-recap', 'calendar'], 'escala');
 expectOwner(['flydeck', 'smart-departure', 'weather', 'presentation', 'radar', 'alerts', 'regulation', 'workload', 'emergency'], 'operacao');
 expectOwner(['hotels', 'wakeup', 'concierge'], 'pernoite');
 expectOwner(['salary', 'perdiem', 'crew'], 'financeiro');

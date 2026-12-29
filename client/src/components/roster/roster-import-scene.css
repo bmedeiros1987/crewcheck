@@ -1,0 +1,20 @@
+.cc-import-scene{position:relative;width:min(320px,82vw);aspect-ratio:2/1;overflow:hidden;border-radius:20px;background:linear-gradient(#1d5f9e,#7db7dd 62%,#d8ebf5)}
+.cz-busy .cc-import-scene svg{position:absolute;color:inherit;transform-origin:center;filter:none}
+.cz-busy .cc-import-scene .cc-import-clouds{inset:0 auto 0 0;width:200%;height:100%;fill:#fff;animation:cc-import-drift 14s linear infinite}
+.cz-busy .cc-import-scene .cc-import-clouds.far{opacity:.45}
+.cz-busy .cc-import-scene .cc-import-clouds.near{opacity:.8;animation-duration:5s}
+.cz-busy .cc-import-scene .cc-import-aircraft{left:14%;top:28%;width:72%;height:auto;animation:cc-import-cruise 4.5s ease-in-out infinite}
+.cc-import-aircraft .body{fill:#f6f8fb}
+.cc-import-aircraft .belly{fill:#b9c6d6}
+.cc-import-aircraft .tail{fill:#0b2f5b}
+.cc-import-aircraft .glass{fill:#17324f}
+.cc-import-aircraft .windows{stroke:#35506d;stroke-width:3.4;stroke-dasharray:2.6 5.2;fill:none}
+.cc-import-aircraft .stabilizer{fill:#8fa2b8}
+.cc-import-aircraft .engine{fill:#dfe6ee;stroke:#7d91a8;stroke-width:1.5}
+.cc-import-aircraft .wing{fill:#8fa2b8}
+.cc-import-aircraft .beacon{fill:#ff3b30;animation:cc-import-beacon 1.4s linear infinite}
+/* O avião aponta para a esquerda, então o céu corre para a direita. */
+@keyframes cc-import-drift{from{transform:translateX(-50%)}to{transform:none}}
+@keyframes cc-import-cruise{0%,100%{transform:translateY(-2px) rotate(-.5deg)}50%{transform:translateY(3px) rotate(.4deg)}}
+@keyframes cc-import-beacon{0%,12%{opacity:1}20%,100%{opacity:.15}}
+@media(prefers-reduced-motion:reduce){.cz-busy .cc-import-scene svg,.cc-import-aircraft .beacon{animation:none!important}}

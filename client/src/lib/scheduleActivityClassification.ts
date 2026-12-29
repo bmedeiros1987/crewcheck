@@ -108,6 +108,7 @@ const DAY_OFF_CODES = new Set([
 // interface diziam coisas diferentes sobre o mesmo dia, e o preview contava as
 // folgas pedidas na coluna errada.
 const RECOVERY_REST_CODES = new Set([
+  'DESCANSO_BASE_CONTINUIDADE',
   'REST',
   'REPOUSO',
   'DESCANSO',
@@ -148,14 +149,44 @@ const ONLINE_CODES = new Set([
   'WEB',
   'WEB4',
   'WEB5',
+  // Cursos que o glossário (rosterCodes.ts) descreve como EAD ou online: o PDF costuma trazer só a sigla.
+  // scripts/regression-online-training-departure.mjs mantém as duas listas iguais.
+  'APE',
+  'CBF',
+  'CODC-JJ',
+  'CODC_JJ',
+  'CPER',
+  'CSO',
+  'EMER',
+  'LGPD',
+  'PROA-JJ',
+  'PROA_JJ',
+  'PSOO',
+  'RSOB-JJ',
+  'RSOB_JJ',
+  'SEGI-JJ',
+  'SEGI_JJ',
+  'SGSO',
 ]);
 
+/** Cursos e avaliações que o mesmo glossário descreve como presenciais. */
+const IN_PERSON_CODES = new Set(['C32F', 'MAR', 'MCK', 'PERIOPR', 'PID', 'PSO', 'REVA']);
+
+// The same codes and titles are classified thousands of times per render of a long roster.
+const normalizedTexts = new Map<string, string>();
 function normalize(value: unknown): string {
-  return String(value ?? '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toUpperCase();
+  const text = String(value ?? '');
+  let result = normalizedTexts.get(text);
+  if (result === undefined) {
+    result = text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+    if (normalizedTexts.size >= 5_000) normalizedTexts.clear();
+    normalizedTexts.set(text, result);
+  }
+  return result;
 }
 
 // #303 — hierarquia de fontes de código.
@@ -375,11 +406,22 @@ export function classifyScheduleActivity(
 ): ScheduleActivityCategory {
   if (!activity || activity.placeholder) return 'DESCONHECIDA';
 
+  const careState = careStateForScheduleActivity(activity);
+  if (careState === 'LUTO' || careState === 'FERIAS' || careState === 'FOLGA') return 'FOLGA';
+  if (careState === 'REPOUSO') return 'REPOUSO';
+
   // Código formal publicado decide primeiro, e folga vence repouso quando os dois
   // aparecem no mesmo nível formal: DO/DOF/FOLGA/DRC são folga ainda que o rótulo
   // ou o pairingCode digam "Descanso".
   if (hasFormalCode(activity, DAY_OFF_CODES)) return 'FOLGA';
   if (hasFormalCode(activity, RECOVERY_REST_CODES)) return 'REPOUSO';
+
+  // Formal operational identity cannot be erased by a residual care label.
+  const formalKind = normalize(activity.canonical?.kind || activity.kind);
+  if (formalCodeValues(activity).length > 0
+    && ['FLIGHT', 'DUTY', 'RESERVE', 'STANDBY', 'ACTIVITY', 'GROUND'].includes(formalKind)) {
+    return 'PROGRAMACAO';
+  }
 
   // Sem código formal conclusivo, rótulo e pairingCode entram como fallback.
   if (hasCode(activity, RECOVERY_REST_CODES)) return 'REPOUSO';
@@ -469,6 +511,8 @@ function isActivated(activity: ScheduleActivityLike): boolean {
 }
 
 function isRemoteActivity(activity: ScheduleActivityLike): boolean {
+  // Dia com parte presencial exige deslocamento, mesmo que outra parte seja online.
+  if (hasCode(activity, IN_PERSON_CODES) || /\bPRESENCIAL\b/.test(activityText(activity))) return false;
   if (hasCode(activity, ONLINE_CODES)) return true;
   return /\b(?:EAD|ONLINE|E-LEARNING|FOXSYSTEM|REMOTO)\b/.test(activityText(activity));
 }

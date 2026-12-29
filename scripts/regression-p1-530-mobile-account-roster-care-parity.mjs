@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { loadClientModules } from './lib/ts-module-harness.mjs';
 import { reconcileActiveRosterIdentity } from '../shared/activeRosterIdentity.mjs';
 
 const home = await readFile('client/src/pages/Home.tsx', 'utf8');
@@ -108,11 +109,24 @@ assert.match(
   /carePresentationForScheduleActivity/,
   'Roster must consume the shared Care Mode authority already used by FlightDeck/Concierge',
 );
-assert.match(
-  roster,
-  /presentation\?\.state === 'FERIAS'/,
-  'Roster must expose an explicit vacation presentation path',
-);
+assert.match(roster, /rosterCardPresentation\(event, group\.iso\)/, 'Roster must render the shared Care-aware title');
+const presentationHarness = loadClientModules({ files: ['client/src/lib/rosterPresentation.ts'] });
+try {
+  const { rosterCardPresentation } = presentationHarness.load('rosterPresentation');
+  for (const [type, expected] of [['VC', 'Férias'], ['DMO', 'Luto'], ['DO', 'Folga']]) {
+    const card = rosterCardPresentation({ kind: 'rest', day: { type }, canonical: { kind: 'rest', publishedDay: { type } } });
+    assert.equal(card.title, expected, `Published ${type} must preserve its distinct Care title`);
+    assert.equal(card.mode, 'rest', 'Published Care days remain Folga, not inferred rest');
+  }
+  // CC-R015: the source detail opens only when it says something the card title does not.
+  for (const [event, repeats] of [
+    [{ kind: 'standby', day: { type: 'HSB' }, canonical: { kind: 'standby', code: 'HSB' } }, true],
+    [{ kind: 'reserve', day: { type: 'ASB' }, canonical: { kind: 'reserve', code: 'ASB' } }, true],
+    [{ kind: 'rest', day: { type: 'DR' }, canonical: { kind: 'rest', publishedDay: { type: 'DR' } } }, false],
+    [{ kind: 'flight', flightNumber: 'QA0001', origin: 'AAA', destination: 'BBB', canonical: { kind: 'flight' } }, false],
+  ]) assert.equal(rosterCardPresentation(event).codeIsTitle, repeats, JSON.stringify(event));
+} finally { presentationHarness.cleanup(); }
+assert.match(roster, /!card\.codeIsTitle && <details className="cc-roster-source-code">/, 'Roster hides only a repeated source code');
 assert.match(
   roster,
   /carePresentation\?\.label \|\| meta\.label/,

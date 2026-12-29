@@ -35,7 +35,7 @@ const { buildProgramSummary } = await import('../server/v1404/telegram-language.
 const leg = (id, origin, destination, departureTime, arrivalTime, extra = {}) => ({ flightNumber: `SYNTH-${id}`, origin, destination, departureTime, arrivalTime, workType: 'OP', ...extra });
 const day = (date, dutyReport, dutyDebrief, legs, extra = {}) => {
   const [dayNumber, month, year] = date.split('/').map(Number);
-  return { date, dayNumber, month, year, dayOfWeek: '', type: 'VOO', pairingCode: legs[0]?.flightNumber || '', dutyReport, dutyDebrief, dutyReportSource:'published', dutyDebriefSource:'published', dutyHours: null, flyingHours: null, isNextDay: false, hotel: null, base: 'AAA', rawText: '', legs, ...extra };
+  return { date, dayNumber, month, year, dayOfWeek: '', type: 'VOO', pairingCode: legs[0]?.flightNumber || '', dutyReport, dutyDebrief, clockBasis:'brasilia', dutyReportSource:'published', dutyDebriefSource:'published', dutyHours: null, flyingHours: null, isNextDay: false, hotel: null, base: 'AAA', rawText: '', legs, ...extra };
 };
 const fixture = (days) => ({ month: 10, year: 2099, base: 'AAA', rank: 'CCM', rawText: '', days });
 const midnight = fixture([

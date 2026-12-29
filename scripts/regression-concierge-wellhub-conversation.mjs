@@ -1,3 +1,4 @@
+import {restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly} from '../server/concierge-read-only-scope.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,6 +15,11 @@ import {
   isConciergeContextFreshV14341 as isConciergeContextFreshV14338,
 } from '../server/v14341/concierge-semantic.mjs';
 import { stayMenuReply } from '../server/concierge/stay-menu.mjs';
+import { replyToRestQuestion } from '../server/concierge/rest-questions.mjs';
+import * as radarEvidence from '../shared/radar-field-evidence.mjs';
+import { parseManualFlightQuery, matchManualFlightQuery } from '../shared/concierge-flight-query.mjs';
+import { ciriumRadarInjectionEnabled } from '../server/cirium-radar-injection.mjs';
+import { ciriumFlexRadarOptions } from '../server/radar-paid-sources.mjs';
 import * as wellhub from '../server/v14407/wellhub.mjs';
 import * as preferences from '../server/v14410/wellhub-concierge.mjs';
 import * as personality from '../server/v14336/concierge-personality.mjs';
@@ -82,6 +88,10 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
   const partner = { id: 'synthetic', name: 'Synthetic gym', city: 'Guarulhos', state: 'SP', minimumPlan: 'basic', activities: ['Pilates'], openingHours: [], sourceUrl: 'https://example.invalid/synthetic' };
   let appResponse;
   const context = vm.createContext({
+    replyToRestQuestion,
+    restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly,
+    ...radarEvidence,
+    parseManualFlightQuery, matchManualFlightQuery,
     crewcheckMenu: createTelegramMenu({}),
     requestedWeatherAirport,
     normalizeConciergeNaturalTextV14338, interpretConciergeNaturalTextV14338, buildConciergeContextV14338, isConciergeContextFreshV14338,
@@ -151,7 +161,9 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
       findPublishedGateLeg: (_roster, query) => ({ identity: { eventId: 'synthetic-event', flight: query.flight }, leg: { flightNumber: query.flight, origin: 'SBGR', destination: 'SBSP' } }),
       originFlightDate: () => '2026-10-19', gateQueryDay: () => ({ allowed: true }),
       gateQuerySuppressed: () => ({ message: 'Dados sintéticos insuficientes' }),
-      runRadarRace: async query => { trace.search.push({ boundary: 'radar', flight: query.raw }); return { ok: true, status: 'SYNTHETIC', gate: '', departure: '09:00', arrival: '10:00' }; },
+      // The real paid-routing builder with this harness's env (Flex OFF): the Concierge keeps the legacy race.
+      defaultCiriumRadarOptions: () => ciriumFlexRadarOptions(context.process.env), ciriumRadarInjectionEnabled,
+      runRadarRace: async query => { assert.equal(query.ciriumRadarOptions, undefined, 'Flex OFF: no paid routing'); assert.equal(query.radarReadAdmission, undefined, 'Flex OFF: no paid admission'); trace.search.push({ boundary: 'radar', flight: query.raw }); return { ok: true, status: 'SYNTHETIC', gate: '', departure: '09:00', arrival: '10:00' }; },
       conciergeApplyRadar: () => {}, airportIcao: value => /^[A-Z]{4}$/.test(value) ? value : '',
       fetchAviationWeatherReport: async (station, type) => { trace.search.push({ boundary: 'weather', station, type }); return { ok: true, raw: 'SYNTHETIC REPORT', source: 'fixture', cache: 'live' }; },
       decodeTafPtBr: () => ['Fixture TAF'], decodeMetarPtBr: () => ['Fixture METAR'],
@@ -175,7 +187,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
   }
   const actualSave = context.conciergeSaveSnapshotAsync;
   context.conciergeSaveSnapshotAsync = (...args) => { trace.saves.push(clone(args[2] || {})); return actualSave(...args); };
-  const binding = source.match(/configureWhatsAppConcierge\(async \(\{ email, text(?:, location)? \}\) => \{[\s\S]*?\n\}\);/);
+  const binding = source.match(/configureWhatsAppConcierge\(async \(\{ email, text(?:, location)?(?:, signal)? \}\) => \{[\s\S]*?\n\}\);/);
   assert.ok(binding, 'real WhatsApp binding is present');
   vm.runInContext(binding[0], context);
   vm.runInContext(extract(whatsapp, 'handleInboundMessage'), context);
@@ -280,7 +292,7 @@ test('preserving gym text also preserves location and prevents negated/third-par
 
 test('prepared full handler preserves explicit flight/station and weather kind through normalizer, semantics and actual producers', { skip: !materialized }, async () => {
   const cases = [
-    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'],
+    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'], ['portão do voo LA1234', 'radar', 'LA1234'],
     ['/metar SBGR raw', 'weather', 'SBGR', 'metar'], ['/taf SBGR raw', 'weather', 'SBGR', 'taf'],
     ['/atis SBGR', 'atis', 'SBGR'], ['radar do voo LA1234', 'radar', 'LA1234'], ['ATIS de SBGR', 'atis', 'SBGR'],
     ['/metar KJFK raw', 'weather', 'KJFK', 'metar'], ['/taf SCEL raw', 'weather', 'SCEL', 'taf'],
@@ -307,7 +319,9 @@ test('prepared Telegram slash and guided buttons call the same actual producers,
     const guided = harness({ operationalProbe: true });
     await guided.openInline(); await guided.tap(['radar', 'portao'].includes(command) ? 'Programação' : 'Mais');
     if (['metar', 'taf', 'atis'].includes(command)) await guided.tap('Meteorologia');
-    await guided.tap(label); await guided.send('telegram', input);
+    await guided.tap(label);
+    if (command === 'portao') await guided.tap('Digitar outro voo');
+    await guided.send('telegram', input);
     assert.deepEqual(guided.trace.search.filter(item => item.boundary), slash.trace.search.filter(item => item.boundary), `${command} IO-boundary arguments`);
     assert.equal(guided.trace.output.at(-1), slash.trace.output.at(-1), `${command} actual formatted response`);
     assert.deepEqual(guided.trace.voices, slash.trace.voices, `${command} deterministic voice effect parity`);

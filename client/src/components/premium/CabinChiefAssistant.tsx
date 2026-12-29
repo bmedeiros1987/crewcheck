@@ -26,6 +26,7 @@ import {
   Waves,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { requestBlobDownload } from '@/lib/blobDownload';
 import type { CrewRoster } from '@/lib/pdfParser';
 import { crewcheckAuthHeader } from '@/lib/authClient';
 
@@ -884,13 +885,12 @@ export default function CabinChiefAssistant({ bundle, onBack, onOpenRoster, init
   }
 
   async function exportPdf() {
-    const { doc, filename } = await buildPdfBlob();
-    doc.save(filename);
+    const { filename, blob } = await buildPdfBlob();
+    if (!await requestBlobDownload(blob, filename)) return;
     registerPdfHistory(flight, filename);
     setHistory(loadPdfHistory());
     const m = waterMetrics(log);
     if (m.consumed !== null) saveWaterLearning({ aircraft: flight?.aircraft, route: flight?.route, pax: m.pax, consumed: m.consumed, perPassenger: m.perPassenger });
-    toast.success(`PDF salvo: ${filename}`);
   }
 
   async function shareReport() {
@@ -906,7 +906,6 @@ export default function CabinChiefAssistant({ bundle, onBack, onOpenRoster, init
       }
     } catch {}
     await exportPdf();
-    toast.message('Compartilhamento nativo indisponível. PDF baixado para anexar manualmente.');
   }
 
   async function shareReportChannel(channel: 'email' | 'whatsapp') {
@@ -923,12 +922,11 @@ ${reportText.slice(0, 1500)}`);
   }
 
   async function exportMedicalPdf() {
-    const { doc, filename } = await buildMedicalOccurrencePdfBlob(flight, log);
-    doc.save(filename);
+    const { filename, blob } = await buildMedicalOccurrencePdfBlob(flight, log);
+    if (!await requestBlobDownload(blob, filename)) return;
     registerPdfHistory(flight, filename);
     setHistory(loadPdfHistory());
     setLog((current) => ({ ...current, medical: { ...current.medical, aqdAttached: true } }));
-    toast.success(`Checklist médico salvo: ${filename}`);
   }
 
   async function shareMedicalPdf() {
@@ -944,7 +942,6 @@ ${reportText.slice(0, 1500)}`);
       }
     } catch {}
     await exportMedicalPdf();
-    toast.message('Compartilhamento nativo indisponível. PDF salvo para anexar ao AQD/e-mail/WhatsApp.');
   }
 
   function remindCheckin() {

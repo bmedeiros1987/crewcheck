@@ -1,0 +1,57 @@
+name: Private chat offline
+on:
+  pull_request:
+    paths:
+      - 'client/src/components/platform/PlatformCenter.tsx'
+      - 'client/src/pages/VisitorAccessPage.tsx'
+      - 'client/src/hooks/usePrivateChat.ts'
+      - 'client/src/lib/platformClient.ts'
+      - 'scripts/regression-private-chat-browser.cjs'
+      - 'server/platform.mjs'
+      - 'server/visitor-access-key.mjs'
+      - 'scripts/visitor-access-key/**'
+      - 'scripts/p1-visitor-outage-recovery/**'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-visitor-access-key-mysql.mjs'
+      - '.github/workflows/private-chat.yml'
+      - 'scripts/ci/prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-browser-mirror-coverage.py'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Keep the runner's signed Ubuntu HTTPS fallbacks; avoid degraded Azure APT.
+      - name: Prefer Ubuntu archive for browser system dependencies
+        run: |
+          python3 scripts/ci/test-prefer-ubuntu-archive.py
+          python3 scripts/ci/test-browser-mirror-coverage.py
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            python3 scripts/ci/prefer-ubuntu-archive.py /etc/apt/apt-mirrors.txt > "$RUNNER_TEMP/browser-apt-mirrors.txt"
+            sudo install -m 644 "$RUNNER_TEMP/browser-apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
+      - name: Install the test browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/private-chat" playwright@1.55.0 --ignore-scripts --no-audit --no-fund
+          "$RUNNER_TEMP/private-chat/node_modules/.bin/playwright" install --with-deps chromium
+          echo "MENU_PLAYWRIGHT_PACKAGE=$RUNNER_TEMP/private-chat/package.json" >> "$GITHUB_ENV"
+      - name: Maintained source
+        run: node scripts/regression-private-chat-browser.cjs
+      - name: Prepared source
+        run: |
+          node scripts/v139/apply.mjs
+          node scripts/regression-private-chat-browser.cjs
+      - name: Real visitor route on a disposable MySQL
+        run: |
+          # A copy outside /usr/sbin, because the packaged AppArmor profile only allows /var/lib/mysql.
+          cp /usr/sbin/mysqld "$RUNNER_TEMP/mysqld"
+          VISITOR_ACCESS_TEST_MYSQLD="$RUNNER_TEMP/mysqld" node scripts/regression-visitor-access-key-mysql.mjs

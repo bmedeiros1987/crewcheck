@@ -7,6 +7,8 @@ import { CREWCHECK_BRAND, crewCheckPublicAssetUrl } from './brand';
 type PdfAttachment = {
   fileName: string;
   blob: Blob;
+  /** Throws when the account that made the PDF is no longer the open one. */
+  assertCurrent?: () => void;
 };
 
 function actionableAlerts(compliance: ComplianceResult): any[] {
@@ -23,6 +25,14 @@ function actionableAlerts(compliance: ComplianceResult): any[] {
     seen.add(signature);
     return true;
   });
+}
+
+// Unknown availability is out of the load index: say partial/indeterminate instead of a plain score.
+function loadIntensityLine(load: ComplianceResult['loadAnalysis'] | undefined): string {
+  if (!load) return '- / 100';
+  const pending = load.aggregatePendingDates?.join(', ');
+  if (load.intensityScore === null) return `indeterminada (disponibilidade pendente em ${pending})`;
+  return `${load.intensityScore} / 100${load.aggregateStatus === 'partial' ? ` (parcial: disponibilidade pendente em ${pending})` : ''}`;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -66,7 +76,7 @@ export async function sendRosterByEmail(args: {
     `Conformidade: ${args.compliance.score}/100`,
     `Irregularidades: ${critical}`,
     `Pontos de atenção: ${warnings}`,
-    `Escala puxada: ${args.compliance.loadAnalysis?.intensityScore ?? '-'} / 100`,
+    `Escala puxada: ${loadIntensityLine(args.compliance.loadAnalysis)}`,
     '',
     'Resumo:',
     args.compliance.summary,
@@ -78,6 +88,7 @@ export async function sendRosterByEmail(args: {
   ].join('\n');
 
   const contentBase64 = await blobToBase64(args.attachment.blob);
+  args.attachment.assertCurrent?.();
   return authFetch<{ ok: boolean; provider?: string; message?: string; messageId?: string }>('/api/email/share', {
     method: 'POST',
     body: JSON.stringify({

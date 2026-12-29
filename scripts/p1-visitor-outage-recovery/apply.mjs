@@ -72,24 +72,31 @@ update('client/src/pages/VisitorAccessPage.tsx', (source) => {
 
   next = replaceOnce(next,
 `  async function loadPortal() {
+    const session = visitorSession.current;
     try {
-      const result = await visitorRequest('/api/platform/visitor/data');
-      setData(result);
+      let key = '';
+      const result = await visitorRequest('/api/platform/visitor/data', undefined, (value) => { key = value; });
+      if (!isCurrent(session)) return true;
+      accessKey.current = key; setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
     }
-    catch { return false; }
+    catch { return !isCurrent(session); }
   }`,
 `  async function loadPortal() {
+    const session = visitorSession.current;
     try {
-      const result = await visitorRequest('/api/platform/visitor/data');
-      setData(result);
+      let key = '';
+      const result = await visitorRequest('/api/platform/visitor/data', undefined, (value) => { key = value; });
+      if (!isCurrent(session)) return true;
+      accessKey.current = key; setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
     }
     catch (reason: any) {
+      if (!isCurrent(session)) return true;
       if (reason?.status === 401) return false;
       setError(reason instanceof Error ? reason.message : 'Serviço temporariamente indisponível. Tente novamente.');
       setMode('unavailable');
