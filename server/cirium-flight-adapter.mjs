@@ -1,3 +1,29 @@
+import {regulationOperationalInstant} from '../shared/regulationOperationalArrival.mjs';
+
+const ARRIVAL_FIELDS={scheduledGateArrival:['SGA','scheduled','gate_in'],estimatedGateArrival:['EGA','estimated','gate_in'],actualGateArrival:['AGA','actual','gate_in'],scheduledRunwayArrival:['SRA','scheduled','landing'],estimatedRunwayArrival:['ERA','estimated','landing'],actualRunwayArrival:['ARA','actual','landing']};
+// FlightStatusUpdate.updatedAt proves only the date fields named in that delta.
+// A later removal/different value must invalidate an older matching observation.
+export function normalizeCiriumArrivalMilestones(row={}){
+ const updates=row.flightStatusUpdates;
+ return Object.fromEntries(Object.entries(ARRIVAL_FIELDS).map(([name,[code,kind,milestone]])=>{
+  const value=regulationOperationalInstant(row.operationalTimes?.[name]?.dateUtc);
+  let latest=null,conflict=false,invalid=false;
+  if(Array.isArray(updates)&&updates.length<=500)for(const update of updates){
+   if(update?.updatedDateFields===undefined)continue;
+   if(!Array.isArray(update?.updatedDateFields)||update.updatedDateFields.length>100){invalid=true;continue;}
+   for(const change of update.updatedDateFields){
+    if(change?.field!==code)continue;
+    const stamp=regulationOperationalInstant(update.updatedAt?.dateUtc),changed=regulationOperationalInstant(change.newDateUtc);
+    if(stamp===null){invalid=true;continue;}
+    if(!latest||stamp>latest.stamp){latest={stamp,changed};conflict=false;}
+    else if(stamp===latest.stamp&&changed!==latest.changed)conflict=true;
+   }
+  }
+  const observedAt=value!==null&&!invalid&&!conflict&&latest?.changed===value?new Date(latest.stamp).toISOString():null;
+  return [name,{at:value===null?null:new Date(value).toISOString(),kind,milestone,sourceField:code,observedAt}];
+ }));
+}
+
 function firstKnown(...values) {
   return values.find((value) => value !== undefined && value !== null && String(value).trim()) || '';
 }
@@ -7,8 +33,17 @@ function timeValue(value) {
 }
 
 function finiteNumber(value) {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
+  // Only real numbers and non-empty numeric strings count. A missing provider
+  // value must stay null: displaying it as 0 would assert a measured delay or
+  // duration that the provider never reported.
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
 }
 
 const STATUS_LABELS = {
@@ -52,6 +87,7 @@ export function normalizeCiriumFlightStatus(row = {}, context = {}) {
     ok: Boolean(flight && origin && destination),
     configured: true,
     provider: 'cirium-sky',
+    statusCode: typeof row.status==='string'?row.status:'',
     flight,
     status: firstKnown(STATUS_LABELS[row.status], row.status, 'Monitorando'),
     statusProvided: Boolean(row.status),
@@ -70,6 +106,7 @@ export function normalizeCiriumFlightStatus(row = {}, context = {}) {
       timeValue(times.estimatedGateArrival), timeValue(times.estimatedRunwayArrival),
       timeValue(times.scheduledGateArrival), timeValue(times.publishedArrival),
     ),
+    arrivalMilestones: normalizeCiriumArrivalMilestones(row),
     scheduledDeparture: firstKnown(timeValue(times.scheduledGateDeparture), timeValue(times.publishedDeparture)),
     estimatedDeparture: firstKnown(timeValue(times.estimatedGateDeparture), timeValue(times.estimatedRunwayDeparture)),
     actualDeparture: firstKnown(timeValue(times.actualGateDeparture), timeValue(times.actualRunwayDeparture)),
@@ -108,9 +145,15 @@ export function normalizeCiriumFlightStatus(row = {}, context = {}) {
 export function ciriumCoverage(item = {}) {
   const fields = [
     'status', 'gate', 'terminal', 'arrivalGate', 'arrivalTerminal', 'baggage',
-    'departure', 'arrival', 'origin', 'destination', 'aircraft', 'registration', 'updatedAt',
+    'departure', 'arrival', 'origin', 'destination', 'aircraft', 'registration', 'updatedAt', 'delays',
   ];
-  const present = Object.fromEntries(fields.map((field) => [field, field === 'status' ? Boolean(item.statusProvided) : Boolean(item[field])]));
+  const present = Object.fromEntries(fields.map((field) => {
+    if (field === 'status') return [field, Boolean(item.statusProvided)];
+    if (field === 'delays') {
+      return [field, Object.values(item.delays || {}).some((value) => typeof value === 'number')];
+    }
+    return [field, Boolean(item[field])];
+  }));
   const count = Object.values(present).filter(Boolean).length;
   return { present, fields: fields.length, populated: count, percent: Math.round((count / fields.length) * 100) };
 }

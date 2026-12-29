@@ -21,13 +21,17 @@ const MARKER = 'ordem por importância operacional — p1-menu-premium';
 const GROUPS = [
   { title: 'Hoje', views: ['cockpit', 'roster', 'compare'] },
   { title: 'Preparação', views: ['departure', 'wakeup', 'presentation', 'weather', 'mycar'] },
-  { title: 'Em operação', views: ['radar', 'alerts', 'regulation', 'load', 'emergency'] },
-  { title: 'Escala e planejamento', views: ['import', 'iflight', 'bids', 'map', 'database'] },
-  { title: 'Financeiro', views: ['perdiem', 'salary', 'crew'] },
+  { title: 'Em operação', views: ['radar', 'crew', 'alerts', 'regulation', 'load', 'emergency'] },
   { title: 'Rotina e apoio', views: ['routine', 'life', 'hotels', 'gyms', 'concierge', 'community'] },
-  { title: 'Documentos', views: ['crewlocker', 'crewlock', 'reports', 'calendar', 'exports'] },
-  { title: 'Conta, ajuda e segurança', views: ['settings', 'plans', 'guardian', 'manual', 'support'] },
+  { title: 'Escala e planejamento', views: ['import', 'iflight', 'bids', 'map', 'recap', 'database'] },
+  { title: 'Financeiro', views: ['perdiem', 'salary', 'currency'] },
+  { title: 'Documentos', views: ['crewlocker', 'crewlock', 'calendar', 'exports'] },
+  { title: 'Conta, ajuda e segurança', views: ['notifications', 'guardian', 'plans', 'settings', 'manual', 'support'] },
 ];
+
+/** Telas que repetem outra por inteiro. Continuam abrindo por link, mas não ocupam o Menu:
+ * o conteúdo de Relatórios (conformidade, carga e alertas) já está em Carga de trabalho. */
+const REPEATED = ['reports'];
 
 const ADMIN_GROUP = { title: 'Administração', views: ['updates', 'maintenance', 'admin'] };
 const FALLBACK_GROUP = { title: 'Outros destinos', views: [] };
@@ -47,7 +51,7 @@ const FALLBACK_GROUP = { title: 'Outros destinos', views: [] };
 const OVERRIDES = {
   cockpit: ['FlightDeck', 'Sequência operacional do dia', 'HomeIcon'],
   roster: ['Escala oficial', 'Todos os dias e programações', 'CalendarDays'],
-  compare: ['Planejado x atual', 'Mudanças da escala publicada', 'GitCompareArrows'],
+  compare: ['Publicada x executada', 'Mudanças da escala publicada', 'GitCompareArrows'],
 
   departure: ['Saída Inteligente', 'Quando sair, rota e trânsito', 'Navigation'],
   wakeup: ['Despertador', 'Alarmes e canais configurados', 'BellRing'],
@@ -57,6 +61,7 @@ const OVERRIDES = {
 
   radar: ['Radar de voos', 'Portão, terminal e status', 'Radar'],
   alerts: ['Irregularidades', 'Alertas confirmados', 'AlertTriangle'],
+  crew: ['Relatórios de Bordo', 'Horários do voo, ocorrências e apoio ao chefe', 'Users'],
   regulation: ['Regulamentação', 'RBAC 117, ACT e limites', 'ShieldCheck'],
   load: ['Carga de trabalho', 'Horas usadas e disponíveis', 'Gauge'],
   emergency: ['Emergência', 'Contatos e orientação já configurados', 'Siren'],
@@ -65,30 +70,31 @@ const OVERRIDES = {
   iflight: ['Push iFlight', 'Importação assistida pelo iFlight', 'Plane'],
   bids: ['BIDS / PBS', 'Preferências da próxima escala', 'CalendarPlus'],
   map: ['Mapa do mês', 'Rotas publicadas', 'MapIcon'],
+  recap: ['Retrospectiva', 'Seu mês ou ano em ranking', 'Trophy'],
   database: ['Histórico', 'Escalas salvas', 'History'],
 
   perdiem: ['Diárias', 'Previsão semanal e mensal', 'Banknote'],
   salary: ['Salário', 'Produção e adicionais', 'DollarSign'],
-  crew: ['Tripulação e função', 'Composição e adicionais', 'Users'],
+  currency: ['Calculadora de moedas', 'Conversão de referência', 'Calculator'],
 
   routine: ['Rotina', 'Descanso, treino e preparação', 'Dumbbell'],
   life: ['CrewCheck Life', 'Bem-estar e dados pessoais opcionais', 'HeartPulse'],
   hotels: ['Hotéis', 'Pernoite e entorno', 'Hotel'],
   gyms: ['Locais próximos', 'Academias, saúde e serviços', 'MapPin'],
-  concierge: ['Concierge', 'Perguntas sobre a escala', 'MessageCircle'],
+  concierge: ['Concierge', 'Vínculos, briefing e consultas', 'MessageCircle'],
   community: ['Pessoas e visitantes', 'Compartilhar escala, adicionar colegas e visitantes', 'UserPlus'],
 
-  // Crew Locker e CrewLock são telas diferentes com nomes quase iguais, e estavam em
+  // CreWallet (view crewlocker) e CrewLock são cofres diferentes com nomes quase iguais, e estavam em
   // grupos distantes um do outro. Ficam lado a lado, e a descrição diz qual é qual.
-  crewlocker: ['Crew Locker', 'Documentos no aparelho, com validade', 'FileLock2'],
+  crewlocker: ['CreWallet', 'Documentos no aparelho, com validade', 'FileLock2'],
   crewlock: ['CrewLock', 'Cofre de arquivos protegido por PIN', 'LockKeyhole'],
-  reports: ['Relatórios', 'Indicadores da operação', 'BarChart3'],
   calendar: ['Calendário', 'Google Calendar e ICS', 'CalendarCheck2'],
   exports: ['Exportar', 'PDF e compartilhamento', 'Share2'],
 
+  notifications: ['Notificações', 'O que, por onde e quando', 'Bell'],
   settings: ['Configurações', 'Perfil e preferências', 'Settings'],
   plans: ['Assinaturas', 'Plano e franquias', 'Crown'],
-  guardian: ['Guardian', 'QR de emergência protegido', 'QrCode'],
+  guardian: ['Saúde', 'QR de emergência protegido', 'QrCode'],
   manual: ['Manual CrewCheck', 'Ajuda e orientação de uso', 'BookOpen'],
   support: ['Suporte', 'Problemas e sugestões', 'LifeBuoy'],
 
@@ -99,8 +105,8 @@ const OVERRIDES = {
 
 /** Ícones que a política usa e que o Home.tsx ainda não importa. */
 const REQUIRED_ICONS = [
-  'BellRing', 'Gauge', 'Siren', 'CalendarPlus', 'History', 'Banknote', 'Users', 'UserPlus',
-  'FileLock2', 'LockKeyhole', 'BarChart3', 'CalendarCheck2', 'Crown', 'RefreshCw', 'Wrench', 'Shield',
+  'Calculator', 'BellRing', 'Gauge', 'Siren', 'CalendarPlus', 'History', 'Banknote', 'Users', 'UserPlus',
+  'FileLock2', 'LockKeyhole', 'CalendarCheck2', 'Crown', 'RefreshCw', 'Wrench', 'Shield', 'Trophy',
 ];
 
 const ITEM = /\['([A-Za-z][A-Za-z0-9_]*)','([^']*)','([^']*)',\s*([A-Za-z_][A-Za-z0-9_]*)\]/g;
@@ -142,7 +148,10 @@ function boundedSlice(source, open, closeToken, context) {
   return { start, end: end + closeToken.length };
 }
 
-const home = read(HOME);
+let home = read(HOME);
+// Register the account notification destination before canonical grouping.
+if(home.includes("from '@/components/notifications/NotificationCenter'")&&!home.includes("['notifications','Notificações'"))home=home.replace("['settings','Configurações','Perfil e preferências',Settings]", "['notifications','Notificações','O que, por onde e quando',Bell], ['settings','Configurações','Perfil e preferências',Settings]");
+if (!home.includes("['recap',")) home = home.replace("['map','Mapa do mês','Rotas publicadas',MapIcon],", "$& ['recap','Retrospectiva','Seu mês ou ano em ranking',Trophy],");
 if (home.includes(MARKER)) {
   console.log('[p1-menu-premium] Menu já normalizado; nada a fazer.');
 } else {
@@ -158,6 +167,8 @@ if (home.includes(MARKER)) {
   const adminLiteral = block.slice(adminRange.start, adminRange.end);
 
   const groupItems = parseItems(groupsLiteral);
+  groupItems.set('currency',{view:'currency',label:'Calculadora de moedas',desc:'Conversão de referência',icon:'Calculator'});
+  for (const view of REPEATED) groupItems.delete(view);
   const adminItems = parseItems(adminLiteral);
   if (!groupItems.size) throw new Error('[p1-menu-premium] Nenhum destino encontrado no menu.');
 
@@ -187,11 +198,12 @@ if (home.includes(MARKER)) {
   nextBlock = nextBlock.slice(0, shiftedAdmin.start) + nextAdmin + nextBlock.slice(shiftedAdmin.end);
 
   const before = parseItems(block);
+  for (const view of REPEATED) before.delete(view);
   const after = parseItems(nextBlock);
   for (const view of before.keys()) {
     if (!after.has(view)) throw new Error(`[p1-menu-premium] Destino perdido na reorganização: ${view}`);
   }
-  if (after.size !== before.size) throw new Error('[p1-menu-premium] Contagem de destinos mudou na reorganização.');
+  if (!after.has('currency') || after.size !== before.size + (before.has('currency') ? 0 : 1)) throw new Error('[p1-menu-premium] Contagem de destinos mudou além da calculadora.');
 
   let nextHome = home.slice(0, menuStart) + nextBlock + home.slice(menuEnd);
 

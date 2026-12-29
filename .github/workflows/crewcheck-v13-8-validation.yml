@@ -17,7 +17,7 @@ on:
 
 defaults:
   run:
-    shell: bash -o pipefail {0}
+    shell: bash -e -o pipefail {0}
 
 permissions:
   contents: read
@@ -27,6 +27,163 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  notification-mysql:
+    name: Notification concurrency in disposable MySQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Start existing MySQL QA pattern without network or published ports
+        run: |
+          mkdir -p /tmp/crewcheck-notification-qa-socket
+          docker run --detach --rm --name crewcheck-notification-qa --network none --mount type=bind,source=/tmp/crewcheck-notification-qa-socket,target=/var/run/mysqld --env MYSQL_ALLOW_EMPTY_PASSWORD=yes --env MYSQL_DATABASE=crewcheck_notification_qa mysql:8.4
+          for attempt in $(seq 1 60); do
+            if docker logs crewcheck-notification-qa 2>&1 | grep -q 'MySQL init process done' && docker exec crewcheck-notification-qa mysql --database=crewcheck_notification_qa --execute='SELECT 1'; then break; fi
+            sleep 1
+          done
+          docker exec crewcheck-notification-qa mysql --database=crewcheck_notification_qa --execute='SELECT 1'
+          docker exec crewcheck-notification-qa chmod 755 /var/run/mysqld
+      - name: Test real SQL before and after canonical preparation
+        env:
+          CREWCHECK_NOTIFICATION_QA: isolated-mysql
+          CREWCHECK_QA_MYSQL_SOCKET: /tmp/crewcheck-notification-qa-socket/mysqld.sock
+        run: |
+          node scripts/regression-free-day-held.mjs
+          node scripts/regression-free-day-sources.mjs
+          node scripts/regression-free-day-source-queue.mjs
+          node scripts/regression-free-day-personal-consent.mjs
+          node scripts/regression-free-day-simulated-worker.mjs
+          node scripts/regression-free-day-observational-get.mjs
+          node scripts/regression-notification-mysql.mjs
+          node scripts/android-play/test_mysql_journal_isolated.mjs || exit $?
+          node scripts/android-play/test_planned_cli_isolated.mjs || exit $?
+          node scripts/android-play/test_release_approval_isolated.mjs || exit $?
+          node scripts/android-play/test_release_workflow_off.mjs
+          node scripts/regression-telegram-location-callback-scope.mjs
+          node scripts/regression-notification-diagnostic.mjs
+          node scripts/regression-wake-diagnostic.mjs
+          node scripts/regression-notification-scheduler-heartbeat-health.mjs
+          node scripts/regression-asaas-webhook-inbox.mjs
+          node scripts/regression-asaas-webhook-http.mjs
+          node --test scripts/tests/asaas-check.test.mjs
+          node --test scripts/tests/crewcierge-roster-preview.test.mjs
+          node scripts/regression-asaas-webhook-mysql.mjs
+          node scripts/regression-escala-contact-mysql.mjs
+          node scripts/regression-platform-entitlement.mjs
+          node scripts/regression-profile-locks.mjs
+          node scripts/regression-platform-entitlement-mysql.mjs
+          node scripts/v139/apply.mjs
+          node scripts/android-play/test_release_approval_isolated.mjs || exit $?
+          node scripts/android-play/test_release_workflow_off.mjs
+          node scripts/android-play/test_release_namespace.mjs
+          node scripts/regression-free-day-held.mjs
+          node scripts/regression-free-day-sources.mjs
+          node scripts/regression-free-day-source-queue.mjs
+          node scripts/regression-free-day-personal-consent.mjs
+          node scripts/regression-free-day-simulated-worker.mjs
+          node scripts/regression-free-day-observational-get.mjs
+          node scripts/regression-notification-mysql.mjs
+          node scripts/regression-telegram-location-callback-scope.mjs
+          node scripts/regression-notification-diagnostic.mjs
+          node scripts/regression-wake-diagnostic.mjs
+          node scripts/regression-notification-scheduler-heartbeat-health.mjs
+          node scripts/regression-asaas-webhook-inbox.mjs
+          node scripts/regression-asaas-webhook-http.mjs
+          node scripts/regression-asaas-webhook-mysql.mjs
+          node scripts/regression-escala-contact-mysql.mjs
+          node scripts/regression-platform-entitlement.mjs
+          node scripts/regression-profile-locks.mjs
+          node scripts/regression-platform-entitlement-mysql.mjs
+      - name: Remove disposable database
+        if: always()
+        run: docker stop crewcheck-notification-qa || true
+  emergency-browser:
+    name: SOS authenticated recovery browser fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # Keep the runner's signed Ubuntu HTTPS fallbacks; avoid degraded Azure APT.
+      - name: Prefer Ubuntu archive for browser system dependencies
+        run: |
+          python3 scripts/ci/test-prefer-ubuntu-archive.py
+          python3 scripts/ci/test-browser-mirror-coverage.py
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            python3 scripts/ci/prefer-ubuntu-archive.py /etc/apt/apt-mirrors.txt > "$RUNNER_TEMP/browser-apt-mirrors.txt"
+            sudo install -m 644 "$RUNNER_TEMP/browser-apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
+      - name: Install isolated browser test runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/emergency-browser" --ignore-scripts --no-audit --no-fund playwright@1.55.0 jsdom@22.1.0
+          node "$RUNNER_TEMP/emergency-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Test actual EmergencyCenter with fictional accounts before preparation
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+          WAKEUP_JSDOM_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+          NOTIFICATIONS_JSDOM_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+        run: |
+          node scripts/regression-emergency-center-browser.mjs
+          node scripts/regression-leave-confirmation-browser.mjs
+          node scripts/regression-notification-settings-dom.mjs
+          node scripts/regression-notification-readiness-browser.mjs
+          node scripts/regression-notification-center-browser.mjs
+          node scripts/regression-wakeup-selection-react.mjs
+          node scripts/regression-bids-alert-preferences-browser.mjs
+          node scripts/regression-routine-passive-browser.mjs
+          node scripts/regression-routine-preferences-browser.mjs
+          node scripts/regression-wellhub-search-timeout.mjs
+          node scripts/regression-gym-search-intent.mjs
+          node scripts/regression-web-push-worker-browser.mjs
+          node scripts/regression-web-push-device-browser.mjs
+          node scripts/regression-escala-contact-dom.mjs
+          node scripts/regression-escala-contact-browser.mjs
+          node scripts/regression-standby-sequence-card-browser.mjs --raw
+      - name: Prepare canonical application and build shipping CSS for layout fixtures
+        run: npm run build
+      - name: Verify built Notifications navigation with synthetic accounts
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+        run: |
+          node scripts/regression-whatsapp-link-navigation-browser.cjs
+          node --test scripts/regression-crewcierge-web-preview.mjs
+      - name: Verify spoken wakeup choice does not revive across editor/session/source changes
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+        run: node scripts/regression-wakeup-spoken-consent-browser.mjs
+      - name: Test actual EmergencyCenter after source preparation
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+          WAKEUP_JSDOM_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+          NOTIFICATIONS_JSDOM_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
+        run: |
+          node scripts/regression-emergency-center-browser.mjs
+          node scripts/regression-leave-confirmation-browser.mjs
+          node scripts/regression-notification-settings-dom.mjs
+          node scripts/regression-notification-readiness-browser.mjs
+          node scripts/regression-notification-center-browser.mjs
+          node scripts/regression-wakeup-selection-react.mjs
+          node scripts/regression-bids-alert-preferences-browser.mjs
+          node scripts/regression-routine-passive-browser.mjs
+          node scripts/regression-routine-preferences-browser.mjs --shipping-css
+          node scripts/regression-gym-search-app-browser.mjs
+          node scripts/regression-wellhub-search-timeout.mjs
+          node scripts/regression-gym-search-intent.mjs
+          node scripts/regression-web-push-worker-browser.mjs
+          node scripts/regression-web-push-device-browser.mjs
+          node scripts/regression-escala-contact-dom.mjs
+          node scripts/regression-escala-contact-browser.mjs
+          node scripts/regression-standby-sequence-card-browser.mjs
+          node scripts/regression-wakeup-session-browser.mjs
   web-and-server:
     name: Web, TypeScript and server
     runs-on: ubuntu-latest
@@ -38,48 +195,147 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - name: Private payroll counterproofs before preparation
+        run: |
+          node scripts/regression-private-payroll-extraction.mjs
+          node scripts/regression-private-payroll-review.mjs
       - name: Validate CI pipeline exit propagation
         run: node scripts/ci/check-workflow-pipefail.mjs
+      - name: Validate public editorial pages before preparation
+        run: node tests/public-editorial.cjs && node tests/comparison-display-name.cjs
+      - name: Validate account identity harness before preparation
+        run: node scripts/regression-p1-active-roster-identity-scope.mjs
+      - name: Validate patched development dependency compatibility
+        run: node scripts/regression-dependency-dev-security.mjs
+      - name: Audit all dependencies including development and iOS
+        run: npm audit --audit-level=high --loglevel=http 2>&1 | tee "$RUNNER_TEMP/npm-audit-all.log"
+      - name: Validate notification safety with fictional recipients before preparation
+        run: |
+          node scripts/regression-bids-delivery.mjs
+          node scripts/regression-bids-editing.mjs
+          node scripts/regression-notification-preference-projection.mjs
+          node scripts/regression-wakeup-channel-selection.mjs
+          node scripts/regression-bids-default-window.mjs
+          node scripts/regression-bids-alert-policy.mjs
+          node scripts/regression-bids-alert-preferences.mjs
+          node scripts/regression-bids-auth-boundary.mjs
+          node scripts/regression-web-push-offline.mjs
+          node scripts/regression-web-push-provider.mjs
+          node scripts/regression-web-push-api.mjs
+          node scripts/regression-trusted-app-origin.mjs
+          node scripts/regression-web-push-lifecycle.mjs
+          node scripts/regression-notification-job-safety.mjs
+          node scripts/regression-wakeup-call-delivery.mjs
+          node scripts/regression-elevenlabs-call-deadlines.mjs
+          node scripts/regression-wakeup-spoken-program.mjs
+          node scripts/regression-notification-navigation-session.mjs
+          node scripts/regression-free-day-held.mjs
+          node scripts/regression-free-day-sources.mjs
+          node scripts/regression-free-day-source-queue.mjs
+          node scripts/regression-free-day-personal-consent.mjs
+          node scripts/regression-free-day-simulated-worker.mjs
+          node scripts/regression-free-day-observational-get.mjs
+          node scripts/regression-briefing-preferences.mjs
+          node scripts/regression-browser-reminder-scheduling.mjs
       - name: Validate SOS intention and recovery with mocked Telegram
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Validate source preparation cache invalidation
-        run: node scripts/regression-source-preparation-cache.mjs
+        run: |
+          node scripts/regression-preparation-crewlock-replay.mjs
+          node scripts/regression-source-preparation-cache.mjs
       - run: npm audit --omit=dev --audit-level=high
+      - name: Validate patched DOM sanitizer and actual PDF export before preparation
+        env:
+          CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/dependency-dom/package.json
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dependency-dom" --ignore-scripts --no-audit --no-fund jsdom@30.0.1
+          node scripts/regression-dependency-runtime-security.mjs
+      - name: Validate central Escala contact before preparation
+        run: |
+          node scripts/regression-escala-contact.mjs
+          node scripts/regression-escala-contact-preparation.mjs
+      - name: Validate the printed roster clock and long duties before preparation
+        run: node --test scripts/regression-roster-clock-basis.mjs scripts/regression-long-same-day-duty-alert.mjs
       - name: Prepare current CrewCheck sources
         run: node scripts/v139/apply.mjs 2>&1 | tee "$RUNNER_TEMP/crewcheck-prepare.log"
+      - name: Validate the printed roster clock and long duties after preparation
+        run: node --test scripts/regression-roster-clock-basis.mjs scripts/regression-long-same-day-duty-alert.mjs
+      - name: Validate central Escala contact after preparation
+        run: |
+          node scripts/regression-escala-contact.mjs
+          node scripts/regression-escala-contact-preparation.mjs --prepared
+      - name: Validate public editorial pages after preparation
+        run: node tests/public-editorial.cjs && node tests/comparison-display-name.cjs
+      - name: Private payroll counterproofs after preparation
+        run: |
+          node scripts/regression-private-payroll-extraction.mjs
+          node scripts/regression-private-payroll-review.mjs
       - name: TypeScript check
         run: npx tsc --noEmit 2>&1 | tee "$RUNNER_TEMP/typescript.log"
-      - name: Build web client
-        run: npx vite build 2>&1 | tee "$RUNNER_TEMP/vite-build.log"
-      - name: Install isolated footer browser dependency
-        run: |
-          npm install --prefix "$RUNNER_TEMP/footer-browser" --ignore-scripts --no-audit --no-fund playwright@1.55.0
-          # Use the officially installed Chrome and its existing sandbox setup.
-          # Downloaded Chromium cannot use Ubuntu 24's AppArmor user namespaces.
-          google-chrome --version
-      - name: Validate footer geometry in the built application
+      - name: Validate patched DOM sanitizer and actual PDF export after preparation
         env:
-          FOOTER_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/footer-browser/package.json
-          FOOTER_QA_OUTPUT: ${{ runner.temp }}/footer-geometry
-          FOOTER_QA_URL: http://127.0.0.1:4173
-          FOOTER_BROWSER_CHANNEL: chrome
+          CREWCHECK_QA_JSDOM_PACKAGE: ${{ runner.temp }}/dependency-dom/package.json
+        run: node scripts/regression-dependency-runtime-security.mjs
+      - name: Validate notification safety after source preparation
         run: |
-          mkdir -p "$FOOTER_QA_OUTPUT"
-          git rev-parse HEAD > "$FOOTER_QA_OUTPUT/tested-sha.txt"
-          google-chrome --version > "$FOOTER_QA_OUTPUT/browser-version.txt"
-          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > "$FOOTER_QA_OUTPUT/preview.log" 2>&1 &
-          footer_preview_pid=$!
-          trap 'kill "$footer_preview_pid" 2>/dev/null || true' EXIT
-          node --input-type=module -e 'let ready=false; for(let i=0;i<80;i++){ try { const r=await fetch("http://127.0.0.1:4173",{signal:AbortSignal.timeout(500)}); if(r.ok){ready=true;break;} } catch {} await new Promise(r=>setTimeout(r,250)); } if(!ready) throw new Error("Footer preview did not start");'
-          node scripts/qa/footer-geometry.mjs 2>&1 | tee "$FOOTER_QA_OUTPUT/regression.log"
-      - name: Upload footer geometry evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: CrewCheck-footer-geometry-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ${{ runner.temp }}/footer-geometry
-          if-no-files-found: warn
-          retention-days: 14
+          node scripts/regression-bids-delivery.mjs
+          node scripts/regression-bids-editing.mjs
+          node scripts/regression-notification-preference-projection.mjs
+          node scripts/regression-wakeup-channel-selection.mjs
+          node scripts/regression-bids-default-window.mjs
+          node scripts/regression-bids-alert-policy.mjs
+          node scripts/regression-bids-alert-preferences.mjs
+          node scripts/regression-bids-auth-boundary.mjs
+          node scripts/regression-web-push-offline.mjs
+          node scripts/regression-web-push-provider.mjs
+          node scripts/regression-web-push-api.mjs
+          node scripts/regression-trusted-app-origin.mjs
+          node scripts/regression-web-push-lifecycle.mjs
+          node scripts/regression-notification-job-safety.mjs
+          node scripts/regression-wakeup-call-delivery.mjs
+          node scripts/regression-elevenlabs-call-deadlines.mjs --prepared
+          node scripts/regression-wakeup-spoken-program.mjs
+          node scripts/regression-notification-navigation-session.mjs
+          node scripts/regression-free-day-held.mjs
+          node scripts/regression-free-day-sources.mjs
+          node scripts/regression-free-day-source-queue.mjs
+          node scripts/regression-free-day-personal-consent.mjs
+          node scripts/regression-free-day-simulated-worker.mjs
+          node scripts/regression-free-day-observational-get.mjs
+          node scripts/regression-briefing-preferences.mjs
+          node scripts/regression-browser-reminder-scheduling.mjs
+      - name: Validate account roster startup and concurrent explicit choices
+        run: |
+          node scripts/regression-roster-startup-state.mjs
+          node scripts/regression-roster-choice-settlement.mjs
+          node scripts/regression-roster-history-strict.mjs
+          node scripts/regression-roster-two-tab-bootstrap.mjs
+          node scripts/regression-v14-3-82-active-roster-bootstrap.mjs
+          node scripts/regression-p1-active-roster-identity-scope.mjs
+          node scripts/regression-home-standby-departure.mjs
+          node scripts/regression-p1-ownerless-legacy-history-fail-closed.mjs
+          node scripts/regression-p1-offline-history-identity-scope.mjs
+          node scripts/regression-active-roster-runtime.mjs
+          node scripts/regression-roster-contract-forward-compatibility.mjs
+          node scripts/regression-roster-followup-guards.mjs
+          node scripts/regression-roster-auth-storage.mjs
+          node scripts/regression-transit-availability.mjs
+          node scripts/regression-transit-availability-ui.mjs
+          node scripts/regression-transit-review-blockers.mjs
+      - name: Build web client
+        # Use the shipping build, including pinned public OCR assets, before the
+        # existing no-egress build/start smoke. Never relax the smoke's network guard.
+        run: npm run build 2>&1 | tee "$RUNNER_TEMP/vite-build.log"
+      - name: Validate that a repeated flight is paid once
+        run: node scripts/regression-salary-repeated-flight.mjs
+      - name: Validate national holidays in salary and calendar
+        run: node scripts/regression-national-holidays.mjs
+      - name: Validate repeated colleague invitations
+        run: node scripts/regression-peer-connection.mjs
+      - name: Validate month map cities and routes
+        run: node scripts/regression-month-map.mjs
+      - name: Validate vacation and day-off names in the calendar
+        run: node scripts/regression-calendar-vacation-name.mjs
       - name: Validate SOS after source preparation
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Smoke configured Render build and start without credentials or egress
@@ -142,6 +398,8 @@ jobs:
         run: node scripts/regression-p1-menu-premium.mjs 2>&1 | tee "$RUNNER_TEMP/menu-premium-regression.log"
       - name: Compile canonical Concierge server artifact
         run: node scripts/p1-concierge-journey/compile.mjs
+      - name: Verify spoken wakeup against canonical source and engine
+        run: node scripts/regression-wakeup-spoken-program.mjs --prepared
       - name: Test server
         run: node test-server.mjs
       - name: Publish functional audit report
@@ -160,6 +418,7 @@ jobs:
         with:
           name: CrewCheck-web-diagnostics
           path: |
+            ${{ runner.temp }}/npm-audit-all.log
             ${{ runner.temp }}/crewcheck-prepare.log
             ${{ runner.temp }}/typescript.log
             ${{ runner.temp }}/vite-build.log

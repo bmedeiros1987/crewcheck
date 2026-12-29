@@ -1,0 +1,6 @@
+.cc-roster-account-pending{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 12px;padding:12px 14px;border:1px solid #d9a441;border-radius:16px;background:#fff8e6;color:#4a3205}
+.cc-roster-account-pending p{flex:1 1 200px;min-width:0;margin:0;display:grid;gap:2px}
+.cc-roster-account-pending span{font-size:.9em;line-height:1.35}
+.cc-roster-account-pending button{min-height:44px;padding:0 16px;font-weight:700}
+.cc-roster-account-pending button:disabled{opacity:.65}
+:is([data-theme="dark"],[data-crew-theme="dark"]) .cc-roster-account-pending{border-color:#8a6a2a;background:#2a2110;color:#ffe9b8}

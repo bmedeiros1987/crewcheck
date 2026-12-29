@@ -17,27 +17,34 @@ function sourceFunction(path, name) {
   return ts.transpileModule(match, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const runtimePath = 'client/src/lib/crewcheckPremiumRuntime.ts';
-const runtime = ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
+// Stable authenticated fixture for boundary/feedback contracts. The owner suite
+// executes the complete runtime and actual auth-generation implementation.
+const runtime = `const pendingBrowserNotificationTimers = new Map();
+const captureAuthSession = () => ({ token: 'synthetic-runtime-token', owner: 'synthetic-runtime-owner', isCurrent: () => true });\n`
+  + ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
 const feedback = sourceFunction('client/src/components/v14313/LifeConciergePanel.tsx', 'scheduleReminders');
 let cases = 0;
 function check(name, run) { run(); cases++; console.log(`PASS ${name}`); }
-function setup({ permission = 'granted', supported = true, throws = false, native } = {}) {
+function setup({ permission = 'granted', supported = true, throws = false, native, sessionCurrent = true } = {}) {
   const timers = [], notifications = [], messages = [];
   function Notification(title, options) { notifications.push({ title, ...options }); }
   Notification.permission = permission;
   const window = { setTimeout(callback, delay) { if (throws) throw new Error('timer unavailable'); timers.push({ callback, delay }); return timers.length; }, ...(native ? { CrewCheckNative: native } : {}) };
   if (supported) window.Notification = Notification;
-  const context = vm.createContext({ window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => 1, toast: { info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
+  const context = vm.createContext({ lifeSession: {isCurrent:()=>sessionCurrent}, window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => 1, toast: { info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
   vm.runInContext(runtime + '\n' + feedback, context);
   return { context, timers, notifications, messages, schedule: epoch => context.scheduleNotification('Reminder', 'Body', epoch) };
 }
 for (const epoch of [NaN, Infinity, -Infinity, 1000 + 2147483648]) {
   check(`reject invalid/out-of-range epoch ${epoch}`, () => { const s = setup(); assert.equal(s.schedule(epoch), false); assert.equal(s.timers.length, 0); });
 }
-for (const delay of [0, 1, 2147483647]) {
+for (const delay of [1, 2147483647]) {
   check(`accept supported timer boundary ${delay}`, () => { const s = setup(); assert.equal(s.schedule(1000 + delay), true); assert.equal(s.timers.length, 1); assert.equal(s.timers[0].delay, delay); });
 }
-check('past timestamp retains immediate behavior', () => { const s = setup(); assert.equal(s.schedule(900), true); assert.equal(s.timers[0].delay, 0); });
+for (const epoch of [900, 1000]) {
+  check(`expired timestamp ${epoch} cannot replay immediately`, () => { const s = setup(); assert.equal(s.schedule(epoch), false); assert.equal(s.timers.length, 0); });
+  check(`expired timestamp ${epoch} never reaches native bridge`, () => { const s = setup({ native: { scheduleNotification() { throw new Error('expired bridge call'); } } }); assert.equal(s.schedule(epoch), false); });
+}
 for (const options of [{ permission: 'denied' }, { permission: 'default' }, { supported: false }, { throws: true }]) {
   check(`reject unavailable delivery/timer ${JSON.stringify(options)}`, () => { const s = setup(options); assert.equal(s.schedule(2000), false); assert.equal(s.timers.length, 0); });
 }
@@ -55,4 +62,7 @@ check('zero scheduled is not reported as unnecessary', () => { const s = setup()
 check('missing permission feedback explains browser settings', () => { const s = setup({ permission: 'default' }); s.context.scheduleLifeRemindersForToday = () => 0; s.context.scheduleReminders(); assert.match(s.messages[0].message, /permitidas nas configurações do navegador/); });
 check('disabled reminder feedback', () => { const s = setup(); s.context.preferences.remindersEnabled = false; s.context.scheduleLifeRemindersForToday = () => 0; s.context.scheduleReminders(); assert.match(s.messages[0].message, /Ative os lembretes/); });
 check('native feedback retained', () => { const s = setup({ native: { scheduleNotification() { return true; } } }); s.context.scheduleReminders(); assert.equal(s.messages[0].kind, 'success'); assert.doesNotMatch(s.messages[0].message, /nesta aba/); });
+
+check('stale account never schedules or reports reminder success',()=>{const s=setup({sessionCurrent:false});s.context.scheduleLifeRemindersForToday=()=>{throw Error('stale scheduler invoked')};s.context.scheduleReminders();assert.equal(s.timers.length,0);assert.equal(s.messages.length,0);});
+
 console.log(JSON.stringify({ status: 'PASS', cases, scope: 'actual-source runtime and feedback; no real APIs or notifications' }));

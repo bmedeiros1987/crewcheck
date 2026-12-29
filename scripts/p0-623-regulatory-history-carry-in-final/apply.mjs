@@ -12,20 +12,20 @@ for (const file of [compliancePath, databasePath, rollingPath, homePath]) {
 
 let rolling = fs.readFileSync(rollingPath, 'utf8');
 if (!rolling.includes('ROLLING_FLIGHT_HOURS_KERNEL_VERSION')) {
-  rolling = `export const ROLLING_FLIGHT_HOURS_KERNEL_VERSION = '605.1';\n\n${rolling}`;
+  rolling = `export const ROLLING_FLIGHT_HOURS_KERNEL_VERSION = 'operated-extra-v3';\n\n${rolling}`;
 }
-if (!rolling.includes("export const ROLLING_FLIGHT_HOURS_KERNEL_VERSION = '605.1';")) {
+if (!rolling.includes("export const ROLLING_FLIGHT_HOURS_KERNEL_VERSION = 'operated-extra-v3';")) {
   throw new Error(`[${marker}] versão do kernel rolling 28d ausente`);
 }
 fs.writeFileSync(rollingPath, rolling, 'utf8');
 
 let compliance = fs.readFileSync(compliancePath, 'utf8');
 if (!compliance.includes(marker)) {
-  const signature = "export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto'): ComplianceResult {";
+  const signature = "export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {";
   if (!compliance.includes(signature)) throw new Error(`[${marker}] assinatura analyzeCompliance não localizada`);
   compliance = compliance.replace(
     signature,
-    `// ${marker}: regulatory history may feed ONLY the rolling flight-hours evidence.\n// It must never inflate active-competence duty, days off, ground time or other KPIs.\nexport function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {`,
+    `// ${marker}: regulatory history feeds the rolling flight-hours evidence and,\n// through monthDaysOffCoverage, the days off dated in the active month before its first published day.\n// It must never inflate active-competence duty, ground time or other KPIs.\nexport function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {`,
   );
 
   const observationAnchor = `  const flightHoursObservations: FlightHoursObservation[] = [];`;
@@ -63,7 +63,7 @@ if (!database.includes(marker)) {
 // collapse a network/auth failure into local fallback. Completeness is a legal-data
 // provenance statement, so unavailable account history stays fail-closed.
 export type RegulatoryHistorySource = 'account' | 'network_error' | 'unauthenticated' | 'identity_unverified';
-export const REGULATORY_HISTORY_SNAPSHOT_VERSION = '1';
+export const REGULATORY_HISTORY_SNAPSHOT_VERSION = '2';
 
 export type RegulatoryHistoryRecompute = {
   compliance: ComplianceResult;
@@ -96,7 +96,7 @@ function complianceHasIncompleteRollingHistory(result: ComplianceResult): boolea
   return (result.alerts || []).some((alert) =>
     alert?.code === 'ROLLING_28D_DATA_GAP'
     && alert?.classification === 'dados_insuficientes'
-    && alert?.actionable === false);
+    && alert?.actionable === false) || result.metrics.flightHoursOriginPending === true;
 }
 
 function regulatoryRosterSignature(roster: CrewRoster): unknown {
@@ -256,6 +256,7 @@ export async function recomputeComplianceWithRegulatoryHistory(
     && cached.fingerprint === fingerprint
     && cached.previousRosterId === previousSummary.id
     && cached.compliance
+    && typeof cached.compliance.metrics?.flightHoursOriginPending === 'boolean'
   ) {
     return {
       compliance: cached.compliance,

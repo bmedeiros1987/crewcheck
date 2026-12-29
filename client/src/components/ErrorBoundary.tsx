@@ -1,3 +1,4 @@
+import { markStartupCleared } from '@/lib/rosterStartup';
 import { cn } from "@/lib/utils";
 import { AlertTriangle, RotateCcw, Trash2 } from "lucide-react";
 import { Component, ReactNode } from "react";
@@ -51,6 +52,7 @@ async function resetAndGoHome() {
   try {
     const keepKeys = new Set([
       'crewcheck_auth_token',
+      'crewcheck_auth_user',
       'crewcheck_user',
       'crewcheck_theme_mode',
       'crewcheck_language',
@@ -65,6 +67,7 @@ async function resetAndGoHome() {
       const key = localStorage.key(i);
       if (key && key.startsWith('crewcheck_') && !keepKeys.has(key)) localStorage.removeItem(key);
     }
+    markStartupCleared();
     sessionStorage.clear();
     sessionStorage.setItem('crewcheck_force_view_once', 'diagnostics');
   } catch {
@@ -85,10 +88,15 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
+    if(error.message==='FINANCIAL_CALCULATION_CONTEXT_CHANGED')return;
     console.error(`[CrewCheck] erro capturado pela proteção global · ${errorReference(error)}`, error);
   }
 
   render() {
+    if(this.state.hasError&&this.state.error?.message==='FINANCIAL_CALCULATION_CONTEXT_CHANGED')return <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#eef5f8] p-5 text-[#092846] dark:bg-[#06101d] dark:text-white" role="status">
+      <RotateCcw aria-hidden="true"/><p>Atualização financeira pendente</p>
+      <button type="button" className="min-h-11 rounded-xl border px-4 py-3" onClick={()=>this.setState({hasError:false,error:null})}>Atualizar previsão</button>
+    </div>;
     if (this.state.hasError) {
       const reference = errorReference(this.state.error);
       return (

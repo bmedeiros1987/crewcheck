@@ -1,3 +1,7 @@
+import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
+import { aimsSourceDateIso, aimsFlightSourceIdentity, newAimsFlightSourceCoverage, finalizeAimsFlightSourceCoverage, mergeAimsFlightSourceCoverage, type AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
+import { capturePublishedFreeDayStart, capturePublishedRestWindow, continuedRestEnd, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { withRosterClockBasis } from './rosterClockBasis';
 /**
  * Parser for "Escala de Tripulante Convertida para padrão AIMS" PDF format.
  * This format has a column-per-day layout extracted as sequential text blocks.
@@ -5,6 +9,7 @@
 
 import type { CrewRoster, RosterDay, FlightLeg, CrewMember } from './pdfParser';
 import { findRosterCodes, getRosterCodeDefinition, isKnownRosterCode } from './rosterCodes';
+import { AIMS_FLIGHT_ROLE_SOURCE } from './flightRoleEvidence';
 
 const MONTH_MAP: Record<string, number> = {
   'jan': 1, 'fev': 2, 'feb': 2, 'mar': 3, 'abr': 4, 'apr': 4,
@@ -41,8 +46,12 @@ const AIMS_HUMAN_AIRPORTS = new Set([
   'AAX','AEP','AFL','AJU','AMS','ARU','ASU','ATL','ATM','BCN','BEL','BOG','BOS','BPS','BRA','BSB','BVB','CAC','CAW','CCS','CDG','CFB','CGB','CGH','CKS','CLO','CMG','CNF','COR','CPT','CPV','CTG','CUN','CUR','CUZ','CWB','CXJ','DFW','DOH','DXB','EPA','ERM','EWR','EZE','FCO','FEC','FEN','FLL','FLN','FOR','FRA','GIG','GPB','GRU','GVR','GYE','GYN','HAV','IAH','IGU','IMP','IOS','IPN','IST','IZA','JDO','JFK','JIA','JJD','JJG','JNB','JOI','JPA','JPR','JTC','LAS','LAX','LAZ','LDB','LEC','LGW','LHR','LIM','LIS','LPB','MAB','MAD','MAO','MCO','MCP','MCZ','MDE','MDZ','MEA','MEX','MGF','MIA','MOC','MUC','MVD','MXP','NAT','NVT','OAL','OPO','OPS','ORD','ORY','PDP','PET','PFB','PIN','PMW','PNZ','POA','PPB','PTY','PUJ','PVH','QNS','RAO','RBR','REC','RIA','ROO','ROS','RVD','SCL','SDQ','SDU','SFO','SJK','SJO','SJP','SLZ','SSA','STM','TBT','TFF','THE','UDI','UIO','URG','VCP','VDC','VIX','VVI','XAP','ZRH'
 ]);
 
+type AimsDutyClockSource = 'published' | 'estimated' | 'absent' | 'unknown';
+type AimsDutyClockEvidence = { reportTime: string; debriefTime: string; reportSource: AimsDutyClockSource; debriefSource: AimsDutyClockSource };
 type AimsHumanLeg = {
-  leg: FlightLeg;
+  leg: FlightLeg & { dutyClockEvidence?: AimsDutyClockEvidence };
+  reportSource: AimsDutyClockSource;
+  debriefSource: AimsDutyClockSource;
   reportTime: string;
   debriefTime: string;
 };
@@ -54,7 +63,14 @@ type AimsPhysicalLeg = AimsHumanLeg & {
   arrAbs: number;
   debriefAbs: number;
   sourceDate: string;
+  startsAfterActivity?: boolean;
 };
+
+/** The last of five or more dates printed side by side, with nothing between them. */
+function endsAimsDateRow(content: string, markers: readonly { marker: string; pos: number }[], index: number): boolean {
+  return index >= 4 && markers.slice(index - 4, index).every((item, offset) =>
+    !content.slice(item.pos + item.marker.length, markers[index - 3 + offset].pos).trim());
+}
 
 function aimsHumanRosterLooksComplete(roster: CrewRoster): boolean {
   const days = roster.days || [];
@@ -96,6 +112,9 @@ function parseAimsRosterHumanText(fullText: string): CrewRoster | null {
     const marker = markers[i];
     const start = marker.pos + marker.marker.length;
     const end = i + 1 < markers.length ? markers[i + 1].pos : content.length;
+    // Na grade, as datas vêm todas na mesma linha: o texto depois da última é o das outras colunas também,
+    // e não a programação dela. Quem lê esse dia é a leitura por coluna.
+    if (endsAimsDateRow(content, markers, i)) continue;
     const rawBlock = content.slice(start, end).trim();
     const dateObj = new Date(marker.year, marker.month - 1, marker.day);
     const date = formatAimsHumanDate(dateObj);
@@ -119,40 +138,103 @@ function parseAimsRosterHumanText(fullText: string): CrewRoster | null {
 function parseAimsHumanBlock(tokens: string[], context: { date: string; dayOfWeek: string; dateObj: Date; base: string; rawBlock: string }): RosterDay[] {
   const upper = tokens.map((token) => token.toUpperCase());
   const firstLa = upper.findIndex((token, index) => token === 'LA' && /^\d{3,4}$/.test(upper[index + 1] || ''));
-  if (firstLa >= 0) return buildAimsHumanFlightDays(tokens, context);
+  if (firstLa >= 0) {
+    // Explicit activities between/after flights split duties even when their
+    // gap is shorter than the overnight heuristic. Use the same token bounds
+    // as the visual reader rather than feeding those clocks into a flight.
+    if (upper.slice(firstLa + 2).some(token => AIMS_HUMAN_ACTIVITY_CODE.test(token))) {
+      return parseAimsVisualColumnDays(tokens, context);
+    }
+    // Reserve/standby/ground activities published before the first flight of the
+    // block are their own duties; never let the flights swallow them.
+    const activities: RosterDay[] = [];
+    let flightStart = 0;
+    for (let idx = 0; idx < firstLa;) {
+      if (!AIMS_HUMAN_ACTIVITY_CODE.test(upper[idx])) { idx += 1; continue; }
+      const end = trimAimsActivityBeforeFlight(tokens, idx, findAimsVisualActivityBlockEnd(tokens, idx));
+      const own = tokens.slice(idx, end);
+      activities.push(makeAimsHumanRosterDay(context, parseAimsHumanActivity(own, upper[idx]), own.join(' ')));
+      // Keep the activity boundary: earlier continuation clocks cannot become
+      // the following flight's published presentation after removing the duty.
+      flightStart = end;
+      idx = end;
+    }
+    const flightTokens = tokens.slice(flightStart);
+    return [...activities, ...buildAimsHumanFlightDays(flightTokens, { ...context, rawBlock: flightTokens.join(' ') })];
+  }
 
-  const firstOperational = upper.findIndex((token) => /^(ASB|RES|HSB|HSBE|RCFI|CRM|CRMB|CRMBSB|CBF|EMER|MT|C\d{2,3}F)$/.test(token));
+  const firstOperational = upper.findIndex((token) => AIMS_HUMAN_ACTIVITY_CODE.test(token));
   if (firstOperational >= 0) {
-    const code = upper[firstOperational];
+    // A column can contain several independent ground duties without any flight.
+    // Keep their own bounds instead of assigning all clocks to the first one.
+    if (upper.slice(firstOperational + 1).some(token => AIMS_HUMAN_ACTIVITY_CODE.test(token))) {
+      return parseAimsVisualColumnDays(tokens, context);
+    }
     const own = tokens.slice(firstOperational);
-    const parsed = code === 'ASB' || code === 'RES'
-      ? parseASB(own)
-      : code === 'HSB' || code === 'HSBE'
-        ? parseStandby(own, code === 'HSBE' ? 'HSBE' : 'HSB')
-        : parseGroundActivity(own, code);
-    return [makeAimsHumanRosterDay(context, parsed, context.rawBlock)];
+    return [makeAimsHumanRosterDay(context, parseAimsHumanActivity(own, upper[firstOperational]), context.rawBlock)];
   }
 
   const restIndex = upper.findIndex((token) => isAimsRestCode(token));
   if (restIndex >= 0) {
     const code = upper[restIndex];
     const type = code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO';
-    return [makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null }, context.rawBlock)];
+    return [makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(tokens.slice(restIndex), context.date), publishedRestWindow: capturePublishedRestWindow(tokens.slice(restIndex)) }, context.rawBlock)];
   }
 
   return [makeAimsHumanRosterDay(context, { type: 'OTHER', pairingCode: '', dutyReport: null, dutyDebrief: null, legs: [], dutyHours: null, flyingHours: null, isNextDay: false, hotel: null }, context.rawBlock)];
 }
 
+const AIMS_HUMAN_ACTIVITY_CODE = /^(ASB|RES|HSB|HSBE|RCFI|CRM|CRMB|CRMBSB|CBF|EMER|MT|C\d{2,3}F)$/;
+
+function parseAimsHumanActivity(own: string[], code: string): ParsedDay {
+  return code === 'ASB' || code === 'RES'
+    ? parseASB(own)
+    : code === 'HSB' || code === 'HSBE'
+      ? parseStandby(own, code === 'HSBE' ? 'HSBE' : 'HSB')
+      : parseGroundActivity(own, code);
+}
+
+// An activity published as station/time pairs ends at its last pair. A bare clock
+// between it and the next flight is that duty's presentation, not the activity's.
+function trimAimsActivityBeforeFlight(tokens: string[], start: number, end: number): number {
+  if (String(tokens[end] || '').toUpperCase() !== 'LA' || !/^\d{3,4}$/.test(String(tokens[end + 1] || ''))) return end;
+  // Positioning markers belong to the following flight even when the activity
+  // has bare clocks. A marker may also precede that flight's own APZ clock.
+  let flightPrefixStart = end;
+  while (flightPrefixStart > start && isExtraAimsMarker(tokens[flightPrefixStart - 1])) flightPrefixStart -= 1;
+  if (isAimsHumanClockToken(tokens[flightPrefixStart - 1]) && isExtraAimsMarker(tokens[flightPrefixStart - 2])) {
+    flightPrefixStart -= 1;
+    while (flightPrefixStart > start && isExtraAimsMarker(tokens[flightPrefixStart - 1])) flightPrefixStart -= 1;
+  }
+  let pairs = 0;
+  let lastPairEnd = -1;
+  for (let k = start + 1; k < end - 1; k += 1) {
+    if (/^[A-Z]{3}$/i.test(String(tokens[k] || '').trim()) && isAimsHumanAirport(tokens[k], '') && isAimsHumanClockToken(tokens[k + 1])) { pairs += 1; lastPairEnd = k + 2; k += 1; }
+  }
+  if (pairs < 2 || lastPairEnd >= end) return flightPrefixStart;
+  return tokens.slice(lastPairEnd, end).every(token => isAimsHumanClockToken(token) || isExtraAimsMarker(token)) ? lastPairEnd : flightPrefixStart;
+}
+
 function buildAimsHumanFlightDays(tokens: string[], context: { date: string; dayOfWeek: string; dateObj: Date; base: string; rawBlock: string }): RosterDay[] {
-  const humanLegs = parseAimsHumanLegs(tokens, context.base);
-  if (!humanLegs.length) return [makeAimsHumanRosterDay(context, parseFlightDay(tokens, context.base, /\(\.\.\.\)/.test(context.rawBlock)), context.rawBlock)];
+  const humanLegs = parseAimsHumanLegs(tokens, context.base).map(item => ({ ...item, leg: { ...item.leg, aimsSourceDate: aimsSourceDateIso(context.date) } }));
+  if (!humanLegs.length) {
+    const parsed = parseFlightDay(tokens, context.base, /\(\.\.\.\)/.test(context.rawBlock));
+    return [makeAimsHumanRosterDay(context, { ...parsed, legs: parsed.legs.map(leg => ({ ...leg, aimsSourceDate: aimsSourceDateIso(context.date) })) }, context.rawBlock)];
+  }
 
   type Group = { legs: AimsHumanLeg[]; startAbs: number; endAbs: number; rawStartDate: Date };
   const groups: Group[] = [];
   let current: Group | null = null;
   let floor = 0;
+  let previousArrival = 0;
+  let previousDestination = '';
+  let previousDebriefEstimated = false;
   for (const humanLeg of humanLegs) {
-    const depAbs = normalizeAimsHumanForward(minutesOfDay(humanLeg.leg.departureTime), floor);
+    // A synthetic debrief after an intermediate leg can overlap a short
+    // published connection. For the same airport, use the actual arrival
+    // as the chronological floor; keep a published debrief as a boundary.
+    const departureFloor = previousDebriefEstimated && humanLeg.leg.origin === previousDestination ? previousArrival : floor;
+    const depAbs = normalizeAimsHumanForward(minutesOfDay(humanLeg.leg.departureTime), departureFloor);
     const reportBase = minutesOfDay(humanLeg.reportTime || humanLeg.leg.departureTime);
     let reportAbs = normalizeAimsHumanForward(reportBase, Math.max(0, depAbs - 6 * 60));
     while (reportAbs > depAbs) reportAbs -= 1440;
@@ -162,7 +244,8 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       ...humanLeg,
       leg: {
         ...humanLeg.leg,
-        isNextDay: arrAbs >= 1440 || arrAbs < depAbs,
+        // Compare the leg's own civil dates, not the original column's day zero.
+        isNextDay: Math.floor(arrAbs / 1440) > Math.floor(depAbs / 1440),
         duration: Math.round(((arrAbs - depAbs) / 60) * 100) / 100,
       },
     };
@@ -183,6 +266,9 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       current = { legs: [enriched], startAbs: reportAbs, endAbs: debriefAbs, rawStartDate: addAimsHumanDays(context.dateObj, Math.floor(reportAbs / 1440)) };
     }
     floor = Math.max(floor, debriefAbs);
+    previousArrival = arrAbs;
+    previousDestination = humanLeg.leg.destination;
+    previousDebriefEstimated = humanLeg.debriefSource === 'estimated';
   }
   if (current) groups.push(current);
 
@@ -200,10 +286,12 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       pairingCode: first.leg.flightNumber,
       dutyReport: minutesToAimsHumanClock(group.startAbs),
       dutyDebrief: minutesToAimsHumanClock(group.endAbs),
+      dutyReportSource: first.reportSource,
+      dutyDebriefSource: last.debriefSource,
       legs,
       dutyHours,
       flyingHours,
-      isNextDay: group.endAbs >= 1440 || minutesToAimsHumanClock(group.endAbs) <= minutesToAimsHumanClock(group.startAbs),
+      isNextDay: Math.floor(group.endAbs / 1440) > Math.floor(group.startAbs / 1440),
       hotel: last.leg.destination && last.leg.destination !== context.base ? last.leg.destination : null,
     };
     return makeAimsHumanRosterDay({ ...context, date, dayOfWeek, dateObj: startDate }, parsed, context.rawBlock);
@@ -281,7 +369,7 @@ function parseAimsHumanLegs(tokens: string[], homeBase: string): AimsHumanLeg[] 
     const legTokens: string[] = [];
     while (i < source.length) {
       if (source[i].toUpperCase() === 'LA' && /^\d{3,4}$/.test(source[i + 1] || '')) { i -= 1; break; }
-      if (isExtraAimsMarker(source[i]) && source[i + 1]?.toUpperCase() === 'LA') { i -= 1; break; }
+      if (isAimsExtraFlightStart(source, i)) { i -= 1; break; }
       legTokens.push(source[i]);
       i += 1;
     }
@@ -340,17 +428,23 @@ function parseOneAimsHumanLeg(flightNumber: string, tokens: string[], forcedWork
   const departureTime = beforeOrigin[beforeOrigin.length - 1];
   const reportTime = beforeOrigin.length >= 2 ? beforeOrigin[0] : departureTime;
   const arrivalTime = afterDest[0];
-  const debriefTime = afterDest.slice(1).find((candidate) => {
+  const publishedDebriefTime = afterDest.slice(1).find((candidate) => {
     const elapsed = aimsForwardClockMinutes(arrivalTime, candidate);
     return elapsed > 0 && elapsed <= AIMS_MAX_DEBRIEF_AFTER_ARRIVAL_MINUTES;
-  }) || addClockMinutes(arrivalTime, 30);
+  });
+  const debriefTime = publishedDebriefTime || addClockMinutes(arrivalTime, 30);
+  const reportSource: AimsDutyClockSource = beforeOrigin.length >= 2 ? 'published' : 'estimated';
+  const debriefSource: AimsDutyClockSource = publishedDebriefTime ? 'published' : 'estimated';
   const duration = diffHours(departureTime, arrivalTime);
   if (!Number.isFinite(duration) || duration < 0.15 || duration > 8.5) return null;
 
   return {
     reportTime,
     debriefTime,
+    reportSource,
+    debriefSource,
     leg: {
+      dutyClockEvidence: { reportTime, debriefTime, reportSource, debriefSource },
       flightNumber,
       origin,
       destination,
@@ -386,6 +480,8 @@ function makeAimsHumanRosterDay(context: { date: string; dayOfWeek: string; date
     pairingCode: parsed.pairingCode,
     dutyReport: parsed.dutyReport,
     dutyDebrief: parsed.dutyDebrief,
+    dutyReportSource: parsed.dutyReportSource || (parsed.dutyReport ? 'unknown' : 'absent'),
+    dutyDebriefSource: parsed.dutyDebriefSource || (parsed.dutyDebrief ? 'unknown' : 'absent'),
     legs: parsed.legs,
     dutyHours: parsed.dutyHours,
     flyingHours: parsed.flyingHours,
@@ -393,6 +489,8 @@ function makeAimsHumanRosterDay(context: { date: string; dayOfWeek: string; date
     hotel: parsed.hotel,
     base: context.base,
     rawText,
+    ...(parsed.freeDayStartEvidence ? { freeDayStartEvidence: parsed.freeDayStartEvidence } : {}),
+    ...(parsed.publishedRestWindow ? { publishedRestWindow: parsed.publishedRestWindow } : {}),
   };
 }
 
@@ -432,7 +530,9 @@ function formatAimsHumanDate(date: Date): string {
 
 
 function reconcileAimsPhysicalTimelineFromText(roster: CrewRoster, fullText: string): CrewRoster {
-  const physicalLegs = extractAimsPhysicalLegs(fullText, roster.base || 'BSB', roster.month, roster.year);
+  const evidence = newAimsFlightSourceCoverage('aims_text');
+  const physicalLegs = extractAimsPhysicalLegs(fullText, roster.base || 'BSB', roster.month, roster.year, evidence);
+  roster = { ...roster, aimsFlightSourceCoverage: evidence };
   if (physicalLegs.length < 8) return roster;
 
   const flightDays = buildAimsPhysicalFlightDays(physicalLegs, roster);
@@ -448,7 +548,22 @@ function reconcileAimsPhysicalTimelineFromText(roster: CrewRoster, fullText: str
   return { ...roster, days: merged, rawText: roster.rawText || fullText };
 }
 
-function extractAimsPhysicalLegs(fullText: string, homeBase: string, rosterMonth: number, rosterYear: number): AimsPhysicalLeg[] {
+function literalAimsRestBlock(tokens: readonly string[]): boolean {
+  return tokens.length === 1 && isAimsRestCode(tokens[0]);
+}
+
+function recordAimsRestBlock(rest: Map<string, boolean>, iso: string, literalRest: boolean) {
+  if (!iso) return;
+  // Every block for the date must be a single explicit rest marker, even
+  // when the activity parser discards an unreadable token before that marker.
+  rest.set(iso, rest.get(iso) !== false && literalRest);
+}
+
+function aimsRestDates(rest: ReadonlyMap<string, boolean>): string[] {
+  return [...rest].filter(([, isRest])=>isRest).map(([iso])=>iso);
+}
+
+function extractAimsPhysicalLegs(fullText: string, homeBase: string, rosterMonth: number, rosterYear: number, coverage?: AimsFlightSourceCoverage): AimsPhysicalLeg[] {
   const rosterOnly = String(fullText || '').split(/\n\s*Tripula(?:ç|c)[oõ]es\b/i)[0];
   const content = rosterOnly
     .replace(/\r/g, '\n')
@@ -460,15 +575,51 @@ function extractAimsPhysicalLegs(fullText: string, homeBase: string, rosterMonth
   const legs: AimsPhysicalLeg[] = [];
   let currentDate: Date | null = null;
   let pendingWorkType: string | null = null;
+  let presentationFloor = 0;
+  let previousFlightIdx = -1;
+  let previousArrival: string | null = null;
+  let startsAfterActivity = false;
+  const sourceBlocks = new Set<string>();
+  const sourceRest = new Map<string, boolean>();
+  let recordSourceBlock = true;
 
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     const markerDate = parseAimsPhysicalDateToken(token, rosterMonth, rosterYear);
+    if (coverage && isInvalidAimsSourceDateToken(token, rosterMonth, rosterYear)) coverage.unresolvedSourceDates = true;
+    if (coverage && !currentDate && token.toUpperCase() === 'LA' && /^\d{3,4}$/.test(tokens[i + 1] || '')) coverage.unresolvedSourceDates = true;
     if (markerDate) {
       currentDate = markerDate;
+      if (coverage) {
+        const sourceDate = aimsSourceDateIso(formatAimsHumanDate(markerDate));
+        coverage.sourceDates.push(sourceDate);
+        const nextMarker = tokens.findIndex((candidate, index) => index > i && Boolean(parseAimsPhysicalDateToken(candidate, rosterMonth, rosterYear)));
+        const blockTokens = tokens.slice(i + 1, nextMarker < 0 ? tokens.length : nextMarker);
+        recordAimsRestBlock(sourceRest, sourceDate, literalAimsRestBlock(blockTokens));
+        const blockKey = JSON.stringify([sourceDate, blockTokens]);
+        recordSourceBlock = !sourceBlocks.has(blockKey);
+        sourceBlocks.add(blockKey);
+      }
+      presentationFloor = i + 1;
+      previousFlightIdx = -1;
+      previousArrival = null;
+      pendingWorkType = null;
       continue;
     }
     if (WEEKDAY_TOKENS.has(token.toUpperCase())) continue;
+    if (AIMS_HUMAN_ACTIVITY_CODE.test(token.toUpperCase())) {
+      let end = findAimsVisualActivityBlockEnd(tokens, i);
+      const nextDate = tokens.findIndex((value, index) => index > i && Boolean(parseAimsPhysicalDateToken(value, rosterMonth, rosterYear)));
+      if (nextDate >= 0) end = Math.min(end, nextDate);
+      end = trimAimsActivityBeforeFlight(tokens, i, end);
+      presentationFloor = end;
+      previousFlightIdx = -1;
+      previousArrival = null;
+      pendingWorkType = null;
+      startsAfterActivity = true;
+      i = Math.max(i, end - 1);
+      continue;
+    }
     if (isExtraAimsMarker(token)) {
       pendingWorkType = 'PS';
       continue;
@@ -484,10 +635,15 @@ function extractAimsPhysicalLegs(fullText: string, homeBase: string, rosterMonth
       const candidate = tokens[j];
       const nextIsFlight = candidate.toUpperCase() === 'LA' && /^\d{3,4}$/.test(tokens[j + 1] || '');
       if (nextIsFlight) break;
+      // Extra belongs to the following flight. Keep its marker outside the
+      // previous segment so physical reconstruction cannot transfer PS to OP.
+      if (isAimsExtraFlightStart(tokens, j)) break;
 
       const dateInside = parseAimsPhysicalDateToken(candidate, rosterMonth, rosterYear);
+      if (coverage && isInvalidAimsSourceDateToken(candidate, rosterMonth, rosterYear)) coverage.unresolvedSourceDates = true;
       if (dateInside) {
         if (aimsPhysicalSegmentLooksComplete(legTokens, homeBase)) break;
+        if (coverage) coverage.sourceDates.push(aimsSourceDateIso(formatAimsHumanDate(dateInside)));
         lastDateInside = dateInside;
         legTokens.push(candidate);
         j += 1;
@@ -501,19 +657,40 @@ function extractAimsPhysicalLegs(fullText: string, homeBase: string, rosterMonth
     }
 
     const sanitized = sanitizeAimsPhysicalLegTokens(legTokens);
-    const parsed = parseOneAimsHumanLeg(flightNumber, sanitized, pendingWorkType, homeBase);
+    let parsed = parseOneAimsHumanLeg(flightNumber, sanitized, pendingWorkType, homeBase);
+    if (parsed) {
+      const leadingIdx = safeAimsLeadingPresentationIndex(tokens, i, presentationFloor, previousFlightIdx, previousArrival, parsed.leg.departureTime);
+      if (leadingIdx >= 0) {
+        parsed = parseOneAimsHumanLeg(flightNumber, [tokens[leadingIdx], ...sanitized], pendingWorkType, homeBase) || parsed;
+      }
+    }
     pendingWorkType = null;
+    if (coverage && recordSourceBlock) {
+      const sourceDate = aimsSourceDateIso(formatAimsHumanDate(startDate));
+      coverage.occurrences.push({ sourceDate, flightNumber, identity: parsed?.leg && isCredibleAimsLeg(parsed.leg) ? aimsFlightSourceIdentity(sourceDate, parsed.leg) : null });
+    }
     if (parsed?.leg) {
       const withAbs = attachAimsPhysicalAbs(parsed, startDate);
-      if (withAbs) legs.push(withAbs);
+      if (withAbs) legs.push({ ...withAbs, startsAfterActivity });
+      startsAfterActivity = false;
+      previousFlightIdx = i;
+      previousArrival = parsed.leg.arrivalTime;
     }
     if (lastDateInside) currentDate = lastDateInside;
     i = Math.max(i + 1, j - 1);
   }
 
+  if (coverage) coverage.sourceRestDates = aimsRestDates(sourceRest);
   return legs
     .filter((item) => isCredibleAimsLeg(item.leg))
     .sort((a, b) => a.depAbs - b.depAbs || a.arrAbs - b.arrAbs);
+}
+
+function isInvalidAimsSourceDateToken(token: string, rosterMonth: number, rosterYear: number): boolean {
+  const match = String(token || '').match(/^(\d{2})([A-Za-z]{3})$/);
+  if (!match || !MONTH_MAP[match[2].toLowerCase()]) return false;
+  const parsed = parseAimsPhysicalDateToken(token, rosterMonth, rosterYear);
+  return !parsed || parsed.getDate() !== Number(match[1]) || parsed.getMonth() + 1 !== MONTH_MAP[match[2].toLowerCase()];
 }
 
 function parseAimsPhysicalDateToken(token: string, rosterMonth: number, rosterYear: number): Date | null {
@@ -558,6 +735,7 @@ function attachAimsPhysicalAbs(item: AimsHumanLeg, dateObj: Date): AimsPhysicalL
     sourceDate: formatAimsHumanDate(dateObj),
     leg: {
       ...item.leg,
+      aimsSourceDate: aimsSourceDateIso(formatAimsHumanDate(dateObj)),
       isNextDay: arrAbs >= dayAbs + 1440 || arrAbs < depAbs,
       duration,
     },
@@ -579,6 +757,13 @@ function buildAimsPhysicalFlightDays(legs: AimsPhysicalLeg[], roster: CrewRoster
     const nextOrigin = item.leg.origin;
     const sameStation = Boolean(prevDest && nextOrigin && prevDest === nextOrigin);
     const gap = item.reportAbs - current.endAbs;
+
+    // A published ground duty is an explicit boundary, not a flight connection.
+    if (item.startsAfterActivity) {
+      groups.push(current);
+      current = { legs: [item], startAbs: item.reportAbs, endAbs: item.debriefAbs, continuityNotes: [] };
+      continue;
+    }
 
     if (sameStation && gap >= 12 * 60) {
       current.continuityNotes.push(`Pernoite/pernoite diurno em ${prevDest}: ${formatAimsDurationMinutes(gap)} entre programações.`);
@@ -629,6 +814,8 @@ function makeAimsPhysicalFlightDay(group: { legs: AimsPhysicalLeg[]; startAbs: n
     pairingCode: first.leg.flightNumber,
     dutyReport: startClock,
     dutyDebrief: endClock,
+    dutyReportSource: first.reportSource,
+    dutyDebriefSource: last.debriefSource,
     legs: plainLegs,
     dutyHours,
     flyingHours,
@@ -640,11 +827,13 @@ function makeAimsPhysicalFlightDay(group: { legs: AimsPhysicalLeg[]; startAbs: n
 }
 
 function aimsPhysicalDaySerial(date: Date): number {
-  return Math.floor(new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime() / 86400000);
+  // This is a civil calendar ordinal, not an instant in the host timezone.
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
 }
 
 function dateFromAimsPhysicalAbs(absMinutes: number): Date {
-  return new Date(Math.floor(absMinutes / 1440) * 86400000);
+  const civil = new Date(Math.floor(absMinutes / 1440) * 86400000);
+  return new Date(civil.getUTCFullYear(), civil.getUTCMonth(), civil.getUTCDate());
 }
 
 function compareAimsOperationalDays(a: RosterDay, b: RosterDay): number {
@@ -677,6 +866,9 @@ function formatAimsDurationMinutes(minutes: number): string {
 }
 
 export function parseAimsRoster(fullText: string, visualRows?: AimsVisualRow[]): CrewRoster {
+  const withVisualCrew = (roster: CrewRoster): CrewRoster => visualRows?.length
+    ? { ...roster, days: applyTripulationRecords(roster.days, parseTripulationRecords(fullText, roster.crewName, roster.year, visualRows), roster.crewName) }
+    : roster;
   const visualParsed = visualRows?.length ? parseAimsRosterFromVisualRows(fullText, visualRows) : null;
   const humanTextParsed = parseAimsRosterHumanText(fullText);
   const legacyParsed = parseAimsRosterLegacy(fullText);
@@ -688,15 +880,45 @@ export function parseAimsRoster(fullText: string, visualRows?: AimsVisualRow[]):
   if (aimsVisualRosterLooksReliable(visualParsed)) {
     const secondary = humanTextParsed?.days?.length ? humanTextParsed : legacyParsed;
     const merged = mergeAimsParsedRosters(visualParsed as CrewRoster, secondary);
-    return humanReviewAimsRoster(merged);
+    return withVisualCrew(finalizeAimsFlightSourceCoverage(attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(merged), visualParsed, humanTextParsed))));
   }
 
   if (humanTextParsed && aimsHumanRosterLooksComplete(humanTextParsed)) {
-    return humanReviewAimsRoster(humanTextParsed);
+    return withVisualCrew(finalizeAimsFlightSourceCoverage(attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(humanTextParsed), visualParsed, humanTextParsed))));
   }
 
   const merged = visualParsed?.days?.length ? mergeAimsParsedRosters(visualParsed, legacyParsed) : legacyParsed;
-  return humanReviewAimsRoster(merged);
+  return withVisualCrew({ ...attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(merged), visualParsed, humanTextParsed)), aimsFlightSourceCoverage: undefined });
+}
+
+// Enrich rest provenance without changing the selected canonical parser days.
+// An exact date/code candidate is required; conflicting published tokens stay pending.
+function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (CrewRoster | null)[]): CrewRoster {
+  return { ...roster, days: roster.days.map(sourceDay => {
+    if (sourceDay.legs.length || !isAimsRestCode(sourceDay.pairingCode || sourceDay.type)) return sourceDay;
+    const windows = candidates.flatMap(candidate => candidate?.days || [])
+      .filter(item => item.date === sourceDay.date && (item.pairingCode || item.type) === (sourceDay.pairingCode || sourceDay.type))
+      .flatMap(item => item.publishedRestWindow || capturePublishedRestWindow(String(item.rawText || '').trim().split(/\s+/)) || []);
+    // Só a leitura por coluna enxerga o fim no dia seguinte: a leitura que não o vê não o contradiz.
+    const ends = new Set(windows.flatMap(item => item.end || []));
+    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start) && ends.size <= 1;
+    const { publishedRestWindow: _unverified, ...withoutWindow } = sourceDay;
+    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: { start: windows[0].start, end: [...ends][0] || null } } : withoutWindow;
+    const matching = candidates.flatMap(candidate => candidate?.days || []).filter(item => item.date === day.date
+      && (item.pairingCode || item.type) === (day.pairingCode || day.type));
+    const evidence = matching.map(item => item.freeDayStartEvidence
+      || capturePublishedFreeDayStart(String(item.rawText || '').trim().split(/\s+/), item.date))
+      .filter((item): item is NonNullable<RosterDay['freeDayStartEvidence']> => item?.clockSource === 'published');
+    if (!evidence.length) return day;
+    if (evidence.some(item => item.clock !== evidence[0].clock || item.code !== evidence[0].code)) return { ...day, freeDayStartEvidence: undefined };
+    return { ...day, freeDayStartEvidence: evidence[0] };
+  }) };
+}
+
+function attachVerifiedFlightRoles(roster: CrewRoster): CrewRoster {
+  return attachPublishedFreeDayTimeZone({ ...roster, days: withRosterClockBasis(roster).days.map(day => ({ ...day,
+    legs: day.legs.map(leg => ({ ...leg, workTypeSource: AIMS_FLIGHT_ROLE_SOURCE })),
+  })) });
 }
 
 
@@ -705,6 +927,7 @@ type TripulationRecord = {
   flightNumber: string;
   crew: CrewMember[];
   leadCcm: CrewMember | null;
+  sourceAmbiguous?: boolean;
 };
 
 function normalizeCrewNameForMatch(value: string): string {
@@ -775,8 +998,7 @@ function parseAimsCrewMembersFromTripulationText(text: string, rosterName: strin
     const role = item[1].toUpperCase() === 'CM' ? 'CCM' : item[1].toUpperCase();
     const name = cleanAimsTripulationCrewName(item[2]);
     const normalized = normalizeCrewNameForMatch(name);
-    const minPartsOk = normalized.split(' ').length >= 2 || ['CP','FO'].includes(role);
-    if (!normalized || normalized.length < 2 || !minPartsOk) continue;
+    if (!normalized || normalized.length < 2) continue;
     const key = `${role}|${normalized}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -784,13 +1006,24 @@ function parseAimsCrewMembersFromTripulationText(text: string, rosterName: strin
       role,
       name,
       order: crew.length,
-      isCurrentCrew: isSameCrewMember(name, rosterName),
+      isCurrentCrew: normalized.split(' ').length >= 2 && isSameCrewMember(name, rosterName),
     });
   }
   return crew;
 }
 
-function parseTripulationRecords(fullText: string, rosterName: string, fallbackYear: number): TripulationRecord[] {
+function parseTripulationRecords(fullText: string, rosterName: string, fallbackYear: number, visualRows?: AimsVisualRow[]): TripulationRecord[] {
+  const visual = leadingCrewVisualRecords(visualRows, fallbackYear);
+  if (visual !== null) {
+    const records = visual.records.map(row => {
+      const crew = row.sourceAmbiguous ? [] : parseAimsCrewMembersFromTripulationText(row.crewText, rosterName);
+      return { date: row.date, flightNumber: row.flightNumber, crew, leadCcm: null, sourceAmbiguous: row.sourceAmbiguous || crew.length === 0 };
+    });
+    // Keep date-first evidence on other pages, never text-fallback a page whose
+    // leading layout was handled (including a page withheld as ambiguous).
+    const legacy = unhandledCrewPageTexts(visualRows, visual.handledPages).flatMap(text => parseTripulationRecords(text, rosterName, fallbackYear));
+    return [...records, ...legacy];
+  }
   const raw = String(fullText || '');
   const sectionMatch = raw.match(/(?:Tripula(?:ç|c)[oõ]es|Tripulacao|Tripula(?:ç|c)[aã]o|Crew\s+List|Crew\s+Complement|Crew\s+Members)([\s\S]*)/i);
   const sectionSource = sectionMatch ? sectionMatch[1] : raw;
@@ -806,7 +1039,7 @@ function parseTripulationRecords(fullText: string, rosterName: string, fallbackY
     .replace(/\s+(?=(?:\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?\s+)?LA\s*\d{3,4}\s+(?:CP|FO|CCM|CC|CM)\b)/gi, '\n')
     .replace(/\n{2,}/g, '\n');
 
-  const lineRegex = /(?:^|\n)\s*(?:(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\s+)?LA\s*(\d{3,4})\s+((?:CP|FO|CCM|CC|CM)\b[\s\S]*?)(?=\n\s*(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+)?LA\s*\d{3,4}\s+(?:CP|FO|CCM|CC|CM)\b|$)/gi;
+  const lineRegex = /(?:^|\n)\s*(?:(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\s+)?LA\s*(\d{3,4})\s+((?:CP|FO|CCM|CC|CM)\b[\s\S]*?)(?=\n\s*(?:\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?\s+)?LA\s*\d{3,4}\s+(?:CP|FO|CCM|CC|CM)\b|$)/gi;
   const records: TripulationRecord[] = [];
   let match: RegExpExecArray | null;
   while ((match = lineRegex.exec(section)) !== null) {
@@ -821,50 +1054,11 @@ function parseTripulationRecords(fullText: string, rosterName: string, fallbackY
     const leadCcm = crew.find((member) => member.role === 'CCM') || null;
     records.push({ date, flightNumber, crew, leadCcm });
   }
-  return records.filter((record, index, all) => all.findIndex((other) => other.date === record.date && normalizeFlightKey(other.flightNumber) === normalizeFlightKey(record.flightNumber)) === index);
+  return records;
 }
 
 function applyTripulationRecords(days: RosterDay[], records: TripulationRecord[], rosterName: string): RosterDay[] {
-  if (!records.length) return days;
-  const byExact = new Map<string, TripulationRecord>();
-  const byDate = new Map<string, TripulationRecord[]>();
-  const byFlight = new Map<string, TripulationRecord>();
-  records.forEach((record) => {
-    const flightKey = normalizeFlightKey(record.flightNumber);
-    if (record.date) {
-      byExact.set(`${record.date}|${flightKey}`, record);
-      const list = byDate.get(record.date) || [];
-      list.push(record);
-      byDate.set(record.date, list);
-    }
-    if (!byFlight.has(flightKey)) byFlight.set(flightKey, record);
-  });
-  return days.map((day) => ({
-    ...day,
-    legs: (day.legs || []).map((leg, legIndex) => {
-      const flightKey = normalizeFlightKey(leg.flightNumber || '');
-      const exact = byExact.get(`${day.date}|${flightKey}`);
-      const fallback = !exact && legIndex === 0 ? byDate.get(day.date)?.find((record) => normalizeFlightKey(record.flightNumber) === flightKey) : undefined;
-      const record = exact || fallback || byFlight.get(flightKey);
-      if (!record) return leg;
-      const crew = record.crew.map((member, index) => ({
-        ...member,
-        order: index,
-        isCurrentCrew: member.isCurrentCrew || isSameCrewMember(member.name, rosterName),
-      }));
-      const leadCcm = crew.find((member) => member.role === 'CCM') || null;
-      const current = crew.find((member) => member.isCurrentCrew) || null;
-      const status = leadCcm && current?.role === 'CCM'
-        ? (Number(leadCcm.order) === Number(current.order) ? 'confirmed' : 'not_applicable')
-        : (leadCcm && isSameCrewMember(leadCcm.name, rosterName) ? 'confirmed' : (leadCcm ? 'pending' : 'pending'));
-      return {
-        ...leg,
-        crew,
-        ccmLead: leadCcm,
-        ccmBonusStatus: status,
-      };
-    }),
-  }));
+  return associateCrewOccurrences(days, records);
 }
 
 function parseAimsRosterFromVisualRows(fullText: string, visualRows: AimsVisualRow[]): CrewRoster | null {
@@ -900,7 +1094,23 @@ function parseAimsRosterFromVisualRows(fullText: string, visualRows: AimsVisualR
     }
   }
 
-  const rescuedDays = rescueAimsAtomicFlightsFromColumns(rescueAimsColumnContinuationFlights(days, columns, header), columns, header);
+  // Uma folga que passa da meia-noite termina impressa no topo da coluna do dia seguinte.
+  columns.forEach((column, index) => {
+    const next = columns[index + 1];
+    if (!next || Math.round((next.dateObj.getTime() - column.dateObj.getTime()) / 86_400_000) !== 1) return;
+    const rest = continuedRestEnd(column.tokens, next.tokens);
+    const day = rest && days.find(item => item.date === column.date && item.pairingCode === rest.code && !item.legs.length
+      && (item.publishedRestWindow?.start ?? rest.start) === rest.start);
+    if (rest && day) day.publishedRestWindow = { start: rest.start, end: rest.end };
+  });
+
+  const evidence = newAimsFlightSourceCoverage('aims_visual');
+  evidence.sourceDates = columns.map(column => aimsSourceDateIso(column.date));
+  const sourceRest = new Map<string, boolean>();
+  for (const column of columns) recordAimsRestBlock(sourceRest, aimsSourceDateIso(column.date), column.literalRest);
+  evidence.sourceRestDates = aimsRestDates(sourceRest);
+  evidence.unresolvedSourceDates = allItems.some(item => isInvalidAimsSourceDateToken(item.str, header.month, header.year));
+  const rescuedDays = rescueAimsAtomicFlightsFromColumns(rescueAimsColumnContinuationFlights(days, columns, header), columns, header, evidence);
   const uniqueDays = dedupeAimsOperationalDays(rescuedDays).sort(compareAimsOperationalDays);
   const crewRecords = parseTripulationRecords(fullText, header.crewName, header.year);
   const daysWithCrew = applyTripulationRecords(uniqueDays, crewRecords, header.crewName);
@@ -915,6 +1125,7 @@ function parseAimsRosterFromVisualRows(fullText: string, visualRows: AimsVisualR
     year: header.year,
     days: daysWithCrew,
     rawText: fullText,
+    aimsFlightSourceCoverage: evidence,
   };
 }
 
@@ -925,6 +1136,7 @@ type AimsVisualColumn = {
   dateObj: Date;
   dayOfWeek: string;
   tokens: string[];
+  literalRest: boolean;
 };
 
 function buildAimsVisualColumns(
@@ -960,7 +1172,6 @@ function buildAimsVisualColumns(
           return centerX >= left && centerX < right;
         })
         .filter(item => item.y < topY - 1)
-        .filter(item => !shouldIgnoreAimsItem(item.str))
         .sort((a, b) => {
           const dy = b.y - a.y;
           if (Math.abs(dy) > 2) return dy;
@@ -968,6 +1179,7 @@ function buildAimsVisualColumns(
         });
 
       const tokens = columnItems
+        .filter(item => !shouldIgnoreAimsItem(item.str))
         .flatMap(item => splitAimsVisualToken(item.str))
         .map(t => t.trim())
         .filter(Boolean)
@@ -981,6 +1193,7 @@ function buildAimsVisualColumns(
         dateObj,
         dayOfWeek: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][dateObj.getDay()],
         tokens,
+        literalRest: literalAimsRestBlock(columnItems.flatMap(item => splitAimsVisualToken(item.str))),
       });
     });
   }
@@ -1076,13 +1289,19 @@ function rescueAimsAtomicFlightsFromColumns(
   days: RosterDay[],
   columns: AimsVisualColumn[],
   header: { base: string; month: number; year: number },
+  coverage?: AimsFlightSourceCoverage,
 ): RosterDay[] {
   const output = [...days];
   const existing = new Set(output.flatMap(day => (day.legs || []).map(leg => `${leg.flightNumber}|${leg.origin}|${leg.destination}|${leg.departureTime}|${leg.arrivalTime}`)));
+  const sourceBlocks = new Set<string>();
 
   for (let i = 0; i < columns.length; i += 1) {
     const column = columns[i];
     const next = columns[i + 1];
+    const sourceDate = aimsSourceDateIso(column.date);
+    const blockKey = JSON.stringify([sourceDate, column.tokens]);
+    const recordSourceBlock = !sourceBlocks.has(blockKey);
+    sourceBlocks.add(blockKey);
     const starts = findAllAimsFlightStarts(column.tokens || []);
     for (const start of starts) {
       const nextStart = starts.find(idx => idx > start) ?? (column.tokens || []).length;
@@ -1093,8 +1312,9 @@ function rescueAimsAtomicFlightsFromColumns(
         if (prefixEnd > 0) segment = [...segment, ...next.tokens.slice(0, prefixEnd)];
       }
       const parsedLegs = parseAimsHumanLegs(segment, header.base).filter(item => isCredibleAimsLeg(item.leg));
+      if (coverage && recordSourceBlock) coverage.occurrences.push({ sourceDate, flightNumber: `LA${column.tokens[start + 1]}`, identity: parsedLegs.length === 1 ? aimsFlightSourceIdentity(sourceDate, parsedLegs[0].leg) : null });
       for (const item of parsedLegs) {
-        const leg = item.leg;
+        const leg = { ...item.leg, aimsSourceDate: sourceDate };
         const legKey = `${leg.flightNumber}|${leg.origin}|${leg.destination}|${leg.departureTime}|${leg.arrivalTime}`;
         if (existing.has(legKey)) continue;
         existing.add(legKey);
@@ -1111,6 +1331,8 @@ function rescueAimsAtomicFlightsFromColumns(
           pairingCode: leg.flightNumber,
           dutyReport,
           dutyDebrief,
+          dutyReportSource: item.reportSource,
+          dutyDebriefSource: item.debriefSource,
           legs: [leg],
           dutyHours: diffHours(dutyReport, dutyDebrief),
           flyingHours: Number(leg.duration) || diffHours(leg.departureTime, leg.arrivalTime),
@@ -1216,7 +1438,7 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
       // um único ParsedDay e perdia a segunda perna quando a chegada estava costurada
       // no dia seguinte por "(...)". O motor canônico por pernas preserva todas as
       // pernas e divide em cards/jornadas somente após calcular a continuidade física.
-      const parsedDays = buildAimsHumanFlightDays(segment, context);
+      const parsedDays = buildAimsHumanFlightDays(segment, { ...context, rawBlock: segment.join(' ') });
       for (const parsedDay of parsedDays) {
         if (parsedDay.legs?.length) output.push(parsedDay);
       }
@@ -1225,11 +1447,11 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
       continue;
     }
 
-    if (isExtraAimsMarker(token) && source[i + 1]?.toUpperCase() === 'LA') {
+    if (isAimsExtraFlightStart(source, i)) {
       const end = findAimsVisualFlightBlockEnd(source, i);
       const leadingIdx = previousUnconsumedAimsClockIndex(source, i, consumedEnd);
       const segment = source.slice(leadingIdx >= 0 ? leadingIdx : i, end);
-      const parsedDays = buildAimsHumanFlightDays(segment, context);
+      const parsedDays = buildAimsHumanFlightDays(segment, { ...context, rawBlock: segment.join(' ') });
       for (const parsedDay of parsedDays) {
         if (parsedDay.legs?.length) output.push(parsedDay);
       }
@@ -1239,7 +1461,7 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
     }
 
     if (token === 'ASB' || token === 'RES') {
-      const end = findAimsVisualActivityBlockEnd(source, i);
+      const end = trimAimsActivityBeforeFlight(source, i, findAimsVisualActivityBlockEnd(source, i));
       const segment = source.slice(i, end);
       output.push(makeAimsHumanRosterDay(context, parseASB(segment), segment.join(' ')));
       i = Math.max(end, i + 1);
@@ -1248,7 +1470,7 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
     }
 
     if (token === 'HSB' || token === 'HSBE') {
-      const end = findAimsVisualActivityBlockEnd(source, i);
+      const end = trimAimsActivityBeforeFlight(source, i, findAimsVisualActivityBlockEnd(source, i));
       const segment = source.slice(i, end);
       output.push(makeAimsHumanRosterDay(context, parseStandby(segment, token === 'HSBE' ? 'HSBE' : 'HSB'), segment.join(' ')));
       i = Math.max(end, i + 1);
@@ -1257,7 +1479,7 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
     }
 
     if (/^(RCFI|CRMBSB|CRMB|CRM|CBF|EMER|MT|C\d{2,3}F)$/.test(token) || isKnownGroundActivity(token)) {
-      const end = findAimsVisualActivityBlockEnd(source, i);
+      const end = trimAimsActivityBeforeFlight(source, i, findAimsVisualActivityBlockEnd(source, i));
       const segment = source.slice(i, end);
       const parsed = /^C\d{2,3}F$/.test(token) || /^(RCFI|CRMBSB|CRMB|CRM|CBF|EMER|MT)$/.test(token)
         ? parseGroundActivity(segment, token)
@@ -1271,18 +1493,21 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
     if (isAimsRestCode(token)) {
       const code = token;
       const type = code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO';
-      output.push(makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null }, code));
+      output.push(makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(source.slice(i, findAimsVisualActivityBlockEnd(source, i)), context.date), publishedRestWindow: capturePublishedRestWindow(source.slice(i, findAimsVisualActivityBlockEnd(source, i))) }, code));
       i += 1;
       consumedEnd = i;
       continue;
     }
 
     if (token === '(...)') {
-      const laIdx = source.slice(i + 1).findIndex((item, localIdx) => String(item || '').toUpperCase() === 'LA' && /^\d{3,4}$/.test(String(source[i + 2 + localIdx] || '')));
-      if (laIdx >= 0) {
-        i = i + 1 + laIdx;
-        continue;
-      }
+      // Skip only the previous duty's stitched arrival. Jumping to the next LA
+      // dropped any ASB/HSB/CRM published between that arrival and the flight.
+      // Its clocks stay available as the next presentation, as before, and an
+      // EXTRA marker right before the flight is left for the flight branch.
+      let end = i + Math.max(1, findAimsContinuationPrefixEnd(source.slice(i)));
+      while (end > i + 1 && isExtraAimsMarker(source[end - 1])) end -= 1;
+      i = end;
+      continue;
     }
 
     i += 1;
@@ -1323,13 +1548,38 @@ function findAimsVisualFlightBlockEnd(tokens: string[], start: number): number {
   return i;
 }
 
+// A complete leading station/clock pair sequence owns its station tokens even
+// when an airport such as REC/CPT/LIS is also a roster code. Outside these two
+// explicit pairs the same token remains an activity boundary.
+function aimsActivityStationWindow(tokens: string[], start: number): { end: number; report: string; release: string } | null {
+  const station = (index: number) => /^[A-Z]{3}$/i.test(String(tokens[index] || ''))
+    && isAimsHumanAirport(tokens[index], '');
+  if (station(start + 1) && isAimsHumanClockToken(tokens[start + 2])
+    && station(start + 3) && isAimsHumanClockToken(tokens[start + 4])) {
+    return { end: start + 5, report: normalizeSimpleTime(tokens[start + 2]), release: normalizeSimpleTime(tokens[start + 4]) };
+  }
+  // Duplicated published slots: clock/clock, station/station, clock/clock.
+  // Require matching duplicates; never choose a convenient revised clock.
+  if (isAimsHumanClockToken(tokens[start + 1]) && tokens[start + 1] === tokens[start + 2]
+    && station(start + 3) && tokens[start + 3] === tokens[start + 4]
+    && isAimsHumanClockToken(tokens[start + 5]) && tokens[start + 5] === tokens[start + 6]) {
+    return { end: start + 7, report: normalizeSimpleTime(tokens[start + 1]), release: normalizeSimpleTime(tokens[start + 5]) };
+  }
+  return null;
+}
+
+function aimsActivityStationPairsEnd(tokens: string[], start: number): number {
+  return aimsActivityStationWindow(tokens, start)?.end || start + 1;
+}
+
 function findAimsVisualActivityBlockEnd(tokens: string[], start: number): number {
   let i = start + 1;
+  const stationPairsEnd = aimsActivityStationPairsEnd(tokens, start);
   while (i < tokens.length) {
     const token = String(tokens[i] || '').toUpperCase();
     const next = String(tokens[i + 1] || '').toUpperCase();
     if (token === 'LA' && /^\d{3,4}$/.test(next)) break;
-    if (i > start && isAimsVisualStandaloneBoundaryToken(token)) break;
+    if (i >= stationPairsEnd && isAimsVisualStandaloneBoundaryToken(token)) break;
     i += 1;
   }
   return i;
@@ -1499,12 +1749,16 @@ function mergeAimsParsedRosters(primary: CrewRoster, secondary: CrewRoster): Cre
       return;
     }
 
+    // All flight identities are already represented by the primary parser.
+    // Different fallback duty clocks are not evidence of a second journey.
+    if (day.legs?.length) return;
+
     const sameKind = sameDate.some(item => item.type === day.type && (item.dutyReport || '') === (day.dutyReport || '') && (item.dutyDebrief || '') === (day.dutyDebrief || ''));
     if (!sameKind && canUseAimsSecondaryDay(day)) addActivity(day);
   });
 
   const days = dedupeAimsOperationalDays(merged).sort(compareAimsOperationalDays);
-  return { ...primary, days, rawText: primary.rawText || secondary.rawText };
+  return { ...primary, days, rawText: primary.rawText || secondary.rawText, aimsFlightSourceCoverage: mergeAimsFlightSourceCoverage(primary, secondary) };
 }
 
 function aimsDayActivityKey(day: RosterDay): string {
@@ -1587,6 +1841,8 @@ function humanReviewAimsDay(day: RosterDay, homeBase: string): RosterDay | null 
         pairingCode: reparsed.pairingCode,
         dutyReport: reparsed.dutyReport,
         dutyDebrief: reparsed.dutyDebrief,
+        dutyReportSource: reparsed.dutyReportSource || (reparsed.dutyReport ? 'unknown' : 'absent'),
+        dutyDebriefSource: reparsed.dutyDebriefSource || (reparsed.dutyDebrief ? 'unknown' : 'absent'),
         legs: reparsed.legs.filter((leg) => isCredibleAimsLeg(leg)),
         dutyHours: reparsed.dutyHours,
         flyingHours: reparsed.flyingHours,
@@ -1608,6 +1864,8 @@ function humanReviewAimsDay(day: RosterDay, homeBase: string): RosterDay | null 
         pairingCode: reparsed.pairingCode || code,
         dutyReport: reparsed.dutyReport,
         dutyDebrief: reparsed.dutyDebrief,
+        dutyReportSource: reparsed.dutyReportSource || (reparsed.dutyReport ? 'unknown' : 'absent'),
+        dutyDebriefSource: reparsed.dutyDebriefSource || (reparsed.dutyDebrief ? 'unknown' : 'absent'),
         legs: reparsed.legs.filter((leg) => isCredibleAimsLeg(leg)),
         dutyHours: reparsed.dutyHours,
         flyingHours: reparsed.flyingHours,
@@ -1669,6 +1927,8 @@ type AimsLegTimelineItem = {
   arrAbs: number;
   reportAbs: number;
   debriefAbs: number;
+  reportSource: AimsDutyClockSource;
+  debriefSource: AimsDutyClockSource;
   sourceIndex: number;
 };
 
@@ -1698,7 +1958,7 @@ function enforceAimsPhysicalDutyContinuity(days: RosterDay[], roster: CrewRoster
 
 function splitAimsDayIntoPhysicalDutyGroups(day: RosterDay): AimsDutyGroup[] {
   const baseDate = parseAimsRosterDate(day.date);
-  if (!baseDate) return [{ items: (day.legs || []).map((leg, index) => ({ leg, depAbs: minutesOfDay(leg.departureTime), arrAbs: minutesOfDay(leg.arrivalTime), reportAbs: minutesOfDay(day.dutyReport || leg.departureTime), debriefAbs: minutesOfDay(day.dutyDebrief || addClockMinutes(leg.arrivalTime, 30)), sourceIndex: index })), startAbs: minutesOfDay(day.dutyReport || day.legs?.[0]?.departureTime || '00:00'), endAbs: minutesOfDay(day.dutyDebrief || day.legs?.[day.legs.length - 1]?.arrivalTime || '00:00'), notes: [] }];
+  if (!baseDate) return [{ items: (day.legs || []).map((leg, index) => ({ leg, depAbs: minutesOfDay(leg.departureTime), arrAbs: minutesOfDay(leg.arrivalTime), reportAbs: minutesOfDay(day.dutyReport || leg.departureTime), debriefAbs: minutesOfDay(day.dutyDebrief || addClockMinutes(leg.arrivalTime, 30)), reportSource: 'unknown' as const, debriefSource: 'unknown' as const, sourceIndex: index })), startAbs: minutesOfDay(day.dutyReport || day.legs?.[0]?.departureTime || '00:00'), endAbs: minutesOfDay(day.dutyDebrief || day.legs?.[day.legs.length - 1]?.arrivalTime || '00:00'), notes: [] }];
   const timeline = buildAimsLegTimeline(day);
   if (!timeline.length) return [];
 
@@ -1740,11 +2000,16 @@ function buildAimsLegTimeline(day: RosterDay): AimsLegTimelineItem[] {
     while (items.length && depAbs < floor - 90) depAbs += 1440;
     let arrAbs = minutesOfDay(leg.arrivalTime || leg.departureTime || '00:00');
     while (arrAbs < depAbs) arrAbs += 1440;
-    const reportClock = findAimsReportTimeForLeg(day.rawText || '', leg) || (index === 0 ? day.dutyReport : null) || leg.departureTime;
+    const evidence = (leg as FlightLeg & { dutyClockEvidence?: AimsDutyClockEvidence }).dutyClockEvidence;
+    const literalReport = findAimsReportTimeForLeg(day.rawText || '', leg);
+    const reportClock = literalReport || (index === 0 ? day.dutyReport : null) || leg.departureTime;
+    const reportSource: AimsDutyClockSource = literalReport ? evidence?.reportSource === 'published' && evidence.reportTime === literalReport ? 'published' : 'unknown' : index === 0 && day.dutyReport ? day.dutyReportSource || 'unknown' : 'estimated';
     let reportAbs = minutesOfDay(reportClock || leg.departureTime || '00:00');
     while (reportAbs > depAbs) reportAbs -= 1440;
     while (items.length && reportAbs < floor - 12 * 60) reportAbs += 1440;
-    const debriefClock = findAimsDebriefTimeForLeg(day.rawText || '', leg) || (index === (day.legs || []).length - 1 ? day.dutyDebrief : null) || addClockMinutes(leg.arrivalTime, 30);
+    const literalDebrief = findAimsDebriefTimeForLeg(day.rawText || '', leg);
+    const debriefClock = literalDebrief || (index === (day.legs || []).length - 1 ? day.dutyDebrief : null) || addClockMinutes(leg.arrivalTime, 30);
+    const debriefSource: AimsDutyClockSource = literalDebrief ? evidence?.debriefSource === 'published' && evidence.debriefTime === literalDebrief ? 'published' : 'unknown' : index === day.legs.length - 1 && day.dutyDebrief ? day.dutyDebriefSource || 'unknown' : 'estimated';
     let debriefAbs = minutesOfDay(debriefClock || leg.arrivalTime || '00:00');
     while (debriefAbs < arrAbs) debriefAbs += 1440;
     const normalizedLeg: FlightLeg = {
@@ -1752,7 +2017,7 @@ function buildAimsLegTimeline(day: RosterDay): AimsLegTimelineItem[] {
       isNextDay: Math.floor(arrAbs / 1440) !== Math.floor(depAbs / 1440) || minutesOfDay(leg.arrivalTime) < minutesOfDay(leg.departureTime),
       duration: Math.round(((arrAbs - depAbs) / 60) * 100) / 100,
     };
-    items.push({ leg: normalizedLeg, depAbs, arrAbs, reportAbs, debriefAbs, sourceIndex: index });
+    items.push({ leg: normalizedLeg, depAbs, arrAbs, reportAbs, debriefAbs, reportSource, debriefSource, sourceIndex: index });
     floor = Math.max(floor, debriefAbs, arrAbs, depAbs);
   });
   return items.sort((a, b) => a.depAbs - b.depAbs || a.sourceIndex - b.sourceIndex);
@@ -1780,6 +2045,8 @@ function makeAimsDutyGroupDay(original: RosterDay, group: AimsDutyGroup | undefi
     pairingCode: first.leg.flightNumber,
     dutyReport: minutesToAimsHumanClock(group.startAbs),
     dutyDebrief: minutesToAimsHumanClock(group.endAbs),
+    dutyReportSource: first.reportSource,
+    dutyDebriefSource: group.endAbs === last.debriefAbs ? last.debriefSource : 'unknown',
     legs,
     dutyHours,
     flyingHours,
@@ -2004,6 +2271,18 @@ function parseAimsRosterLegacy(fullText: string): CrewRoster {
     const dayOfWeekNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
     const dayOfWeek = dayOfWeekNames[dateObj.getDay()];
     
+    // The legacy single-day shape cannot represent several ground duties or
+    // a ground duty plus a flight.
+    // Keep its existing behavior for unmixed columns; split explicit mixed ones
+    // with the same activity/time ownership as the human and visual readers.
+    const tokens = dayContent.split(/\s+/).filter(Boolean).filter(token => !WEEKDAY_TOKENS.has(token.toUpperCase()));
+    const activityCount = tokens.filter(token => AIMS_HUMAN_ACTIVITY_CODE.test(token.toUpperCase())).length;
+    if (activityCount > 1 || (activityCount > 0
+      && tokens.some((token, index) => token.toUpperCase() === 'LA' && /^\d{3,4}$/.test(tokens[index + 1] || '')))) {
+      days.push(...parseAimsHumanBlock(tokens, { date: dateFormatted, dayOfWeek, dateObj, base, rawBlock: dayContent }));
+      continue;
+    }
+
     // Parse the day content
     const parsed = parseDayContent(dayContent, base);
     
@@ -2014,6 +2293,8 @@ function parseAimsRosterLegacy(fullText: string): CrewRoster {
       pairingCode: parsed.pairingCode,
       dutyReport: parsed.dutyReport,
       dutyDebrief: parsed.dutyDebrief,
+      ...(parsed.dutyReportSource ? { dutyReportSource: parsed.dutyReportSource } : {}),
+      ...(parsed.dutyDebriefSource ? { dutyDebriefSource: parsed.dutyDebriefSource } : {}),
       legs: parsed.legs,
       dutyHours: parsed.dutyHours,
       flyingHours: parsed.flyingHours,
@@ -2042,10 +2323,14 @@ function parseAimsRosterLegacy(fullText: string): CrewRoster {
 }
 
 interface ParsedDay {
+  freeDayStartEvidence?: RosterDay['freeDayStartEvidence'];
+  publishedRestWindow?: RosterDay['publishedRestWindow'];
   type: RosterDay['type'];
   pairingCode: string;
   dutyReport: string | null;
   dutyDebrief: string | null;
+  dutyReportSource?: AimsDutyClockSource;
+  dutyDebriefSource?: AimsDutyClockSource;
   legs: FlightLeg[];
   dutyHours: number | null;
   flyingHours: number | null;
@@ -2240,6 +2525,15 @@ function isExtraAimsMarker(token: string): boolean {
   return value === '[EXTRA]' || value === 'EXTRA' || value === 'PS' || value === 'PAX' || value === 'PASSAGEIRO';
 }
 
+function isAimsExtraFlightStart(tokens: string[], index: number): boolean {
+  if (!isExtraAimsMarker(tokens[index])) return false;
+  let next = index + 1;
+  while (isExtraAimsMarker(tokens[next])) next += 1;
+  if (isAimsHumanClockToken(tokens[next])) next += 1;
+  while (isExtraAimsMarker(tokens[next])) next += 1;
+  return String(tokens[next] || '').toUpperCase() === 'LA' && /^\d{3,4}$/.test(tokens[next + 1] || '');
+}
+
 
 function isKnownGroundActivity(token: string): boolean {
   return isKnownRosterCode(token);
@@ -2274,6 +2568,8 @@ function parseGroundActivity(lines: string[], code: string): ParsedDay {
     pairingCode: canonicalCode,
     dutyReport: startTime,
     dutyDebrief: endTime,
+    dutyReportSource: window.startSource,
+    dutyDebriefSource: window.endSource,
     legs: [],
     dutyHours,
     flyingHours: 0,
@@ -2282,7 +2578,9 @@ function parseGroundActivity(lines: string[], code: string): ParsedDay {
   };
 }
 
-function collectDutyWindow(lines: string[]): { start: string | null; end: string | null } {
+function collectDutyWindow(lines: string[]): { start: string | null; end: string | null; startSource: AimsDutyClockSource; endSource: AimsDutyClockSource } {
+  const published = aimsActivityStationWindow(lines, 0);
+  if (published) return { start: published.report, end: published.release, startSource: 'published', endSource: 'published' };
   const airports = new Set(['BSB','GRU','CGH','VCP','NAT','MCZ','FOR','CNF','PMW','FLN','MAB','CPV','GYN','JPA','EZE','VIX','SSA','GIG','SDU','REC','AJU','BEL','SLZ','CGB','POA','CUR']);
   const tokens = lines.map(line => String(line || '').trim()).filter(Boolean);
   const stationTimes: string[] = [];
@@ -2291,17 +2589,18 @@ function collectDutyWindow(lines: string[]): { start: string | null; end: string
       stationTimes.push(normalizeSimpleTime(tokens[i + 1]));
     }
   }
-  if (stationTimes.length >= 2) return { start: stationTimes[0], end: stationTimes[stationTimes.length - 1] };
+  if (stationTimes.length >= 2) return { start: stationTimes[0], end: stationTimes[stationTimes.length - 1], startSource: 'published', endSource: 'published' };
 
+  if (bareActivityStartIsAmbiguous(tokens)) return { start: null, end: null, startSource: 'unknown', endSource: 'unknown' };
   const times = collectTimes(tokens).filter(time => !looksLikeDuration(time));
-  if (!times.length) return { start: null, end: null };
+  if (!times.length) return { start: null, end: null, startSource: 'absent', endSource: 'absent' };
   const start = times[0];
   let end = times[1] || times[0];
   for (const candidate of times.slice(1)) {
     const h = diffHours(start, candidate);
     if (h >= 0.25 && h <= 14) end = candidate;
   }
-  return { start, end };
+  return { start, end, startSource: 'published', endSource: times.length >= 2 ? 'published' : 'estimated' };
 }
 
 function collectTimes(lines: string[]): string[] {
@@ -2321,6 +2620,21 @@ function collectAllClockTokens(lines: string[]): string[] {
     }
   }
   return output;
+}
+
+// Station-less ("bare") activity clocks have no provenance of their own. The only candidate start is
+// the first clock after the code; when it matches the legacy duration list it may be a duration
+// column or the start, and nothing in the text proves which. The window is then unresolved: no clock
+// is inferred as start (no 06:00) and no later clock is promoted to the published start (no 09:00).
+// Sources are 'unknown' because clocks exist but cannot be attributed; rawText keeps every original
+// clock, and a station/time window ("HSB BSB 06:00 BSB 09:00") is never affected.
+function bareActivityStartIsAmbiguous(tokens: string[]): boolean {
+  const first = tokens.join(' ').match(/\b([01]?\d|2[0-3]):[0-5]\d(?:\(\+1\))?\b/)?.[0];
+  return Boolean(first) && looksLikeDuration(normalizeSimpleTime(first!));
+}
+
+function unresolvedActivityWindow(type: ParsedDay['type'], pairingCode = ''): ParsedDay {
+  return { type, pairingCode, dutyReport: null, dutyDebrief: null, dutyReportSource: 'unknown', dutyDebriefSource: 'unknown', legs: [], dutyHours: null, flyingHours: 0, isNextDay: false, hotel: null };
 }
 
 function normalizeSimpleTime(time: string): string {
@@ -2363,10 +2677,11 @@ function sliceOwnActivityLines(lines: string[], code: string): string[] {
   const normalizedCode = String(code || '').toUpperCase();
   let startIdx = tokens.findIndex((token) => token.toUpperCase() === normalizedCode || token.toUpperCase().startsWith(normalizedCode));
   if (startIdx < 0) startIdx = 0;
+  const stationPairsEnd = aimsActivityStationPairsEnd(tokens, startIdx);
   const output: string[] = [];
   for (let i = startIdx; i < tokens.length; i++) {
     const token = tokens[i].toUpperCase();
-    if (i > startIdx && isActivityBoundaryToken(token)) break;
+    if (i >= stationPairsEnd && isActivityBoundaryToken(token)) break;
     output.push(tokens[i]);
   }
   return output.length ? output : tokens;
@@ -2408,6 +2723,8 @@ function parseReserveOrStandbyActivationDay(lines: string[], activationType: 'HS
     pairingCode: activationType,
     dutyReport,
     dutyDebrief,
+    dutyReportSource: activation.dutyReport ? activation.dutyReportSource || 'unknown' : flight.dutyReportSource || 'unknown',
+    dutyDebriefSource: flight.dutyDebrief ? flight.dutyDebriefSource || 'unknown' : activation.dutyDebriefSource || 'unknown',
     dutyHours,
     flyingHours: flight.flyingHours,
     isNextDay: Boolean(flight.isNextDay || (dutyReport && dutyDebrief && minutesOfDay(dutyDebrief) <= minutesOfDay(dutyReport))),
@@ -2419,16 +2736,22 @@ function parseStandby(lines: string[], type: 'HSB' | 'HSBE'): ParsedDay {
   // HSB/HSBE deve usar apenas o bloco do próprio código.
   // Quando HSB e ASB aparecem no mesmo dia, a reserva não pode herdar horário do sobreaviso.
   const ownLines = sliceOwnActivityLines(lines, type);
-  const times = collectAllClockTokens(ownLines);
+  const published = aimsActivityStationWindow(ownLines, 0);
+  if (!published && bareActivityStartIsAmbiguous(ownLines)) return unresolvedActivityWindow(type);
+  const times = published ? [published.report, published.release] : collectAllClockTokens(ownLines);
   const uniqueTimes = Array.from(new Set(times));
 
   const startTime = uniqueTimes[0] || null;
-  let endTime: string | null = uniqueTimes.find((time) => time !== startTime) || null;
+  let endTime: string | null = published && published.release !== startTime ? published.release : uniqueTimes.find((time) => time !== startTime) || null;
+  let endSource: AimsDutyClockSource = endTime ? 'published' : 'absent';
 
   // Para sobreaviso, se o PDF não trouxe fim legível e existe uma próxima programação
   // no mesmo dia, usar o início dela como fim provável do HSB. Se não houver, a UI
   // ainda consegue mostrar estimativa conservadora de 3h sem afetar diárias.
-  if (startTime && !endTime) endTime = findNextActivityStartAfter(lines, type, startTime);
+  if (startTime && !endTime) {
+    endTime = findNextActivityStartAfter(lines, type, startTime);
+    if (endTime) endSource = 'estimated';
+  }
 
   let dutyHours: number | null = null;
   if (startTime && endTime) dutyHours = diffHours(startTime, endTime);
@@ -2438,6 +2761,8 @@ function parseStandby(lines: string[], type: 'HSB' | 'HSBE'): ParsedDay {
     pairingCode: '',
     dutyReport: startTime,
     dutyDebrief: endTime,
+    dutyReportSource: startTime ? 'published' : 'absent',
+    dutyDebriefSource: endSource,
     legs: [],
     dutyHours,
     flyingHours: 0,
@@ -2464,11 +2789,13 @@ function parseCRM(lines: string[]): ParsedDay {
   
   let startTime: string | null = null;
   let endTime: string | null = null;
+  let endSource: AimsDutyClockSource = 'absent';
   
   if (times.length >= 2) {
     const uniqueTimes = Array.from(new Set(times));
     startTime = uniqueTimes[0];
     endTime = uniqueTimes[1] || uniqueTimes[0];
+    endSource = uniqueTimes.length >= 2 ? 'published' : 'estimated';
     for (const candidate of uniqueTimes.slice(1)) {
       const [sh, sm] = startTime.split(':').map(Number);
       const [eh, em] = candidate.split(':').map(Number);
@@ -2492,6 +2819,8 @@ function parseCRM(lines: string[]): ParsedDay {
     pairingCode: findRosterCodes(lines.join(' '))[0] || '',
     dutyReport: startTime,
     dutyDebrief: endTime,
+    dutyReportSource: startTime ? 'published' : 'absent',
+    dutyDebriefSource: endSource,
     legs: [],
     dutyHours,
     flyingHours: 0,
@@ -2505,19 +2834,24 @@ function parseASB(lines: string[]): ParsedDay {
   // Se o PDF repetir o início como fim ou não trouxer o fim, a regra operacional do
   // CrewCheck é considerar 6h de reserva a partir do início.
   const ownLines = sliceOwnActivityLines(lines, 'ASB');
-  const times = collectAllClockTokens(ownLines);
+  const published = aimsActivityStationWindow(ownLines, 0);
+  if (!published && bareActivityStartIsAmbiguous(ownLines)) return unresolvedActivityWindow('ASB');
+  const times = published ? [published.report, published.release] : collectAllClockTokens(ownLines);
   const uniqueTimes = Array.from(new Set(times));
 
   const startTime = uniqueTimes[0] || null;
-  let endTime: string | null = null;
+  // Repeated start slots do not prove a release; retain the existing labelled
+  // estimate instead of promoting the repeated clock to a published end.
+  let endTime: string | null = published && published.release !== startTime ? published.release : null;
+  let endSource: AimsDutyClockSource = endTime ? 'published' : 'absent';
 
-  if (startTime) {
+  if (startTime && !endTime) {
     for (const candidate of uniqueTimes.slice(1)) {
       if (candidate === startTime) continue;
       const diff = diffHours(startTime, candidate) * 60;
-      if (diff >= 30 && diff <= 12 * 60) endTime = candidate;
+      if (diff >= 30 && diff <= 12 * 60) { endTime = candidate; endSource = 'published'; }
     }
-    if (!endTime || endTime === startTime) endTime = addClockMinutes(startTime, 6 * 60);
+    if (!endTime || endTime === startTime) { endTime = addClockMinutes(startTime, 6 * 60); endSource = 'estimated'; }
   }
 
   let dutyHours: number | null = null;
@@ -2528,6 +2862,8 @@ function parseASB(lines: string[]): ParsedDay {
     pairingCode: '',
     dutyReport: startTime,
     dutyDebrief: endTime,
+    dutyReportSource: startTime ? 'published' : 'absent',
+    dutyDebriefSource: endSource,
     legs: [],
     dutyHours,
     flyingHours: 0,

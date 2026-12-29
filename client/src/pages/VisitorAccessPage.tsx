@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Building2, CalendarDays, KeyRound, LifeBuoy, Loader2, LogOut, Map, MessageCircle, Plane, Send, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import '../visitor-v13-8.css';
+import VisitorPasswordField from '@/components/visitor/VisitorPasswordField';
+import { visitorAccessError, VISITOR_PASSWORD_MIN, VISITOR_PASSWORD_MAX } from '@/lib/visitorAccessUi';
+import './visitor-access.css';
 
 type VisitorData = {
   visitor: { displayName: string; permissions: Record<string, boolean> };
@@ -10,13 +13,16 @@ type VisitorData = {
   stays?: any[];
 };
 
-async function visitorRequest(path: string, init?: RequestInit) {
+const ACCESS_HEADER = 'x-crewcheck-visitor-access';
+
+async function visitorRequest(path: string, init?: RequestInit, onAccess?: (key: string) => void) {
   const response = await fetch(path, { credentials: 'include', cache: 'no-store', ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
   const payload = await response.json().catch(() => null);
   if (!response.ok || !payload?.ok) {
     const error = Object.assign(new Error(payload?.message || 'Não foi possível concluir.'), { status: response.status, payload });
     throw error;
   }
+  onAccess?.(response.headers.get(ACCESS_HEADER) || '');
   return payload;
 }
 
@@ -49,95 +55,183 @@ export default function VisitorAccessPage() {
   const [ownerPublicId, setOwnerPublicId] = useState('');
   const [owners, setOwners] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
+  const accessPending = useRef(false);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'roster' | 'hotels' | 'map' | 'chat' | 'emergency'>('roster');
   const [helpMessage, setHelpMessage] = useState('');
   const [chat, setChat] = useState<any>(null);
   const [chatMessage, setChatMessage] = useState('');
+  const chatPending = useRef(false);
+  const visitorSession = useRef(0);
+  /** Names the visitor and owner on screen. The server gives it with the data and checks it in each request. */
+  const accessKey = useRef('');
   const t = copy[browserLocale()];
 
+  /** Every way in or out of an access starts here: nothing of the previous one, nor its late answers, survives. */
+  function beginSession() {
+    visitorSession.current += 1;
+    chatPending.current = false; accessKey.current = '';
+    setChat(null); setChatMessage(''); setHelpMessage(''); setData(null); setBusy(false);
+    return visitorSession.current;
+  }
+  const isCurrent = (session: number) => session === visitorSession.current;
+
+  function expireSession() {
+    beginSession(); setMode('login');
+    setError('Seu acesso de visitante expirou. Entre novamente.');
+  }
+
+  /** The cookie is shared by every tab: the server refuses the request if it now belongs to another access. */
+  async function boundRequest(path: string, init: RequestInit = {}) {
+    if (!accessKey.current) throw Object.assign(new Error('Não foi possível confirmar este acesso. Atualize a página. Nada foi enviado.'), { status: 409 });
+    return visitorRequest(path, { ...init, headers: { [ACCESS_HEADER]: accessKey.current } });
+  }
+
+  async function requestFailed(session: number, reason: any, fallback: string) {
+    if (!isCurrent(session)) return;
+    if (reason?.status === 401) { expireSession(); return; }
+    toast.error(reason instanceof Error ? reason.message : fallback);
+    if (reason?.payload?.code !== 'VISITOR_ACCESS_CHANGED') return;
+    const next = beginSession(); setMode('loading');
+    if (!await loadPortal() && isCurrent(next)) setMode('login');
+  }
+
   async function loadPortal() {
+    const session = visitorSession.current;
     try {
-      const result = await visitorRequest('/api/platform/visitor/data');
-      setData(result);
+      let key = '';
+      const result = await visitorRequest('/api/platform/visitor/data', undefined, (value) => { key = value; });
+      if (!isCurrent(session)) return true;
+      accessKey.current = key; setData(result);
       const allowed = result?.visitor?.permissions || {};
       setTab(allowed.roster ? 'roster' : allowed.hotels ? 'hotels' : allowed.map ? 'map' : allowed.chat ? 'chat' : 'emergency');
       setMode('portal'); setError(''); return true;
     }
-    catch { return false; }
+    catch { return !isCurrent(session); }
   }
 
   useEffect(() => {
+    const session = beginSession();
     loadPortal().then(async (active) => {
-      if (active) return;
+      if (active || !isCurrent(session)) return;
       if (!token) { setMode('login'); return; }
       try {
         const info = await visitorRequest(`/api/platform/visitor/invite?token=${encodeURIComponent(token)}`);
+        if (!isCurrent(session)) return;
         setInvite(info.visitor); setEmail(info.visitor.email || ''); setMode('accept');
       } catch (reason) {
+        if (!isCurrent(session)) return;
         setError(reason instanceof Error ? reason.message : 'Convite inválido.'); setMode('login');
       }
     });
+    return () => { visitorSession.current += 1; };
   }, [token]);
 
   async function accept() {
-    if (newPassword.length < 10) { setError('A nova senha precisa ter pelo menos 10 caracteres.'); return; }
-    setBusy(true); setError('');
+    if (accessPending.current) return;
+    if (newPassword.length < VISITOR_PASSWORD_MIN || newPassword.length > VISITOR_PASSWORD_MAX) { setError('Use de 10 a 256 caracteres na nova senha.'); return; }
+    const session = beginSession();
+    accessPending.current = true; setBusy(true); setError('');
     try {
       await visitorRequest('/api/platform/visitor/accept', { method: 'POST', body: JSON.stringify({ token, email, temporaryPassword, newPassword }) });
-      await loadPortal();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível aceitar o convite.'); }
-    finally { setBusy(false); }
+      if (!isCurrent(session)) return;
+      setTemporaryPassword(''); setNewPassword('');
+      if (!await loadPortal()) setError('Convite aceito. Entre novamente para abrir os dados compartilhados.');
+    } catch (reason) { if (isCurrent(session)) setError(visitorAccessError(reason)); }
+    finally { accessPending.current = false; if (isCurrent(session)) setBusy(false); }
   }
 
   async function login() {
-    setBusy(true); setError('');
+    if (accessPending.current) return;
+    const session = beginSession();
+    accessPending.current = true; setBusy(true); setError('');
     try {
       await visitorRequest('/api/platform/visitor/login', { method: 'POST', body: JSON.stringify({ email, password, ownerPublicId }) });
-      await loadPortal();
+      if (!isCurrent(session)) return;
+      setPassword('');
+      if (!await loadPortal()) setError('Sessão iniciada. Tente abrir novamente os dados compartilhados.');
     } catch (reason: any) {
+      if (!isCurrent(session)) return;
       if (reason?.payload?.code === 'OWNER_SELECTION_REQUIRED') setOwners(reason.payload.owners || []);
-      setError(reason instanceof Error ? reason.message : 'Não foi possível entrar.');
-    } finally { setBusy(false); }
+      setError(visitorAccessError(reason));
+    } finally { accessPending.current = false; if (isCurrent(session)) setBusy(false); }
   }
 
   async function logout() {
-    await visitorRequest('/api/platform/visitor/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
-    setData(null); setMode('login');
+    if (accessPending.current) return;
+    const session = beginSession();
+    setMode('login'); setError('');
+    // Hold the next login until the server answers: a late sign-out would end it.
+    accessPending.current = true; setBusy(true);
+    const controller = new AbortController(), timer = window.setTimeout(() => controller.abort(), 10_000);
+    try { await visitorRequest('/api/platform/visitor/logout', { method: 'POST', body: '{}', signal: controller.signal }); }
+    catch { if (isCurrent(session)) setError('Não foi possível confirmar a saída no servidor. Neste aparelho, abra a página e saia de novo quando houver conexão.'); }
+    finally { window.clearTimeout(timer); accessPending.current = false; if (isCurrent(session)) setBusy(false); }
   }
 
   async function emergency() {
     if (!confirm('Enviar um pedido de ajuda ao titular agora?')) return;
+    const session = visitorSession.current;
     setBusy(true);
     const location = await new Promise<{ latitude?: number; longitude?: number }>((resolve) => {
       if (!navigator.geolocation) return resolve({});
       navigator.geolocation.getCurrentPosition((position) => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude }), () => resolve({}), { timeout: 8000, maximumAge: 60_000 });
     });
+    // The person confirmed the request as this visitor, not as whoever enters next.
+    if (!isCurrent(session)) return;
     try {
-      const result = await visitorRequest('/api/platform/visitor/emergency', { method: 'POST', body: JSON.stringify({ message: helpMessage, ...location }) });
+      const result = await boundRequest('/api/platform/visitor/emergency', { method: 'POST', body: JSON.stringify({ message: helpMessage, ...location }) });
+      if (!isCurrent(session)) return;
       toast.success(result.message); setHelpMessage('');
-    } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível enviar.'); }
-    finally { setBusy(false); }
+    } catch (reason) { await requestFailed(session, reason, 'Não foi possível enviar.'); }
+    finally { if (isCurrent(session)) setBusy(false); }
   }
 
   async function openChat() {
     setTab('chat');
-    try { setChat(await visitorRequest('/api/platform/visitor/chat')); }
-    catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível abrir o chat.'); }
+    const session = visitorSession.current;
+    try {
+      const result = await boundRequest('/api/platform/visitor/chat');
+      if (isCurrent(session)) setChat(result);
+    } catch (reason) { await requestFailed(session, reason, 'Não foi possível abrir o chat.'); }
   }
 
   async function sendChatMessage() {
-    if (!chatMessage.trim()) return;
-    setBusy(true);
+    if (!chatMessage.trim() || chatPending.current) return;
+    const sent = chatMessage, session = visitorSession.current;
+    chatPending.current = true; setBusy(true);
     try {
-      setChat(await visitorRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: chatMessage }) }));
-      setChatMessage('');
-    } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'Não foi possível enviar.'); }
-    finally { setBusy(false); }
+      const result = await boundRequest('/api/platform/visitor/chat', { method: 'POST', body: JSON.stringify({ message: sent }) });
+      if (!isCurrent(session)) return;
+      setChat(result);
+      // Text typed while this message was leaving is a new draft: keep it.
+      setChatMessage((current) => current === sent ? '' : current);
+    } catch (reason) { await requestFailed(session, reason, 'Não foi possível enviar.'); }
+    finally { if (isCurrent(session)) { chatPending.current = false; setBusy(false); } }
   }
 
   if (mode === 'loading') return <main className="cv-public"><section className="cv-state"><Loader2 className="cv-spin"/><h1>CrewCheck</h1></section></main>;
-  if (mode === 'accept' || mode === 'login') return <main className="cv-public cv-access"><header className="cv-brand"><span><Plane/></span><div><strong>CrewCheck</strong><small>{t.title}</small></div></header><section className="cv-auth"><ShieldCheck/><h1>{mode === 'accept' ? t.invite : t.login}</h1><p>{mode === 'accept' ? `Olá, ${invite?.displayName || ''}. Defina uma senha pessoal no primeiro acesso.` : 'Use os dados do convite enviado pelo CrewCheck.'}</p>{error && <div className="cv-inline-error"><AlertTriangle/>{error}</div>}<label><span>{t.email}</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} readOnly={mode === 'accept'}/></label>{mode === 'accept' ? <><label><span>{t.temporary}</span><input type="password" value={temporaryPassword} onChange={(event) => setTemporaryPassword(event.target.value)}/></label><label><span>{t.next}</span><input type="password" minLength={10} value={newPassword} onChange={(event) => setNewPassword(event.target.value)}/></label><button onClick={accept} disabled={busy || !temporaryPassword || newPassword.length < 10}>{busy ? <Loader2 className="cv-spin"/> : <KeyRound/>}{t.invite}</button></> : <><label><span>{t.password}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)}/></label>{owners.length > 1 && <label><span>{t.owner}</span><select value={ownerPublicId} onChange={(event) => setOwnerPublicId(event.target.value)}><option value="">Selecione</option>{owners.map((owner) => <option key={owner.publicId} value={owner.publicId}>{owner.displayName} · {owner.publicId}</option>)}</select></label>}<button onClick={login} disabled={busy || !email || !password || (owners.length > 1 && !ownerPublicId)}>{busy ? <Loader2 className="cv-spin"/> : <KeyRound/>}{t.login}</button></>}</section></main>;
+  if (mode === 'accept' || mode === 'login') return <main className="cv-public cv-access">
+    <header className="cv-brand"><span><Plane/></span><div><strong>CrewCheck</strong><small>{t.title}</small></div></header>
+    <form className="cv-auth" aria-labelledby="visitor-access-title" aria-busy={busy} onSubmit={(event) => { event.preventDefault(); void (mode === 'accept' ? accept() : login()); }}>
+      <ShieldCheck aria-hidden="true"/><h1 id="visitor-access-title">{mode === 'accept' ? t.invite : t.login}</h1>
+      <p>{mode === 'accept' ? 'Primeiro acesso: use a senha temporária do convite e crie sua senha.' : 'Entre com o e-mail e a senha de visitante.'}</p>
+      {error && <div className="cv-inline-error" role="alert" id="visitor-access-error"><AlertTriangle aria-hidden="true"/>{error}</div>}
+      <label htmlFor="visitor-email"><span>{t.email}</span></label>
+      <input id="visitor-email" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={email} onChange={(event) => setEmail(event.target.value)} readOnly={mode === 'accept'}/>
+      {mode === 'accept' ? <>
+        <VisitorPasswordField id="visitor-temporary" label={t.temporary} value={temporaryPassword} onChange={setTemporaryPassword} autoComplete="current-password"/>
+        <VisitorPasswordField id="visitor-new" label={t.next} value={newPassword} onChange={setNewPassword} autoComplete="new-password" minLength={VISITOR_PASSWORD_MIN} describedBy="visitor-password-rule"/>
+        <small id="visitor-password-rule">De 10 a 256 caracteres. Símbolos são opcionais. Use uma senha exclusiva.</small>
+      </> : <>
+        <VisitorPasswordField id="visitor-password" label={t.password} value={password} onChange={setPassword} autoComplete="current-password"/>
+        {owners.length > 1 && <label><span>{t.owner}</span><select value={ownerPublicId} onChange={(event) => setOwnerPublicId(event.target.value)} required><option value="">Selecione</option>{owners.map((owner) => <option key={owner.publicId} value={owner.publicId}>{owner.displayName} · {owner.publicId}</option>)}</select></label>}
+      </>}
+      <button type="submit" disabled={busy || !email || (mode === 'accept' ? !temporaryPassword || newPassword.length < VISITOR_PASSWORD_MIN : !password || (owners.length > 1 && !ownerPublicId))}>{busy ? <><Loader2 className="cv-spin" aria-hidden="true"/>Aguarde…</> : <><KeyRound aria-hidden="true"/>{mode === 'accept' ? t.invite : t.login}</>}</button>
+      <small>Você verá somente o que o titular autorizar. Este acesso é separado da conta de tripulante.</small>
+      {mode === 'login' && <details><summary>Esqueci a senha de visitante</summary><p>Peça ao titular para reenviar seu convite. A recuperação da conta de tripulante é separada.</p></details>}
+    </form>
+  </main>;
 
   const permissions = data?.visitor.permissions || {};
   const days = data?.roster?.days || [];

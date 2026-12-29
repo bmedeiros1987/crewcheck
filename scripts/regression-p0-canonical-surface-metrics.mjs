@@ -48,8 +48,8 @@ expect(roster.includes('<strong>{rosterSurfaceCounts.days}</strong>'), 'KPI de d
 expect(roster.includes('<strong>{rosterSurfaceCounts.flights}</strong>'), 'KPI de voos da Escala não usa contador canônico.');
 
 expect(
-  home.includes('HourLimitBar title="Jornada regulatória mensal" used={monthlyHours}'),
-  'Carga/Limites precisa rotular totalDutyHours como jornada regulatória, não como programação genérica.',
+  home.includes('<WorkHourBars roster={bundle.roster} compliance={compliance}/>') && fs.readFileSync('client/src/lib/workHourProgress.ts', 'utf8').includes('Total parcial:'),
+  'Carga/Limites deve usar as barras de horas e dizer quando o total é parcial.',
 );
 
 expect(

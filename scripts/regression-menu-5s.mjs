@@ -22,6 +22,15 @@ assert.deepEqual(menu.readMenuFavorites(storage, null, allowed), [], 'anonymous 
 assert.equal(menu.saveMenuFavorites(storage, null, allowed, ['settings']), false, 'anonymous menu must not persist favorites');
 assert.deepEqual(menu.normalizeMenuFavorites(['radar', 'invalid', 'radar', 'roster'], allowed, []), ['radar', 'roster']);
 assert.equal(menu.normalizeMenuFavorites(['cockpit', 'roster', 'radar', 'departure', 'settings', 'hotels'], allowed, []).length, 5);
+// Relatórios left the Menu for Carga de trabalho: a saved shortcut follows it, in its place and only once.
+const withLoad = [...allowed, 'load', 'crewlocker'];
+values.set(menu.menuFavoritesKey('A'), JSON.stringify(['reports']));
+assert.deepEqual(menu.readMenuFavorites(storage, 'A', withLoad), ['load'], 'an only favorite is not lost');
+assert.deepEqual(menu.normalizeMenuFavorites(['radar', 'reports', 'roster', 'load'], withLoad, []), ['radar', 'load', 'roster'], 'the first position is kept');
+assert.deepEqual(menu.normalizeMenuFavorites(['load', 'reports', 'crewlocker'], withLoad, []), ['load', 'crewlocker'], 'CreWallet keeps its id');
+assert.equal(menu.normalizeMenuFavorites(['reports', 'load', ...allowed], withLoad, []).length, 5);
+assert.deepEqual(menu.normalizeMenuFavorites(['reports'], ['reports', 'load'], []), ['reports'], 'an entry still in the Menu is untouched');
+assert.deepEqual(menu.normalizeMenuFavorites(['reports'], allowed, []), []);
 assert.equal(menu.menuEntryMatches('meteorologia', 'Meteorologia', 'METAR e TAF', 'Operação'), true);
 assert.equal(menu.menuEntryMatches('operacao', 'Radar', 'Portão e status', 'Operação'), true, 'search must ignore accents');
 assert.equal(menu.resetMenuFavorites(storage, 'A'), true);
@@ -36,11 +45,13 @@ const preparedMenu = home.slice(menuStart, menuEnd);
 for (const route of [
   'cockpit', 'roster', 'compare', 'departure', 'wakeup', 'weather', 'presentation', 'mycar',
   'radar', 'alerts', 'regulation', 'load', 'emergency', 'import', 'iflight', 'bids', 'map', 'database', 'crewlocker',
-  'perdiem', 'salary', 'crew', 'concierge', 'hotels', 'gyms', 'routine', 'community', 'life',
-  'reports', 'calendar', 'exports', 'plans', 'settings', 'manual', 'guardian', 'support', 'crewlock',
+  'perdiem', 'salary', 'currency', 'crew', 'concierge', 'hotels', 'gyms', 'routine', 'community', 'life',
+  'calendar', 'exports', 'plans', 'settings', 'manual', 'guardian', 'support', 'crewlock',
   'updates', 'maintenance', 'admin',
 ]) assert.match(preparedMenu, new RegExp(`\\['${route}',`), `menu index must keep ${route} discoverable`);
 
+assert.doesNotMatch(preparedMenu, /\['reports',/, 'Relatórios repete Carga de trabalho e sai do índice');
+assert.match(home, /view === 'reports' &&/, 'a tela continua abrindo por link');
 assert.match(preparedMenu, /const groups: Array/);
 assert.match(preparedMenu, /CrewCheckMark className="cz-menu-brandmark"/);
 assert.match(preparedMenu, /Buscar função/);

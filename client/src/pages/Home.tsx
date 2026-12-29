@@ -1,7 +1,76 @@
+import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
+import { formatWeatherNoticeDetails } from '../../../shared/weatherNoticeDetails.mjs';
+import { openStayProgramEditor as editOperationalStay } from '@/lib/stayEditorNavigation';
+import { readStayOperationalProjection, selectCurrentStayOperationalProjection } from '@/lib/stayOperationalProjection';
+import { useDutyMarginPulse } from '@/lib/useDutyMarginPulse';
+import {resolveRegulationProgram,regulationProgramDay} from '@shared/regulationScenarioPrefill.mjs';
+import {cabinSalaryRateReference,cabinSalaryRatePendingScope,pilotSalaryRates} from '@/lib/cabinSalaryRateReference';
+import { EscalaContactButton } from '@/components/EscalaContact';
+import { WorkHourBars } from '@/components/load/WorkHourBars';
+import ConciergeFinancialPreview from '@/components/finance/ConciergeFinancialPreview';
+import {HomeFinancialEstimateProvider} from '@/components/finance/HomeFinancialEstimate';
+import CurrencyCalculator from '@/components/finance/CurrencyCalculator';
+import FinancialHistoryWithoutRoster from '@/components/finance/FinancialHistoryWithoutRoster';
+import {validFinancialDay} from '@/lib/financialHistoryPeriods';
+import {parseFinancialDecimal,projectAllowanceFxRows} from '@shared/financialFx.mjs';
+import {useFinancialFx,FinancialFxSourceControl} from '@/components/finance/FinancialFxProvider';
+import type {FxQuote} from '@/lib/financialFxReference';
+import { AlertRosterNavigation } from '@/components/alerts/AlertRosterNavigation';
+import * as rawNavigationContext from '@/lib/navigationContext';
+import { peekPendingNavigationContext as peekAlertRosterContext } from '@/lib/navigationContext';
+import { isGroundAlertIgnored, GROUND_DISPOSITION_EVENT } from '@/lib/groundAlertDispositions';
+import { gateNoticeRosterEvent, readGateNoticeFromLocation, type GateNoticeTarget } from '@/lib/gateNoticeTarget';
+import { alertRosterOwned } from '@/lib/alertRosterOwnership';
+import { phoneNoticeDue, recordPhoneNotice } from '@/lib/alertPhoneNotice';
+import { AlertCenter } from '@/components/alerts/AlertCenter';
+import { alertAccount, alertDigest, alertIsReviewed, complianceAlertIdentity, ALERT_REVIEW_EVENT } from '@/lib/alertReviewStore';
+import { alertLocale, alertText } from '@/lib/alertExperienceText';
+import { reconcileCrewCheckPulse } from '@/components/pulse/pulseRuntime';
+import { radarFailurePayload, radarAvailabilityLabel, radarFailureKeepsReading } from '@/lib/radarAvailability';
+import { gateQueryDay, gateQuerySuppressed, originFlightDate, radarResultDecision, publishedGateDate, radarSourceEpoch } from '../../../shared/gate-query-day.mjs';
+import { evaluateWeatherObservation, weatherFlightWindow } from '../../../server/weather/critical-observation.mjs';
+import {NotificationCenter,openNotificationSettings} from '@/components/notifications/NotificationCenter';
+import {OperationalBriefing} from '@/components/notifications/OperationalBriefing';
+import {AdminAsaasCheck} from '@/components/admin/AdminAsaasCheck';
+import {ConciergeChannels} from '@/components/concierge/ConciergeChannels';
+import {ConciergeFlightDashboard} from '@/components/concierge/ConciergeFlightDashboard';
+import { conciergeRosterPreview, reduceConciergeStatus } from '@/components/concierge/rosterPreview';
+import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
+import {useFreeDayPostponementReview,type FreeDayPostponementEvaluation} from '@/lib/useFreeDayPostponementReview';
+import FinancialFreeDayComparison from '@/components/finance/FinancialFreeDayComparison';
+import {FreeDaySourceConsent} from '@/components/FreeDaySourceConsent';
+import { FreeDayPostponementAlerts } from '@/components/FreeDayPostponementAlerts';
+import { RosterImportScene } from '@/components/roster/RosterImportScene';
+import { activatePublishedRoster, beginOwnedPlannedImport, loadOwnedPlannedRoster, saveOwnedPlannedRoster, clearOwnedPlannedRoster, isCurrentPlannedRoster, type OwnedPlannedRoster } from '@/lib/plannedRosterStore';
+import { payableReserveHours } from '@/lib/financialReserveCredits';
+import { premiumKmFraction } from '@/lib/salaryKmClock';
+import { airportDistancePoint } from '@/lib/airportDistancePoints';
+import { EQUIPMENT_PAY_LABEL, actBasePay, actEquipmentPay, actSalaryRole } from '@/lib/personalFixedPay';
+import { CHIEF_LEGS_SETTING, CHIEF_MONTHS_SETTING, INSTRUCTION_LEGS_SETTING, flightRole, estimateChiefGratification, estimateInstruction, parseChiefChoices, parseChiefMonths, type ChiefChoices } from '@/lib/chiefGratification';
+import { AbsenceImpact, type AbsenceEstimate } from '@/components/finance/AbsenceImpact';
+import { isAbsenceDay, rosterWithExecutedDays } from '@/lib/absenceImpact';
+import { FlightRolesPanel } from '@/components/finance/FlightRolesPanel';
+import { isCabinChief } from '@/lib/cabinFunction';
+import { readStoredProfileFunction } from '@/lib/actRules';
+import { rememberRosterCrewProfile } from '@/lib/crewProfile';
+import CabinFunctionSetting from '@/components/preferences/CabinFunctionSetting';
+import type { HomeFlightRole } from '@/components/roster/DutyRoleToggle';
+import { assessSalaryActivities } from '@/lib/salaryActivityEvidence';
+import { CanonicalDutyCard, openCanonicalDutyDetails } from '@/components/CanonicalDutyCard';
+import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
+import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
+import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
+import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
+import { useReducer, type ReactNode } from 'react';
+import '@/styles/per-diem-content.css';
+import '@/styles/compact-navigation.css';
+import TextSizeSetting from '@/components/TextSizeSetting';
+import MoneyText from '@/components/MoneyText';
+import { FinancialPrivacyToggle, useFinancialPrivacy, hiddenValue } from '@/components/finance/FinancialPrivacy';
+import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import NotificationSoundSetting from '@/components/pulse/NotificationSoundSetting';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useLocation } from 'wouter';
-import JSZip from 'jszip';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -25,7 +94,7 @@ import {
   Plane,
   Radar,
   Settings,
-  ShieldCheck,
+  Star, ShieldCheck,
   Sun,
   Upload,
   UserRound,
@@ -59,45 +128,100 @@ import {
 } from 'lucide-react';
 import { analyzeCompliance, analyzeDayLoads, getGymRecommendations, getPublishedDutyLimitSummary, type ComplianceResult } from '@/lib/complianceEngine';
 import { parsePDF, type CrewRoster, type FlightLeg, type RosterDay } from '@/lib/pdfParser';
-import { authFetch, getStoredUser, logout } from '@/lib/authClient';
-import { exportReport } from '@/lib/pdfExport';
+import { authFetch, getStoredUser, getToken, logout } from '@/lib/authClient';
+import { captureAuthSession, confirmDeletionOwner, DELETION_MISMATCH_TEXT, DELETION_UNAVAILABLE_TEXT } from '@/lib/authClient';
+import { radarProviderLines } from '@/lib/radarAdminDiagnostics';
+import { exportReport, PdfExportSessionChanged } from '@/lib/pdfExport';
+import { RosterFridgeValidationError } from '@/lib/rosterFridgePdf';
 import { generateICalendar, downloadCalendarFile } from '@/lib/calendarExport';
 import { shareToWhatsApp, shareToTelegram, copyToClipboard, shareExportedPdfNative } from '@/lib/sharing';
 import { buildRoutineSuggestions, defaultRoutineActivities } from '@/lib/routinePlanner';
 import { sendRosterByEmail } from '@/lib/emailClient';
 import { connectGoogleCalendar, syncRosterToGoogleCalendar, loadGoogleCalendarSettings, saveGoogleCalendarSettings, listGoogleCalendars, googleCalendarIntegrationDiagnostics, type GoogleCalendarOption, type GoogleCalendarSettings } from '@/lib/googleCalendarSync';
 import { saveRosterAnalysis, listSavedRosters, openSavedRoster, openActiveRoster, getDatabaseStatus } from '@/lib/databaseClient';
+import { DATABASE_STATUS_MESSAGES } from '@/lib/databaseClient';
+import { announcePendingAccountRosters } from '@/lib/rosterAccountPending';
+import { RosterAccountPendingNotice } from '@/components/roster/RosterAccountPendingNotice';
 import { airportCity } from '@/lib/airports';
+import { MonthMapActions, MonthMapCities } from '@/components/roster/MonthMapPanel';
+import { monthMapPaths } from '@/lib/monthMapPaths';
+import { YearRecap } from '@/components/roster/YearRecap';
+import type { MonthChange } from '@/lib/yearRecap';
 import { buildCanonicalRosterEvents, normalizeRosterDays, selectNextRosterEvent, rosterCounters, type CanonicalRosterEvent } from '@/lib/canonicalRoster';
 import { isOperationalCanonicalEvent } from '@/lib/canonicalRoster';
+import { startInBrasiliaClock, withImportedDocument } from '@/lib/rosterClockBasis';
 import { isSmartDepartureEligible, publishedPresentationOf } from '@/lib/scheduleActivityClassification';
 import { resolveActFinancialRules, resolvePerDiemRule, type AirportPerDiemOverrides, type PerDiemCurrency, type PerDiemRateKey } from '@/lib/financialRules';
+import { SalaryCalculationStatus } from '@/components/finance/SalaryCalculationStatus';
+import { salaryCalculationDiagnostic } from '@/lib/salaryCalculationDiagnostic';
 import FinancialStatementImporter from '@/components/finance/FinancialStatementImporter';
-import { confirmedRateValueAt } from '@/lib/financialStatementLearning';
-import { perDiemSlotAmount, resolveDomesticPerDiemRate } from '@/lib/financialAmounts';
-import { compareRosters, rosterFingerprint, sameRosterPeriod, type ComparableRosterEvent, type RosterChange } from '@/lib/rosterComparison';
-import { classifyAllowanceWindows, freeDayPostponementIndemnity, observedStatementCycle } from '@/lib/compensationPolicy';
-import { financialJourneyGroupKey, rowsForNominalFinancialCompetence } from '@/lib/financialJourneyGrouping';
+import FinancialHistoryExplorer from '@/components/finance/FinancialHistoryExplorer';
+import NextPaymentCard from '@/components/finance/NextPaymentCard';
+import {useSalaryDisplayBasis} from '@/components/finance/SalaryDisplayBasis';
+import { consumeSalaryDsr, salaryDsrReceipt, invalidateSalaryDsrReceipt, observedSalaryFlightSubtotal } from '@/lib/salaryDsrConsumer';
+import {payrollOperationalCoverage} from '@/lib/payrollPaymentComposition';
+import {salaryDisplaySummary,sumSalaryDisplaySummaries} from '@/lib/salaryDisplayBasis';
+import PayrollPaymentCard from '@/components/finance/PayrollPaymentCard';
+import VacationForecast from '@/components/finance/VacationForecast';
+import ThirteenthForecast from '@/components/finance/ThirteenthForecast';
+import SalaryBreakdownChart, { salaryDeductionEvidence } from '@/components/finance/SalaryBreakdownChart';
+import FinancialScreen, {useFinancialScreen} from '@/components/finance/FinancialScreen';
+import { nextAllowancePayment, type NextPayment } from '@/lib/nextFinancialPayment';
+import {createFinancialCalculationCache,financialInputSignature,eraseFinancialCalculationCache} from '@/lib/financialCalculationCache';
+import {eraseDeletedOwnerForecastDrafts} from '@/lib/financialForecastDrafts';
+import {deletedAccountNotice,eraseDeletedAccountRecords,eraseOpenRoster} from '@/lib/deletedAccountRecords';
+import {readMonthlyFinancialSettings} from '@/lib/financialMonthlySettings';
+import {applyMonthlySalaryInputs} from '@/lib/monthlySalaryInputs';
+import PersonalAllowanceReference from '@/components/finance/PersonalAllowanceReference';
+import FinancialActApplicability, { AllowanceMinimumReference } from '@/components/finance/FinancialActApplicability';
+import { readFinancialActApplicability, type FinancialActSnapshot } from '@/lib/financialActApplicability';
+import { financialPresetScope } from '@/lib/payrollProjectionPeriods';
+import { latamSupperReference, resolveLatamCabinAllowanceJourney, resolveAllowanceOccurrenceGeography, resolveSharedAllowanceSlot, summarizeMinimumAllowanceRows, type FinancialActPendingCause, type OwnedAllowanceValue } from '@/lib/sharedAllowanceResolution';
+import { allowanceRowMark, type AllowanceSlot } from '@/lib/latamAllowanceCatalog';
+import FinancialStatementReconciliation from '@/components/finance/FinancialStatementReconciliation';
+import CanonicalForecastCapture from '@/components/finance/CanonicalForecastCapture';
+import { financialRowsInRange, financialWeeks, financialRange, financialDayCoverage, allowanceSourceRange, nominalFinancialDays, type FinancialRange } from '@/lib/financialHistoryPeriods';
+import { rosterDisplayIso, rosterStrictInstant, rosterInstantIso, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
+import { confirmedPerDiemReferencesAt, confirmedPayrollDsrContext, financialRateOwner, confirmedRateAt, confirmedRateValueAt, reviewedPayrollCycleForOperationalMonth, financialRateSession } from '@/lib/financialStatementLearning';
+import { perDiemSlotAmount } from '@/lib/financialAmounts';
+import { comparableRosterEvents, compareRosters, rosterFingerprint, sameRosterPeriod, type ComparableRosterEvent, type RosterChange } from '@/lib/rosterComparison';
+import { allowanceIntervalState, rosterOperationalIso, rosterOperationalDateAt, rosterPresentationBeforeDeparture, taxiPresentationOccurrence, classifyAllowanceWindows, freeDayPostponementIndemnity } from '@/lib/compensationPolicy';
+import { observedAllowancePeriods, rowsInObservedCycle, summarizeForecastRows, summarizeNativeForecastRows, nativeForecastDelta, forecastSummaryValue, aggregateAllowanceEvidence, allowancePendingInRange } from '@/lib/financialForecastPeriods';
+import { classifyBrazilCalendarDate } from '@/lib/brazilNationalHolidays';
+import { financialJourneyGroupKey, rowsForNominalFinancialCompetence, nominalFinancialCompetencePrefix } from '@/lib/financialJourneyGrouping';
 import PlatformCenter from '@/components/platform/PlatformCenter';
-import { getPlatformProfile, getPlatformBilling, savePlatformProfile, syncPlatformRoster, listPlatformStays, updatePlatformStay, findHotelCompanions, gymCheckIn, listGymCrowding, getParkingPosition, saveParkingPosition, deleteParkingPosition, deleteCrewCheckAccount, type CrewCheckLocale, type PlatformProfile } from '@/lib/platformClient';
+import { getConfirmedPlatformProfile, getPlatformProfile, getPlatformBilling, savePlatformProfile, syncPlatformRoster, listPlatformStays, updatePlatformStay, findHotelCompanions, gymCheckIn, listGymCrowding, getParkingPosition, saveParkingPosition, deleteParkingPosition, deleteCrewCheckAccount, type CrewCheckLocale, type PlatformProfile } from '@/lib/platformClient';
+import {TimezoneChoice} from '@/components/preferences/TimezoneChoice';
+import {deviceTimeZone} from '@shared/timezone-choice.mjs';
 import { getCurrentTerms, grantUnlimited, publishTerms } from '@/lib/termsClient';
 import { CREW_HOTEL_CATALOG, type CrewHotelCatalogEntry } from '@/data/crewHotels';
 import { consumePendingRosterFocus, setPendingRosterFocus } from '@/lib/rosterFocus';
 import { buildCrewCheckWatchSnapshot } from '@/lib/watchContext';
+import {savedStayEditorEvent} from '@/lib/stayEditorStore';
+import {stayEditorKey} from '@shared/stay-editor-store.mjs';
+import {setOperationalRadarContext,beginOperationalRadarRead,retainOperationalRadarResponse,originalOperationalRadarSnapshot,readOperationalRadarAdmission} from '@/lib/operationalRadarAdmission';
+import { retainLatestGateEvidence, nextGateUpdateWatermark, type GateSourceUpdate, type GateUpdateWatermark, providerLabel, canonicalFlightId, RADAR_GATE_STALE_MS, MANUAL_GATE_EVENT, manualGateIdentity, flightOperationalDate, gateChangeAlertAllowed, manualGateAccountKey, resolveNextFlightGate, radarSnapshotStorageKey, readCachedRadarForFlight, readManualGate, selectNextFlight } from '@/lib/nextFlightGate';
+import { applyNextFlightToWatchSnapshot } from '@/lib/nextFlightWatch';
+import { manualGateNoticeIdentity, manualGateNoticeScope, claimManualGateNotice } from '@/lib/manualGateNotices';
+import { ManualGateEditor } from '@/components/nextflight/ManualGateEditor';
 import CrewCheckPulse from '@/components/pulse/CrewCheckPulse';
-import { crewCheckNotificationPermission, publishCrewCheckNotice, requestCrewCheckNotificationPermission, setCrewCheckDeviceNotificationsEnabled } from '@/components/pulse/pulseRuntime';
+import { crewCheckNotificationPermission, publishCrewCheckNotice, publishCrewCheckPulse, requestCrewCheckNotificationPermission, setCrewCheckDeviceNotificationsEnabled } from '@/components/pulse/pulseRuntime';
 import ManualRegulationView from '@/components/v1392/ManualRegulationView';
-import { isActionableComplianceAlert } from '@/lib/complianceAlertSemantics';
+import { isActionableComplianceAlert, informationalComplianceDiagnostics } from '@/lib/complianceAlertSemantics';
+import { criticalAlertDays } from '@/lib/rosterListAlerts';
 import '@/components/v1393/weather.css';
 import '@/components/v1394/v1394.css';
 import '@/components/v1399/premium.css';
 
 type ZeroView =
-  | 'cockpit' | 'roster' | 'alerts' | 'departure' | 'settings' | 'maintenance' | 'import' | 'features'
-  | 'radar' | 'weather' | 'perdiem' | 'salary' | 'reports' | 'calendar' | 'exports' | 'routine' | 'database' | 'crew' | 'load' | 'wakeup' | 'hotels' | 'presentation' | 'map' | 'mycar' | 'gyms' | 'iflight' | 'updates' | 'concierge' | 'plans' | 'community' | 'compare' | 'regulation' | 'bids' | 'admin';
+  | 'recap'
+  | 'cockpit' | 'roster' | 'alerts' | 'departure' | 'settings' | 'notifications' | 'maintenance' | 'import' | 'features'
+  | 'currency' | 'radar' | 'weather' | 'perdiem' | 'salary' | 'reports' | 'calendar' | 'exports' | 'routine' | 'database' | 'crew' | 'load' | 'wakeup' | 'hotels' | 'presentation' | 'map' | 'mycar' | 'gyms' | 'iflight' | 'updates' | 'concierge' | 'plans' | 'community' | 'compare' | 'regulation' | 'bids' | 'admin';
 
 type ZeroLeg = {
+  stayWakeup?: { plannedAt: string | null; hotelName: string; apzAt: string | null; timeZone: string };
   id: string;
+  salaryClockKnown?: boolean;
   day: RosterDay;
   leg?: FlightLeg;
   kind: 'flight' | 'stay' | 'duty' | 'journey-rest';
@@ -131,7 +255,8 @@ type ZeroLeg = {
 type BundleState = { roster: CrewRoster; compliance: ComplianceResult | null; source: string };
 type QuickActions = {
   upload: () => void;
-  pdf: () => void;
+  pdf: () => void | Promise<void>;
+  pdfFridge: () => void | Promise<void>;
   ics: () => void;
   whatsapp: () => void;
   telegram: () => void;
@@ -151,10 +276,13 @@ const ADMIN_EMAILS = ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'];
 
 const storage = {
   get(key: string, fallback = '') {
+    const preference=readAccountNotificationSetting(key,fallback);if(preference!==undefined)return preference;
+    if (isFinancialSetting(key)) return readFinancialSetting(key, fallback);
     try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
   },
   set(key: string, value: string) {
-    try { localStorage.setItem(key, value); } catch {}
+    if (isFinancialSetting(key)) return writeFinancialSetting(key, value);
+    try { localStorage.setItem(key, value); return true; } catch { return false; }
   },
 };
 
@@ -375,12 +503,12 @@ function openMonthlyGoogleMap(destinations: Array<AirportMapPoint & { count: num
 }
 
 
-function buildGoogleStaticMonthlyMapUrl(destinations: Array<AirportMapPoint & { count: number }>): string {
+function buildGoogleStaticMonthlyMapUrl(destinations: Array<AirportMapPoint & { count: number }>, segments: Array<{ from: AirportMapPoint; to: AirportMapPoint }>, limit = 18): string {
   const key = mapsBrowserKey();
   if (!key || !destinations.length) return '';
-  const points = destinations.slice(0, 18);
+  const points = destinations.slice(0, limit);
   const markers = points.map((point, index) => `markers=${encodeURIComponent(`color:${index === 0 ? 'blue' : 'red'}|label:${point.code.slice(0, 1)}|${point.lat},${point.lon}`)}`).join('&');
-  const path = points.length > 1 ? `&path=${encodeURIComponent(`color:0x2563ebff|weight:3|${points.map((point) => `${point.lat},${point.lon}`).join('|')}`)}` : '';
+  const path = monthMapPaths(segments).map((value) => `&path=${encodeURIComponent(value)}`).join('');
   return `https://maps.googleapis.com/maps/api/staticmap?size=900x520&scale=2&maptype=roadmap&${markers}${path}&key=${encodeURIComponent(key)}`;
 }
 function buildGoogleStaticRouteMapUrl(origin: string, destination: string, route?: RoutePreviewInfo | null): string {
@@ -925,16 +1053,17 @@ function neutralCompliance(roster: CrewRoster): ComplianceResult {
   } as any;
 }
 
-function actionableComplianceAlerts(compliance: ComplianceResult | null): any[] {
+function actionableComplianceAlerts(compliance: ComplianceResult | null, includeReviewed = false): any[] {
   const source = Array.isArray((compliance as any)?.alerts) ? (compliance as any).alerts : [];
   const seen = new Set<string>();
   return source.filter((alert: any) => {
+    if (!includeReviewed && alert?.reviewIdentity && (alertIsReviewed(alert.reviewIdentity) || isGroundAlertIgnored(alert.reviewIdentity))) return false;
     if (!alert || alert.dismissed || alert.falsePositive || alert.active === false || !isActionableComplianceAlert(alert)) return false;
     const title = String(alert.title || '').trim();
     const description = String(alert.description || '').trim();
     const severity = String(alert.severity || '').toLowerCase();
     if ((!title && !description) || !['error', 'warning'].includes(severity)) return false;
-    const signature = `${severity}|${title}|${description}|${String(alert.legalReference || '')}`;
+    const signature = `${severity}|${alert.code || title}|${alert.date || ''}|${alert.journeyId || ''}|${description}|${String(alert.legalReference || '')}`;
     if (seen.has(signature)) return false;
     seen.add(signature);
     return true;
@@ -1004,61 +1133,42 @@ function saveRoster(roster: CrewRoster, source: string): ComplianceResult {
   return compliance;
 }
 
-type PlannedRosterSnapshot = {
-  roster: CrewRoster;
-  source: string;
-  capturedAt: string;
-  fingerprint: string;
-};
+type PlannedRosterSnapshot = OwnedPlannedRoster;
 
-const PLANNED_ROSTER_STORAGE_KEY = 'crewcheck_planned_roster_snapshot_v1';
-
-function loadPlannedRoster(): PlannedRosterSnapshot | null {
-  try {
-    const parsed = JSON.parse(storage.get(PLANNED_ROSTER_STORAGE_KEY, 'null')) as PlannedRosterSnapshot | null;
-    if (!parsed?.roster || !Array.isArray(parsed.roster.days) || !parsed.roster.days.length) return null;
-    return {
-      ...parsed,
-      source: String(parsed.source || 'Escala planejada'),
-      capturedAt: String(parsed.capturedAt || new Date().toISOString()),
-      fingerprint: String(parsed.fingerprint || rosterFingerprint(parsed.roster)),
-    };
-  } catch {
-    return null;
-  }
+function loadPlannedRoster(): PlannedRosterSnapshot | null { return loadOwnedPlannedRoster(); }
+function savePlannedRoster(roster: CrewRoster, source: string, expectedSession = financialRateSession()): PlannedRosterSnapshot | null {
+  return saveOwnedPlannedRoster(roster, source, expectedSession);
 }
+function clearPlannedRoster(expectedSession = financialRateSession()): boolean { return clearOwnedPlannedRoster(expectedSession); }
 
-function savePlannedRoster(roster: CrewRoster, source: string): PlannedRosterSnapshot {
-  const snapshot: PlannedRosterSnapshot = {
-    roster,
-    source: source || 'Escala planejada',
-    capturedAt: new Date().toISOString(),
-    fingerprint: rosterFingerprint(roster),
-  };
-  storage.set(PLANNED_ROSTER_STORAGE_KEY, JSON.stringify(snapshot));
-  window.dispatchEvent(new CustomEvent('crewcheck:planned-roster-updated', { detail: snapshot }));
-  return snapshot;
-}
-
-function clearPlannedRoster(): void {
-  try { localStorage.removeItem(PLANNED_ROSTER_STORAGE_KEY); } catch {}
-  window.dispatchEvent(new CustomEvent('crewcheck:planned-roster-updated'));
-}
-
-function preservePlannedRosterBeforeImport(current: BundleState, incoming: CrewRoster): PlannedRosterSnapshot | null {
+/** A primeira escala importada do mês é a publicada; as seguintes são a executada.
+ * Cada mês guarda a sua, então importar janeiro não apaga a publicada de dezembro. */
+function preservePlannedRosterBeforeImport(current: BundleState, incoming: CrewRoster, expectedSession: string | null = null): PlannedRosterSnapshot | null {
+  if (!expectedSession || expectedSession !== financialRateSession()) return null;
+  const published = activatePublishedRoster(incoming, expectedSession);
+  if (published) return published;
   const currentHasDays = Array.isArray(current.roster.days) && current.roster.days.length > 0;
   if (!currentHasDays || !sameRosterPeriod(current.roster, incoming)) return loadPlannedRoster();
   if (rosterFingerprint(current.roster) === rosterFingerprint(incoming)) return loadPlannedRoster();
-  const existing = loadPlannedRoster();
-  if (existing && sameRosterPeriod(existing.roster, incoming)) return existing;
-  return savePlannedRoster(current.roster, current.source);
+  return savePlannedRoster(current.roster, current.source, expectedSession);
 }
 
 function currentCompliance(bundle: BundleState) { return bundle.compliance || analyzeSafe(bundle.roster); }
+function reviewableCompliance(compliance: ComplianceResult, roster: CrewRoster) {
+  return { ...compliance, alerts: (compliance.alerts || []).map(alert => ({ ...alert, reviewIdentity: complianceAlertIdentity(alert, roster) })) };
+}
 function currentGym(bundle: BundleState) { try { return getGymRecommendations(bundle.roster); } catch { return []; } }
 
 function buildLegs(roster: CrewRoster): ZeroLeg[] {
-  const normalized = normalizeRosterDays(roster);
+  // Capture salary clock evidence before canonical midnight/arrival fallbacks.
+  // This financial-only annotation never changes regulatory normalization.
+  const clock = (value: unknown) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(value || ''));
+  const clockSourceRoster = { ...roster, days: roster.days.map(day => ({ ...day,
+    legs: (day.legs || []).map(leg => ({ ...leg,
+      salaryClockKnown: clock(leg.departureTime) && clock(leg.arrivalTime),
+    })),
+  })) };
+  const normalized = normalizeRosterDays(clockSourceRoster);
   const canonicalEvents = buildCanonicalRosterEvents(normalized);
 
   const legs = canonicalEvents.map((event): ZeroLeg => {
@@ -1083,6 +1193,7 @@ function buildLegs(roster: CrewRoster): ZeroLeg[] {
         day,
         leg,
         kind: 'flight',
+        salaryClockKnown: anyLeg.salaryClockKnown === true,
         date: d,
         title,
         subtitle,
@@ -1172,29 +1283,94 @@ function projectedFlightQuality(event: ZeroLeg): number {
   return plausibleDuration + hasTimes + hasRoute;
 }
 
-function dedupeProjectedLegs(events: ZeroLeg[]): ZeroLeg[] {
-  const output: ZeroLeg[] = [];
-  const flightIndex = new Map<string, number>();
-  for (const event of events) {
-    if (event.kind !== 'flight') {
-      output.push(event);
-      continue;
-    }
+function dedupeProjectedLegs(events: ZeroLeg[], pendingRotations?: Set<ZeroLeg>): ZeroLeg[] {
+  // Compare intervals only inside this projection. A revised clock must never
+  // become a persistent identity or move a flight's published competence.
+  type Candidate = { index: number; day: string; start: number; end: number; quality: number; timed: boolean };
+  const routes = new Map<string, Candidate[]>();
+  const arrivals = new Map<string, Candidate[]>();
+  const clock = (value?: string | null) => /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(value || ''));
+  events.forEach((event, index) => {
+    if (event.kind !== 'flight') return;
     const key = [
-      dateChip(event.date),
       String(event.flightNumber || '').replace(/\s+/g, '').toUpperCase(),
       String(event.origin || '').toUpperCase(),
       String(event.destination || '').toUpperCase(),
     ].join('|');
-    const existingIndex = flightIndex.get(key);
-    if (existingIndex === undefined) {
-      flightIndex.set(key, output.length);
-      output.push(event);
-      continue;
+    const group = routes.get(key) || [];
+    const start = Date.parse(event.canonical?.startDateTime || '');
+    const end = Date.parse(event.canonical?.endDateTime || '');
+    // A canonical midnight placeholder is not evidence of another departure.
+    const timed = end > start && clock(event.leg?.departureTime) && clock(event.leg?.arrivalTime);
+    const candidate = { index, day: event.canonical?.date || dateChip(event.date), start, end, timed, quality: projectedFlightQuality(event) };
+    group.push(candidate);
+    if (timed && event.destination && event.origin && event.origin !== event.destination) {
+      const incoming = arrivals.get(event.destination) || [];
+      incoming.push(candidate);
+      arrivals.set(event.destination, incoming);
     }
-    if (projectedFlightQuality(event) > projectedFlightQuality(output[existingIndex])) output[existingIndex] = event;
+    routes.set(key, group);
+  });
+  // Only the payroll projection narrows the estimate. Keep the original
+  // schedule (including both published days) available to other consumers.
+  const connections = pendingRotations ? [...arrivals.values()].flat()
+    .filter(leg => events[leg.index].salaryClockKnown !== false)
+    .sort((a, b) => a.start - b.start) : [];
+  const departureDay = (candidate: Candidate) => {
+    const event = events[candidate.index];
+    return rosterInstantIso(new Date(candidate.start), (event as any).operationalTimeZone ?? ROSTER_DISPLAY_TIME_ZONE);
+  };
+  const connectedReturn = (first: Candidate, last: Candidate) => {
+    // Reach the next origin from the previous destination in time order.
+    // An unrelated inbound leg alone cannot establish a second rotation.
+    const reached = new Map([[events[first.index].destination, first.end]]);
+    for (const leg of connections) {
+      if (leg.start >= last.start) break;
+      const { origin, destination } = events[leg.index];
+      if (leg.end > last.start || leg.start < (reached.get(origin) ?? Infinity)) continue;
+      if (destination === events[last.index].origin) return true;
+      reached.set(destination, Math.min(leg.end, reached.get(destination) ?? Infinity));
+    }
+    return false;
+  };
+  const selected = new Set<number>();
+  for (const group of routes.values()) {
+    // Prefer the existing quality ranking for overlapping versions. Disjoint
+    // returns on the same route survive, even on the same published day.
+    const timedRows = group.filter(item => item.timed);
+    const coveredDays = new Set(timedRows.map(item => item.day));
+    const retained: Candidate[] = [];
+    group.sort((a, b) => Number(b.timed) - Number(a.timed) || b.quality - a.quality || (a.timed ? a.start - b.start : 0));
+    for (const item of group) {
+      if (item.timed) {
+        const returns = arrivals.get(events[item.index].origin);
+        const duplicate = retained.some(other => {
+          if (item.start < other.end && other.start < item.end) return true;
+          const [first, last] = item.start < other.start ? [item, other] : [other, item];
+          if (!pendingRotations) {
+            return item.day === other.day && !returns?.some(leg => leg.start >= first.end && leg.end <= last.start);
+          }
+          // APZ before midnight can put two different publication dates on
+          // the same operational departure day. Never compare UTC slices.
+          if (item.day !== other.day && departureDay(item) !== departureDay(other)) return false;
+          if (connectedReturn(first, last)) return false;
+          pendingRotations.add(events[other.index]);
+          return true;
+        });
+        if (duplicate) continue;
+        retained.push(item);
+      } else {
+        // Preserve at most one incomplete row if this day has no timed source.
+        if (coveredDays.has(item.day)) continue;
+        const leg = events[item.index].leg;
+        if (timedRows.some(flight => (clock(leg?.departureTime) && flight.start === item.start) ||
+          (clock(leg?.arrivalTime) && flight.end === item.end))) continue;
+        coveredDays.add(item.day);
+      }
+      selected.add(item.index);
+    }
   }
-  return output;
+  return events.filter((event, index) => event.kind !== 'flight' || selected.has(index));
 }
 
 function eventStartDateTime(event: ZeroLeg): Date {
@@ -1206,6 +1382,7 @@ function eventEndDateTime(event: ZeroLeg): Date {
 function isOperationalEvent(event: ZeroLeg) {
   if (event.placeholder) return false;
   if (event.canonical && !isOperationalCanonicalEvent(event.canonical)) return false;
+  if (event.kind !== 'flight' && isAbsenceDay(event.day)) return false;
   const code = `${event.flightNumber} ${(event.day as any)?.type || ''} ${(event.day as any)?.pairingCode || ''}`.toUpperCase();
   if (/(^|\s)(DO|DOF|DOP|OFF|FOLGA|FÉRIAS|FERIAS|EAD)(\s|$)/.test(code)) return false;
   if (code.includes('SOBREAVISO') && !/(VOO|RESERVA|ACION|CHAMAD|LA\d+)/.test(code)) return false;
@@ -1376,7 +1553,7 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
   useEffect(() => {
     if (mapsMode !== 'driving') { setMonitor(null); return; }
     const presentationAt = eventClockDate(event, event.presentation);
-    if (presentationAt.getTime() <= Date.now() || presentationAt.getTime() > Date.now() + 7 * 86_400_000) return;
+    if (!Number.isFinite(presentationAt.getTime()) || presentationAt.getTime() <= Date.now() || presentationAt.getTime() > Date.now() + 7 * 86_400_000) return;
     let alive = true;
     authFetch<any>('/api/commute/monitor', {
       method: 'POST',
@@ -1527,18 +1704,31 @@ function telegramConciergeIdentity() {
     conciergeKey,
   };
 }
-async function syncRosterWithTelegramConcierge(roster: CrewRoster, source = 'CrewCheck app') {
+let conciergeRosterSyncSerial = 0;
+async function syncRosterWithTelegramConcierge(roster: CrewRoster, source = 'CrewCheck app', isCurrent: () => boolean = () => true) {
   if (!Array.isArray(roster?.days) || !roster.days.length) throw new Error('Importe uma escala antes de sincronizar.');
-  const response = await fetch('/api/telegram/roster-sync', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    credentials: 'include',
-    cache: 'no-store',
-    body: JSON.stringify({ ...telegramConciergeIdentity(), roster, source }),
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.ok) throw new Error(payload?.message || 'Não consegui sincronizar a escala com o Concierge.');
-  return payload;
+  const session = captureAuthSession(), serial = ++conciergeRosterSyncSerial;
+  const revision = JSON.stringify(roster), stored = sessionStorage.getItem('crewcheck_roster');
+  let publicationCurrent = true;
+  const invalidate = () => { publicationCurrent = false; };
+  window.addEventListener('crewcheck:roster-updated', invalidate);
+  const current = () => publicationCurrent && session.isCurrent() && serial === conciergeRosterSyncSerial
+    && isCurrent() && revision === JSON.stringify(roster) && stored === sessionStorage.getItem('crewcheck_roster');
+  try {
+    const response = await fetch('/api/telegram/roster-sync', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'include', cache: 'no-store',
+      body: JSON.stringify({ ...telegramConciergeIdentity(), roster, source }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!current()) return null;
+    if (!response.ok || payload?.ok !== true || payload.persistence !== 'confirmed') throw Error('CONCIERGE_ROSTER_SYNC_UNCONFIRMED');
+    return payload;
+  } catch {
+    if (!current()) return null;
+    throw new Error('Sincronização do Concierge não confirmada. A escala continua no app.');
+  } finally {
+    window.removeEventListener('crewcheck:roster-updated', invalidate);
+  }
 }
 async function fetchTelegramConciergeRoster() {
   const identity = telegramConciergeIdentity();
@@ -1561,53 +1751,60 @@ async function askTelegramConcierge(text: string) {
   return payload;
 }
 
-function Brand({ back, onMenu, pulse = false }: { back?: boolean; onMenu?: () => void; pulse?: boolean }) {
-  const click = onMenu || (back ? (() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))) : (() => window.dispatchEvent(new Event('crewcheck:open-menu'))));
-  const lockup = <div className="cz-brand-lockup"><span className="cz-logo"><Plane size={26}/></span><div><strong>CrewCheck</strong><small>ROSTER INTELLIGENCE</small></div></div>;
+function Brand({ back, onMenu, pulse = false, backLabel, global = false }: { back?: boolean; onMenu?: () => void; pulse?: boolean; backLabel?: string; global?: boolean }) {
+  if (!global && !pulse) return null;
+  const click = onMenu || (back ? (() => { if (['perdiem','salary'].includes(new URLSearchParams(location.search).get('view') || '') && history.state?.ccEnteredFromConcierge) history.back(); else window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' })); }) : (() => window.dispatchEvent(new Event('crewcheck:open-menu'))));
+  const lockup = <div className="cz-brand-lockup"><CrewCheckPulse compact brandMark fallback={<span className="cz-logo"><Plane size={26}/></span>}/><div><strong>CrewCheck</strong><small>ROSTER INTELLIGENCE</small></div></div>;
   return <header className="cz-brand-row">
-    <button className="cz-menu-btn" onClick={click} aria-label={back ? 'Voltar' : 'Menu'}>{back ? '←' : <Menu size={28}/>}</button>
-    {pulse ? <CrewCheckPulse compact fallback={lockup}/> : lockup}
+    <button className="cz-menu-btn" onClick={click} aria-label={back ? backLabel || alertText().back : alertText().menu}>{back ? '←' : <Menu size={28}/>}</button>
+    <div className="cc-brand-and-notice">{lockup}<CrewCheckPulse compact/></div>
   </header>;
 }
 function complianceAlertSignature(compliance: ComplianceResult | null): string {
-  const alerts = actionableComplianceAlerts(compliance);
-  return alerts.map((alert: any) => [alert?.severity, alert?.title, alert?.description, alert?.legalReference].map((item) => String(item || '').trim()).join('::')).sort().join('||');
+  return actionableComplianceAlerts(compliance).map(alert => alert.reviewIdentity ? `${alert.reviewIdentity.occurrence}:${alert.reviewIdentity.version}` : String(alert.code || alert.title)).sort().join('|');
 }
 
 function BottomNav({ view, setView, openMenu, alertCount = 0, alertSignature = '' }: { view: ZeroView; setView: (v: ZeroView) => void; openMenu: () => void; alertCount?: number; alertSignature?: string }) {
-  const currentSignature = alertCount > 0 ? (alertSignature || `count:${alertCount}`) : '';
-  const [seenSignature, setSeenSignature] = useState(() => storage.get('crewcheck_alerts_seen_signature', ''));
-  useEffect(() => {
-    if (alertCount === 0) {
-      storage.set('crewcheck_alerts_seen_signature', '');
-      storage.set('crewcheck_alerts_seen_count', '0');
-      setSeenSignature('');
-    }
-  }, [alertCount]);
-  const visibleAlertCount = currentSignature && currentSignature !== seenSignature ? alertCount : 0;
-  const markAlertsRead = () => {
-    storage.set('crewcheck_alerts_seen_signature', currentSignature);
-    storage.set('crewcheck_alerts_seen_count', String(alertCount));
-    setSeenSignature(currentSignature);
-  };
+  const visibleAlertCount = alertCount;
   const items: Array<[ZeroView, string, any]> = [['cockpit','Cockpit',HomeIcon],['roster','Escala',CalendarDays],['alerts','Alertas',Bell],['load','Carga',BriefcaseBusiness],['settings','Menu',Menu]];
   return <nav className="cz-bottom-nav" aria-label="Navegação principal">{items.map(([v, label, Icon]) => {
     const isMenu = v === 'settings';
-    const active = view===v || (isMenu && ['settings','features','exports','calendar','database','routine','crew','radar','weather','perdiem','salary','reports','wakeup','hotels','presentation','map','mycar','gyms','iflight','updates','plans','community','regulation','bids','admin','maintenance'].includes(view));
-    return <button key={v} className={active ? 'active' : ''} onClick={() => { if (v === 'alerts') markAlertsRead(); isMenu ? openMenu() : setView(v); }}><Icon size={23}/><span>{label}</span>{v==='alerts' && visibleAlertCount > 0 && <em aria-label={`${visibleAlertCount} alerta(s) novo(s)`}>{visibleAlertCount}</em>}</button>;
+    const active = view===v || (isMenu && ['settings','notifications','features','exports','calendar','database','routine','crew','radar','weather','perdiem','salary','reports','wakeup','hotels','presentation','map','mycar','gyms','iflight','updates','plans','community','regulation','bids','admin','maintenance'].includes(view));
+    return <button key={v} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} onClick={() => { isMenu ? openMenu() : setView(v); }}><Icon size={23}/><span>{label}</span>{v==='alerts' && visibleAlertCount > 0 && <em aria-label={`${visibleAlertCount} alerta(s) novo(s)`}>{visibleAlertCount}</em>}</button>;
   })}</nav>;
 }
 function KpiCard({ icon: Icon, title, value, detail, tone = '' }: { icon: any; title: string; value: string; detail: string; tone?: string }) {
-  return <article className={`cz-kpi ${tone}`}><span><Icon size={24}/></span><div><small>{title}</small><strong>{value}</strong><p>{detail}</p></div></article>;
+  return <article className={`cz-kpi ${tone}`}><span><Icon size={24}/></span><div><small>{title}</small><strong><MoneyText value={value}/></strong><p>{detail}</p></div></article>;
 }
 type RadarSnapshot = {
+  refusedAt?: number;
+  provider?: string;
+  radarRouting?: string;
+  sourceStatusUpdatedAt?: string;
+  cached?: boolean;
+  sourceTrail?: Array<{provider?:string; outcome?:string; cached?:boolean; networkAttempted?:boolean; receivedAt?:number|string}>;
+  gateUpdate?: GateSourceUpdate | null;
+  gateUpdateWatermark?: GateUpdateWatermark | null;
+  gateEvidenceReceivedAt?: number;
+  httpStatus?: number;
+  querySuppressed?: boolean;
+  queryReason?: string;
   ok?: boolean;
   flight?: string;
   gate?: string;
   terminal?: string;
   status?: string;
   departure?: string;
+  scheduledDepartureUtc?: string;
+  operationalDeparture?: string;
+  actualDepartureUtc?: string;
+  sourceReceivedAt?: number;
+  sourceOrigin?: string;
+  sourceDestination?: string;
   arrival?: string;
+  arrivalMilestones?: unknown;
+  statusCode?: string;
+  departureDate?: string;
   aircraft?: string;
   registration?: string;
   quality?: number;
@@ -1621,69 +1818,279 @@ type RadarSnapshot = {
 };
 const RADAR_CARD_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const RADAR_CARD_REFRESH_MS = 5 * 60 * 1000;
+function validatedRadarForEvent(event: ZeroLeg, snapshot: RadarSnapshot | null): RadarSnapshot | null {
+  const utc = event.canonical?.startDateTime;
+  const observed = Number(snapshot?.updatedAt ?? snapshot?.sourceReceivedAt);
+  if (typeof utc !== 'string' || !Number.isFinite(observed) || observed > Date.now() || Date.now()-observed>RADAR_GATE_STALE_MS) return null;
+  if (snapshot?.operationalDate && (!snapshot.sourceOrigin || !snapshot.sourceDestination)) return null;
+  const identity = {flight:String(event.flightNumber || ''),origin:String(event.origin || ''),destination:String(event.destination || ''),departureDate:originFlightDate(utc,String(event.origin || '')),scheduledDepartureUtc:utc};
+  return radarResultDecision(snapshot,identity,Date.now(),RADAR_GATE_STALE_MS).allowed ? snapshot : null;
+}
+function radarGateInfo(event: ZeroLeg, snapshot: RadarSnapshot | null) {
+  const verified = validatedRadarForEvent(event,snapshot);
+  const manual = readManualGate(localStorage,manualGateAccountKey(getStoredUser()),event);
+  return resolveNextFlightGate({event,manual,radar:verified ? {...verified,departure:verified.scheduledDepartureUtc ?? verified.departure,updatedAt:Number(verified.updatedAt ?? verified.sourceReceivedAt)} : null});
+}
+function radarFlightDateLabel(event: ZeroLeg): string {
+  const published = publishedGateDate(event.day?.date || event.canonical?.date);
+  const utc = event.canonical?.startDateTime;
+  const originDate = typeof utc==='string' ? originFlightDate(utc,String(event.origin || '')) : '';
+  const zone = gateQueryDay({flight:String(event.flightNumber || ''),origin:String(event.origin || ''),destination:String(event.destination || ''),departureDate:originDate,scheduledDepartureUtc:utc}).originTimeZone;
+  const br = (date:string) => date ? `${date.slice(8,10)}/${date.slice(5,7)}/${date.slice(0,4)}` : 'não confirmada';
+  return `Escala ${br(published)} (BRT) · Origem ${br(originDate)} (${zone || 'fuso não confirmado'})`;
+}
 function radarSnapshotKey(event: ZeroLeg): string {
-  return ['crewcheck_radar_v2', event.id, event.flightNumber, event.origin, event.destination].map((part) => String(part || '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '_')).join(':');
+  return radarSnapshotStorageKey(event);
 }
 function radarEventOperationalDate(event: ZeroLeg): string {
-  const date = eventStartDateTime(event);
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+  return flightOperationalDate(event);
 }
 function radarSnapshotMatchesEvent(snapshot: RadarSnapshot, event: ZeroLeg): boolean {
-  return String(snapshot.flight || '').trim().toUpperCase() === String(event.flightNumber || '').trim().toUpperCase()
+  return Boolean(radarEventOperationalDate(event)) && canonicalFlightId(snapshot.flight) === canonicalFlightId(event.flightNumber)
     && snapshot.operationalDate === radarEventOperationalDate(event)
     && String(snapshot.origin || '').trim().toUpperCase() === String(event.origin || '').trim().toUpperCase()
     && String(snapshot.destination || '').trim().toUpperCase() === String(event.destination || '').trim().toUpperCase();
 }
-function readRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
+// A definitive refusal marks the saved reading (`refusedAt`) instead of deleting it: no screen,
+// alert or watch reads it again, and only the saver asks for it, for its update watermark.
+function readRadarSnapshot(event: ZeroLeg, refused = false): RadarSnapshot | null {
   if (event.kind !== 'flight' || event.placeholder) return null;
   try {
     const parsed = JSON.parse(storage.get(radarSnapshotKey(event), 'null')) as RadarSnapshot | null;
-    if (!parsed || !parsed.updatedAt || Date.now() - parsed.updatedAt > RADAR_CARD_CACHE_TTL_MS || !radarSnapshotMatchesEvent(parsed, event)) return null;
-    return parsed;
+    if (!parsed || !parsed.updatedAt || Boolean(parsed.refusedAt) !== refused || Date.now() - parsed.updatedAt > RADAR_CARD_CACHE_TTL_MS || !radarSnapshotMatchesEvent(parsed, event)) return null;
+    return validatedRadarForEvent(event,originalOperationalRadarSnapshot(radarSnapshotKey(event),parsed));
   } catch {
     return null;
   }
+}
+// Presentation continuity only. This registry is not an operational admission,
+// grant or disk cache: only the accepted authenticated fetch below can add a record.
+type BrowserRadarContext = {
+  owner: string; revision: string; session: ReturnType<typeof captureAuthSession>;
+  primary: CrewRoster | null; primaryRevision: string; publication: CrewRoster | null; signatures: ReadonlySet<string> | null;
+};
+let browserRadarContext: BrowserRadarContext = { owner: '', revision: '', session: captureAuthSession(), primary: null, primaryRevision: '', publication: null, signatures: null };
+type BrowserRadarRecord = {
+  context: typeof browserRadarContext; session: ReturnType<typeof captureAuthSession>;
+  signature: string; serial: number; bytes: string; snapshot: RadarSnapshot;
+};
+const browserRadarResponses = new Map<string, BrowserRadarRecord>();
+const browserRadarInvalidations = new Map<string, { value: number }>();
+function browserRadarGeneration(key: string) {
+  let generation = browserRadarInvalidations.get(key);
+  if (!generation) {
+    // Eviction invalidates captured references too; it cannot reset an old read
+    // to a numerically equal generation or make the registry grow indefinitely.
+    if (browserRadarInvalidations.size >= 128) browserRadarInvalidations.delete(browserRadarInvalidations.keys().next().value!);
+    generation = { value: 0 };
+    browserRadarInvalidations.set(key, generation);
+  }
+  return generation;
+}
+function setBrowserRadarContext(revision: string) {
+  const session = captureAuthSession();
+  const owner = session.token ? session.owner : '';
+  if (owner !== browserRadarContext.owner || revision !== browserRadarContext.revision || !browserRadarContext.session.isCurrent()) {
+    browserRadarContext = { owner, revision, session, primary: null, primaryRevision: '', publication: null, signatures: null };
+    browserRadarResponses.clear();
+  }
+}
+// The materialized display-window reader calls these private lifecycle hooks.
+// A UI selection/disk snapshot cannot establish ownership or mint a response.
+function invalidateBrowserRadarWindow(primary: CrewRoster, primaryRevision: string, notify = true) {
+  const session = captureAuthSession();
+  browserRadarContext = { owner: session.token ? session.owner : '', revision: '', session,
+    primary, primaryRevision, publication: null, signatures: new Set<string>() };
+  browserRadarResponses.clear();
+  if (notify) window.dispatchEvent(new Event('crewcheck:radar-presentation-context-changed'));
+  return browserRadarContext;
+}
+function syncBrowserRadarWindow(primary: CrewRoster, primaryRevision: string) {
+  if (browserRadarContext.primary !== primary || browserRadarContext.primaryRevision !== primaryRevision || !browserRadarContext.session.isCurrent())
+    invalidateBrowserRadarWindow(primary, primaryRevision, false); // Parent render already invalidates visible state; never set child state during render.
+}
+function acceptBrowserRadarWindow(read: BrowserRadarContext, publication: CrewRoster) {
+  if (read !== browserRadarContext || !read.session.token || !read.session.isCurrent() || !read.primary
+    || !String(read.primary.crewId || '').trim() || !alertRosterOwned(read.primary) || read.primaryRevision !== JSON.stringify(read.primary)
+    || publication?.crewId !== read.primary.crewId || publication?.year !== read.primary.year || publication?.month !== read.primary.month
+    || !Array.isArray(publication?.days) || !publication.days.length) return false;
+  const signatures = new Set([...buildLegs(read.primary), ...buildLegs(publication)]
+    .filter(event => event.kind === 'flight' && !event.placeholder).map(browserRadarSignature));
+  browserRadarContext = { ...read, revision: JSON.stringify(publication), publication, signatures };
+  browserRadarResponses.clear();
+  window.dispatchEvent(new Event('crewcheck:radar-presentation-context-changed'));
+  return true;
+}
+function browserRadarContextIsCurrent(context: BrowserRadarContext) {
+  return context === browserRadarContext && context.session.isCurrent()
+    && (!context.primary || context.primaryRevision === JSON.stringify(context.primary))
+    && (!context.publication || context.revision === JSON.stringify(context.publication));
+}
+function invalidateBrowserRadarResponse(key: string) {
+  browserRadarResponses.delete(key);
+  browserRadarGeneration(key).value += 1;
+}
+function browserRadarSignature(event: ZeroLeg): string {
+  return JSON.stringify([event.id, event.flightNumber, event.origin, event.destination, event.canonical]);
+}
+function readBrowserRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
+  const key = radarSnapshotKey(event), record = browserRadarResponses.get(key);
+  if (!record) return null;
+  if (!browserRadarContextIsCurrent(record.context) || !record.context.revision || !record.session.token || !record.session.isCurrent()
+    || record.session.owner !== record.context.owner || record.signature !== browserRadarSignature(event)
+    || (record.context.signatures !== null && !record.context.signatures.has(record.signature))
+    || storage.get(key, 'null') !== record.bytes || JSON.stringify(record.snapshot) !== record.bytes
+    || !readRadarSnapshot(event) || !validatedRadarForEvent(event, record.snapshot)
+    || !gateQueryDay({ flight: String(event.flightNumber || ''), origin: String(event.origin || ''), destination: String(event.destination || ''),
+      departureDate: originFlightDate(event.canonical?.startDateTime || '', String(event.origin || '')), scheduledDepartureUtc: event.canonical?.startDateTime }).allowed) {
+    invalidateBrowserRadarResponse(key);
+    return null;
+  }
+  return record.snapshot;
+}
+// One local expiry wake-up, never a fetch/poll. Field expiry and origin midnight
+// can precede receipt expiry; preserve each existing validator's own boundary.
+function browserRadarDisplayDeadline(event: ZeroLeg, snapshot: RadarSnapshot): number {
+  const now = Date.now();
+  const deadlines = [Number(snapshot.updatedAt) + RADAR_GATE_STALE_MS,
+    ...Object.values(radarGateInfo(event, snapshot).automaticFieldValidUntilEpochMs).filter((x): x is number => typeof x === 'number' && x >= now)];
+  let end = Math.min(...deadlines);
+  const identity = { flight: String(event.flightNumber || ''), origin: String(event.origin || ''), destination: String(event.destination || ''),
+    departureDate: originFlightDate(event.canonical?.startDateTime || '', String(event.origin || '')), scheduledDepartureUtc: event.canonical?.startDateTime };
+  if (!gateQueryDay(identity, end).allowed) {
+    let lo = now, hi = end;
+    while (hi - lo > 1) { const mid = Math.floor((hi + lo) / 2); if (gateQueryDay(identity, mid).allowed) lo = mid; else hi = mid; }
+    end = hi;
+  }
+  return end;
 }
 function confirmedRadarGate(value?: string): string {
   const normalized = String(value || '').trim().toUpperCase();
   if (!normalized || normalized === '—' || normalized === '-' || /CONFIRMAR|INFORMAD|UNKNOWN|N\/A/.test(normalized)) return '';
   return normalized;
 }
-function saveRadarSnapshot(event: ZeroLeg, payload: RadarSnapshot): RadarSnapshot {
+function saveRadarSnapshot(event: ZeroLeg, payload: RadarSnapshot, readTicket: ReturnType<typeof beginOperationalRadarRead> = null, receipt = "", emitUpdate = true): RadarSnapshot {
   const previous = readRadarSnapshot(event);
-  const snapshot = { ...payload, flight: payload.flight || event.flightNumber, operationalDate: radarEventOperationalDate(event), origin: event.origin, destination: event.destination, updatedAt: Date.now() };
+  const refusedWatermark = previous ? null : readRadarSnapshot(event, true)?.gateUpdateWatermark;
+  const history = refusedWatermark ? { gateUpdateWatermark: refusedWatermark } as RadarSnapshot : previous;
+  // Âncora da janela de 30 min do portão: o recebimento original da fonte, o mesmo que a
+  // admissão conferiu (nunca no futuro do celular; sem ele, agora). Gravar no celular não
+  // renova a idade da fonte, e recebimento não é hora observada do portão.
+  const savedAt = Date.now(), sourceReceipt: unknown = payload.sourceReceivedAt ?? payload.updatedAt;
+  const sourceAt = typeof sourceReceipt === 'number' ? sourceReceipt : typeof sourceReceipt === 'string' ? radarSourceEpoch(sourceReceipt) : NaN;
+  const receivedAt = Number.isFinite(sourceAt) && sourceAt > 0 ? Math.min(sourceAt, savedAt) : savedAt;
+  const incoming = { ...payload, sourceReceivedAt: receivedAt, updatedAt: receivedAt };
+  // A origem/destino da fonte ficam preservados para recusar portão de outro trecho.
+  const evidence = previous?.gateUpdate ? retainLatestGateEvidence(event, previous, incoming) : incoming;
+  const snapshot = { ...evidence, gateUpdateWatermark: (payload.gateUpdate || history?.gateUpdateWatermark) ? nextGateUpdateWatermark(event, history, incoming) : null, operationalDeparture: evidence.operationalDeparture ?? evidence.departure, departure: evidence.scheduledDepartureUtc ?? evidence.departure, sourceOrigin: payload.origin, sourceDestination: payload.destination, flight: evidence.flight || event.flightNumber, operationalDate: radarEventOperationalDate(event), origin: event.origin, destination: event.destination, updatedAt: receivedAt };
   const key = radarSnapshotKey(event);
+  invalidateBrowserRadarResponse(key); // Generic saves revoke; they never create a presentation binding.
   storage.set(key, JSON.stringify(snapshot));
-  window.dispatchEvent(new CustomEvent('crewcheck:radar-updated', { detail: { key, snapshot } }));
+  retainOperationalRadarResponse(snapshot,key,JSON.stringify(event.canonical),readTicket,receipt);
+  if (emitUpdate) window.dispatchEvent(new CustomEvent('crewcheck:radar-updated', { detail: { key, snapshot } }));
 
-  const previousGate = confirmedRadarGate(previous?.gate) || confirmedRadarGate(event.gate);
-  const nextGate = confirmedRadarGate(snapshot.gate);
-  if (previousGate && nextGate && previousGate !== nextGate) {
-    publishCrewCheckNotice({
-      id: `gate-change:${event.id}:${nextGate}`,
-      dedupeKey: `gate-change:${event.id}:${nextGate}`,
+  const manualEntry = readManualGate(localStorage, manualGateAccountKey(getStoredUser()), event);
+  const manualGate = manualEntry?.gate || '';
+  // Alerts must accept exactly the same source/occurrence as the phone/watch decision.
+  const before = resolveNextFlightGate({ event, radar: previous });
+  const after = resolveNextFlightGate({ event, radar: snapshot });
+  // A provider-reported gate never starts or anchors a change alert.
+  const previousGate = manualGate || (before.gateSource === 'radar' ? before.gate : '');
+  const nextGate = after.operationalDate && after.gateSource === 'radar' && !after.radarRejected && !after.stale ? after.gate : '';
+  const previousRadarGate = before.gateSource === 'radar' && !before.radarRejected ? before.gate : '';
+  const reviewAfter = manualEntry ? resolveNextFlightGate({ event, radar: snapshot, manual: manualEntry }).manualReview : null;
+  const manualChange = Boolean(reviewAfter?.state === 'newer' && reviewAfter.candidate);
+  const automaticChange = !manualEntry && previousGate && nextGate && previousGate !== nextGate && previousRadarGate !== nextGate;
+  const manualOwner = manualGateAccountKey(getStoredUser());
+  const activeManualNotice = manualChange ? manualGateNoticeIdentity(event, manualEntry!, reviewAfter!.candidate!, manualOwner) : undefined;
+  reconcileCrewCheckPulse(manualGateNoticeScope(event, manualOwner), activeManualNotice ? [activeManualNotice] : []);
+  if (manualChange || automaticChange) {
+    const noticeKey = `gate-change:${event.id}:${nextGate}${manualChange ? ':' + reviewAfter!.candidate!.sourceUpdatedAtEpochMs : ''}`;
+    const noticeReview = manualChange ? manualGateNoticeIdentity(event, manualEntry!, reviewAfter!.candidate!, manualGateAccountKey(getStoredUser())) : undefined;
+    const publish = manualChange && !claimManualGateNotice(localStorage, manualGateAccountKey(getStoredUser()), event, manualEntry!, reviewAfter!.candidate!) ? publishCrewCheckPulse : publishCrewCheckNotice;
+    publish({
+      id: noticeKey,
+      dedupeKey: noticeKey,
+      scope: manualChange ? manualGateNoticeScope(event, manualGateAccountKey(getStoredUser())) : undefined,
+      review: noticeReview,
       category: 'gate',
       tone: 'atencao',
       priority: 'alta',
-      title: `Portão alterado · ${nextGate}`,
-      detail: [event.flightNumber, `${previousGate} → ${nextGate}`, snapshot.terminal].filter(Boolean).join(' · '),
+      title: manualGate ? `Possível mudança · fonte indica ${nextGate}` : `Portão alterado · ${nextGate}`,
+      detail: [event.flightNumber, manualGate ? `informado ${manualGate} · fonte ${nextGate}` : `${previousGate} → ${nextGate}`, snapshot.terminal].filter(Boolean).join(' · '),
       pulseCooldownMs: 60_000,
-      systemNotification: 'background',
-      notificationTag: `crewcheck:gate:${event.id}`,
+      // A notificação do sistema (espelhada e vibrando no relógio) só ocorre na janela do voo.
+      systemNotification: gateChangeAlertAllowed(eventStartDateTime(event).getTime()) ? 'background' : 'never',
+      notificationTag: `crewcheck:gate:${event.id}${manualChange ? ':' + reviewAfter!.candidate!.sourceUpdatedAtEpochMs : ''}`,
       notificationCooldownMs: 2 * 60_000,
-      action: { label: 'Abrir Radar', view: 'radar' },
+      action: { label: 'Abrir Radar', view: 'radar', context: { programId: event.id, dateEpochMs: Date.parse(event.canonical?.startDateTime || ''), journeyId: event.canonical?.journeyId, flightKey: event.flightNumber, airportCode: event.origin } },
     });
   }
   return snapshot;
 }
+const radarQuerySerial = new Map<string, number>();
 async function fetchRadarSnapshot(event: ZeroLeg, force = false): Promise<RadarSnapshot> {
   const flight = String(event.flightNumber || '').trim();
   if (event.kind !== 'flight' || event.placeholder || !/\d/.test(flight)) return { ok: false, message: 'Radar disponível apenas para voo publicado.' };
+  const scheduledDepartureUtc = event.canonical?.startDateTime;
+  if (typeof scheduledDepartureUtc !== 'string') return readRadarSnapshot(event) || gateQuerySuppressed({reason:'published-instant-unverified'});
+  const queryIdentity = { flight, origin: String(event.origin || ''), destination: String(event.destination || ''), departureDate: originFlightDate(scheduledDepartureUtc, String(event.origin || '')), scheduledDepartureUtc };
+  const decision = gateQueryDay(queryIdentity);
+  if (!decision.allowed) return readRadarSnapshot(event) || gateQuerySuppressed(decision);
+  const account = manualGateAccountKey(getStoredUser());
+  const sessionToken = getToken();
+  if (!sessionToken || account === 'local') return readRadarSnapshot(event) || gateQuerySuppressed({ reason: 'account-unverified' });
+  const serialKey = account + '|' + manualGateIdentity(event);
+  const serial = (radarQuerySerial.get(serialKey) || 0) + 1;
+  radarQuerySerial.set(serialKey, serial);
   const identity = telegramConciergeIdentity();
   const params = new URLSearchParams({ flight, origin: String(event.origin || ''), destination: String(event.destination || ''), force: force ? '1' : '0', email: identity.email, name: identity.name, conciergeKey: identity.conciergeKey });
-  const response = await fetch(`/api/radar-flight?${params.toString()}`, { cache: 'no-store' });
-  const payload = await response.json().catch(() => ({ ok: false, message: 'Radar indisponível.' }));
-  return saveRadarSnapshot(event, payload || { ok: false, message: 'Radar indisponível.' });
+  params.set('departureDate', queryIdentity.departureDate);
+  params.set('scheduledDepartureUtc', queryIdentity.scheduledDepartureUtc);
+  // Preserve the legacy preparation anchor, then pin its outgoing instant to canonical UTC.
+  params.set('scheduledDeparture', queryIdentity.scheduledDepartureUtc);
+  const readTicket=beginOperationalRadarRead();
+  const browserSession = captureAuthSession(), browserContext = browserRadarContext;
+  const browserSignature = browserRadarSignature(event), browserKey = radarSnapshotKey(event);
+  const browserGeneration = browserRadarGeneration(browserKey), browserInvalidation = browserGeneration.value;
+  const browserBytes = storage.get(browserKey, 'null');
+  if (browserContext.signatures !== null && !browserContext.signatures.has(browserSignature)) return gateQuerySuppressed({reason:'published-revision-unverified'});
+  let payload: RadarSnapshot;
+  try { payload = await authFetch<RadarSnapshot>(`/api/radar-flight?${params.toString()}`, { cache: 'no-store' }); }
+  catch (error) { payload = radarFailurePayload(error); }
+  if (getToken() !== sessionToken || manualGateAccountKey(getStoredUser()) !== account || radarQuerySerial.get(serialKey) !== serial || !gateQueryDay(queryIdentity).allowed
+    || !browserSession.isCurrent() || browserContext !== browserRadarContext
+    || (browserContext.signatures !== null && !browserRadarContextIsCurrent(browserContext)) || browserSignature !== browserRadarSignature(event)
+    || (browserRadarInvalidations.get(browserKey) !== browserGeneration || browserGeneration.value !== browserInvalidation) || storage.get(browserKey, 'null') !== browserBytes)
+    return { ...gateQuerySuppressed({ reason: 'response-context-expired' }), httpStatus: payload.httpStatus };
+  const refuse = (answer: RadarSnapshot) => {
+    if (radarFailureKeepsReading(answer)) return answer;
+    invalidateBrowserRadarResponse(browserKey);
+    let saved: RadarSnapshot | null = null;
+    try { saved = JSON.parse(browserBytes); } catch { /* An unreadable reading is never shown. */ }
+    if (saved && !saved.refusedAt) {
+      storage.set(browserKey, JSON.stringify({ ...saved, refusedAt: Date.now() }));
+      window.dispatchEvent(new CustomEvent('crewcheck:radar-updated', { detail: { key: browserKey, snapshot: null, refused: true } }));
+    }
+    return answer;
+  };
+  if (payload?.ok !== true || payload?.querySuppressed) return refuse(payload);
+  if (payload?.ok && !radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS).allowed) return refuse(gateQuerySuppressed(radarResultDecision(payload,queryIdentity,Date.now(),RADAR_GATE_STALE_MS)));
+  const snapshot = saveRadarSnapshot(event, payload, readTicket, new Date().toISOString(), false);
+  const bytes = JSON.stringify(snapshot);
+  // Sole writer: neither events, a generic saver nor caller-supplied owners can
+  // mint this binding. Recheck after saver side-effects and bind final bytes.
+  if (browserSession.isCurrent() && browserRadarContextIsCurrent(browserContext) && browserContext.revision
+    && browserContext.owner === browserSession.owner && browserSignature === browserRadarSignature(event)
+    && (browserContext.signatures === null || browserContext.signatures.has(browserSignature))
+    && radarQuerySerial.get(serialKey) === serial && browserRadarInvalidations.get(browserKey) === browserGeneration
+    && browserGeneration.value === browserInvalidation + 1 && storage.get(browserKey, 'null') === bytes
+    && validatedRadarForEvent(event, snapshot) && gateQueryDay(queryIdentity).allowed) {
+    if (browserRadarResponses.size >= 128 && !browserRadarResponses.has(browserKey)) browserRadarResponses.delete(browserRadarResponses.keys().next().value!);
+    browserRadarResponses.set(browserKey, { context: browserContext, session: browserSession, signature: browserSignature, serial, bytes, snapshot });
+  }
+  window.dispatchEvent(new CustomEvent('crewcheck:radar-updated', { detail: { key: browserKey, snapshot } }));
+  return snapshot;
 }
 function useRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
   const [snapshot, setSnapshot] = useState<RadarSnapshot | null>(() => readRadarSnapshot(event));
@@ -1698,7 +2105,7 @@ function useRadarSnapshot(event: ZeroLeg): RadarSnapshot | null {
     };
     window.addEventListener('crewcheck:radar-updated', onRadar as EventListener);
     const needsRefresh = event.kind === 'flight' && !event.placeholder && (!cached?.updatedAt || Date.now() - cached.updatedAt > RADAR_CARD_REFRESH_MS);
-    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(next); }).catch(() => undefined);
+    if (needsRefresh) fetchRadarSnapshot(event, false).then((next) => { if (alive) setSnapshot(radarFailureKeepsReading(next) ? readRadarSnapshot(event) || next : next); }).catch(() => undefined);
     return () => { alive = false; window.removeEventListener('crewcheck:radar-updated', onRadar as EventListener); };
   }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
   return snapshot;
@@ -1711,23 +2118,26 @@ function AirlineLogo({ code, name }: { code?: string; name: string }) {
 }
 function FlightCard({ event, compact = false }: { event: ZeroLeg; compact?: boolean }) {
   const d = event.canonical ? new Date(event.canonical.startDateTime) : event.date;
-  const radar = useRadarSnapshot(event);
+  const radar = validatedRadarForEvent(event,useRadarSnapshot(event));
+  const gateInfo = radarGateInfo(event,radar);
   const airlineCode = event.airlineCode || normalizedAirlineCode(event.flightNumber);
   const airlineName = airlineNameFor(airlineCode, event.airlineName);
-  const gate = safe(radar?.gate || event.gate, 'A confirmar');
-  const terminal = safe(radar?.terminal || event.terminal, 'A confirmar');
-  const status = safe(radar?.status || event.status, 'Programado');
-  const aircraft = safe(radar?.aircraft || event.aircraft, 'A confirmar');
-  const registration = safe(radar?.registration || event.registration, 'A confirmar');
+  const gate = safe(gateInfo.gate, 'Não confirmado');
+  const terminal = safe(gateInfo.terminal, 'Não confirmado');
+  const status = event.kind === 'flight' ? safe(gateInfo.status, 'Não confirmado') : safe(event.status, 'Programação publicada');
+  const aircraft = safe(event.aircraft, 'Não informada');
+  const registration = safe(gateInfo.registration, 'Não confirmada');
   const isFlight = event.kind === 'flight';
   const workType = flightWorkType(event);
   return <article className={`cz-flight-card ${compact ? 'compact' : ''} ${isFlight ? 'is-flight' : 'is-activity'} ${flightWorkClass(event)}`}>
     <div className="cz-flight-head">{isFlight ? <div className="cz-airline"><AirlineLogo code={airlineCode} name={airlineName}/><span><strong>{airlineName}</strong><em>{event.flightNumber}</em></span></div> : <div className="cz-airline cz-activity-brand"><span className="cz-airline-logo"><BriefcaseBusiness size={24}/></span><span><strong>{rosterEventTitle(event)}</strong><em>{safe(rosterCode(event.day), 'ATIVIDADE')}</em></span></div>}<div className="cz-date-chip"><CalendarDays size={16}/><b>{dateChip(d)}</b><small>{weekday(d)}</small></div></div>
     <div className="cz-route"><div><strong>{event.origin}</strong><span>{city(event.origin)}</span></div><div className="cz-route-arc"><i/><Plane size={20}/><i/></div><div><strong>{event.destination}</strong><span>{city(event.destination)}</span></div></div>
-    {isFlight ? <div className="cz-flight-pills"><span className="cz-work-type-badge"><b>Operação</b>{workTypeLabel(workType)}</span><span><b>Apresentação</b>{event.presentation}</span><span><b>METAR/TAF Origem</b>{event.origin}</span><span><b>METAR/TAF Destino</b>{event.destination}</span><span><b>Alerta meteo até pouso</b>{radar?.updatedAt ? 'Radar sincronizado' : event.arrival}</span></div> : <div className="cz-flight-pills"><span><b>Programação</b>{rosterEventTitle(event)}</span><span><b>Local</b>{city(event.origin)}</span><span><b>Status</b>{status}</span></div>}
+    {isFlight ? <div className="cz-flight-pills"><span className="cz-work-type-badge"><b>Operação</b>{workTypeLabel(workType)}</span><span><b>Apresentação</b>{event.presentation}</span><span><b>METAR/TAF Origem</b>{event.origin}</span><span><b>METAR/TAF Destino</b>{event.destination}</span><span><b>Chegada planejada</b>{event.arrival}</span></div> : <div className="cz-flight-pills"><span><b>Programação</b>{rosterEventTitle(event)}</span><span><b>Local</b>{city(event.origin)}</span><span><b>Status</b>{status}</span></div>}
     <div className="cz-time-trio"><div><span>Apresentação</span><strong>{event.presentation}</strong><small>◷ Local</small></div><div><span>{isFlight ? 'Decolagem' : 'Início'}</span><strong>{event.departure}</strong><small>◷ Prevista</small></div><div><span>{isFlight ? 'Chegada' : 'Fim'}</span><strong>{event.arrival}</strong><small>◷ Prevista</small></div></div>
-    {!compact && <div className="cz-info-duo">{isFlight && <div><Lock size={25}/><span>Portão</span><strong>{gate}</strong><small>{terminal}{radar?.updatedAt ? ' · Radar' : ''}</small></div>}<div><Plane size={25}/><span>Status</span><strong className="ok">{status}</strong><small>{isFlight ? `Aeronave: ${aircraft} · Matrícula: ${registration}` : safe(event.subtitle, 'Programação publicada')}</small></div></div>}
-    {!compact && Boolean(event.crew?.length) && <div className="cz-crew-line"><UserRound size={18}/><span>Tripulação</span><strong>{event.crew?.slice(0, 4).join(', ')}</strong></div>}
+    {!compact && <div className="cz-info-duo">{isFlight && <div><Lock size={25}/><span>Portão</span><strong>{gate}</strong><small>{gateInfo.gateSource === 'manual' ? 'Informado por você' : gateInfo.gateSource === 'radar' ? 'Fonte com evidência válida' : gateInfo.gateSource === 'reported' ? `Informado por ${gateInfo.reportedProvider} · a confirmar` : 'Sem confirmação operacional'}{gateInfo.gate ? ` · ${terminal}` : ''}</small><small>{radarFlightDateLabel(event)}</small></div>}<div><Plane size={25}/><span>Status</span><strong>{status}</strong>{isFlight && <small>{gateInfo.statusSource === 'manual' ? 'Informado por você' : gateInfo.statusSource === 'radar' ? 'Fonte operacional com evidência válida' : 'Sem confirmação operacional'}</small>}<small>{isFlight ? `Aeronave planejada: ${aircraft} · Matrícula: ${registration}${gateInfo.registrationSource === 'manual' ? ' · informada por você' : gateInfo.registrationSource === 'radar' ? ' · fonte com evidência válida' : ''}` : safe(event.subtitle, 'Programação publicada')}</small></div></div>}
+    {!compact && gateInfo.manualGateUnlinked && <p role="note">Portão manual anterior preservado; confirme o vínculo com este voo no editor.</p>}
+    {!compact && Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência nos dados operacionais. Valores manuais preservados; confirme a informação.</p>}
+    {!compact && isFlight && <FlightCrewDetails leg={event.leg} fallback={event.crew}/>}
     {!compact && Boolean(event.hotel) && <div className="cz-crew-line"><Hotel size={18}/><span>Hotel</span><strong>{event.hotel}</strong></div>}
     {!compact && Boolean(event.routine?.length) && <div className="cz-routine-strip">{event.routine?.slice(0, 4).map((item) => <span key={item}>{item}</span>)}</div>}
     {!compact && <div className="cz-roster-actions"><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>{isFlight && <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'radar' }))}><Radar/> Radar</button>}<button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'map' }))}><MapIcon/> Mapa do mês</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'routine' }))}><Dumbbell/> Rotina</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'wakeup' }))}><Bell/> Despertador</button></div>}
@@ -1775,6 +2185,7 @@ function UpdateCenterView() {
   async function loadUpdatePackage(file: File) {
     const name = file.name.toLowerCase();
     if (name.endsWith('.zip')) {
+      const { default: JSZip } = await import('jszip');
       const zip = await JSZip.loadAsync(file);
       const manifestEntry = zip.file('manifest.json') || Object.values(zip.files).find((entry) => entry.name.toLowerCase().endsWith('manifest.json') && !entry.dir);
       const cssEntry = zip.file('patch.css') || Object.values(zip.files).find((entry) => entry.name.toLowerCase().endsWith('.css') && !entry.dir);
@@ -1894,10 +2305,10 @@ function MenuDrawer({ open, close, view, setView, actions }: { open: boolean; cl
   function openProfile() { setView('settings'); close(); }
   if (!open) return null;
   const nav: Array<[ZeroView, string, string, any]> = [
-    ['cockpit','Cockpit','Próxima programação',HomeIcon], ['roster','Escala completa','Todos os dias e eventos',CalendarDays], ['compare','Planejado x atual','Mudanças e impacto financeiro',GitCompareArrows], ['bids','BIDS','Preferências para a próxima escala',CalendarDays], ['alerts','Irregularidades','Alertas confirmados',AlertTriangle], ['regulation','Regulamentação','RBAC 117, ACT e limites',ShieldCheck], ['load','Carga de trabalho','Horas usadas x limites',BriefcaseBusiness], ['plans','Assinaturas','Planos, recursos e ligações',ShieldCheck], ['community','Pessoas e compartilhar','QR, visitantes, comparação e chat',UserRound], ['departure','Planejador de Saída','Quando sair, rota e trânsito',Car], ['mycar','Meu carro','Estacionamento e rota',Car], ['iflight','Push iFlight','Importação assistida',Upload],
-    ['concierge','Concierge Telegram','PDF, comandos e voz',Send], ['radar','Radar de voos','Portão e status',Radar], ['weather','Meteorologia','METAR/TAF e alertas',CloudSun], ['wakeup','Despertador','Alarmes inteligentes',Bell], ['presentation','Gerenciador de apresentação','Hotel/local e ajuste manual',Clock], ['hotels','Hotéis','Pernoite e entorno',Hotel], ['gyms','Locais próximos','Academias, saúde e serviços',MapIcon], ['perdiem','Diárias','Semanal/mensal',BriefcaseBusiness], ['salary','Salário','Previsões e adicionais',DollarSign],
+    ['cockpit','Cockpit','Próxima programação',HomeIcon], ['roster','Escala completa','Todos os dias e eventos',CalendarDays], ['compare','Publicada x executada','Mudanças e impacto financeiro',GitCompareArrows], ['bids','BIDS','Preferências para a próxima escala',CalendarDays], ['alerts','Irregularidades','Alertas confirmados',AlertTriangle], ['regulation','Regulamentação','RBAC 117, ACT e limites',ShieldCheck], ['load','Carga de trabalho','Horas usadas x limites',BriefcaseBusiness], ['plans','Assinaturas','Planos, recursos e ligações',ShieldCheck], ['community','Pessoas e compartilhar','QR, visitantes, comparação e chat',UserRound], ['departure','Planejador de Saída','Quando sair, rota e trânsito',Car], ['mycar','Meu carro','Estacionamento e rota',Car], ['iflight','Push iFlight','Importação assistida',Upload],
+    ['concierge','Concierge','Vínculos, briefing e consultas',Send], ['radar','Radar de voos','Portão e status',Radar], ['weather','Meteorologia','METAR/TAF e alertas',CloudSun], ['wakeup','Despertador','Alarmes inteligentes',Bell], ['presentation','Gerenciador de apresentação','Hotel/local e ajuste manual',Clock], ['hotels','Hotéis','Pernoite e entorno',Hotel], ['gyms','Locais próximos','Academias, saúde e serviços',MapIcon], ['perdiem','Diárias','Semanal/mensal',BriefcaseBusiness], ['salary','Salário','Previsões e adicionais',DollarSign],
     ['reports','Relatórios','Indicadores premium',FileText], ['routine','Rotina','Academia e descanso',ShieldCheck], ['crew','Crew / Chefe','Tripulação e adicional',UserRound], ['calendar','Calendário','Google/ICS',CalendarDays],
-    ['exports','Exportar','PDF e compartilhamento',Share2], ['database','Histórico','Escalas salvas',Database], ['settings','Configurações','Perfil e preferências',Settings],
+    ['exports','Exportar','PDF e compartilhamento',Share2], ['database','Histórico','Escalas salvas',Database], ['notifications','Notificações','O que, por onde e quando',Bell], ['settings','Configurações','Perfil e preferências',Settings],
   ];
   if (admin) nav.push(['updates','Atualizações','Hotfix e pacote ZIP',Upload], ['maintenance','Manutenção','Prévia administrativa',Lock], ['admin', 'Admin', 'Saúde, APIs, termos e operação', ShieldCheck]);
   const jump = (v: ZeroView) => { setView(v); close(); };
@@ -1925,7 +2336,7 @@ function Cockpit({ events, compliance, setView, onUpload, openMenu }: { events: 
   const event = nextFlight(events);
   const loaded = events.some((event) => !event.placeholder);
   const alertCount = actionableComplianceAlerts(compliance).length;
-  const dutyLimit = event.kind === 'flight' && !event.placeholder ? getPublishedDutyLimitSummary(event.day, compliance?.legalProfile) : null;
+  const dutyMeasurement = !event.placeholder && event.canonical ? measureCanonicalDuty(events.flatMap(item => item.canonical ? [item.canonical] : []), event.canonical.id) : null;
   const counters = loaded && events[0]?.day ? {
     days: new Set(events.map((e) => e.day.date)).size,
     flights: events.filter((e) => e.kind === 'flight').length,
@@ -1933,7 +2344,7 @@ function Cockpit({ events, compliance, setView, onUpload, openMenu }: { events: 
     rest: events.filter((e) => e.canonical?.kind === 'rest').length,
   } : { days: 0, flights: 0, activities: 0, rest: 0 };
 
-  return <><Brand onMenu={openMenu}/><section className="cz-title"><small>Cockpit</small><i/></section><section className="cz-kpi-row"><KpiCard icon={CalendarDays} title="Dias publicados" value={String(counters.days)} detail="Datas reais"/><KpiCard icon={Plane} title="Voos" value={String(counters.flights)} detail="Pernas detectadas" tone="blue"/><KpiCard icon={BriefcaseBusiness} title="Atividades" value={String(counters.activities)} detail={`Folgas ${counters.rest}`} tone="blue"/><KpiCard icon={Bell} title="Alertas" value={String(alertCount)} detail="Confirmados" tone="pink"/></section><section className="cz-money-row"><div onClick={() => setView('perdiem')}><BriefcaseBusiness/><span>Diárias</span><strong>Abrir</strong></div><div onClick={() => setView('salary')}><DollarSign/><span>Salário</span><strong>Financeiro</strong></div></section><section className="cz-section-head"><h2>Próxima Programação</h2><button onClick={() => setView(loaded ? 'roster' : 'import')}>{loaded ? 'Ver todas' : 'Importar'} <ChevronRight size={18}/></button></section>{loaded && !event.placeholder ? <FlightCard event={event}/> : <article className="cz-empty-real"><Upload/><h2>{loaded ? 'Nenhuma programação futura' : 'Nenhuma escala real carregada'}</h2><p>{loaded ? 'A escala foi carregada, mas não há evento operacional futuro após agora. Confira se o período importado está correto.' : 'Suba o PDF oficial para ativar a escala completa e os recursos operacionais com dados reais.'}</p><button onClick={onUpload}>Importar PDF agora</button></article>}{dutyLimit && <button className="cz-mini-status" onClick={() => setView('regulation')}><ShieldCheck/><strong>Limite desta jornada</strong><span>{dutyLimit.usedHours.toFixed(1).replace('.', ',')} h de {dutyLimit.maxDutyHours.toFixed(1).replace('.', ',')} h · margem {Math.max(0, dutyLimit.remainingHours).toFixed(1).replace('.', ',')} h</span><ChevronRight/></button>}<SmartCard event={event} setView={setView}/></>;
+  return <><Brand onMenu={openMenu}/><section className="cz-title"><small>Cockpit</small><i/></section><section className="cz-kpi-row"><KpiCard icon={CalendarDays} title="Dias publicados" value={String(counters.days)} detail="Datas reais"/><KpiCard icon={Plane} title="Voos" value={String(counters.flights)} detail="Pernas detectadas" tone="blue"/><KpiCard icon={BriefcaseBusiness} title="Atividades" value={String(counters.activities)} detail={`Folgas ${counters.rest}`} tone="blue"/><KpiCard icon={Bell} title="Alertas" value={String(alertCount)} detail="Confirmados" tone="pink"/></section><FinancialPrivacyToggle/><section className="cz-money-row"><div onClick={() => setView('perdiem')}><BriefcaseBusiness/><span>Diárias</span><strong>Abrir</strong></div><div onClick={() => setView('salary')}><DollarSign/><span>Salário</span><strong>Financeiro</strong></div></section><section className="cz-section-head"><h2>Próxima Programação</h2><button onClick={() => setView(loaded ? 'roster' : 'import')}>{loaded ? 'Ver todas' : 'Importar'} <ChevronRight size={18}/></button></section>{loaded && !event.placeholder ? <FlightCard event={event}/> : <article className="cz-empty-real"><Upload/><h2>{loaded ? 'Nenhuma programação futura' : 'Nenhuma escala real carregada'}</h2><p>{loaded ? 'A escala foi carregada, mas não há evento operacional futuro após agora. Confira se o período importado está correto.' : 'Suba o PDF oficial para ativar a escala completa e os recursos operacionais com dados reais.'}</p><button onClick={onUpload}>Importar PDF agora</button></article>}{loaded && !event.placeholder && <CanonicalDutyCard measurement={dutyMeasurement} onOpen={() => openCanonicalDutyDetails(event.canonical, setView)}/>}<SmartCard event={event} setView={setView}/></>;
 }
 
 function rosterCode(day?: RosterDay): string {
@@ -2077,15 +2488,15 @@ function RosterInlineDetails({ event, setView }: { event: ZeroLeg; setView: (v: 
       <div><span>Chegada/Fim</span><strong>{safe(event.arrival, 'A confirmar')}</strong></div>
       <div><span>Duração</span><strong>{inlineDurationLabel(event)}</strong></div>
       <div><span>Fonte apresentação</span><strong>{source}</strong></div>
-      <div><span>Status</span><strong>{safe(event.status, 'Programado')}</strong></div>
+      <div><span>Status planejado da escala</span><strong>{safe(event.status, 'Não informado')}</strong></div>
       <div><span>Aeronave</span><strong>{safe(event.aircraft, 'A confirmar')}</strong></div>
-      <div><span>Matrícula</span><strong>{safe(event.registration, 'A confirmar')}</strong></div>
-      <div><span>Portão/Terminal</span><strong>{safe(radar?.gate || event.gate, 'A confirmar')} · {safe(radar?.terminal || event.terminal, 'A confirmar')}</strong></div>
+      <div><span>Matrícula planejada da escala</span><strong>{safe(event.registration, 'Não informada')}</strong></div>
+      <div><span>Portão/terminal planejados da escala</span><strong>{safe(event.gate, 'Não informado')} · {safe(event.terminal, 'Não informado')}</strong><small>Não confirma portão operacional.</small></div>
       <div><span>Hotel</span><strong>{safe(event.hotel, '—')}</strong></div>
     </div>}
     {!isJourneyRest && <RosterInlineWeatherBlock event={event}/>}
     {isJourneyRest && <p className="cz-mini-status">Este intervalo permanece visível na timeline, mas não alimenta programação atual/próxima, despertador, deslocamento, Radar, hotel, diárias ou salário.</p>}
-    {Boolean(event.crew?.length) && <p className="cz-mini-status"><strong>Tripulação:</strong> {event.crew?.slice(0, 8).join(' · ')}</p>}
+    {event.kind === 'flight' && <FlightCrewDetails leg={event.leg} fallback={event.crew}/>}
     {Boolean(event.routine?.length) && <div className="cz-routine-strip">{event.routine?.slice(0, 4).map((item) => <span key={item}>{item}</span>)}</div>}
     {!isJourneyRest && <div className="cz-tool-actions" style={{ marginTop: 14 }}>
       <button onClick={() => setView('presentation')}><Clock/> Gerenciador de apresentação</button>
@@ -2183,13 +2594,48 @@ function timelineStateClass(event: ZeroLeg): string {
   if (start > now) return 'future';
   return 'past';
 }
-function financeSnapshot(roster: CrewRoster) {
-  const events = buildLegs(roster);
-  const perdiem = calculatePerDiem(events, roster);
-  const salary = calculateSalary(events, roster);
-  return { perdiem, salary };
+function homeAllowancePayment(sources: readonly CrewRoster[], now: Date) {
+  const evidence = aggregateAllowanceEvidence(sources.map(roster => financeSnapshot(roster)));
+  const months = sources.map(roster => `${roster.year}-${String(roster.month).padStart(2,'0')}`);
+  return nextAllowancePayment(evidence.rows,evidence.unclassifiedItems,months,now,nominalFinancialDays(sources),sources);
 }
-function notifyCrewCheck(title: string, body: string) {
+const FINANCIAL_CACHE_BUILD=import.meta.env.VITE_CREWCHECK_BUILD_COMMIT||'local';
+const financialCalculationCache=createFinancialCalculationCache();
+function financeSnapshot(roster: CrewRoster, salaryScope = 'forecast') {
+  const fence=captureAuthSession();
+  const calculate=()=>{
+    const events=buildLegs(roster);
+    const {dsr,gross:_gross,net:_net,...salary}=calculateSalary(events,roster,salaryScope);
+    // Cache only observed monetary inputs; never persist an ephemeral DSR receipt/fence.
+    const dsrParts=dsr.components.map(component=>({key:component.key,amount:component.amountMinor===null?null:component.amountMinor/100,complete:component.amountMinor!==null,knownAmount:(dsr.observedParts.find(part=>part.key===component.key)?.amountMinor??null)===null?null:dsr.observedParts.find(part=>part.key===component.key)!.amountMinor!/100}));
+    return {perdiem:calculatePerDiem(events,roster),salary,dsrParts};
+  };
+  const context=()=>{
+    const user=getStoredUser(),token=getToken(),owner=financialRateOwner()||'';
+    if(!fence.isCurrent()||!owner||!token||['guest','visitor'].includes(user?.role||''))return null;
+    const inputs:Record<string,string|null>={};
+    for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key&&/^crewcheck_(financial_|personal_allowance_|act_|salary_|perdiem_|fx_|profile_rank|local_holiday_dates|instructor)/.test(key)&&!key.startsWith('crewcheck_financial_calculation_cache_'))inputs[key]=localStorage.getItem(key);}
+    return {owner,session:owner+':'+token,period:`${roster.year}-${String(roster.month).padStart(2,'0')}`,scope:salaryScope,
+      version:FINANCIAL_CACHE_BUILD,
+      signature:financialInputSignature({roster,inputs,profile:{id:user?.id,email:user?.email,name:user?.name,role:user?.role},day:rosterOperationalIso(new Date())})};
+  };
+  let initial:ReturnType<typeof context>=null;try{initial=context();}catch{}
+  // Unavailable storage/identity cannot make caching a prerequisite for the existing calculator.
+  if(!initial){const events=buildLegs(roster);return {roster,perdiem:calculatePerDiem(events,roster),salary:calculateSalary(events,roster,salaryScope)};}
+  let first=true;const currentContext=()=>{if(first){first=false;return initial;}return context();};
+  let cacheStorage:Storage|undefined;try{if(!['local','unknown'].includes(FINANCIAL_CACHE_BUILD))cacheStorage=localStorage;}catch{}
+  const cached=financialCalculationCache.read(currentContext,calculate,cacheStorage,value=>Boolean(value&&Array.isArray(value.perdiem?.rows)&&Array.isArray(value.perdiem?.monthlyRows)&&value.perdiem?.nativeSummary&&Array.isArray(value.salary?.rows)&&value.salary?.config&&Array.isArray(value.dsrParts)&&value.dsrParts.length===7));
+  if(cached.state==='changed'||!fence.isCurrent())throw Error('FINANCIAL_CALCULATION_CONTEXT_CHANGED');
+  const assertSource=()=>{let next:ReturnType<typeof context>=null;try{next=context();}catch{}if(!next||next.signature!==initial.signature||next.owner!==initial.owner||next.session!==initial.session||!fence.isCurrent()){invalidateSalaryDsrReceipt(initial.owner,initial.period,salaryScope);throw Error('FINANCIAL_CALCULATION_CONTEXT_CHANGED');}return next;};
+  const current=assertSource(),month=`${roster.year}-${String(roster.month).padStart(2,'0')}`,owner=financialRateOwner()||'';
+  const receipt=salaryDsrReceipt(owner,month,'cached-calculation:v1:'+(current?.signature||''),fence,salaryScope);
+  const dsr=consumeSalaryDsr({ownerId:owner,month,receipt,parts:cached.value.dsrParts,context:fence.isCurrent()?confirmedPayrollDsrContext(month):null,isCurrent:fence.isCurrent});
+  const gross=dsr.current&&dsr.composition.grossMinor!==null?dsr.composition.grossMinor/100:NaN;
+  const net=salaryDisplaySummary('net',Number.isFinite(gross)?gross:null,Number.isFinite(gross),[month],[readMonthlyFinancialSettings(month)]).amount??NaN;
+  assertSource();
+  return {roster,perdiem:cached.value.perdiem,salary:{...cached.value.salary,dsr,gross,net}};
+}
+function notifyCrewCheck(title: string, body: string, displayDetail = body) {
   const reminder = /despertador|soneca/i.test(title);
   const lower = `${title} ${body}`.toLowerCase();
   const category = /portão|portao|gate/.test(lower)
@@ -2217,7 +2663,9 @@ function notifyCrewCheck(title: string, body: string) {
     tone: reminder ? 'lembrete' : 'atencao',
     priority: 'alta',
     title,
-    detail: body,
+    detail: displayDetail,
+    // Preserve existing dispositions/dedupe when only weather presentation changes.
+    ...(displayDetail !== body ? { review: { occurrence: alertDigest(['notice', `local:${title}:${body}`]), version: alertDigest([`local:${title}:${body}`, body]) } } : {}),
     pulseCooldownMs: 60_000,
     systemNotification: 'background',
     notificationTag: `crewcheck:${title}`,
@@ -2225,6 +2673,22 @@ function notifyCrewCheck(title: string, body: string) {
     action,
   });
 }
+function weatherEventWindow(event: ZeroLeg, role: 'origin' | 'destination', now: number) {
+  if (!event || event.placeholder || event.kind !== 'flight' || event.canonical?.kind !== 'flight') return { eligible: false };
+  const publishedClock = (value?: string) => {
+    const match = String(value || '').trim().match(/^(\d{1,2})[:hH](\d{2})(?:\s*(?:\+1|\(\+1\)))?$/);
+    return Boolean(match && ((Number(match[1]) < 24 && Number(match[2]) < 60) || (Number(match[1]) === 24 && Number(match[2]) === 0)));
+  };
+  if (!publishedClock(event.canonical.leg?.departureTime) || !publishedClock(event.canonical.leg?.arrivalTime)) return { eligible: false };
+  // A roster whose clock the source did not prove: the window only counts when it is
+  // open under every reading of the printed times, and never around an unproven endpoint.
+  const { clockUnproven, localReading } = event.canonical;
+  if (clockUnproven?.includes(role === 'origin' ? 'start' : 'end')) return { eligible: false };
+  const windowOf = (reading: { startDateTime: string; endDateTime: string }) => weatherFlightWindow({ departure: reading.startDateTime, arrival: reading.endDateTime, role, now });
+  if (localReading && !windowOf(localReading).eligible) return { eligible: false };
+  return windowOf(event.canonical);
+}
+
 function useWeatherLandingMonitor(event: ZeroLeg) {
   useEffect(() => {
     if (!event || event.placeholder || event.kind !== 'flight') return;
@@ -2233,63 +2697,124 @@ function useWeatherLandingMonitor(event: ZeroLeg) {
     if (!airport) return;
     const signatureKey = `crewcheck_weather_signature_${airport}_${event.id}`;
     const check = () => {
-      const report = storage.get(`crewcheck_latest_weather_report_${airport}`, '');
-      const upper = String(report || '').toUpperCase();
+      if (!weatherEventWindow(event, 'destination', Date.now()).eligible) return;
+      // Legacy raw-only cache has no source/observation proof; never alert from it.
+      let report: any;
+      try { report = JSON.parse(storage.get(`crewcheck_latest_weather_report_${airport}`, 'null')); } catch { return; }
+      if (!evaluateWeatherObservation({ report, station: airportIcao(airport), now: Date.now() }).accepted) return;
+      const upper = String(report.raw || '').toUpperCase();
       if (!upper.startsWith('METAR') && !upper.startsWith('SPECI')) return;
       const signature = `${airport}|${upper}`;
       const previous = storage.get(signatureKey, '');
       if (previous && previous !== signature && weatherLooksWorse(upper)) {
-        notifyCrewCheck('Meteorologia mudou', `${airport}: novo ${upper.startsWith('SPECI') ? 'SPECI' : 'METAR'} com atenção operacional até o pouso.`);
+        notifyCrewCheck('Meteorologia mudou', `${airport}: novo ${upper.startsWith('SPECI') ? 'SPECI' : 'METAR'} com atenção operacional até o pouso.`, `${airport} · ${formatWeatherNoticeDetails({ raw: upper, station: airportIcao(airport) })}`);
       }
       storage.set(signatureKey, signature);
     };
-    try { navigator.geolocation?.getCurrentPosition((pos) => storage.set('crewcheck_last_geo', `${pos.coords.latitude},${pos.coords.longitude}`), () => {}, { enableHighAccuracy: false, timeout: 2500 }); } catch {}
+    if (weatherEventWindow(event, 'destination', Date.now()).eligible) {
+      try { navigator.geolocation?.getCurrentPosition((pos) => storage.set('crewcheck_last_geo', `${pos.coords.latitude},${pos.coords.longitude}`), () => {}, { enableHighAccuracy: false, timeout: 2500 }); } catch {}
+    }
     check();
     const timer = window.setInterval(check, 60000);
     return () => window.clearInterval(timer);
-  }, [event?.id, event?.destination, event?.kind]);
+  }, [event?.id, event?.destination, event?.kind, event?.canonical?.startDateTime, event?.canonical?.endDateTime]);
 }
 
 
-function useOperationalRadarPulse(event: ZeroLeg) {
+function useOperationalRadarPulse(events: ZeroLeg[]) {
   useEffect(() => {
-    if (!event || event.placeholder || event.kind !== 'flight' || !/\d/.test(String(event.flightNumber || ''))) return;
     let alive = true;
+    let lastTargetId = '';
     const check = () => {
-      const cached = readRadarSnapshot(event);
-      if (cached?.updatedAt && Date.now() - cached.updatedAt < RADAR_CARD_REFRESH_MS) return;
-      fetchRadarSnapshot(event, false).catch(() => undefined);
+      // Keep the active flight and the boarding card current within the SAME
+      // budget: at most one fetch per existing five-minute check, never two.
+      const targets: ZeroLeg[] = [];
+      for (const event of [selectNextFlight(events), nextRealFlight(events)]) {
+        if (event && !event.placeholder && event.kind === 'flight' && /\d/.test(String(event.flightNumber || '')) && !targets.some(target => target.id === event.id)) targets.push(event);
+      }
+      const previous = targets.findIndex(event => event.id === lastTargetId);
+      for (let step = 1; step <= targets.length; step += 1) {
+        const event = targets[(previous + step) % targets.length];
+        const cached = readRadarSnapshot(event);
+        if (cached?.updatedAt && Date.now() - cached.updatedAt < RADAR_CARD_REFRESH_MS) continue;
+        lastTargetId = event.id;
+        fetchRadarSnapshot(event, false).catch(() => undefined);
+        break;
+      }
     };
     check();
     const timer = window.setInterval(() => { if (alive) check(); }, RADAR_CARD_REFRESH_MS);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
+  }, [events]);
 }
 
-function useOperationalWeatherPulse(event: ZeroLeg) {
+/** Last flight whose published arrival has passed while its destination window is
+ * still open. A late flight is still airborne then, but the roster selection has
+ * already moved on, so its destination would silently stop being watched. */
+function weatherArrivalTail(events: readonly ZeroLeg[], now: number): ZeroLeg | null {
+  let tail: ZeroLeg | null = null, latest = -Infinity;
+  for (const event of events) {
+    const arrival = Date.parse(event?.canonical?.endDateTime || '');
+    if (!(arrival < now) || arrival <= latest || !weatherEventWindow(event, 'destination', now).eligible) continue;
+    tail = event; latest = arrival;
+  }
+  return tail;
+}
+
+function useOperationalWeatherPulse(selected: ZeroLeg, events: readonly ZeroLeg[] = []) {
+  const roster = useRef(events);
+  roster.current = events;
+  const tailId = weatherArrivalTail(events, Date.now())?.id || '';
   useEffect(() => {
-    if (!event || event.placeholder || event.kind !== 'flight') return;
-    if (storage.get('crewcheck_weather_hourly', '1') === '0') return;
-    const airports = Array.from(new Set([event.origin, event.destination].map((value) => String(value || '').trim().toUpperCase()).filter(Boolean))).slice(0, 2);
-    if (!airports.length) return;
+    const selectedIsFlight = Boolean(selected && !selected.placeholder && selected.kind === 'flight');
+    if (!selectedIsFlight && !roster.current.length) return;
+    // Selected flight first: an airport it already covers is never watched twice.
+    // Read on every use: turning the notice off also stops the timer and an answer on its way.
+    const eligibleTargets = () => {
+      if (storage.get('crewcheck_weather_hourly', '1') === '0') return [];
+      const now = Date.now();
+      const tail = weatherArrivalTail(roster.current, now);
+      const targets = [
+        ...(selectedIsFlight ? [{ event: selected, airport: selected.origin, role: 'origin' as const }, { event: selected, airport: selected.destination, role: 'destination' as const }] : []),
+        ...(tail && tail.id !== selected?.id ? [{ event: tail, airport: tail.destination, role: 'destination' as const }] : []),
+      ];
+      const seen = new Set<string>();
+      return targets.flatMap(target => {
+        const airport = String(target.airport || '').trim().toUpperCase();
+        if (!airport || seen.has(airport) || !weatherEventWindow(target.event, target.role, now).eligible) return [];
+        seen.add(airport);
+        return [{ event: target.event, airport }];
+      });
+    };
 
     let alive = true;
     const check = async () => {
       try {
+        if (!alive) return;
+        const requested = eligibleTargets();
+        const airports = requested.map(target => target.airport);
+        if (!airports.length) return;
         const response = await fetch(`/api/aviation-weather?airports=${encodeURIComponent(airports.join(','))}&type=all&view=decoded&v=1393`, { cache: 'no-store' });
         const payload = await response.json().catch(() => null);
         if (!alive || !payload?.stations) return;
 
-        for (const airport of airports) {
+        for (const { event, airport } of requested) {
+          // The answer may arrive after the window closed or the flight changed.
+          if (!eligibleTargets().some(target => target.airport === airport && target.event.id === event.id)) continue;
           const station = payload.stations?.[airport];
           const severity = Number(station?.monitoring?.severity || 0);
-          if (!station || severity < 2) continue;
+          if (!station || !Number.isInteger(severity) || severity < 2 || severity > 3) continue;
+          const observation = evaluateWeatherObservation({ report: { ok: station.available?.metar === true, official: station.official?.metar === true, provider: station.provider?.metar, station: station.icao, raw: station.metar, observedAt: station.observedAt?.metar }, station: airportIcao(airport), now: Date.now() });
+          if (!observation.accepted) continue;
           const hazards = Array.isArray(station.monitoring?.hazards) ? station.monitoring.hazards : [];
           const hazardText = hazards.map((item: any) => String(item?.label || item?.code || '').trim()).filter(Boolean).slice(0, 3).join(' · ');
-          const signature = [severity, station.metar || '', station.taf || '', hazardText].join('|');
-          const signatureKey = `crewcheck_weather_pulse_signature_${event.id}_${airport}`;
-          if (storage.get(signatureKey, '') === signature) continue;
-          storage.set(signatureKey, signature);
+          const signature = [severity, station.metar || '', hazardText].join('|');
+          const signatureKey = (flight: ZeroLeg) => `crewcheck_weather_pulse_signature_${flight.id}_${airport}`;
+          // On a connection two flights share this airport: the same report is shown once, a new one still shows.
+          const sharing = roster.current.filter(flight => [flight?.origin, flight?.destination].some(code => String(code || '').trim().toUpperCase() === airport));
+          const alreadyShown = [event, ...sharing].some(flight => storage.get(signatureKey(flight), '') === signature);
+          storage.set(signatureKey(event), signature);
+          if (alreadyShown) continue;
 
           publishCrewCheckNotice({
             id: `weather:${event.id}:${airport}:${signature}`,
@@ -2298,12 +2823,14 @@ function useOperationalWeatherPulse(event: ZeroLeg) {
             tone: severity >= 3 ? 'erro' : 'atencao',
             priority: severity >= 3 ? 'critica' : 'alta',
             title: severity >= 3 ? `Meteorologia crítica · ${airport}` : `Meteorologia requer atenção · ${airport}`,
-            detail: hazardText || `${event.flightNumber || 'Próximo voo'} · METAR/TAF com critério operacional relevante.`,
+            detail: formatWeatherNoticeDetails({ raw: station.metar, observedAt: station.observedAt?.metar, station: station.icao || airportIcao(airport) }),
+            // Copy-only patch: keep the pre-existing review identity, including old dismissals.
+            review: { occurrence: alertDigest(['notice', `weather:${event.id}:${airport}:${signature}`]), version: alertDigest([`weather:${event.id}:${airport}:${signature}`, hazardText || `${event.flightNumber || 'Próximo voo'} · METAR/TAF com critério operacional relevante.`]) },
             pulseCooldownMs: 10 * 60_000,
             systemNotification: 'background',
             notificationTag: `crewcheck:weather:${event.id}:${airport}`,
             notificationCooldownMs: 15 * 60_000,
-            action: { label: 'Ver meteorologia', view: 'weather' },
+            action: { label: 'Ver meteorologia', view: 'weather', context: { programId: event.id, dateEpochMs: Date.parse(event.canonical?.startDateTime || ''), journeyId: event.canonical?.journeyId, flightKey: event.flightNumber, airportCode: airport } },
           });
         }
       } catch {
@@ -2314,10 +2841,12 @@ function useOperationalWeatherPulse(event: ZeroLeg) {
     void check();
     const timer = window.setInterval(() => { void check(); }, 60 * 60_000);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [event.id, event.kind, event.placeholder, event.flightNumber, event.origin, event.destination]);
+  }, [selected?.id, selected?.kind, selected?.placeholder, selected?.flightNumber, selected?.origin, selected?.destination, selected?.canonical?.startDateTime, selected?.canonical?.endDateTime, tailId]);
 }
 
 function Roster({ roster, events, setView }: { roster: CrewRoster; events: ZeroLeg[]; setView: (v: ZeroView) => void }) {
+  const privacy = useFinancialPrivacy();
+  const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
   const normalizedRoster = normalizeRosterDays(roster);
   const days = Array.isArray(normalizedRoster.days) ? normalizedRoster.days : [];
   const groupedEvents = days
@@ -2333,6 +2862,7 @@ function Roster({ roster, events, setView }: { roster: CrewRoster; events: ZeroL
   // repasse é de uma leitura só, então abrir a escala pelo rodapé ou pelo menu
   // não herda o foco de uma navegação anterior.
   useEffect(() => {
+    if (peekAlertRosterContext('roster')?.sourceView === 'alerts') return;
     const focus = consumePendingRosterFocus();
     if (!focus) return;
     const key = dateChip(focus);
@@ -2350,6 +2880,13 @@ function Roster({ roster, events, setView }: { roster: CrewRoster; events: ZeroL
     requestAnimationFrame(() => document.querySelector(`[data-roster-day="${key}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, []);
 
+  function focusAlertDate(date: string) {
+    const group = groupedEvents.find(item => item.day.date === date);
+    setExpandedId(group?.events[0]?.id || null);
+    const day = days.find(item => item.date === date);
+    if (day) requestAnimationFrame(() => document.querySelector(`[data-roster-day="${dateChip(parseDate(day))}"]`)?.scrollIntoView({ block: 'start' }));
+  }
+
   function openToday() {
     const firstToday = todayGroup?.events?.[0];
     if (!firstToday) {
@@ -2360,7 +2897,7 @@ function Roster({ roster, events, setView }: { roster: CrewRoster; events: ZeroL
     requestAnimationFrame(() => document.querySelector(`[data-roster-day="${todayKey}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
-  return <><Brand back/><section className="cz-panel-head"><h1>Escala completa</h1><p>{safe(roster.crewName, 'Tripulante')} · {hasRoster ? monthLong(normalizedRoster) : 'sem escala real'} · Base {safe(roster.base, '—')}</p></section>{hasRoster ? <><section className="cz-roster-date"><span>{weekday(first.date)}</span><strong>{pad2(first.date.getDate())}</strong><em>{new Intl.DateTimeFormat('pt-BR',{month:'short'}).format(first.date).replace('.','').toUpperCase()}</em><b>{first.date.toDateString() === new Date().toDateString() ? 'Hoje' : 'Próximo evento'}</b></section><section className="cz-money-row"><div><CalendarDays/><span>Dias</span><strong>{days.length}</strong></div><div><Plane/><span>Voos</span><strong>{events.filter(e => e.kind === 'flight').length}</strong></div><div onClick={() => setView('perdiem')}><BriefcaseBusiness/><span>Diárias</span><strong>{finance.perdiem.currencyCount > 1 ? finance.perdiem.currencyCount + ' moedas' : finance.perdiem.currencySummary || 'Sem previsão'}</strong></div><div onClick={() => setView('salary')}><DollarSign/><span>Salário</span><strong>{moneyBRL(finance.salary.gross)}</strong></div></section><section className="cz-roster-actions"><button onClick={openToday}><CalendarDays/> Hoje</button><button onClick={() => setView('compare')}><GitCompareArrows/> Comparar</button><button onClick={() => setView('import')}><Upload/> Importar PDF</button><button onClick={() => setView('map')}><MapIcon/> Mapa do mês</button><button onClick={() => setView('exports')}><Share2/> Exportar</button><button onClick={() => setView('calendar')}><CalendarDays/> Calendário</button></section><section className="cz-stack-list">{groupedEvents.map(({ day, events: dayEvents }) => { const d = parseDate(day); return <div className="cz-day-group cz-day-linked" data-roster-day={dateChip(d)} key={day.date}><header className="cz-day-group-head"><span className="cz-day-headline"><strong>{weekday(d)} {pad2(d.getDate())}/{pad2(d.getMonth()+1)}</strong>{' · '}{rosterDaySummary(day, dayEvents)}</span></header>{dayEvents.map(e => <div className="cz-roster-expand-wrap" key={e.id}><article className={`cz-roster-card compact ${e.kind === 'stay' ? 'stay' : ''} ${e.kind === 'flight' ? flightWorkClass(e) : ''} ${timelineStateClass(e)} ${expandedId === e.id ? 'expanded' : ''}`} onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}><div className="cz-roster-main"><span className="cz-roster-icon">{e.kind === 'flight' ? <Plane/> : e.kind === 'stay' ? <Hotel/> : <BriefcaseBusiness/>}</span><div className="cz-roster-copy"><h3>{rosterEventTitle(e)}</h3><p>{rosterEventLine(e)}</p></div><ChevronDown className="cz-roster-chevron"/></div><RosterEventChips event={e}/><LayoverWeatherBadge event={e}/></article>{expandedId === e.id && <RosterInlineDetails event={e} setView={setView}/>}</div>)}</div>; })}</section><section className="cz-complete-days"><h2>Todos os dias publicados</h2>{days.map((day, index) => { const dayEvents = events.filter(e => e.day.date === day.date); const d = parseDate(day); return <article key={`${day.date}-${index}`} data-roster-day={dateChip(d)} onClick={() => dayEvents[0] && setExpandedId(expandedId === dayEvents[0].id ? null : dayEvents[0].id)}><header><strong>{weekday(d)} {pad2(d.getDate())}/{pad2(d.getMonth()+1)}</strong><span>{' · '}{rosterCodeLabel(rosterCode(day))}</span></header><p>{rosterDaySummary(day, dayEvents)}</p><small>{dayEvents.filter(e => e.kind === 'flight').length ? `Voos ${dayEvents.filter(e => e.kind === 'flight').length}` : 'Dia sem voo operacional'}</small></article>; })}</section></> : <article className="cz-empty-real"><Upload/><h2>Escala real não carregada</h2><p>Os dados fictícios foram removidos. Use o botão de importar para carregar o PDF oficial de julho e abrir os detalhes reais.</p><button onClick={() => setView('import')}>Importar escala PDF</button></article>}</>;
+  return <><Brand back/><AlertRosterNavigation roster={roster} onFocus={focusAlertDate}/><section className="cz-panel-head"><h1>Escala completa</h1><p>{safe(roster.crewName, 'Tripulante')} · {hasRoster ? monthLong(normalizedRoster) : 'sem escala real'} · Base {safe(roster.base, '—')}</p></section>{hasRoster ? <><section className="cz-roster-date"><span>{weekday(first.date)}</span><strong>{pad2(first.date.getDate())}</strong><em>{new Intl.DateTimeFormat('pt-BR',{month:'short'}).format(first.date).replace('.','').toUpperCase()}</em><b>{first.date.toDateString() === new Date().toDateString() ? 'Hoje' : 'Próximo evento'}</b></section><FinancialPrivacyToggle/><section className="cz-money-row"><div><CalendarDays/><span>Dias</span><strong>{days.length}</strong></div><div><Plane/><span>Voos</span><strong>{events.filter(e => e.kind === 'flight').length}</strong></div><div onClick={() => setView('perdiem')}><BriefcaseBusiness/><span>Diárias</span><strong>{privacy.text(!finance.perdiem.nativeSummary.complete ? finance.perdiem.currencySummary : finance.perdiem.currencyCount > 1 ? finance.perdiem.currencyCount + ' moedas' : finance.perdiem.currencySummary)}</strong></div><div onClick={() => setView('salary')}><DollarSign/><span>Salário</span><strong>{moneyBRL(finance.salary.gross)}</strong></div></section><section className="cz-roster-actions"><button onClick={openToday}><CalendarDays/> Hoje</button><button onClick={() => setView('compare')}><GitCompareArrows/> Comparar</button><button onClick={() => setView('import')}><Upload/> Importar PDF</button><button onClick={() => setView('map')}><MapIcon/> Mapa do mês</button><button onClick={() => setView('exports')}><Share2/> Exportar</button><button onClick={() => setView('calendar')}><CalendarDays/> Calendário</button></section><section className="cz-stack-list">{groupedEvents.map(({ day, events: dayEvents }) => { const d = parseDate(day); return <div className="cz-day-group cz-day-linked" data-roster-day={dateChip(d)} key={day.date}><header className="cz-day-group-head"><span className="cz-day-headline"><strong>{weekday(d)} {pad2(d.getDate())}/{pad2(d.getMonth()+1)}</strong>{' · '}{rosterDaySummary(day, dayEvents)}</span></header>{dayEvents.map(e => <div className="cz-roster-expand-wrap" key={e.id}><article className={`cz-roster-card compact ${e.kind === 'stay' ? 'stay' : ''} ${e.kind === 'flight' ? flightWorkClass(e) : ''} ${timelineStateClass(e)} ${expandedId === e.id ? 'expanded' : ''}`} onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}><div className="cz-roster-main"><span className="cz-roster-icon">{e.kind === 'flight' ? <Plane/> : e.kind === 'stay' ? <Hotel/> : <BriefcaseBusiness/>}</span><div className="cz-roster-copy"><h3>{rosterEventTitle(e)}</h3><p>{rosterEventLine(e)}</p></div><ChevronDown className="cz-roster-chevron"/></div><RosterEventChips event={e}/><LayoverWeatherBadge event={e}/></article>{expandedId === e.id && <RosterInlineDetails event={e} setView={setView}/>}</div>)}</div>; })}</section><section className="cz-complete-days"><h2>Todos os dias publicados</h2>{days.map((day, index) => { const dayEvents = events.filter(e => e.day.date === day.date); const d = parseDate(day); return <article key={`${day.date}-${index}`} data-roster-day={dateChip(d)} onClick={() => dayEvents[0] && setExpandedId(expandedId === dayEvents[0].id ? null : dayEvents[0].id)}><header><strong>{weekday(d)} {pad2(d.getDate())}/{pad2(d.getMonth()+1)}</strong><span>{' · '}{rosterCodeLabel(rosterCode(day))}</span></header><p>{rosterDaySummary(day, dayEvents)}</p><small>{dayEvents.filter(e => e.kind === 'flight').length ? `Voos ${dayEvents.filter(e => e.kind === 'flight').length}` : 'Dia sem voo operacional'}</small></article>; })}</section></> : <article className="cz-empty-real"><Upload/><h2>Escala real não carregada</h2><p>Os dados fictícios foram removidos. Use o botão de importar para carregar o PDF oficial de julho e abrir os detalhes reais.</p><button onClick={() => setView('import')}>Importar escala PDF</button></article>}</>;
 }
 
 function comparisonEventSummary(event: ComparableRosterEvent | null): string {
@@ -2383,11 +2920,62 @@ function comparisonChangeLabel(change: RosterChange): string {
   return 'Alterado';
 }
 
+/** What only these days changed in the published month: the same engine, run with and without them. */
+function estimateAbsence(planned: CrewRoster, executed: CrewRoster, dates: readonly string[]): AbsenceEstimate {
+  const [before, after] = [planned, rosterWithExecutedDays(planned, executed, dates)].map(roster => {
+    const events = buildLegs(roster), salary = calculateSalary(events, roster, 'comparison-absence'), perdiem = calculatePerDiem(events, roster);
+    const known = salary.rows.filter(row => row.timeKnown && row.distanceKnown);
+    const pending = salary.rows.length - known.length + salary.reserveAssessment.pendingCount + salary.standbyAssessment.pendingCount;
+    return { salary, perdiem, pending, variable: known.reduce((sum, row) => sum + row.total, 0) + salary.reserveAssessment.knownAmount + salary.standbyAssessment.knownAmount };
+  });
+  const { config } = before.salary, delta = after.variable - before.variable;
+  // Work without a time or distance is worth zero inside the engine; if these days hold any, the difference is unknown.
+  const variable = config.requiresManualFunction || !before.salary.configured || before.pending !== after.pending || !Number.isFinite(delta) ? null : delta;
+  const totals = [before.perdiem.nativeSummary, after.perdiem.nativeSummary], unclear = totals.some(item => item.state === 'invalid_amount') || before.perdiem.unclassifiedItems.length !== after.perdiem.unclassifiedItems.length;
+  const allowances = unclear ? null : [...new Set(totals.flatMap(item => Object.keys(item.knownTotalsByCurrency)))]
+    .map(currency => ({ currency, value: (totals[1].knownTotalsByCurrency[currency] || 0) - (totals[0].knownTotalsByCurrency[currency] || 0) })).filter(item => Math.abs(item.value) >= 0.005);
+  return { variable, allowances, fixedDay: config.baseConfigured ? (config.basePay + config.fixedAdditions) / 30 : null };
+}
+
+/** The recap's version of the comparison below. A day one of the rosters does not bring is missing data, not a change. */
+function recapMonthChange(planned: CrewRoster, executed: CrewRoster): MonthChange {
+  const datesOf = (roster: CrewRoster) => new Set(comparableRosterEvents(roster).map(event => event.date));
+  const before = datesOf(planned), after = datesOf(executed), period = `${planned.year}-${pad2(planned.month)}`;
+  // Rosters also print days of the neighbouring months; each day is counted in its own month only.
+  const both = (iso: string) => iso.startsWith(period) && before.has(iso) && after.has(iso);
+  const { changes, summary } = compareRosters(planned, executed), counted = changes.filter(change => both(change.date));
+  const dates = [...new Set(counted.map(change => change.date))], shown = new Set([...before].filter(both).map(iso => `${iso.slice(8)}/${iso.slice(5, 7)}`));
+  const { variable, allowances } = dates.length ? estimateAbsence(planned, executed, dates) : { variable: 0, allowances: [] };
+  return { period, changes: counted.length, days: dates.length, daysOffLost: summary.lostDaysOff.filter(label => shown.has(label)).length, variable, allowances };
+}
+
 function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload: () => void }) {
-  const [planned, setPlanned] = useState<PlannedRosterSnapshot | null>(() => loadPlannedRoster());
+  const privacy = useFinancialPrivacy();
+  const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
+  const moneyCurrency = (value: number, currency: PerDiemCurrency) => privacy.amount(new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(value));
+  const [storedPlanned, setPlanned] = useState<PlannedRosterSnapshot | null>(() => loadPlannedRoster());
+  const [plannedSession, setPlannedSession] = useState(() => financialRateSession());
+  const liveSession = financialRateSession();
+  const planned = plannedSession && plannedSession === liveSession && isCurrentPlannedRoster(storedPlanned) ? storedPlanned : null;
   const [filter, setFilter] = useState<'all' | 'financial' | 'days_off'>('all');
   const [freeDayDelay, setFreeDayDelay] = useState(() => readNumberSetting('crewcheck_free_day_delay_hours', 0));
   const [exceptionalNeed, setExceptionalNeed] = useState(() => storage.get('crewcheck_free_day_exceptional_need', '0') === '1');
+  useEffect(() => {
+    const sync = () => {
+      setPlannedSession(financialRateSession());
+      setPlanned(loadPlannedRoster());
+      setFilter('all');
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || ['crewcheck_auth_user', 'crewcheck_auth_token'].includes(event.key) || event.key.startsWith('crewcheck_planned_roster_snapshot_v2:')) sync();
+    };
+    for (const name of ['crewcheck:auth-changed', 'crewcheck:auth-expired', 'crewcheck:planned-roster-updated']) window.addEventListener(name, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      for (const name of ['crewcheck:auth-changed', 'crewcheck:auth-expired', 'crewcheck:planned-roster-updated']) window.removeEventListener(name, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const hasCurrent = Array.isArray(bundle.roster.days) && bundle.roster.days.length > 0;
   const comparison = useMemo(
     () => planned && hasCurrent ? compareRosters(planned.roster, bundle.roster) : null,
@@ -2395,53 +2983,65 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
   );
   const financial = useMemo(() => {
     if (!planned || !comparison?.summary.periodMatches) return null;
-    const before = financeSnapshot(planned.roster);
-    const after = financeSnapshot(bundle.roster);
+    const before = financeSnapshot(planned.roster,'comparison-before');
+    const after = financeSnapshot(bundle.roster,'comparison-after');
     const beforeVariable = before.salary.production + before.salary.reserve + before.salary.standby
       + before.salary.chief + before.salary.instructorPay;
     const afterVariable = after.salary.production + after.salary.reserve + after.salary.standby
       + after.salary.chief + after.salary.instructorPay;
-    const currencies = Array.from(new Set([
-      ...Object.keys(before.perdiem.totalsByCurrency),
-      ...Object.keys(after.perdiem.totalsByCurrency),
-    ])) as PerDiemCurrency[];
-    const perDiemDelta = currencies
-      .map((currency) => ({
-        currency,
-        value: Number(after.perdiem.totalsByCurrency[currency] || 0)
-          - Number(before.perdiem.totalsByCurrency[currency] || 0),
-      }))
-      .filter((item) => Math.abs(item.value) >= 0.005);
+    const perDiemDelta = nativeForecastDelta(before.perdiem.nativeSummary, after.perdiem.nativeSummary);
+    const salaryReady = before.salary.dsr.inventoryComplete && after.salary.dsr.inventoryComplete
+      && before.salary.configured && after.salary.configured
+      && !before.salary.config.requiresManualFunction && !after.salary.config.requiresManualFunction
+      && Number.isFinite(beforeVariable) && Number.isFinite(afterVariable)
+      && [...(before.salary.rows || []), ...(after.salary.rows || [])].every(row => row.timeKnown === true && row.distanceKnown === true && Number.isFinite(row.total));
+    // Name what is missing in each roster; the amount itself stays withheld.
+    const pendingFor = (name: string, salary: typeof before.salary) => {
+      const rows = salary.rows || [];
+      const missing = [
+        ...(!salary.configured || salary.config.requiresManualFunction ? ['função ou tarifa'] : []),
+        ...(rows.some(row => row.timeKnown !== true) ? ['horário de voo'] : []),
+        ...(rows.some(row => row.distanceKnown !== true) ? ['distância de trecho'] : []),
+        ...(!salary.dsr.inventoryComplete ? ['dias ou atividades do mês'] : []),
+      ];
+      return missing.length ? [`${name}: ${missing.join(', ')}`] : [];
+    };
+    const salaryPending = salaryReady ? [] : [...pendingFor('Publicada', before.salary), ...pendingFor('Executada', after.salary)];
+    if (!salaryReady && !salaryPending.length) salaryPending.push('valores das parcelas');
     return {
-      variableDelta: afterVariable - beforeVariable,
-      plannedVariable: beforeVariable,
-      currentVariable: afterVariable,
-      plannedGuaranteeReview: afterVariable + 0.005 < beforeVariable,
+      salaryPending,
+      variableDelta: salaryReady ? afterVariable - beforeVariable : null,
+      plannedVariable: salaryReady ? beforeVariable : null,
+      currentVariable: salaryReady ? afterVariable : null,
+      plannedGuaranteeReview: salaryReady ? afterVariable + 0.005 < beforeVariable : null,
       perDiemDelta,
-      salaryReady: !before.salary.config.requiresManualFunction && !after.salary.config.requiresManualFunction,
+      salaryReady,
     };
   }, [planned, bundle.roster, comparison?.summary.periodMatches]);
 
   function markCurrentAsPlanned() {
     if (!hasCurrent) return;
-    const snapshot = savePlannedRoster(bundle.roster, bundle.source);
+    const snapshot = savePlannedRoster(bundle.roster, bundle.source, plannedSession);
+    if (!snapshot) return;
     setPlanned(snapshot);
-    toast.success('Escala atual marcada como planejada. Importe a próxima versão para comparar.');
+    toast.success('Escala atual marcada como publicada.');
   }
 
   function resetPlanned() {
-    if (!window.confirm('Remover a referência planejada deste dispositivo? A escala atual continuará ativa.')) return;
-    clearPlannedRoster();
+    if (!window.confirm('Remover a escala publicada guardada neste dispositivo? A escala atual continuará ativa.')) return;
+    if (!clearPlannedRoster(plannedSession)) return;
     setPlanned(null);
-    toast.success('Referência planejada removida.');
+    toast.success('Escala publicada removida.');
   }
 
+  if (!liveSession) return <><Brand back/><section className="cz-empty-real"><h2>Acesse sua conta para comparar escalas</h2></section></>;
+
   if (!hasCurrent) {
-    return <><Brand back/><section className="cz-panel-head"><h1>Planejado x atual</h1><p>Compare versões da mesma escala sem misturar períodos.</p></section><article className="cz-empty-real"><GitCompareArrows/><h2>Importe a primeira escala</h2><p>Ela poderá ser marcada como planejada antes da próxima publicação.</p><button onClick={onUpload}>Importar PDF</button></article></>;
+    return <><Brand back/><section className="cz-panel-head"><h1>Publicada x executada</h1><p>A primeira escala do mês é a publicada. As próximas são a executada.</p></section><article className="cz-empty-real"><GitCompareArrows/><h2>Importe a primeira escala</h2><p>Ela fica guardada como a escala publicada do mês.</p><button onClick={onUpload}>Importar PDF</button></article></>;
   }
 
   if (!planned) {
-    return <><Brand back/><section className="cz-panel-head"><h1>Planejado x atual</h1><p>Guarde uma referência e compare a próxima publicação do mesmo mês.</p></section><section className="cz-toolbox"><h2>Definir a referência planejada</h2><p>A escala ativa {rosterPeriodLabel(bundle.roster)} será guardada neste dispositivo. Na próxima importação do mesmo período, o CrewCheck mostrará mudanças de horários, voos, OP/PS, atividades e folgas.</p><div className="cz-tool-actions"><button onClick={markCurrentAsPlanned}><Save/> Marcar atual como planejada</button><button onClick={onUpload}><Upload/> Importar nova versão</button></div></section></>;
+    return <><Brand back/><section className="cz-panel-head"><h1>Publicada x executada</h1><p>A primeira escala importada do mês fica guardada como publicada.</p></section><section className="cz-toolbox"><h2>Definir a escala publicada</h2><p>A escala ativa {rosterPeriodLabel(bundle.roster)} será a publicada. A próxima importação do mês entra como executada, com as mudanças.</p><div className="cz-tool-actions"><button onClick={markCurrentAsPlanned}><Save/> Marcar atual como publicada</button><button onClick={onUpload}><Upload/> Importar nova versão</button></div></section></>;
   }
 
   const filteredChanges = (comparison?.changes || []).filter((change) => {
@@ -2453,26 +3053,26 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
   const capturedAt = Number.isFinite(capturedDate.getTime())
     ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(capturedDate)
     : 'data não informada';
-  const perDiemDeltaText = financial?.perDiemDelta.length
-    ? financial.perDiemDelta.map((item) => moneyCurrency(item.value, item.currency)).join(' · ')
+  const perDiemDeltaText = !financial || financial.perDiemDelta === null ? 'Não calculável' : financial.perDiemDelta.length
+    ? financial.perDiemDelta.map((item) => moneyCurrency(item.value, item.currency as PerDiemCurrency)).join(' · ')
     : 'Sem diferença';
   const freeDayIndemnity = freeDayPostponementIndemnity(freeDayDelay, exceptionalNeed);
 
   return <><Brand back/>
     <section className="cz-panel-head">
-      <h1>Planejado x atual</h1>
-      <p>Referência {comparison?.plannedPeriod || '—'} comparada com a escala ativa {comparison?.currentPeriod || '—'}.</p>
+      <h1>Publicada x executada</h1><FinancialPrivacyToggle/>
+      <p>{comparison?.currentPeriod || '—'}</p>
     </section>
     {!comparison?.summary.periodMatches && <section className="cz-toolbox cz-compare-warning">
       <h2>Períodos diferentes</h2>
       <p>A referência é {comparison?.plannedPeriod}; a escala ativa é {comparison?.currentPeriod}. O CrewCheck não cruza meses diferentes para evitar alertas e valores incorretos.</p>
-      <div className="cz-tool-actions"><button onClick={markCurrentAsPlanned}><Save/> Usar a atual como planejada</button><button onClick={onUpload}><Upload/> Importar outra versão</button><button onClick={resetPlanned}><RotateCcw/> Remover referência</button></div>
+      <div className="cz-tool-actions"><button onClick={markCurrentAsPlanned}><Save/> Usar a atual como publicada</button><button onClick={onUpload}><Upload/> Importar outra versão</button><button onClick={resetPlanned}><RotateCcw/> Remover referência</button></div>
     </section>}
     {comparison?.summary.periodMatches && <>
       <section className="cz-compare-source">
-        <div><span>Planejada</span><strong>{planned.source}</strong><small>Guardada em {capturedAt}</small></div>
+        <div><span>Publicada</span><strong>{planned.source}</strong><small>Guardada em {capturedAt}</small></div>
         <GitCompareArrows/>
-        <div><span>Atual importada</span><strong>{bundle.source}</strong><small>Não é marcada como realizada sem espelho de voo.</small></div>
+        <div><span>Executada</span><strong>{comparison.summary.unchanged ? 'Sem mudanças até agora' : bundle.source}</strong><small>{comparison.summary.unchanged ? 'Importe a escala atualizada do mês' : 'Última importação do mês'}</small></div>
       </section>
       <section className="cz-finance-grid cz-compare-kpis">
         <KpiCard icon={CalendarDays} title="Dias alterados" value={String(comparison.summary.changedDays)} detail={comparison.summary.unchanged ? 'Nenhuma diferença' : 'no período comparado'}/>
@@ -2486,11 +3086,12 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
       </section>}
       <section className="cz-finance-table cz-compare-financial">
         <h2>Possível impacto financeiro</h2>
-        <div className="cz-finance-row"><span>Parcela variável</span><strong>Diferença prevista</strong><small>KM diurno/noturno, reserva, sobreaviso e adicionais com as regras atuais</small><b>{financial?.salaryReady ? moneyBRL(financial.variableDelta) : 'Função pendente'}</b></div>
-        <div className="cz-finance-row"><span>Garantia da planejada</span><strong>{financial?.plannedGuaranteeReview ? 'Revisão necessária' : 'Sem redução detectada'}</strong><small>Quando a perda decorrer de motivo alheio ao tripulante e não houver programação equivalente, conferir o piso variável da escala inicialmente publicada</small><b>{financial?.plannedGuaranteeReview ? moneyBRL(financial.plannedVariable) : '—'}</b></div>
+        <div className="cz-finance-row"><span>Parcela variável</span><strong>Diferença prevista</strong><small data-comparison-pending={financial?.salaryPending.length || undefined}>{financial?.salaryPending.length ? 'Falta conferir · ' + financial.salaryPending.join(' · ') : 'KM diurno/noturno, reserva, sobreaviso e adicionais com as regras atuais'}</small><b>{financial?.salaryReady ? moneyBRL(financial.variableDelta) : 'Não calculável'}</b></div>
+        <div className="cz-finance-row"><span>Garantia da publicada</span><strong>{!financial?.salaryReady ? 'Comparação financeira pendente' : financial.plannedGuaranteeReview ? 'Revisão necessária' : 'Sem redução detectada'}</strong><small>Quando a perda decorrer de motivo alheio ao tripulante e não houver programação equivalente, conferir o piso variável da escala inicialmente publicada</small><b>{financial?.plannedGuaranteeReview ? moneyBRL(financial.plannedVariable) : '—'}</b></div>
         <div className="cz-finance-row"><span>Diárias</span><strong>Diferença por moeda</strong><small>Sem somar moedas diferentes e sem presumir câmbio</small><b>{perDiemDeltaText}</b></div>
         <div className="cz-finance-row"><span>Início da folga</span><strong>{freeDayDelay.toFixed(2).replace('.', ',')} h de postergação</strong><small>{exceptionalNeed ? 'Exceção operacional comprovada: limite de 12 h' : 'Regra geral do ACT: acima de 4 h'} · uma indenização por sequência agrupada</small><b>{moneyBRL(freeDayIndemnity)}</b></div>
       </section>
+      <AbsenceImpact planned={planned.roster} executed={bundle.roster} estimate={dates => estimateAbsence(planned.roster, bundle.roster, dates)}/>
       <section className="cz-toolbox">
         <h2>Conferir postergação/inversão de folga</h2>
         <p>Informe o atraso efetivo entre o início publicado e o início realizado da folga. O modo excepcional só deve ser marcado quando houver a hipótese do ACT documentada; falha administrativa comum não entra nessa exceção.</p>
@@ -2508,15 +3109,15 @@ function CompareRosterView({ bundle, onUpload }: { bundle: BundleState; onUpload
         {filteredChanges.map((change) => <article className={'cz-compare-change ' + change.kind + (change.restImpact === 'lost' ? ' lost-rest' : '')} key={change.id}>
           <header><span>{change.dateLabel}</span><strong>{change.title}</strong><em>{comparisonChangeLabel(change)}</em></header>
           <p>{change.descriptions.join(' · ')}</p>
-          <div><span><b>Planejado</b>{comparisonEventSummary(change.planned)}</span><span><b>Atual</b>{comparisonEventSummary(change.current)}</span></div>
+          <div><span><b>Publicada</b>{comparisonEventSummary(change.planned)}</span><span><b>Executada</b>{comparisonEventSummary(change.current)}</span></div>
           {change.affectsPay && <small><DollarSign/> Conferir salário, produtividade ou diária</small>}
         </article>)}
-        {!filteredChanges.length && <article className="cz-empty-real"><ShieldCheck/><h2>{comparison.summary.unchanged ? 'Escalas idênticas' : 'Nada neste filtro'}</h2><p>{comparison.summary.unchanged ? 'Nenhuma mudança foi encontrada entre a referência planejada e a escala atual.' : 'As diferenças existem, mas não pertencem ao filtro selecionado.'}</p></article>}
+        {!filteredChanges.length && <article className="cz-empty-real"><ShieldCheck/><h2>{comparison.summary.unchanged ? 'Escalas idênticas' : 'Nada neste filtro'}</h2><p>{comparison.summary.unchanged ? 'A executada está igual à publicada.' : 'As diferenças existem, mas não pertencem ao filtro selecionado.'}</p></article>}
       </section>
       <section className="cz-toolbox">
         <h2>Ações</h2>
-        <p>A comparação usa os PDFs importados. Para transformar a coluna atual em “realizada”, será necessário confrontá-la com o espelho de voo.</p>
-        <div className="cz-tool-actions"><button onClick={onUpload}><Upload/> Importar nova versão</button><button onClick={markCurrentAsPlanned}><Save/> Tornar atual a planejada</button><button onClick={resetPlanned}><RotateCcw/> Remover referência</button></div>
+
+        <div className="cz-tool-actions"><button onClick={onUpload}><Upload/> Importar nova versão</button><button onClick={markCurrentAsPlanned}><Save/> Usar a atual como publicada</button><button onClick={resetPlanned}><RotateCcw/> Remover referência</button></div>
       </section>
     </>}
   </>;
@@ -2539,7 +3140,11 @@ function Alerts({ compliance }: { compliance: ComplianceResult | null }) {
     saveComplianceAlertDispositions({});
     setDispositionRevision((value) => value + 1);
   }
-  return <><Brand back/><section className="cz-panel-head"><h1>Irregularidades e alertas</h1><p>RBAC 117, ACT, repouso, jornada, sobreaviso, reserva e acionamentos. Sem alertas fictícios.</p></section>{list.length ? <section className="cz-alert-stack">{list.map((a: any, idx: number) => <article className={a.severity === 'error' ? 'danger' : 'warn'} key={`${a.title}-${idx}`}><AlertTriangle/><div><h2>{a.title}</h2><p>{a.description}</p><span>{a.severity === 'error' ? 'Confirmada' : 'Atenção'}</span><b>Confiança: {a.severity === 'error' ? 'alta' : 'média'}</b>{isGroundLimitAlert(a) && <button type="button" onClick={() => ignoreAsUserScheduleChange(a)}>Ignorar — alteração da minha programação</button>}</div><ChevronRight/></article>)}</section> : <article className="cz-empty-real"><ShieldCheck/><h2>Nenhuma irregularidade confirmada</h2><p>{ignored.length ? 'Os alertas desta análise foram classificados por você como alterações da programação.' : 'Carregue a escala real para que o motor regulatório refaça a análise completa.'}</p></article>}{ignored.length > 0 && <article className="cz-alert-detail"><h2>Alterações informadas por você <b>{ignored.length}</b></h2><div><p><strong>Tratamento</strong>Esses itens ficam fora dos alertas ativos, sem apagar a análise da escala publicada.</p><p><strong>Rastreabilidade</strong>A classificação é uma preferência do usuário e não altera o motor regulatório canônico.</p></div><footer><button onClick={restoreIgnoredAlerts}><RotateCcw/> Restaurar alertas ignorados</button></footer></article>}<article className="cz-alert-detail"><h2>Detalhes regulatórios <b>{list.length ? 'Ativo' : 'Aguardando escala'}</b></h2><div><p><strong>O que o sistema avalia</strong>Jornada, repouso, madrugadas, limites, reserva, sobreaviso, acionamento, pernoite e alterações.</p><p><strong>Dados usados</strong>Somente a escala importada ou sincronizada. Dados demonstrativos foram removidos.</p></div><footer><button>Ver base regulatória</button></footer></article></>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Irregularidades e alertas</h1>{compliance?.metrics.flightHoursOriginPending && <p role="status">Origem da classificação de extra pendente. Reimporte a escala original para verificar OP/PS; o acumulado de voo operado não está confirmado.</p>}<p>RBAC 117, ACT, repouso, jornada, sobreaviso, reserva e acionamentos. Sem alertas fictícios.</p></section>{list.length ? <section className="cz-alert-stack">{list.map((a: any, idx: number) => <article className={a.severity === 'error' ? 'danger' : 'warn'} key={`${a.title}-${idx}`}><AlertTriangle/><div><h2>{a.title}</h2><p>{a.description}</p><span>{a.severity === 'error' ? 'Confirmada' : 'Atenção'}</span><b>Confiança: {a.severity === 'error' ? 'alta' : 'média'}</b>{isGroundLimitAlert(a) && <button type="button" onClick={() => ignoreAsUserScheduleChange(a)}>Ignorar — alteração da minha programação</button>}</div><ChevronRight/></article>)}</section> : <article className="cz-empty-real"><ShieldCheck/><h2>Nenhuma irregularidade confirmada</h2><p>{ignored.length ? 'Os alertas desta análise foram classificados por você como alterações da programação.' : 'Carregue a escala real para que o motor regulatório refaça a análise completa.'}</p></article>}{ignored.length > 0 && <article className="cz-alert-detail"><h2>Alterações informadas por você <b>{ignored.length}</b></h2><div><p><strong>Tratamento</strong>Esses itens ficam fora dos alertas ativos, sem apagar a análise da escala publicada.</p><p><strong>Rastreabilidade</strong>A classificação é uma preferência do usuário e não altera o motor regulatório canônico.</p></div><footer><button onClick={restoreIgnoredAlerts}><RotateCcw/> Restaurar alertas ignorados</button></footer></article>}<article className="cz-alert-detail"><h2>Detalhes regulatórios <b>{list.length ? 'Ativo' : 'Aguardando escala'}</b></h2><div><p><strong>O que o sistema avalia</strong>Jornada, repouso, madrugadas, limites, reserva, sobreaviso, acionamento, pernoite e alterações.</p><p><strong>Dados usados</strong>Somente a escala importada ou sincronizada. Dados demonstrativos foram removidos.</p></div><footer><button>Ver base regulatória</button></footer></article></>;
+}
+// The legacy Alerts above remains only for historical preparation anchors.
+function ReviewedAlerts({ compliance, roster, onImport, onChoose }: { compliance: ComplianceResult | null; roster: CrewRoster; onImport(): void; onChoose(): void }) {
+  return <AlertCenter alerts={alertRosterOwned(roster) ? actionableComplianceAlerts(compliance, true) : []} roster={roster} onImport={onImport} onChoose={onChoose} pendingAnalysis={informationalComplianceDiagnostics(compliance?.alerts)} checks={compliance?.checks}/>;
 }
 function routeDurationMinutes(route: RoutePreviewInfo | null): number {
   const text = String(route?.durationInTrafficText || route?.durationText || '').toLowerCase();
@@ -2548,13 +3153,19 @@ function routeDurationMinutes(route: RoutePreviewInfo | null): number {
   return Math.round(hours * 60 + minutes);
 }
 function eventClockDate(event: ZeroLeg, clock: string): Date {
-  const base = eventStartDateTime(event);
-  const match = String(clock || '').match(/(\d{1,2}):(\d{2})/);
-  if (!match) return base;
-  const target = new Date(base);
-  target.setHours(Number(match[1]), Number(match[2]), 0, 0);
-  return target;
+  const match = String(clock || '').trim().match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  const base = eventStartDateTime(event).getTime();
+  if (!match || !Number.isFinite(base)) return new Date(NaN);
+  // Unproven source clock: no time to leave, traffic monitor or notice is set from it.
+  if (event.canonical && !startInBrasiliaClock(event.canonical)) return new Date(NaN);
+  // canonicalRoster publishes its civil clock in UTC-03. Never reinterpret it
+  // with device-local setters (or borrow a presentation from another day).
+  const civilDate = new Date(base - 3 * 60 * 60_000).toISOString().slice(0, 10);
+  let instant = Date.parse(`${civilDate}T${match[1].padStart(2, '0')}:${match[2]}:00-03:00`);
+  if (event.kind === 'flight' && clock === event.presentation && instant > base) instant -= 24 * 60 * 60_000;
+  return new Date(instant);
 }
+
 function Departure({ event }: { event: ZeroLeg }) {
   const departureModes = [
     { id: 'automatic', label: 'Automático', detail: 'Meio mais rápido', icon: Navigation },
@@ -2574,7 +3185,7 @@ function Departure({ event }: { event: ZeroLeg }) {
   if (!smartDepartureEligible(event)) return <><Brand back/><article className="cz-empty-real"><Car/><h2>Esta programação não exige planejamento de saída</h2><p>Este compromisso não possui apresentação ou deslocamento operacional publicável. A próxima atividade elegível aparecerá automaticamente.</p></article></>;
   const travelMinutes = routeDurationMinutes(route);
   const presentationDate = eventClockDate(event, event.presentation);
-  const leaveDate = travelMinutes ? new Date(presentationDate.getTime() - (travelMinutes + margin) * 60000) : null;
+  const leaveDate = travelMinutes && Number.isFinite(presentationDate.getTime()) ? new Date(presentationDate.getTime() - (travelMinutes + margin) * 60000) : null;
   const leaveLabel = leaveDate ? new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(leaveDate) : 'Calcular';
   const modeLabel = departureModes.find((item) => item.id === mode)?.label || 'Automático';
   function chooseMode(next: string) { setMode(next); storage.set('crewcheck_departure_mode', next); }
@@ -2588,8 +3199,20 @@ function MonthlyMapView({ events, actions }: { events: ZeroLeg[]; actions: Quick
   const currentMonth = events.find((event) => !event.placeholder)?.date || new Date();
   const query = monthlyMapQuery(destinations);
   const embedUrl = buildGoogleMapsEmbedSearchUrl(query);
-  const staticMapUrl = buildGoogleStaticMonthlyMapUrl(destinations);
-  return <><Brand back/><section className="cz-panel-head"><h1>Mapa do mês</h1><p>Disponível dentro de Escala · {new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(currentMonth)} · {destinations.length} cidade(s) · {data.totalKm.toLocaleString('pt-BR')} km estimados</p></section><section className="cz-month-map-card cz-google-month-card"><header><div><strong>Destinos da escala vigente</strong><span>Cidades do mês marcadas a partir da escala importada.</span></div><div className="cz-month-map-actions"><button onClick={() => openMonthlyGoogleMap(destinations)}><MapIcon/> Abrir mapa</button><button onClick={actions.sharePdf}><Share2/> Compartilhar PDF</button><button onClick={actions.email}><Mail/> Enviar por e-mail</button></div></header><div className="cz-google-map-preview cz-world-map">{staticMapUrl ? <img className="cz-static-map-img" src={staticMapUrl} alt="Mapa estático dos destinos do mês" loading="lazy"/> : embedUrl ? <iframe title="Mapa do mês pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><Globe2/><strong>Mapa aguardando configuração.</strong><span>Use Abrir mapa para visualizar os destinos da escala vigente.</span></div>}</div><div className="cz-destination-strip">{destinations.slice(0, 18).map((point) => <span key={point.code}><b>{point.code}</b>{city(point.code)} · {point.count}</span>)}</div>{!destinations.length && <article className="cz-empty-real"><MapIcon/><h2>Sem destinos mapeáveis</h2><p>Importe a escala oficial para exibir e compartilhar as cidades do mês.</p></article>}</section></>;
+  const staticMapUrl = buildGoogleStaticMonthlyMapUrl(destinations, data.segments);
+  return <><Brand back/><section className="cz-panel-head"><h1>Mapa do mês</h1><p>Disponível dentro de Escala · {new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(currentMonth)} · {destinations.length} cidade(s) · {data.totalKm.toLocaleString('pt-BR')} km estimados</p></section><section className="cz-month-map-card cz-google-month-card"><header><div><strong>Destinos da escala vigente</strong><span>Cidades do mês marcadas a partir da escala importada.</span></div><MonthMapActions onOpen={() => openMonthlyGoogleMap(destinations)} onPdf={actions.sharePdf} onEmail={actions.email}/></header><div className="cz-google-map-preview cz-world-map">{staticMapUrl ? <img className="cz-static-map-img" src={staticMapUrl} alt="Mapa estático dos destinos do mês" loading="lazy"/> : embedUrl ? <iframe title="Mapa do mês pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><Globe2/><strong>Mapa aguardando configuração.</strong><span>Use Abrir mapa para visualizar os destinos da escala vigente.</span></div>}</div><MonthMapCities cities={destinations.slice(0, 18).map((point) => ({ code: point.code, name: city(point.code), count: point.count }))}/>{!destinations.length && <article className="cz-empty-real"><MapIcon/><h2>Sem destinos mapeáveis</h2><p>Importe a escala oficial para exibir e compartilhar as cidades do mês.</p></article>}</section></>;
+}
+
+/** Same map as Mapa do mês, for every airport of the year. */
+function yearRecapMap(airports: Array<{ code: string; count: number }>, pairs: Array<{ from: string; to: string }>) {
+  const destinations = airports.flatMap(({ code, count }) => { const point = airportPoint(code); return point ? [{ ...point, count }] : []; });
+  const segments = pairs.flatMap((pair) => { const from = airportPoint(pair.from), to = airportPoint(pair.to); return from && to ? [{ from, to }] : []; });
+  const staticMapUrl = buildGoogleStaticMonthlyMapUrl(destinations, segments, 45);
+  const embedUrl = buildGoogleMapsEmbedSearchUrl(monthlyMapQuery(destinations));
+  return <div className="cz-month-map-card cz-google-month-card"><div className="cz-google-map-preview cz-world-map">{staticMapUrl ? <img className="cz-static-map-img" src={staticMapUrl} alt="Mapa das cidades do ano" loading="lazy"/> : embedUrl ? <iframe title="Mapa do ano pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><Globe2/><strong>Mapa aguardando configuração.</strong></div>}</div></div>;
+}
+function YearRecapView({ roster, setView }: { roster: CrewRoster; setView: (view: ZeroView) => void }) {
+  return <><Brand back/><section className="cz-panel-head"><h1>Retrospectiva</h1></section><YearRecap roster={roster} pointOf={airportPoint} renderMap={yearRecapMap} compareMonth={recapMonthChange} onAddRosters={() => setView('database')}/></>;
 }
 
 function CarView({ event }: { event: ZeroLeg }) {
@@ -2708,45 +3331,21 @@ function rosterDayIso(day: RosterDay): string {
   return raw.slice(0, 10);
 }
 
-function HourLimitBar({ title, used, limit, detail }: { title: string; used: number; limit: number; detail: string }) {
-  const ratio = limit > 0 ? used / limit : 0;
-  const tone = ratio >= 1 ? 'danger' : ratio >= .85 ? 'warn' : 'ok';
-  return <article className={`cz-hour-limit ${tone}`}><header><span><strong>{title}</strong><small>{detail}</small></span><b>{used.toFixed(1).replace('.', ',')} h / {limit.toFixed(1).replace('.', ',')} h</b></header><div><i style={{ width: `${Math.min(100, Math.max(2, ratio * 100))}%` }}/></div><footer>{ratio >= 1 ? 'Limite de referência alcançado; revise a análise regulatória.' : `${Math.max(0, limit - used).toFixed(1).replace('.', ',')} h de margem na referência configurada.`}</footer></article>;
-}
-
 function LoadView({ bundle }: { bundle: BundleState }) {
-  const [limitRevision, setLimitRevision] = useState(0);
-  void limitRevision;
   const compliance = currentCompliance(bundle) as any;
-  const days = Array.isArray(bundle.roster.days) ? bundle.roster.days : [];
-  const auditedDays = Array.isArray(compliance.loadAnalysis?.days) ? compliance.loadAnalysis.days : [];
-  const auditedDayByDate = new Map(auditedDays.map((item: any) => [String(item.date || ''), item]));
-  const rows = days.map((day) => {
-    const audited = auditedDayByDate.get(String((day as any).date || '')) as any;
-    return {
-      day,
-      date: rosterDayIso(day),
-      hours: Number.isFinite(Number(audited?.dutyHours)) ? Number(audited.dutyHours) : dutyHoursForRosterDay(day),
-      sectors: Array.isArray((day as any).legs) ? (day as any).legs.length : 0,
-    };
-  }).filter((row) => row.date);
-  const dailyLimit = readNumberSetting('crewcheck_limit_daily_hours', 11);
-  const weeklyLimit = readNumberSetting('crewcheck_limit_weekly_hours', 44);
-  const monthlyLimit = readNumberSetting('crewcheck_limit_monthly_hours', 176);
-  const heaviest = [...rows].sort((a, b) => (b.hours + b.sectors * .35) - (a.hours + a.sectors * .35)).slice(0, 6);
-  const peakDay = heaviest[0] || { hours: 0, date: '—', sectors: 0 };
-  let peakWeek = { hours: 0, from: '—', to: '—' };
-  rows.forEach((row, index) => { const start = new Date(`${row.date}T12:00:00`); const windowRows = rows.filter((candidate) => { const date = new Date(`${candidate.date}T12:00:00`); const diff = (date.getTime() - start.getTime()) / 86400000; return diff >= 0 && diff < 7; }); const hours = windowRows.reduce((sum, item) => sum + item.hours, 0); if (hours > peakWeek.hours) peakWeek = { hours, from: row.date, to: windowRows.at(-1)?.date || row.date }; });
-  const monthlyHours = Number.isFinite(Number(compliance.metrics?.totalDutyHours))
-    ? Number(compliance.metrics.totalDutyHours)
-    : rows.reduce((sum, row) => sum + row.hours, 0);
-  function configure() {
-    const daily = prompt('Referência diária de jornada (horas)', String(dailyLimit)); if (daily !== null) storage.set('crewcheck_limit_daily_hours', daily.replace(',', '.'));
-    const weekly = prompt('Referência semanal de jornada (horas)', String(weeklyLimit)); if (weekly !== null) storage.set('crewcheck_limit_weekly_hours', weekly.replace(',', '.'));
-    const monthly = prompt('Referência mensal de jornada (horas)', String(monthlyLimit)); if (monthly !== null) storage.set('crewcheck_limit_monthly_hours', monthly.replace(',', '.'));
-    setLimitRevision((value) => value + 1);
+  const canonicalEvents = buildCanonicalRosterEvents(bundle.roster);
+  const journeys = new Map<string, CanonicalRosterEvent>();
+  for (const event of canonicalEvents) {
+    if (event.kind !== 'flight' && event.kind !== 'duty') continue;
+    if (event.kind === 'duty' && /\b(?:HSB|HSBE|ASB|RES|RESERVA|RSV)\b/.test(`${event.publishedDay.type} ${event.publishedDay.pairingCode}`.toUpperCase())) continue;
+    if (!journeys.has(event.journeyId)) journeys.set(event.journeyId, event);
   }
-  return <><Brand back/><section className="cz-panel-head"><h1>Carga e limites</h1><p>Relação direta de horas usadas x limite de referência, sem substituir a análise contextual de RBAC 117, ACT e escala oficial.</p></section><section className="cz-hour-limits"><HourLimitBar title="Jornada diária mais alta" used={peakDay.hours} limit={dailyLimit} detail={`${peakDay.date} · ${peakDay.sectors} trecho(s)`}/><HourLimitBar title="Pico em 7 dias" used={peakWeek.hours} limit={weeklyLimit} detail={`${peakWeek.from} a ${peakWeek.to}`}/><HourLimitBar title="Total mensal" used={monthlyHours} limit={monthlyLimit} detail={`${rows.length} dia(s) com dados de jornada`}/></section><section className="cz-toolbox"><h2>Referências e confiabilidade</h2><p>Os valores acima são referências configuráveis para visualização. Uma extrapolação visual não vira irregularidade sozinha: composição, horário, tripulação, operação, repouso, ACT e RBAC continuam sendo avaliados no motor de conformidade.</p><div className="cz-tool-actions"><button onClick={configure}><Settings/> Configurar limites de referência</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'alerts' }))}><AlertTriangle/> Abrir análise regulatória</button></div></section><section className="cz-finance-table"><h2>Dias mais puxados da escala</h2>{heaviest.length ? heaviest.map((row, index) => <div className="cz-finance-row" key={`${row.date}-${index}`}><span>#{index + 1}</span><strong>{row.date}</strong><small>{row.hours.toFixed(1).replace('.', ',')} h de jornada · {row.sectors} trecho(s){row.hours >= dailyLimit ? ' · acima da referência diária' : ''}</small><b>{row.hours.toFixed(1).replace('.', ',')} h / {dailyLimit.toFixed(1).replace('.', ',')} h</b></div>) : <article className="cz-empty-real"><BriefcaseBusiness/><h2>Sem jornada calculável</h2><p>Importe uma escala com apresentação e término para calcular as relações de horas.</p></article>}</section><section className="cz-report-grid"><article><h2>Score de conformidade</h2><strong>{compliance.score ?? '—'}</strong><p>{compliance.summary || 'Aguardando análise.'}</p></article><article><h2>Alertas válidos</h2><strong>{actionableComplianceAlerts(compliance).length}</strong><p>Sem contadores antigos ou duplicados.</p></article><article><h2>Fonte</h2><strong>Escala ativa</strong><p>Todos os cálculos usam o mesmo motor canônico.</p></article><article><h2>Solo entre etapas</h2><strong>{Number(compliance.metrics?.totalGroundHours || 0).toFixed(1).replace('.', ',')} h</strong><p>Maior intervalo: {Number(compliance.metrics?.maxGroundIntervalMinutes || 0)} min · {Number(compliance.metrics?.groundLimitExceedances || 0)} acima do ACT. Solo não entra na jornada.</p></article></section></>;
+  const measurements = [...journeys.values()].map(event => ({ event, measurement: measureCanonicalDuty(canonicalEvents, event.id) }));
+  const measurementComplete = measurements.length > 0 && measurements.every(item => item.measurement?.state === 'available');
+  const rows = measurements.flatMap(({ event, measurement }) => measurement?.minutes !== null && measurement?.state === 'available'
+    ? [{ date: rosterDayIso(event.publishedDay), hours: measurement.minutes / 60, sectors: canonicalEvents.filter(item => item.kind === 'flight' && item.journeyId === event.journeyId).length, journeyId: event.journeyId }] : []);
+  const heaviest = [...rows].sort((a, b) => (b.hours + b.sectors * .35) - (a.hours + a.sectors * .35)).slice(0, 6);
+  return <><Brand back/><section className="cz-panel-head"><h1>Carga e limites</h1><p>Suas horas de trabalho e de voo diante de cada limite, com os mesmos números dos alertas.</p></section><WorkHourBars roster={bundle.roster} compliance={compliance}/><section className="cz-toolbox"><h2>Referências e confiabilidade</h2>{compliance.metrics?.flightHoursOriginPending && <p role="status">Origem da classificação de extra pendente. Reimporte a escala original para verificar OP/PS; o acumulado de voo operado não está confirmado.</p>}<p>A soma conta a jornada, a reserva e o treinamento por inteiro e um terço do sobreaviso não acionado, como na Lei 13.475/2017, art. 41. Programações sem início e fim publicados ficam fora e são indicadas em cada barra.</p><div className="cz-tool-actions"><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'alerts' }))}><AlertTriangle/> Abrir análise regulatória</button></div></section><section className="cz-finance-table"><h2>Dias mais puxados da escala</h2>{measurementComplete && heaviest.length ? heaviest.map((row, index) => <div className="cz-finance-row" key={`${row.journeyId}-${index}`}><span>#{index + 1}</span><strong>{row.date}</strong><small>{row.hours.toFixed(1).replace('.', ',')} h de jornada · {row.sectors} trecho(s)</small></div>) : <article className="cz-empty-real"><BriefcaseBusiness/><h2>Sem jornada calculável</h2><p>Importe uma escala com apresentação e término para calcular as relações de horas.</p></article>}</section><section className="cz-report-grid"><article><h2>Score de conformidade</h2><strong>{compliance.score ?? '—'}</strong><p>{compliance.summary || 'Aguardando análise.'}</p></article><article><h2>Alertas válidos</h2><strong>{actionableComplianceAlerts(compliance).length}</strong><p>Sem contadores antigos ou duplicados.</p></article><article><h2>Fonte</h2><strong>Escala ativa</strong><p>Todos os cálculos usam o mesmo motor canônico.</p></article><article><h2>Solo entre etapas</h2><strong>{Number(compliance.metrics?.totalGroundHours || 0).toFixed(1).replace('.', ',')} h</strong><p>Maior intervalo: {Number(compliance.metrics?.maxGroundIntervalMinutes || 0)} min · {Number(compliance.metrics?.groundLimitExceedances || 0)} acima do ACT. Solo permanece dentro da jornada, sem somar novamente.</p></article></section></>;
 }
 
 function ToggleSetting({ icon: Icon, label, storageKey, defaultOn = true, detail }: { icon: any; label: string; storageKey: string; defaultOn?: boolean; detail?: string }) {
@@ -2801,32 +3400,38 @@ function NotificationPermissionSetting() {
   return <button className="cz-setting" onClick={() => void toggle()} aria-pressed={enabled && permission === 'granted'}><Bell/><div><strong>Notificações do aparelho</strong><small>{detail}</small></div><span className={enabled && permission === 'granted' ? 'on' : ''}/></button>;
 }
 function FieldSetting({ icon: Icon, label, storageKey, placeholder }: { icon: any; label: string; storageKey: string; placeholder: string }) {
+  const privacy = useFinancialPrivacy();
+  const concealed = privacy.hidden && isFinancialSetting(storageKey);
   const [value, setValue] = useState(() => storage.get(storageKey, ''));
-  return <label className="cz-setting cz-field-setting"><Icon/><div><strong>{label}</strong><input value={value} onChange={(event) => { setValue(event.target.value); storage.set(storageKey, event.target.value); }} placeholder={placeholder}/></div><ChevronRight/></label>;
+  useEffect(() => { const sync = () => setValue(storage.get(storageKey, '')); window.addEventListener('crewcheck:auth-changed', sync); window.addEventListener('crewcheck:auth-expired', sync); window.addEventListener('storage', sync); return () => { window.removeEventListener('crewcheck:auth-changed', sync); window.removeEventListener('crewcheck:auth-expired', sync); window.removeEventListener('storage', sync); }; }, [storageKey]);
+  return <label className="cz-setting cz-field-setting"><Icon/><div><strong>{label}</strong><input aria-label={label} disabled={concealed} value={concealed ? '' : value} onChange={(event) => { if (storage.set(storageKey, event.target.value)) setValue(event.target.value); else toast.error('Não foi possível salvar a configuração nesta conta.'); }} placeholder={concealed ? hiddenValue : placeholder}/></div><ChevronRight/></label>;
 }
 
 function PlatformPreferences() {
   const deviceLocale = (() => { const value = String(navigator.language || 'pt-BR'); return value.startsWith('en') ? 'en-US' : value.startsWith('es') ? 'es-ES' : 'pt-BR'; })() as CrewCheckLocale;
-  const deviceTimezone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo'; } catch { return 'America/Sao_Paulo'; } })();
+  const deviceTimezone = deviceTimeZone();
   const [profile, setProfile] = useState<PlatformProfile | null>(null);
   const [locale, setLocale] = useState<CrewCheckLocale>(() => (storage.get('crewcheck_language', deviceLocale) as CrewCheckLocale));
-  const [timezone, setTimezone] = useState(() => storage.get('crewcheck_timezone', 'America/Sao_Paulo'));
+  const [timezone, setTimezone] = useState(() => storage.get('crewcheck_timezone', ''));
   const [busy, setBusy] = useState(false);
-  useEffect(() => { getPlatformProfile().then((result) => { setProfile(result.profile); setLocale(result.profile.locale || deviceLocale); setTimezone(result.profile.timezone || 'America/Sao_Paulo'); }).catch(() => undefined); }, []);
+  const [timezoneReset, setTimezoneReset] = useState(0);
+  useEffect(() => { getPlatformProfile().then((result) => { setProfile(result.profile); setLocale(result.profile.locale || deviceLocale); setTimezone(result.profile.timezone || ''); }).catch(() => undefined); }, []);
   async function save() {
     setBusy(true);
     try {
-      const result = await savePlatformProfile({ locale, timezone });
+      const effectiveTimezone = timezone || deviceTimezone;
+      const result = await savePlatformProfile({ locale, timezone: effectiveTimezone });
       setProfile(result.profile);
       storage.set('crewcheck_language', locale);
-      storage.set('crewcheck_timezone', timezone);
+      storage.set('crewcheck_timezone', effectiveTimezone);
+      setTimezone(effectiveTimezone);
       document.documentElement.lang = locale;
-      window.dispatchEvent(new CustomEvent('crewcheck:locale-change', { detail: { locale, timezone } }));
+      window.dispatchEvent(new CustomEvent('crewcheck:locale-change', { detail: { locale, timezone: effectiveTimezone } }));
       toast.success('Idioma e fuso horário salvos na conta.');
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Não consegui salvar idioma e fuso.'); }
     finally { setBusy(false); }
   }
-  return <section className="cz-toolbox"><h2>Idioma e fuso horário</h2><p>O primeiro acesso segue o idioma do dispositivo. O padrão operacional é Brasília (UTC−3) e todo texto compatível é tratado em UTF-8.</p><div className="cz-form-grid"><label><span>Idioma</span><select value={locale} onChange={(event) => setLocale(event.target.value as CrewCheckLocale)}><option value="pt-BR">Português (Brasil)</option><option value="en-US">English (United States)</option><option value="es-ES">Español</option></select></label><label><span>Fuso do sistema</span><select value={timezone} onChange={(event) => setTimezone(event.target.value)}><option value="America/Sao_Paulo">Brasília · UTC−3</option><option value={deviceTimezone}>Dispositivo · {deviceTimezone}</option><option value="UTC">UTC</option><option value="America/Manaus">Manaus · UTC−4</option><option value="America/Rio_Branco">Rio Branco · UTC−5</option><option value="America/Noronha">Fernando de Noronha · UTC−2</option><option value="Europe/Lisbon">Lisboa</option><option value="Europe/Madrid">Madri</option><option value="America/New_York">Nova York</option></select></label></div><div className="cz-tool-actions"><button onClick={() => { setLocale(deviceLocale); setTimezone(deviceTimezone); }}><Globe2/> Usar padrão do dispositivo</button><button onClick={save} disabled={busy}><Save/> {busy ? 'Salvando...' : 'Salvar na conta'}</button></div><div className="cz-routine-strip"><span>Conta {profile?.publicId || 'sincronizando'}</span><span>UTF-8</span><span>{locale}</span><span>{timezone}</span></div></section>;
+  return <section className="cz-toolbox"><h2>Idioma e fuso horário</h2><p>O primeiro acesso segue o aparelho. Uma escolha salva é preservada; mudar o fuso pessoal não altera os instantes da escala nem o fuso operacional.</p><div className="cz-form-grid"><label><span>Idioma</span><select value={locale} onChange={(event) => setLocale(event.target.value as CrewCheckLocale)}><option value="pt-BR">Português (Brasil)</option><option value="en-US">English (United States)</option><option value="es-ES">Español</option></select></label><TimezoneChoice key={`${profile?.publicId || "loading"}:${timezoneReset}`} value={timezone} onChange={setTimezone}/></div><div className="cz-tool-actions"><button onClick={() => { setLocale(deviceLocale); setTimezone(''); setTimezoneReset(value=>value+1); }}><Globe2/> Usar padrão do dispositivo</button><button onClick={save} disabled={busy}><Save/> {busy ? 'Salvando...' : 'Salvar na conta'}</button></div><div className="cz-routine-strip"><span>Conta {profile?.publicId || 'sincronizando'}</span><span>UTF-8</span><span>{locale}</span><span>{timezone || deviceTimezone}</span></div></section>;
 }
 function DatabaseConnectionCard({ admin }: { admin: boolean }) {
   const [status, setStatus] = useState<any>(null);
@@ -2845,11 +3450,11 @@ function DatabaseConnectionCard({ admin }: { admin: boolean }) {
   const connected = Boolean(status?.connected);
   const degraded = Boolean(status?.degraded || status?.localOnly);
   return <section className={'cz-toolbox cz-database-status ' + (connected ? 'connected' : 'offline')}>
-    <header><span><Database/></span><div><h2>{connected ? degraded ? 'Banco conectado · modo resiliente' : 'Banco conectado' : 'Modo local protegido'}</h2><p>{status?.message || (connected ? 'Sincronização segura disponível para os módulos internos.' : 'Seus dados permanecem neste dispositivo e serão sincronizados quando a conexão voltar.')}</p></div></header>
+    <header><span><Database/></span><div><h2>{connected ? degraded ? 'Banco conectado · modo resiliente' : 'Banco conectado' : 'Modo local protegido'}</h2><p>{status?.message || (connected ? 'Sincronização segura disponível para os módulos internos.' : DATABASE_STATUS_MESSAGES.unavailable)}</p></div></header>
     <div className="cz-routine-strip">
       <span>{connected ? 'Aiven MySQL ativo' : 'Histórico local ativo'}</span>
-      <span>{connected ? degraded ? 'Fallback local ativo' : 'Sincronização liberada' : 'Fila de sincronização'}</span>
-      {admin && <span>{connected ? status?.migrationRequired ? `${status?.missingOptionalCount || 0} módulo(s) aguardando migration` : String(status?.database || 'Banco principal') : 'Verifique conexão e migration'}</span>}
+      <span>{connected ? degraded ? 'Fallback local ativo' : 'Sincronização liberada' : 'Sincronização pendente'}</span>
+      {admin && <span>{connected ? status?.migrationRequired ? <>{status?.missingOptionalCount || 0} módulo(s) aguardando migração</> : String(status?.database || 'Banco principal') : 'Verifique conexão e migração'}</span>}
     </div>
     <div className="cz-tool-actions"><button onClick={refresh} disabled={busy}><RotateCcw/> {busy ? 'Verificando…' : 'Verificar conexão'}</button></div>
   </section>;
@@ -2881,7 +3486,7 @@ function AdminFinancialCalibration() {
         <FieldSetting icon={Bell} label="Hora de sobreaviso" storageKey="crewcheck_act_standby_hour_brl" placeholder="R$/h"/>
         <FieldSetting icon={BriefcaseBusiness} label="Refeição nacional" storageKey="crewcheck_perdiem_rate_domestic" placeholder="R$"/>
         <FieldSetting icon={DollarSign} label="Salário-base" storageKey="crewcheck_salary_base_brl" placeholder="R$"/>
-        <FieldSetting icon={UserRound} label="Adicional chefe/setor" storageKey="crewcheck_act_chief_sector_brl" placeholder="R$"/>
+        <FieldSetting icon={UserRound} label="Chefe: valor por trecho" storageKey="crewcheck_act_chief_sector_brl" placeholder="Automático"/>
         <FieldSetting icon={GraduationCap} label="Adicional instrutor/setor" storageKey="crewcheck_act_instructor_sector_brl" placeholder="R$"/>
       </div>
     </section>
@@ -2932,7 +3537,7 @@ function AdminSystemHealthDashboard() {
   const modules = items.find((item) => item.id === '/api/reliability/env')?.payload?.items || [];
   return <section className="cz-toolbox cc-admin-health-v1399">
     <header><span><Wifi/></span><div><small>OBSERVABILIDADE ADMIN</small><h2>Saúde do sistema e das APIs</h2><p>Visão protegida da operação, sem exibir chaves, tokens ou credenciais.</p></div><strong>{items.length ? `${operational}/${items.length}` : '—'}</strong></header>
-    <div className="cc-admin-health-grid-v1399">{items.map((item) => <article key={item.id} data-ok={item.ok}><i/><div><small>{item.ok ? 'OPERACIONAL' : item.configured ? 'DEGRADADO' : 'PENDENTE'}</small><h3>{item.label}</h3><p>{item.detail}</p></div></article>)}</div>
+    <div className="cc-admin-health-grid-v1399">{items.map((item) => <article key={item.id} data-ok={item.ok}><i/><div><small>{item.ok ? 'OPERACIONAL' : item.configured ? 'DEGRADADO' : 'PENDENTE'}</small><h3>{item.label}</h3><p>{item.detail}</p>{item.id === '/api/radar-health' && radarProviderLines(item.payload).map((line) => <p key={line.key}><b>{line.name}</b>: {line.text}</p>)}</div></article>)}</div>
     {modules.length > 0 && <details><summary>Todos os módulos configuráveis</summary><div className="cc-admin-module-grid-v1399">{modules.map((module: any) => <span key={module.id} data-ok={module.configured}><i/>{module.label}<b>{module.configured ? 'Pronto' : 'Pendente'}</b></span>)}</div></details>}
     <div className="cz-tool-actions"><button onClick={refresh} disabled={busy}><RotateCcw/> {busy ? 'Verificando…' : 'Atualizar diagnóstico'}</button></div>
   </section>;
@@ -2975,10 +3580,33 @@ function AdminControlView() {
   return <><Brand back/><section className="cz-panel-head"><h1>Admin CrewCheck</h1><p>Operação, termos e concessões protegidas. Sua conta possui Premium Unlimited como agradecimento por construir o CrewCheck.</p></section>
     <section className="cz-toolbox cc-admin-honor"><ShieldCheck/><div><small>CONDECORAÇÃO CREWCHECK</small><h2>Fundador · Premium Unlimited</h2><p>Obrigado por transformar a rotina de tripulantes em um produto mais seguro, humano e útil.</p></div></section>
     <AdminSystemHealthDashboard/>
+    <AdminAsaasCheck/>
     <section className="cz-toolbox"><h2>Conceder Premium Unlimited</h2><p>Este plano não aparece na vitrine pública. Somente a administração pode concedê-lo a uma conta cadastrada.</p><div className="cz-form-grid"><label><span>Nome</span><input value={memberName} onChange={(event) => setMemberName(event.target.value)} placeholder="Nome do usuário"/></label><label><span>E-mail</span><input type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} placeholder="usuario@exemplo.com"/></label></div><div className="cz-tool-actions"><button className="primary" onClick={saveUnlimited} disabled={Boolean(busy)}><ShieldCheck/> {busy === 'unlimited' ? 'Atualizando...' : 'Conceder acesso'}</button></div></section>
     <section className="cz-toolbox"><h2>Termos de Uso e Privacidade</h2><p>Edite com cuidado. Publicar cria uma nova versão e solicita novo aceite somente quando o conteúdo muda.</p><div className="cz-form-grid"><label><span>Título</span><input value={termsTitle} onChange={(event) => setTermsTitle(event.target.value)}/></label><label className="wide"><span>Texto completo</span><textarea className="cz-update-textarea" rows={16} value={termsBody} onChange={(event) => setTermsBody(event.target.value)}/></label></div><div className="cz-tool-actions"><button className="primary" onClick={saveTerms} disabled={Boolean(busy)}><FileText/> {busy === 'terms' ? 'Publicando...' : 'Publicar nova versão'}</button></div></section>
     <AdminFinancialCalibration/>
   </>;
+}
+
+// Display confirmed profile name without modifying authentication identity.
+function useConfirmedProfileName(fallback: string) {
+  const [confirmed, setConfirmed] = useState<{ owner: string; name: string; isCurrent: () => boolean } | null>(null);
+  const owner = captureAuthSession().owner;
+  useEffect(() => {
+    let generation = 0;
+    const load = async () => {
+      const current = ++generation, session = captureAuthSession();
+      setConfirmed(null);
+      try {
+        const profile = await getConfirmedPlatformProfile();
+        if (current === generation && session.isCurrent()) setConfirmed({ owner: session.owner, name: profile.displayName, isCurrent: session.isCurrent });
+      } catch { /* Keep the existing account label until remote confirmation. */ }
+    };
+    const storage = (event: StorageEvent) => { if (!event.key || ['crewcheck_auth_user', 'crewcheck_auth_token'].includes(event.key)) void load(); };
+    const events = ['crewcheck:profile-name-confirmed', 'crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
+    void load(); events.forEach(event => window.addEventListener(event, load)); window.addEventListener('storage', storage);
+    return () => { generation++; events.forEach(event => window.removeEventListener(event, load)); window.removeEventListener('storage', storage); };
+  }, []);
+  return confirmed?.owner === owner && confirmed.isCurrent() ? confirmed.name : fallback;
 }
 
 function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; actions: QuickActions }) {
@@ -3019,22 +3647,58 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     reader.readAsDataURL(file);
   }
   async function deleteAccount() {
-    if (!confirm('Excluir permanentemente sua conta, escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.')) return;
-    const confirmation = prompt('Para confirmar, digite EXCLUIR') || '';
-    if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
+    let deletionSession:ReturnType<typeof captureAuthSession>|undefined;
     try {
-      const result = await deleteCrewCheckAccount(confirmation);
-      if (result.manageGooglePlayUrl && confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')) window.open(result.manageGooglePlayUrl, '_blank', 'noopener,noreferrer');
-      try { Object.keys(localStorage).filter((key) => key.startsWith('crewcheck_') || key.startsWith('crewcheck:')).forEach((key) => localStorage.removeItem(key)); } catch {}
-      window.location.assign('/login');
-    } catch {
-      toast.error('Não foi possível concluir a exclusão agora. Nenhum dado foi removido.');
+      deletionSession=captureAuthSession();
+      // The server says, now, whose account this session would delete. It comes before the dialogs, because the
+      // person confirms that account by name; the request repeats it and the server refuses any other session.
+      const proof=await confirmDeletionOwner(deletionSession);
+      if(proof.status==='mismatch'){toast.error(DELETION_MISMATCH_TEXT);return;}
+      // Deleting cannot be undone: without the server's answer nothing is requested.
+      if(proof.status==='unavailable'||proof.status==='expired'){toast.error(DELETION_UNAVAILABLE_TEXT);return;}
+      if(proof.status==='changed'||!deletionSession.isCurrent())return;
+      if (!confirm(`Excluir permanentemente a conta ${proof.email}, com escalas, visitantes, hotéis, chat e histórico? Esta ação não pode ser desfeita.`)||!deletionSession.isCurrent()) return;
+      const confirmation = prompt(`Conta que será excluída: ${proof.email}. Para confirmar, digite EXCLUIR`) || '';
+      if(!deletionSession.isCurrent())return;
+      if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
+      const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
+      const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;
+      const result = await deleteCrewCheckAccount(confirmation,proof.email);
+      if(result?.ok!==true||result?.deleted!==true)throw Error('ACCOUNT_DELETION_UNCONFIRMED');
+      let signedOut:ReturnType<typeof captureAuthSession>|undefined;
+      try {
+        const current=captureAuthSession();
+        const initiatedHere=deletionSession.isCurrent();
+        // A return to the deleted session can still have queued draft writes. Another
+        // credential beside the same stored identity may belong to someone else.
+        if((initiatedHere||(deletingOwner&&current.token===deletionSession.token&&financialRateOwner()===deletingOwner))&&current.isCurrent()){
+          if(deletingOwner)eraseOpenRoster();
+          localStorage.removeItem('crewcheck_auth_token');
+          if(!getToken())localStorage.removeItem('crewcheck_auth_user');
+          signedOut=captureAuthSession();
+        }
+      } catch {}
+      const records=eraseDeletedAccountRecords(deletingOwner,deletingEmail,localStorage);
+      let cacheCleared=false;
+      try { cacheCleared=typeof deletingOwner==='string'&&eraseFinancialCalculationCache(deletingOwner,localStorage); } catch {}
+      const cleared=await eraseDeletedOwnerForecastDrafts(deletingOwner);
+      if(!signedOut?.isCurrent()||signedOut.token)return;
+      const notice=deletedAccountNotice(cleared&&cacheCleared,records);
+      if(notice)alert('Conta excluída. '+notice);
+      if(!signedOut.isCurrent())return;
+      if(result.manageGooglePlayUrl&&confirm('Os dados foram excluídos. Deseja abrir a Play Store para cancelar a assinatura Google Play separadamente?')&&signedOut.isCurrent())window.open(result.manageGooglePlayUrl,'_blank','noopener,noreferrer');
+      if(signedOut.isCurrent())window.location.assign('/login');
+    } catch (error) {
+      try {
+        if(!deletionSession||deletionSession.isCurrent())toast.error((error as {status?:number}|null)?.status===409?DELETION_MISMATCH_TEXT:'Não foi possível confirmar a exclusão agora.');
+      } catch {}
     }
   }
-  const profileName = String(user?.name || user?.email?.split('@')[0] || storage.get('crewcheck_profile_display_name', '') || 'Tripulante CrewCheck');
+  const profileName = useConfirmedProfileName(String(user?.name || user?.email?.split('@')[0] || 'Tripulante CrewCheck'));
   return <><Brand back/><section className="cz-settings">
     <article className="cz-profile"><label className="cc-profile-photo" title="Alterar foto"><span>{profileAvatar ? <img src={profileAvatar} alt="Foto do perfil"/> : <UserRound/>}</span><input hidden type="file" accept="image/jpeg,image/png,image/webp" onChange={updateProfileAvatar}/></label><div><h2>{profileName}</h2><p>{safe((user as any)?.role, 'Tripulante')}</p><span>{planLabel}</span><small>Versão CrewCheck {DEFAULT_VERSION}</small></div><ChevronRight/></article>
     {admin && <DatabaseConnectionCard admin/>}
+    <CabinFunctionSetting/>
     <PlatformPreferences/>
     <section className="cz-settings-actions"><button onClick={() => setView('plans')}><ShieldCheck/> Assinaturas e limites</button><button onClick={() => setView('community')}><UserRound/> Pessoas, visitantes e chat</button></section>
 
@@ -3049,21 +3713,16 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
     <ToggleSetting icon={Dumbbell} label="Autocheck-in em academia" storageKey="crewcheck:gym-auto-checkin" defaultOn={false} detail="Compartilha presença por 90 min somente ao entrar no raio configurado"/>
     <ToggleSetting icon={Sun} label="Modo claro premium" storageKey="crewcheck_light_premium" defaultOn={false}/>
 
+    <section aria-label="Acessibilidade"><h3>Acessibilidade</h3><TextSizeSetting/></section>
     <h3>Perfil</h3>
     <FieldSetting icon={Globe2} label="País do telefone" storageKey="crewcheck_phone_country" placeholder="Brasil +55"/>
-    <FieldSetting icon={Phone} label="Telefone do despertador" storageKey="crewcheck_wakeup_phone" placeholder="61996071663"/>
-    <FieldSetting icon={Bell} label="Chat do Telegram" storageKey="crewcheck_telegram_chat_id" placeholder="Cole seu chat ID"/>
-    <FieldSetting icon={Bell} label="Canal do despertador" storageKey="crewcheck_wakeup_channel" placeholder="telegram | ligação | ambos"/>
+
+
+
     <FieldSetting icon={Building2} label="Base virtual" storageKey="crewcheck_virtual_base" placeholder="Ex.: BSB / CGH / GRU"/>
     <ToggleSetting icon={GraduationCap} label="Sou instrutor" storageKey="crewcheck_instructor" defaultOn={false}/>
 
-    <h3>Notificações e concierge</h3>
-    <ToggleSetting icon={Bell} label="CrewCheck Pulse" storageKey="crewcheck_pulse_enabled" detail="Banner contextual dentro do app"/>
-    <NotificationPermissionSetting/>
-    <NotificationSoundSetting/>
-    <ToggleSetting icon={Bell} label="Notificações via Telegram" storageKey="crewcheck_telegram_notifications"/>
-    <ToggleSetting icon={Car} label="Alertas de trânsito e saída" storageKey="crewcheck_traffic_alerts"/>
-    <ToggleSetting icon={Wifi} label="Concierge operacional" storageKey="crewcheck_concierge"/>
+    <h3>Notificações</h3><button onClick={openNotificationSettings}>Definir o que, por onde e quando em Notificações</button>
 
     {admin && <><h3>Administração</h3><section className="cz-settings-actions"><button onClick={() => setView('admin')}><ShieldCheck/> Abrir painel Admin</button></section></>}
 
@@ -3084,40 +3743,188 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
 function FeatureHub({ bundle, events, setBundle, setView, actions }: { bundle: BundleState; events: ZeroLeg[]; setBundle: (b: BundleState) => void; setView: (v: ZeroView) => void; actions: QuickActions }) {
   const compliance = currentCompliance(bundle);
   const gym = currentGym(bundle);
-  return <><Brand back/><section className="cz-panel-head"><h1>Central funcional</h1><p>Operação, finanças, serviços próximos, mapas e histórico em uma experiência integrada. Versão {DEFAULT_VERSION}.</p></section><section className="cz-feature-grid"><button onClick={actions.upload}><Upload/><strong>Importar escala</strong><small>PDF AIMS / CrewRoster</small></button><button onClick={() => setView('roster')}><CalendarDays/><strong>Escala completa</strong><small>{events.length} eventos detectados</small></button><button onClick={() => setView('compare')}><GitCompareArrows/><strong>Planejado x atual</strong><small>Mudanças, folgas e valores</small></button><button onClick={() => setView('alerts')}><AlertTriangle/><strong>Irregularidades</strong><small>{actionableComplianceAlerts(compliance).length} alertas</small></button><button onClick={() => setView('load')}><BriefcaseBusiness/><strong>Carga</strong><small>Jornada e limites</small></button><button onClick={() => setView('departure')}><Navigation/><strong>Planejador de Saída</strong><small>Horário previsto e trânsito</small></button><button onClick={() => setView('mycar')}><Car/><strong>Meu carro</strong><small>Vaga, mapa e compartilhamento</small></button><button onClick={() => setView('iflight')}><Upload/><strong>Push iFlight</strong><small>Importação assistida</small></button><button onClick={() => setView('wakeup')}><Bell/><strong>Despertador Inteligente</strong><small>Antes da apresentação</small></button><button onClick={() => setView('radar')}><Radar/><strong>Radar de voos</strong><small>Portão e status</small></button><button onClick={() => setView('weather')}><CloudSun/><strong>Meteorologia</strong><small>METAR/TAF e Defesa Civil</small></button><button onClick={() => setView('perdiem')}><BriefcaseBusiness/><strong>Diárias</strong><small>Semanal e mensal</small></button><button onClick={() => setView('salary')}><DollarSign/><strong>Salário</strong><small>Chefe/instrutor/ganhos</small></button><button onClick={() => setView('routine')}><ShieldCheck/><strong>Rotina</strong><small>Academia e descanso</small></button><button onClick={() => setView('hotels')}><Hotel/><strong>Hotéis</strong><small>Pernoite e entorno</small></button><button onClick={() => setView('gyms')}><MapIcon/><strong>Locais próximos</strong><small>Academias, saúde e serviços</small></button><button onClick={() => setView('map')}><MapIcon/><strong>Mapa do mês</strong><small>Destinos da escala</small></button><button onClick={() => setView('crew')}><UserRound/><strong>Crew / Chefe</strong><small>Tripulação e adicional</small></button><button onClick={() => setView('calendar')}><CalendarDays/><strong>Calendário</strong><small>Google Calendar / ICS</small></button><button onClick={() => setView('exports')}><FileText/><strong>Exportar</strong><small>PDF, WhatsApp, e-mail</small></button><button onClick={() => setView('settings')}><Settings/><strong>Configurações</strong><small>Perfil completo</small></button><button onClick={() => setView('database')}><Database/><strong>Histórico</strong><small>Sincronização e offline</small></button></section><section className="cz-toolbox"><h2>Ações rápidas</h2><div className="cz-tool-actions"><button onClick={actions.pdf}>Gerar PDF</button><button onClick={actions.ics}>Gerar ICS</button><button onClick={actions.whatsapp}>WhatsApp</button><button onClick={actions.telegram}>Telegram</button><button onClick={actions.email}>E-mail</button><button onClick={actions.copy}>Copiar resumo</button><button onClick={actions.google}>Google Calendar</button><button onClick={actions.save}>Salvar histórico</button><button onClick={actions.openActive}>Abrir ativa</button></div></section><section className="cz-mini-status"><p><strong>Fonte:</strong> {bundle.source}</p><p><strong>Eventos:</strong> {events.length} · <strong>Alertas:</strong> {actionableComplianceAlerts(compliance).length} · <strong>Rotina:</strong> {gym.length}</p></section></>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Central funcional</h1><p>Operação, finanças, serviços próximos, mapas e histórico em uma experiência integrada. Versão {DEFAULT_VERSION}.</p></section><section className="cz-feature-grid"><button onClick={actions.upload}><Upload/><strong>Importar escala</strong><small>PDF AIMS / CrewRoster</small></button><button onClick={() => setView('roster')}><CalendarDays/><strong>Escala completa</strong><small>{events.length} eventos detectados</small></button><button onClick={() => setView('compare')}><GitCompareArrows/><strong>Publicada x executada</strong><small>Mudanças, folgas e valores</small></button><button onClick={() => setView('alerts')}><AlertTriangle/><strong>Irregularidades</strong><small>{actionableComplianceAlerts(compliance).length} alertas</small></button><button onClick={() => setView('load')}><BriefcaseBusiness/><strong>Carga</strong><small>Jornada e limites</small></button><button onClick={() => setView('departure')}><Navigation/><strong>Planejador de Saída</strong><small>Horário previsto e trânsito</small></button><button onClick={() => setView('mycar')}><Car/><strong>Meu carro</strong><small>Vaga, mapa e compartilhamento</small></button><button onClick={() => setView('iflight')}><Upload/><strong>Push iFlight</strong><small>Importação assistida</small></button><button onClick={() => setView('wakeup')}><Bell/><strong>Despertador Inteligente</strong><small>Antes da apresentação</small></button><button onClick={() => setView('radar')}><Radar/><strong>Radar de voos</strong><small>Portão e status</small></button><button onClick={() => setView('weather')}><CloudSun/><strong>Meteorologia</strong><small>METAR/TAF e Defesa Civil</small></button><button onClick={() => setView('perdiem')}><BriefcaseBusiness/><strong>Diárias</strong><small>Semanal e mensal</small></button><button onClick={() => setView('salary')}><DollarSign/><strong>Salário</strong><small>Chefe/instrutor/ganhos</small></button><button onClick={() => setView('routine')}><ShieldCheck/><strong>Rotina</strong><small>Academia e descanso</small></button><button onClick={() => setView('hotels')}><Hotel/><strong>Hotéis</strong><small>Pernoite e entorno</small></button><button onClick={() => setView('gyms')}><MapIcon/><strong>Locais próximos</strong><small>Academias, saúde e serviços</small></button><button onClick={() => setView('map')}><MapIcon/><strong>Mapa do mês</strong><small>Destinos da escala</small></button><button onClick={() => setView('crew')}><UserRound/><strong>Crew / Chefe</strong><small>Tripulação e adicional</small></button><button onClick={() => setView('calendar')}><CalendarDays/><strong>Calendário</strong><small>Google Calendar / ICS</small></button><button onClick={() => setView('exports')}><FileText/><strong>Exportar</strong><small>PDF, WhatsApp, e-mail</small></button><button onClick={() => setView('settings')}><Settings/><strong>Configurações</strong><small>Perfil completo</small></button><button onClick={() => setView('database')}><Database/><strong>Histórico</strong><small>Sincronização e offline</small></button></section><section className="cz-toolbox"><h2>Ações rápidas</h2><div className="cz-tool-actions"><button onClick={actions.pdf}>Gerar PDF</button><button onClick={actions.ics}>Gerar ICS</button><button onClick={actions.whatsapp}>WhatsApp</button><button onClick={actions.telegram}>Telegram</button><button onClick={actions.email}>E-mail</button><button onClick={actions.copy}>Copiar resumo</button><button onClick={actions.google}>Google Calendar</button><button onClick={actions.save}>Salvar histórico</button><button onClick={actions.openActive}>Abrir ativa</button></div></section><section className="cz-mini-status"><p><strong>Fonte:</strong> {bundle.source}</p><p><strong>Eventos:</strong> {events.length} · <strong>Alertas:</strong> {actionableComplianceAlerts(compliance).length} · <strong>Rotina:</strong> {gym.length}</p></section></>;
 }
 
 
-function RadarView({ event }: { event: ZeroLeg }) {
-  const [state, setState] = useState<RadarSnapshot | null>(() => readRadarSnapshot(event));
+function RadarView({ event, noticeEntry = false }: { event: ZeroLeg; noticeEntry?: boolean }) {
+  const [snapshot, setState] = useState<RadarSnapshot | null>(() => readBrowserRadarSnapshot(event));
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<RadarSnapshot | null>(null);
+  const [displayTick, setDisplayTick] = useState(0);
+  const [gateInfoOpenFor, setGateInfoOpenFor] = useState<string | null>(null);
   const flight = safe(event.flightNumber, '');
   const airlineCode = event.airlineCode || normalizedAirlineCode(flight);
   const airlineName = airlineNameFor(airlineCode, event.airlineName);
+  const owner = manualGateAccountKey(getStoredUser());
+  const token = getToken();
+  const contextKey = [event.id, event.canonical?.startDateTime, flight, event.origin, event.destination, owner, browserRadarSignature(event)].join('|');
+  const requestState = useRef({ key: contextKey, serial: 0, owner, token, live: Boolean(token && owner !== 'local'), skipAutomaticRead: false });
+  if (requestState.current.key !== contextKey || requestState.current.token !== token) {
+    const accountChanged = requestState.current.owner !== owner || requestState.current.token !== token;
+    requestState.current = { ...requestState.current, key: contextKey, owner, token, serial: requestState.current.serial + 1, live: false, skipAutomaticRead: accountChanged };
+  }
+  const state = requestState.current.live && (!snapshot?.ok || readBrowserRadarSnapshot(event) === snapshot) ? snapshot : null;
+  const sameContext = () => requestState.current.key === contextKey && getToken() === token && manualGateAccountKey(getStoredUser()) === owner;
+  function currentCache() {
+    if (!requestState.current.live || !sameContext()) return null;
+    return readBrowserRadarSnapshot(event);
+  }
+  function settle(payload: RadarSnapshot) {
+    const cached = payload.ok || radarFailureKeepsReading(payload) ? currentCache() : null;
+    setState(payload.ok ? cached : cached || payload);
+    setFailure(!payload.ok && cached ? payload : null);
+  }
   async function refresh(force = false) {
+    if (!sameContext() || !token || owner === 'local' || (!requestState.current.live && !force)) return;
+    requestState.current.live = true;
+    const serial = ++requestState.current.serial;
+    const current = () => requestState.current.live && sameContext() && requestState.current.serial === serial;
     setLoading(true);
     try {
       const payload = await fetchRadarSnapshot(event, force);
-      setState(payload || { ok: false, message: 'Radar indisponível.' });
-    } catch {
-      setState({ ok: false, message: 'Radar operacional aguardando fonte disponível.' });
+      if (current()) settle(payload || { ok: false, message: 'Radar indisponível.' });
+    } catch (error) {
+      if (current()) settle(radarFailurePayload(error));
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }
   useEffect(() => {
-    const cached = readRadarSnapshot(event);
-    setState(cached);
-    refresh(false);
-  }, [event.id, flight, event.origin, event.destination]);
-  const status = state?.status || event.status || 'Monitorando';
-  const gate = state?.gate || event.gate || 'A confirmar';
-  const terminal = state?.terminal || event.terminal || 'A confirmar';
-  const dep = state?.departure || event.departure;
-  const arr = state?.arrival || event.arrival;
-  const quality = state?.quality ? `${state.quality}%` : 'Aguardando';
-  const latency = state?.latencyMs ? `${state.latencyMs} ms` : '—';
-  return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>{flight || 'Voo'} · {event.origin} → {event.destination} · portão e status sincronizados com a próxima programação.</p></section><section className="cz-radar-screen"><article><div className="cz-radar-airline"><AirlineLogo code={airlineCode} name={airlineName}/><strong>{airlineName}</strong></div><h2>{flight || 'Voo'}</h2><p>{event.origin} → {event.destination}</p><strong>Portão: {gate} · {terminal}</strong><span>Status: {status}</span></article><article><Plane/><h2>Horários</h2><p>Partida {safe(dep, 'A confirmar')} · Chegada {safe(arr, 'A confirmar')}</p><strong>{state?.ok ? 'Radar atualizado' : 'Radar aguardando fonte'}</strong><span>{state?.message || 'Consultando fontes operacionais disponíveis.'}</span></article><article><ShieldCheck/><h2>Qualidade</h2><p>Precisão {quality} · resposta {latency}</p><strong>{loading ? 'Atualizando...' : 'Seleção automática'}</strong><span>{state?.alternatives ? `${state.alternatives} fonte(s) responderam dentro do limite.` : 'Teste automático por disponibilidade.'}</span></article></section><section className="cz-toolbox"><h2>Ações</h2><div className="cz-tool-actions"><button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar e exportar ao card</button><button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button></div></section></>;
+    const key = radarSnapshotKey(event);
+    requestState.current.live = Boolean(token && owner !== 'local');
+    setState(currentCache());
+    setLoading(false);
+    const onRadar = (incoming: Event) => {
+      if ((incoming as CustomEvent).detail?.key !== key || !sameContext() || !requestState.current.live) return;
+      // A refusal only removes; the read that received it still explains why.
+      if ((incoming as CustomEvent).detail.refused) { setFailure(null); setState(currentCache()); return; }
+      requestState.current.serial += 1;
+      setFailure(null);
+      const cached = currentCache();
+      if (!cached) invalidateBrowserRadarResponse(key); // Removal/replacement also revokes a pending read when no binding exists yet.
+      setState(cached); // The signal cannot supply or admit a snapshot.
+      setDisplayTick(value => value + 1);
+      setLoading(false);
+    };
+    const onAccount = (incoming: Event) => {
+      if (incoming.type === 'storage' && (incoming as StorageEvent).key === key) { onRadar(new CustomEvent('crewcheck:radar-updated', {detail:{key}})); return; }
+      if (incoming.type === 'storage' && ![null, 'crewcheck_auth_user', 'crewcheck_auth_token'].includes((incoming as StorageEvent).key)) return;
+      requestState.current.serial += 1;
+      requestState.current.skipAutomaticRead = true;
+      requestState.current.live = incoming.type === 'crewcheck:auth-changed' && Boolean(token && owner !== 'local') && sameContext();
+      setState(null);
+      setLoading(false);
+    };
+    const accountEvents = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage'];
+    const onPublication = () => {
+      requestState.current.serial += 1;
+      setState(currentCache());
+      setLoading(false);
+      setDisplayTick(value => value + 1);
+    };
+    window.addEventListener('crewcheck:radar-presentation-context-changed', onPublication);
+    window.addEventListener('crewcheck:radar-updated', onRadar);
+    for (const name of accountEvents) window.addEventListener(name, onAccount);
+    if (!noticeEntry && !requestState.current.skipAutomaticRead) refresh(false);
+    requestState.current.skipAutomaticRead = false;
+    return () => {
+      requestState.current.live = false;
+      requestState.current.serial += 1;
+      browserRadarGeneration(key).value += 1; // Cancel pending reads; keep an already accepted response for remount.
+      window.removeEventListener('crewcheck:radar-presentation-context-changed', onPublication);
+      window.removeEventListener('crewcheck:radar-updated', onRadar);
+      for (const name of accountEvents) window.removeEventListener(name, onAccount);
+    };
+  }, [contextKey, token, noticeEntry]);
+  useEffect(() => {
+    const cached = currentCache();
+    if (!cached) return;
+    const expire = () => { setState(currentCache()); setDisplayTick(value => value + 1); };
+    const timer = window.setTimeout(expire, Math.max(1, browserRadarDisplayDeadline(event, cached) - Date.now() + 1));
+    window.addEventListener('focus', expire);
+    return () => { window.clearTimeout(timer); window.removeEventListener('focus', expire); };
+  }, [snapshot, contextKey, token, displayTick]);
+  const verified = validatedRadarForEvent(event,state);
+  const gateInfo = radarGateInfo(event,verified);
+  const status = gateInfo.status || 'Não confirmado';
+  const operationalGate = gateInfo.gateSource === 'radar' && Boolean(gateInfo.gate);
+  const manualGate = gateInfo.gateSource === 'manual' && Boolean(gateInfo.gate);
+  const reportedGate = gateInfo.gateSource === 'reported' ? gateInfo.gate : '';
+  const displayGate = operationalGate || manualGate ? gateInfo.gate : '';
+  const visibleGate = displayGate || reportedGate;
+  const gateInfoOpen = gateInfoOpenFor === contextKey;
+  const gateSourceLabel = operationalGate ? 'Fonte operacional' : manualGate ? 'Informado por você' : '';
+  const gateTime = displayGate && gateInfo.updatedAtEpochMs > 0
+    ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(gateInfo.updatedAtEpochMs).replace(':','h')
+    : '';
+  const rosterDate = publishedGateDate(event.day?.date || event.canonical?.date);
+  const rosterDay = rosterDate ? `${rosterDate.slice(8,10)}/${rosterDate.slice(5,7)}` : '';
+  const latency = verified?.latencyMs ? `${verified.latencyMs} ms` : '—';
+  const queryStatus = loading ? 'Atualizando Radar…' : displayGate && operationalGate ? 'Portão confirmado pelo Radar'
+    : reportedGate ? ''
+    : verified?.ok ? 'Voo localizado, sem portão confirmado' : radarAvailabilityLabel(state);
+  // The last refresh brought no answer: the reading shown is the earlier one, with its own receipt.
+  const keptGate = failure && verified && (operationalGate || reportedGate) && !loading ? new Intl.DateTimeFormat('pt-BR', {hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(Number(verified.updatedAt)) : '';
+  const queryDetail = (verified && failure?.message) || (state?.ok && !verified ? 'Resposta sem ocorrência atual confirmada.' : state?.message)
+    || (loading ? 'Consultando fontes operacionais disponíveis.' : 'Nenhum dado operacional confirmado nesta consulta.');
+  return <><Brand back/><section className="cz-panel-head"><h1>Radar de voos</h1><p>Voo da sua escala</p></section>
+    <section className="cz-radar-screen" style={{gridTemplateColumns:'minmax(0,1fr)'}}>
+      <article aria-label="Voo e portão de embarque">
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,flexWrap:'wrap'}}>
+          <strong>{airlineName} · {flight || 'Voo'}</strong>
+          {rosterDay && <span>{rosterDay} · Escala (Brasília)</span>}
+        </div>
+        <h2 style={{marginBlock:'12px'}}>{event.origin} → {event.destination}</h2>
+        <dl style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:12,margin:'0 0 16px',paddingBlockStart:12,borderTop:'1px solid var(--crew-border)'}}>
+          <div><dt style={{color:'var(--crew-muted)'}}>Partida prevista</dt><dd style={{margin:0}}><strong>{safe(event.departure,'Não informada')}</strong></dd></div>
+          <div><dt style={{color:'var(--crew-muted)'}}>Chegada prevista</dt><dd style={{margin:0}}><strong>{safe(event.arrival,'Não informada')}</strong></dd></div>
+        </dl>
+        <div style={{border:'1px solid var(--crew-border)',borderRadius:16,padding:14,background:'var(--crew-card-soft)'}} aria-live="polite">
+          <div style={{fontSize:12,fontWeight:700,textTransform:'uppercase'}}>Portão de embarque</div>
+          <div style={{display:'flex',alignItems:'center',gap:4}}>
+            <strong data-radar-gate-value style={{display:'block',fontSize:'clamp(1.4rem,5vw,1.75rem)',color:operationalGate?'var(--crew-green)':visibleGate?'inherit':'var(--crew-warn)'}}>{visibleGate || 'Não confirmado'}</strong>
+            {visibleGate && <button type="button" aria-label="Informações sobre o portão" aria-expanded={gateInfoOpen}
+              onClick={() => setGateInfoOpenFor(gateInfoOpen ? null : contextKey)}
+              style={{display:'inline-grid',placeItems:'center',minWidth:44,minHeight:44,padding:0,border:0,background:'transparent',color:'var(--crew-muted)',fontSize:'1.1rem',cursor:'pointer'}}><span aria-hidden="true">ⓘ</span></button>}
+          </div>
+          {reportedGate && verified?.radarRouting === 'oag-airlabs-v1' && <small>Fonte: {gateInfo.reportedProvider} · não confirmado{gateInfo.reportedCached === true ? ' · cache' : ''}</small>}
+          {visibleGate && gateInfoOpen && <p style={{marginBlock:'4px 8px'}}>
+            {reportedGate ? `Informado por ${gateInfo.reportedProvider || 'uma fonte do Radar'}${gateInfo.reportedCached === true ? ' (cache)' : ''}, sem confirmação operacional. ` : ''}
+            O portão pode mudar. Confira no painel do aeroporto.
+          </p>}
+          {displayGate ? <div>{gateSourceLabel}{gateTime ? ` · ${manualGate ? 'Registrado' : 'Recebido'} às ${gateTime} (Brasília)` : ''}{gateInfo.terminal ? ` · Terminal ${gateInfo.terminal}` : ''}</div>
+            : !reportedGate && <p style={{marginBlock:'6px 0'}}>{loading ? 'Consultando o portão deste voo.' : 'Confira o portão no canal oficial ou no painel do aeroporto.'}</p>}
+        </div>
+        {Boolean(gateInfo.operationalConflicts?.length) && <p role="note">Há divergência entre as informações. Os dados que você informou foram preservados.</p>}
+      </article>
+    </section>
+    <section className="cz-toolbox" aria-label="Ações do Radar">
+      <div className="cz-tool-actions">
+        <button onClick={() => refresh(true)} disabled={loading}><Radar/> Atualizar Radar</button>
+        <button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'weather' }))}><CloudSun/> Meteorologia</button>
+      </div>
+      {queryStatus && <p role="status">{queryStatus}</p>}
+      {keptGate && <p role="status">Não foi possível atualizar agora. Portão recebido às {keptGate} (Brasília).</p>}
+      <details>
+        <summary>Detalhes do voo e da consulta</summary>
+        <p>{radarFlightDateLabel(event)}</p>
+        <p>Status: {gateInfo.reportedDetails?.status?.value || status}{gateInfo.statusSource === 'manual' ? ' · informado por você' : gateInfo.statusSource === 'radar' ? ' · fonte operacional' : gateInfo.reportedDetails?.status ? ` · informado por ${gateInfo.reportedDetails.status.provider}, a confirmar` : ' · sem confirmação operacional'}</p>
+        <p>Matrícula: {gateInfo.registration || gateInfo.reportedDetails?.registration?.value || 'Não confirmada'}{gateInfo.registrationSource === 'manual' ? ' · informada por você' : gateInfo.registrationSource === 'radar' ? ' · fonte operacional' : gateInfo.reportedDetails?.registration ? ` · informada por ${gateInfo.reportedDetails.registration.provider}, a confirmar` : ''}</p>
+        {event.status && <p>Planejamento da escala: {event.status}</p>}
+        {gateInfo.plannedGate && <p>Portão na escala: {gateInfo.plannedGate} · não é confirmação em tempo real</p>}
+        <p>{queryDetail}</p>
+        {verified?.radarRouting === 'oag-airlabs-v1' && <div>
+          {verified.provider && <p>Fonte da resposta: {providerLabel(verified.provider)}{verified.cached === true ? ' · cache' : ''}{verified.sourceReceivedAt ? ' · recebido às '+new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(verified.sourceReceivedAt)+' (Brasília)' : ''}</p>}
+          {verified.sourceTrail?.filter(x=>x.provider==='oag'||x.provider==='airlabs').map((x,i)=><p key={i}>{providerLabel(x.provider)}: {x.outcome==='reported-gate'?'portão informado, a confirmar':x.outcome==='no-gate'?'sem portão útil':x.outcome==='terminal-state'?'operação irregular ou cancelada':'sem resposta útil'}{x.cached===true?' · cache':x.networkAttempted===true?' · consultada nesta solicitação':''}</p>)}
+        </div>}
+        {verified?.latencyMs && <p>Tempo de resposta: {latency}</p>}
+        <div className="cz-tool-actions">
+          <button onClick={() => window.open(`https://www.google.com/search?q=${encodeURIComponent(`${flight} flight status ${event.origin} ${event.destination}`)}`, '_blank', 'noopener,noreferrer')}><Globe2/> Consultar voo</button>
+        </div>
+      </details>
+    </section>
+    <ManualGateEditor event={event}/></>;
 }
 
 type WeatherDisplayMode = 'both' | 'raw' | 'decoded';
@@ -3192,7 +3999,7 @@ function WeatherView({ event }: { event: ZeroLeg }) {
         <button className={mode === 'raw' ? 'active' : ''} onClick={() => setMode('raw')}>Código original</button>
         <button className={mode === 'both' ? 'active' : ''} onClick={() => setMode('both')}>Os dois</button>
       </div>
-      {scheduled && <div className="cc-weather-flight-window"><Plane/><div><strong>Ligado à próxima etapa</strong><span>{event.origin} {safe(event.departure, 'horário a confirmar')} → {event.destination} {safe(event.arrival, 'horário a confirmar')}</span></div><small>Origem: 3 h antes da partida · destino: 2 h antes da chegada</small></div>}
+      {scheduled && <div className="cc-weather-flight-window"><Plane/><div><strong>Consulta dos aeroportos da próxima etapa</strong><span>{rosterDisplayIso(event) || 'Data a confirmar'} · {event.origin} {safe(event.departure, 'horário a confirmar')} → {event.destination} {safe(event.arrival, 'horário a confirmar')}</span></div><small>Boletins disponíveis na consulta; não confirmam o tempo para a data do voo. METAR/SPECI é observação; TAF vale apenas no período informado no boletim.</small></div>}
     </section>
     {stations.length > 0 && <section className="cc-weather-stations">{stations.map((station) => {
       const severity = Number(station.monitoring?.severity || 0);
@@ -3210,8 +4017,9 @@ function WeatherView({ event }: { event: ZeroLeg }) {
     <p className="cc-weather-disclaimer">A decodificação é apoio de leitura e não substitui METAR/SPECI, TAF, ATIS, despacho, NOTAM nem orientação operacional oficial.</p>
   </>;
 }
-function moneyBRL(value: number) {
-  return `R$ ${Number(value || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function moneyBRL(value: number | null | undefined) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'Não calculável';
+  return `R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 function durationHours(event: ZeroLeg) {
   const start = eventStartDateTime(event).getTime();
@@ -3232,9 +4040,22 @@ type ActCompensationConfig = {
   reserveHourMetric: number;
   standbyHourMetric: number;
   chiefPerSector: number;
+  /** Cabin only, when the account has no manual amount per leg. */
+  chiefEstimated?: boolean;
+  chiefChoices?: ChiefChoices;
+  chiefMonths?: readonly string[];
+  chiefProfile?: boolean;
+  instructionChoices?: ChiefChoices;
+  instructionEstimated?: boolean;
   instructorPerSector: number;
   nightHourMetric: number;
   basePay: number;
+  baseConfigured: boolean;
+  /** The base is the ACT salary of the function: no amount typed or reviewed. */
+  baseFromAct?: boolean;
+  baseLabel?: string;
+  fixedAdditionsConfigured: boolean;
+  additionsLabel?: string;
   fixedAdditions: number;
   inssDeduction: number;
   irrfDeduction: number;
@@ -3243,14 +4064,25 @@ type ActCompensationConfig = {
   configured: boolean;
   source: string;
   requiresManualFunction: boolean;
+  pendingTariff?: { productionMonth: string; rateMonth: string; reason: 'awaiting_december_2026_inpc' };
+  /** Default rates still in use that are estimates; reviewed and manual rates never are. */
+  tariffEstimate?: { km: boolean };
 };
 type FlightEarningRow = {
+  iso: string;
   id: string;
   date: string;
   flight: string;
   route: string;
   workType: string;
   km: number;
+  distanceKnown: boolean;
+  rotationPending?: boolean;
+  distanceBasis?: 'geographic_estimate' | 'unavailable';
+  confirmedRemunerableKm?: null;
+  // Legacy numeric buckets select tariffs; they do not measure physical night KM.
+  kmGrouping?: 'base_and_premium_tariff';
+  timeKnown: boolean;
   dayKm: number;
   nightKm: number;
   metric: number;
@@ -3262,6 +4094,11 @@ type FlightEarningRow = {
   night: number;
   total: number;
   chiefEligible: boolean;
+  chiefKey?: string;
+  chiefMarkable?: boolean;
+  legKey?: string;
+  instructing?: boolean;
+  instructorEvidence?: boolean;
   dayRateApplied: number;
   nightRateApplied: number;
   payRule: string;
@@ -3269,7 +4106,11 @@ type FlightEarningRow = {
   source: string;
 };
 type PerDiemRow = {
+  partial: boolean;
   eventId: string;
+  originIso: string;
+  occurrenceIso?: string;
+  referenceDateBasis?: 'latam_observed_tuesday_flight_supper';
   date: string;
   iso: string;
   label: string;
@@ -3279,6 +4120,14 @@ type PerDiemRow = {
   source: string;
   airport: string;
   rateKey: PerDiemRateKey;
+  rateSource: string;
+  rateVersion: string;
+  exchangeRate: number | null;
+  fxReferences?:FxQuote[];
+  expectedPaymentDate?:string;
+  expectedPaymentTimezone?:string;
+  calculationStart: string;
+  calculationEnd: string;
 };
 function readNumberSetting(key: string, fallback = 0): number {
   const raw = storage.get(key, String(fallback)).replace(',', '.');
@@ -3319,6 +4168,11 @@ function rosterFinancialDate(roster: CrewRoster): string {
 function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const act = resolveActFinancialRules(roster);
   const effectiveDate = rosterFinancialDate(roster);
+  const cabin=act.profileLabel==='Comissário(a) - ACT 2025/2027';
+  const variableReference=cabin?cabinSalaryRateReference(`${roster.year}-${String(roster.month).padStart(2,'0')}`):null;
+  const pilotReference=pilotSalaryRates(`${roster.year}-${String(roster.month).padStart(2,'0')}`,act.salary,act.requiresManualFunction);
+  const defaultRates=cabin?(variableReference||{dayKm:NaN,nightKm:NaN,reserveHour:NaN,standbyHour:NaN}):pilotReference.rates;
+  const estimatedDefaults=cabin?Boolean(variableReference?.estimated):pilotReference.estimated;
   const legacyMetric = readOptionalNumberSetting('crewcheck_act_km_metric_brl');
   const dayOverride = readOptionalNumberSetting('crewcheck_act_day_km_metric_brl');
   const nightOverride = readOptionalNumberSetting('crewcheck_act_night_km_metric_brl');
@@ -3329,14 +4183,20 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
   const learnedReserve = confirmedRateValueAt('salary.reserveHour', effectiveDate);
   const learnedStandby = confirmedRateValueAt('salary.standbyHour', effectiveDate);
   const learnedBase = confirmedRateValueAt('salary.base', effectiveDate);
-  const dayKmMetric = dayOverride ?? legacyMetric ?? learnedDay ?? act.salary.dayKm;
-  const nightKmMetric = nightOverride ?? learnedNight ?? act.salary.nightKm;
-  const reserveHourMetric = reserveOverride ?? learnedReserve ?? act.salary.reserveHour;
-  const standbyHourMetric = standbyOverride ?? learnedStandby ?? act.salary.standbyHour;
+  const kmEstimate = (dayOverride ?? legacyMetric ?? learnedDay) === null || (nightOverride ?? learnedNight) === null;
+  const hourEstimate = (reserveOverride ?? learnedReserve) === null || (standbyOverride ?? learnedStandby) === null;
+  const dayKmMetric = dayOverride ?? legacyMetric ?? learnedDay ?? defaultRates.dayKm;
+  const nightKmMetric = nightOverride ?? learnedNight ?? defaultRates.nightKm;
+  const reserveHourMetric = reserveOverride ?? learnedReserve ?? defaultRates.reserveHour;
+  const standbyHourMetric = standbyOverride ?? learnedStandby ?? defaultRates.standbyHour;
   const chiefPerSector = readNumberSetting('crewcheck_act_chief_sector_brl', 0);
   const instructorPerSector = readNumberSetting('crewcheck_act_instructor_sector_brl', 0);
-  const basePay = readOptionalNumberSetting('crewcheck_salary_base_brl') ?? learnedBase ?? 0;
-  const fixedAdditions = readNumberSetting('crewcheck_salary_fixed_additions_brl', 0);
+  const ownBase = readOptionalNumberSetting('crewcheck_salary_base_brl') ?? learnedBase;
+  const actBase = ownBase === null && !act.requiresManualFunction ? actBasePay(actSalaryRole(roster, cabin ? '' : act.functionLabel), effectiveDate.slice(0, 7)) : null;
+  const basePay = ownBase ?? actBase ?? 0;
+  const ownAdditions = readOptionalNumberSetting('crewcheck_salary_fixed_additions_brl');
+  const equipmentPay = ownAdditions === null && !cabin && !act.requiresManualFunction ? actEquipmentPay(actSalaryRole(roster, act.functionLabel), effectiveDate.slice(0, 7)) : null;
+  const fixedAdditions = ownAdditions ?? equipmentPay ?? 0;
   const inssDeduction = readNumberSetting('crewcheck_salary_inss_brl', 0);
   const irrfDeduction = readNumberSetting('crewcheck_salary_irrf_brl', 0);
   const otherDeductions = readNumberSetting('crewcheck_salary_other_deductions_brl', 0);
@@ -3346,16 +4206,29 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     || basePay > 0 || fixedAdditions > 0;
   const hasOverride = [dayOverride, nightOverride, reserveOverride, standbyOverride, legacyMetric].some((value) => value !== null);
   const hasLearned = [learnedDay, learnedNight, learnedReserve, learnedStandby, learnedBase].some((value) => value !== null);
-  return {
+  return applyMonthlySalaryInputs({
+    // This reason is specific to the documented December/2026 adjustment;
+    // it neither supplies a tariff nor extends the previous reference window.
+    ...(estimatedDefaults && (kmEstimate || hourEstimate) ? { tariffEstimate: { km: kmEstimate } } : {}),
+    pendingTariff: cabin && !act.requiresManualFunction && roster.year === 2026 && roster.month === 11 && cabinSalaryRatePendingScope(roster)
+      && (!Number.isFinite(dayKmMetric) || !Number.isFinite(nightKmMetric))
+      ? {productionMonth:'2026-11',rateMonth:'2026-12',reason:'awaiting_december_2026_inpc' as const} : undefined,
     kmMetric: dayKmMetric,
     dayKmMetric,
     nightKmMetric,
     reserveHourMetric,
     standbyHourMetric,
     chiefPerSector,
+    ...(cabin && { chiefChoices: parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), chiefMonths: parseChiefMonths(storage.get(CHIEF_MONTHS_SETTING, '')), chiefProfile: isCabinChief(), chiefEstimated: readOptionalNumberSetting('crewcheck_act_chief_sector_brl') === null }),
     instructorPerSector,
+    instructionChoices: parseChiefChoices(storage.get(INSTRUCTION_LEGS_SETTING, '')),
+    instructionEstimated: cabin && readOptionalNumberSetting('crewcheck_act_instructor_sector_brl') === null,
     nightHourMetric: 0,
     basePay,
+    baseConfigured: ownBase !== null || actBase !== null,
+    baseFromAct: actBase !== null,
+    fixedAdditionsConfigured: ownAdditions !== null || equipmentPay !== null,
+    ...(equipmentPay !== null && { additionsLabel: EQUIPMENT_PAY_LABEL }),
     fixedAdditions,
     inssDeduction,
     irrfDeduction,
@@ -3363,10 +4236,11 @@ function loadActCompensationConfig(roster: CrewRoster): ActCompensationConfig {
     fgtsRate,
     configured,
     source: act.profileLabel + ' · ' + act.legalReference
-      + (hasOverride ? ' · calibração manual do Admin' : hasLearned ? ' · demonstrativo confirmado pelo Admin' : ' · tabela ACT vigente')
-      + ' · cada KM é classificado uma única vez pela janela local 22:00–05:00',
+      + (hasOverride ? ' · calibração manual da conta' : '') + (hasLearned ? ' · demonstrativo revisado da conta' : '')
+      + (cabin?' · '+(variableReference?.description||'Reajuste/tarifa da competência sem evidência; não calculável'):' · '+pilotReference.description)
+      + ' · tarifa majorada das 18:00 às 05:59 e em domingos e feriados, dividida por minuto dentro do trecho, como no demonstrativo mensal da empresa; distância geográfica estimada',
     requiresManualFunction: act.requiresManualFunction,
-  };
+  },`${roster.year}-${String(roster.month).padStart(2,'0')}`,readMonthlyFinancialSettings(`${roster.year}-${String(roster.month).padStart(2,'0')}`));
 }
 function normalizeCrewNameForFinance(value: unknown): string {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -3381,94 +4255,147 @@ function firstCrewListed(event: ZeroLeg): string {
   return normalizeCrewNameForFinance(crew[0] || '');
 }
 function userIsFirstCcm(event: ZeroLeg, roster: CrewRoster): boolean {
+  if (event.leg?.crewAssociation) return event.leg.ccmBonusStatus === 'confirmed'; // Preserve independent evidence; display names cannot mint it.
   const first = firstCrewListed(event);
   if (!first) return false;
   const tokens = currentUserNameTokens(roster);
   if (!tokens.length) return false;
   return tokens.some((token) => first.includes(token));
 }
+/** The role shown on the duty card. It must match the salary forecast, so both read flightRole. */
+function homeFlightRole(event: ZeroLeg): HomeFlightRole {
+  const facts = { iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', extra: financialFlightRule(event).extra, listedFirst: userIsFirstCcm(event, { crewName: '' } as CrewRoster) };
+  const role = flightRole(event, facts, parseChiefChoices(storage.get(CHIEF_LEGS_SETTING, '')), parseChiefMonths(storage.get(CHIEF_MONTHS_SETTING, '')), isCabinChief());
+  return { ...role, instructing: parseChiefChoices(storage.get(INSTRUCTION_LEGS_SETTING, ''))[role.legKey] === true };
+}
 function flightDistanceKmFromEvent(event: ZeroLeg): number {
-  const from = airportPoint(event.origin);
-  const to = airportPoint(event.destination);
+  const from = airportPoint(event.origin) || airportDistancePoint(event.origin);
+  const to = airportPoint(event.destination) || airportDistancePoint(event.destination);
   if (!from || !to) return 0;
   return Math.round(routeDistanceKm(from, to));
 }
-function perDiemConfig(roster: CrewRoster) {
+function perDiemConfig(roster: CrewRoster, effectiveDate: string, applicability: FinancialActSnapshot = readFinancialActApplicability()) {
+  // Product preset is explicitly labelled and separate from employment proof.
+  // Existing personal declarations/values retain their own source and fences.
   const act = resolveActFinancialRules(roster);
-  const effectiveDate = rosterFinancialDate(roster);
-  const learnedMeal = confirmedRateValueAt('per_diem.lunch', effectiveDate)
-    ?? confirmedRateValueAt('per_diem.dinner', effectiveDate)
-    ?? confirmedRateValueAt('per_diem.supper', effectiveDate);
-  const learnedBreakfast = confirmedRateValueAt('per_diem.breakfast', effectiveDate);
-  const domesticRule = act.perDiem.find((rule) => rule.key === 'domestic');
+  const references = confirmedPerDiemReferencesAt(effectiveDate);
+  const learnedMealRate = references.mainMeal, learnedMeal = learnedMealRate?.value ?? null;
   const domesticOverride = readOptionalNumberSetting('crewcheck_perdiem_rate_domestic');
-  const domestic = resolveDomesticPerDiemRate({
-    effectiveDate,
-    actMainMeal: domesticRule?.mainMeal || 0,
-    manualOverride: domesticOverride,
-    learnedMainMeal: learnedMeal,
-    learnedBreakfast,
-    breakfastPercent: act.breakfastPercent,
+  const rateArchiveIssue = references.state === 'invalid'
+    ? 'Histórico local de tarifas inválido; valores preservados para revisão.'
+    : references.state === 'unavailable' ? 'Referências locais indisponíveis; revise neste dispositivo.' : null;
+  const owned = (value: number, personal: boolean, manual = false): OwnedAllowanceValue => ({
+    value, source: manual ? 'manual' : personal ? 'personal_reference' : 'learned',
+    description: manual ? 'Calibração manual desta conta; previsão não comprova pagamento.' + (references.state === 'missing' ? ' Referência revisada não salva neste dispositivo.' : '')
+      : personal ? 'premissa pessoal recorrente para previsão; tarifa empresarial e pagamento não confirmados.'
+      : 'Tarifa revisada nesta conta e dispositivo para o período; previsão não comprova pagamento.',
+    version: manual ? 'account-manual-allowance-v1' : personal ? 'account-personal-allowance-v1' : 'account-reviewed-allowance-v1',
   });
-  const rates = Object.fromEntries(act.perDiem.map((rule) => {
-    if (rule.key === 'domestic') return [rule.key, { ...rule, mainMeal: domestic.mainMeal }];
-    const override = readOptionalNumberSetting('crewcheck_perdiem_rate_' + rule.key);
-    return [rule.key, { ...rule, mainMeal: override ?? rule.mainMeal }];
-  })) as Record<PerDiemRateKey, { key: PerDiemRateKey; label: string; currency: PerDiemCurrency; mainMeal: number }>;
-  const exchangeRates: Record<PerDiemCurrency, number> = {
-    BRL: 1,
-    USD: readNumberSetting('crewcheck_fx_usd_brl', 0),
-    EUR: readNumberSetting('crewcheck_fx_eur_brl', 0),
-    GBP: readNumberSetting('crewcheck_fx_gbp_brl', 0),
+  const resolveSlot = (category: PerDiemRateKey, slot: AllowanceSlot) => {
+    let selected: OwnedAllowanceValue | null = null;
+    if (category === 'domestic') {
+      if (slot === 'taxi' && references.taxi !== null) selected = owned(references.taxi, Boolean(references.personal?.taxi));
+      else if (slot === 'breakfast') {
+        if (references.breakfast !== null) selected = owned(references.breakfast, Boolean(references.personal?.breakfast));
+        else if (domesticOverride !== null) selected = owned(perDiemSlotAmount(domesticOverride, 'breakfast', act.breakfastPercent), false, true);
+      } else if (slot === 'mainMeal') {
+        const ownerConfirmed = learnedMealRate?.confirmed === true || references.personal?.mainMeal === true;
+        if (ownerConfirmed && learnedMeal !== null) selected = owned(learnedMeal, Boolean(references.personal?.mainMeal));
+        else if (domesticOverride !== null) selected = owned(domesticOverride, false, true);
+        else if (learnedMeal !== null) selected = owned(learnedMeal, Boolean(references.personal?.mainMeal));
+      }
+    } else {
+      const manual = readOptionalNumberSetting('crewcheck_perdiem_rate_' + category);
+      if (manual !== null) selected = owned(perDiemSlotAmount(manual, slot === 'breakfast' ? 'breakfast' : 'mainMeal', act.breakfastPercent), false, true);
+    }
+    return resolveSharedAllowanceSlot({ category, slot, date: effectiveDate, context: applicability, owned: selected, archiveIssue: rateArchiveIssue,roster });
   };
-  const demonstratedSource = domestic.source === 'demonstrated'
-    ? ' · demonstrativo nacional confirmado no período'
-    : '';
-  return {
-    act,
-    rates,
-    exchangeRates,
-    breakfastPercent: act.breakfastPercent,
-    domesticBreakfast: domestic.breakfast,
-    domesticMainMealSource: domestic.source,
-    airportOverrides: loadAirportPerDiemOverrides(),
-    source: act.profileLabel + ' · ' + act.legalReference
-      + (learnedMeal || learnedBreakfast ? ' · demonstrativo confirmado pelo Admin' : '')
-      + demonstratedSource,
+  const domestic = resolveSlot('domestic', 'mainMeal'), breakfast = resolveSlot('domestic', 'breakfast'), taxi = resolveSlot('domestic', 'taxi');
+  const rates = Object.fromEntries(act.perDiem.map(rule => {
+    const selected = rule.key === 'domestic' ? domestic : resolveSlot(rule.key, 'mainMeal');
+    return [rule.key, { ...rule, mainMeal: selected.kind === 'forecast' ? selected.value! : NaN }];
+  })) as Record<PerDiemRateKey, { key: PerDiemRateKey; label: string; currency: PerDiemCurrency; mainMeal: number }>;
+  return { act, rates, resolveSlot, breakfastPercent: act.breakfastPercent,
+    domesticBreakfast: breakfast.kind === 'forecast' ? breakfast.value! : NaN,
+    taxiRate: taxi.kind === 'forecast' ? taxi.value : null, personalReferences: references.personal, rateArchiveIssue,
+    domesticMainMealSource: domestic.source, domesticBreakfastSource: breakfast.source,
+    airportOverrides: loadAirportPerDiemOverrides(), source: domestic.reason,
   };
 }
-function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster) {
-  const cfg = perDiemConfig(roster);
+function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date()) {
+  const airportOverrides = loadAirportPerDiemOverrides();
   const rows: PerDiemRow[] = [];
+  const applicability = readFinancialActApplicability();
+  const referenceRows: PerDiemRow[] = [];
+  const referenceInspections: Array<{iso:string;currency:string;publishedFloorMinor:number;reason:string}> = [];
   const seen = new Set<string>();
+  const taxiDepartures = new Map<string, { iso: string; window: string; event: ZeroLeg; start: Date; end: Date }>();
   const pendingAirports = new Set<string>();
+  const unclassifiedItems: Array<{ iso: string; airport: string; reason?: string; pendingKind?: 'taxi_rate' | 'source_coverage' | 'allowance_reference'; sourceIssueId?: string; actCause?: FinancialActPendingCause; originIso?: string }> = aimsFlightSourceCoveragePending(roster, events);
   const usedRateKeys = new Set<PerDiemRateKey>();
-  const add = (event: ZeroLeg, iso: string, slot: string, label: string, source: string) => {
-    const classification = resolvePerDiemRule(event.origin, event.destination, cfg.airportOverrides);
+  const add = (event: ZeroLeg, iso: string, slot: string, label: string, source: string, calculationStart: Date, calculationEnd: Date, partial = false) => {
+    const geography = resolveAllowanceOccurrenceGeography({ origin: event.origin, destination: event.destination, base: roster.base || '',
+      breakfastAtProvenBase: slot === 'breakfast', overrides: airportOverrides, classify: resolvePerDiemRule });
+    const classification = resolveLatamCabinAllowanceJourney({ geography, event, events, base: roster.base || '',
+      airline: roster.airline || '', date: iso, context: applicability, classify: resolvePerDiemRule,roster });
     if (!classification.rateKey) {
       if (classification.airport) pendingAirports.add(classification.airport);
+      unclassifiedItems.push({ iso, originIso:rosterOperationalIso(calculationStart), airport: classification.airport, reason: classification.reason });
       return;
     }
-    const key = iso + '-' + slot;
+    const physicalIso=iso;
+    const reference=latamSupperReference({event,slot,rateKey:classification.rateKey,iso,roster,context:applicability});
+    if(reference.pendingReason){
+      for(const candidate of new Set([physicalIso,reference.candidateIso].filter(Boolean)))unclassifiedItems.push({iso:candidate!,originIso:rosterOperationalIso(calculationStart),airport:classification.airport,reason:reference.pendingReason});
+      return;
+    }
+    iso=reference.iso;
+    // Entitlement dedup remains keyed by the physical meal window, even when
+    // a documented financial reference belongs to the preceding cycle.
+    const key = physicalIso + '-' + slot;
     if (seen.has(key)) return;
     seen.add(key);
     usedRateKeys.add(classification.rateKey);
+    const cfg = perDiemConfig(roster, iso, applicability);
     const rate = cfg.rates[classification.rateKey];
-    const value = slot === 'breakfast' && classification.rateKey === 'domestic'
-      ? cfg.domesticBreakfast
-      : perDiemSlotAmount(rate.mainMeal, slot, cfg.breakfastPercent);
-    const fx = cfg.exchangeRates[rate.currency];
-    rows.push({
+    const selected = cfg.resolveSlot(classification.rateKey, slot === 'breakfast' ? 'breakfast' : 'mainMeal');
+    if (selected.kind === 'pending' || selected.value === null || !selected.currency) {
+      unclassifiedItems.push({ iso, originIso:rosterOperationalIso(calculationStart), airport: classification.airport, pendingKind: 'allowance_reference', reason: selected.reason, ...(selected.actCause ? { actCause: selected.actCause } : {}) });
+      if (selected.reference?.state === 'unresolved_scope' && selected.reference.publishedFloorMinor !== null && selected.reference.currency) {
+        referenceInspections.push({ iso, currency: selected.reference.currency, publishedFloorMinor: selected.reference.publishedFloorMinor, reason: selected.reason });
+      }
+      return;
+    }
+    const value = selected.value, currency = selected.currency;
+    if (!Number.isFinite(value) || value < 0 || !rate) {
+      unclassifiedItems.push({ iso, originIso:rosterOperationalIso(calculationStart), airport: classification.airport, reason: 'Valor da referência de diária inválido para o período.' });
+      return;
+    }
+    if (selected.kind === 'reference') unclassifiedItems.push({ iso, originIso:rosterOperationalIso(calculationStart), airport: classification.airport, pendingKind: 'allowance_reference', reason: selected.reason });
+    const target = selected.kind === 'reference' ? referenceRows : rows;
+    target.push({
       eventId: event.id,
-      date: dateChip(event.date),
+      originIso: rosterOperationalIso(calculationStart),
+      ...reference,
+      partial,
+      ...(currency!=='BRL'&&event.kind==='flight'&&!financialPublishedFlightIntervalIssue([event])&&event.salaryClockKnown!==false?{expectedPaymentDate:rosterOperationalIso(eventStartDateTime(event)),expectedPaymentTimezone:'America/Sao_Paulo'}:{}),
+      date: dateChip(new Date(iso + 'T12:00:00')),
       iso,
       label,
       value,
-      currency: rate.currency,
-      convertedBRL: rate.currency === 'BRL' ? value : fx > 0 ? value * fx : null,
-      source: source + ' · ' + rate.label + ' · ' + classification.reason,
+      currency: currency,
+      // FX is projected separately from native entitlements using dated quotes.
+      convertedBRL: currency === 'BRL' ? value : null,
+      source: source + (reference.occurrenceIso ? ` · janela prevista pela escala em ${reference.occurrenceIso} · data de referência da previsão em ${reference.iso} · padrão observado em demonstrativo para trecho de terça` : '') + ' · relógio da escala BRT (UTC-03) · ' + rate.label + ' · ' + (classification !== geography ? classification.reason : selected.reference ? classification.reason : 'Categoria geográfica da ocorrência; sem declaração de aplicabilidade do ACT por esta classificação.') + ' · ' + selected.reason + ' · vigência consultada em ' + iso
+        + ' · versão ' + selected.version + (selected.reference?.sourceUrls.length ? ' · fontes: ' + selected.reference.sourceUrls.join(' ; ') : '')
+        + (classification.rateKey==='domestic'&&(slot==='breakfast'?cfg.personalReferences?.breakfast:cfg.personalReferences?.mainMeal)?' · premissa pessoal recorrente para previsão; tarifa empresarial e pagamento não confirmados':''),
       airport: classification.airport,
       rateKey: classification.rateKey,
+      rateSource: selected.source,
+      rateVersion: selected.version,
+      exchangeRate: currency === 'BRL' ? 1 : null,
+      calculationStart: calculationStart.toISOString(),
+      calculationEnd: calculationEnd.toISOString(),
     });
   };
   const operational = events.filter(isOperationalEvent);
@@ -3492,8 +4419,8 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster) {
       representative = dutyFlights[0] || event;
       const last = dutyFlights[dutyFlights.length - 1] || event;
       start = eventStartDateTime(representative);
-      const report = String((event.day as any)?.dutyReport || representative.presentation || '').match(/(\d{1,2}):(\d{2})/);
-      if (report) start.setHours(Number(report[1]), Number(report[2]), 0, 0);
+      const report = String(representative.canonical?.leg?.presentationTime || (representative.day as any)?.dutyReport || '').trim();
+      start = rosterPresentationBeforeDeparture(start, report) || new Date(NaN);
       enginesOff = eventEndDateTime(last);
       end = enginesOff;
       activityKind = 'flight';
@@ -3509,16 +4436,79 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster) {
       activityKind = 'training';
     }
 
+    // Calendar bounds keep a published stay visible, but cannot prove service
+    // or availability during a meal window outside the contractual base.
+    const evidenceIssue = financialIntervalEvidenceIssue(dutyFlights, { requireStayIntervalEvidence: activityKind === 'stay_external' });
+    if (evidenceIssue || allowanceIntervalState(start, end) !== 'available') {
+      const iso = rosterOperationalIso(eventStartDateTime(representative));
+      unclassifiedItems.push({ iso, airport: String(representative.origin || ''), pendingKind:'source_coverage', reason: `Intervalo operacional incompleto: ${evidenceIssue || 'apresentação ou fim inválido'}. Relógio da escala BRT (UTC-03).` });
+      // Preserve only meals proved by literal flight intervals. Unknown APZ
+      // still blocks duty completeness, base breakfast and taxi. Do not extend
+      // to preflight, connections or arrival+30 in this partial-evidence path.
+      if (activityKind==='flight' && evidenceIssue==='Apresentação publicada ausente ou estimada.' && !financialPublishedFlightIntervalIssue(dutyFlights)) {
+        for (const flight of dutyFlights) {
+          const knownStart=eventStartDateTime(flight),knownEnd=eventEndDateTime(flight);
+          if (allowanceIntervalState(knownStart,knownEnd)!=='available') continue;
+          for (const occurrence of classifyAllowanceWindows({start:knownStart,end:knownEnd,kind:'flight',clockBasis:'roster_brt',breakfastIncluded:true})) {
+            if (occurrence.slot==='breakfast') continue;
+            const labels:Record<string,string>={lunch:'Almoço',dinner:'Jantar',supper:'Ceia'};
+            add(flight,occurrence.iso,occurrence.slot,labels[occurrence.slot],`Trecho com partida/chegada publicadas · ${occurrence.window} · subtotal parcial; apresentação da jornada pendente`,knownStart,knownEnd,true);
+          }
+        }
+      }
+      continue;
+    }
+
+    const atContractualBase = (airport: string) => Boolean(roster.base) && String(airport || '').toUpperCase() === String(roster.base).toUpperCase();
+    // Presence evidence, including intermediate base arrivals. Destination alone
+    // does not establish presence during the breakfast window.
+    const breakfastBasePresence: Array<{ start: Date; end: Date; eventId: string }> = [];
+    if (activityKind === 'reserve' && atContractualBase(representative.origin)) breakfastBasePresence.push({ start, end, eventId: representative.id });
+    if (activityKind === 'flight') {
+      if (atContractualBase(representative.origin)) breakfastBasePresence.push({ start, end: eventStartDateTime(representative), eventId: representative.id });
+      for (const flight of dutyFlights) if (atContractualBase(flight.destination)) {
+        const arrival = eventEndDateTime(flight);
+        breakfastBasePresence.push({ start: arrival, end: arrival, eventId: flight.id });
+      }
+    }
+
+    // Taxi is a separate user-reported operational rule, never a meal percentage.
+    // Existing interval evidence above excludes absent/estimated APZ.
+    const taxi = (activityKind === 'flight' || activityKind === 'reserve')
+      ? taxiPresentationOccurrence(start, atContractualBase(representative.origin)) : null;
+    // An airport reserve and its activation prove the same commute, regardless
+    // of input order. A later independent journey is not a duplicate commute.
+    const activatedFromReserve = activityKind === 'flight' && operational.some(candidate => {
+      const reserveCode = financialEventCode(candidate);
+      if (candidate.kind === 'flight' || !/\b(ASB|RES|RESERVA|RSV)\b/.test(reserveCode)
+        || /\b(HSB|HSBE|SOBREAVISO)\b/.test(reserveCode)
+        || !atContractualBase(candidate.origin) || financialIntervalEvidenceIssue([candidate])) return false;
+      const reserveStart = eventStartDateTime(candidate), reserveEnd = eventEndDateTime(candidate);
+      return allowanceIntervalState(reserveStart, reserveEnd) === 'available'
+        && start >= reserveStart && start <= reserveEnd;
+    });
+    if (taxi && !activatedFromReserve) {
+      const identity = financialJourneyGroupKey(representative);
+      if (identity === 'event:missing-id') {
+        unclassifiedItems.push({ iso: taxi.iso, airport: representative.origin,
+          reason: 'Táxi: identidade da ocorrência ausente; deslocamento não comprovado.' });
+      } else {
+        taxiDepartures.set(identity + ':departure:' + start.toISOString(), { ...taxi, event: representative, start, end });
+      }
+    }
+
     const breakfastIncluded = Boolean((event.day as any)?.breakfastIncluded || (event.day as any)?.hotelBreakfastIncluded || (event as any)?.breakfastIncluded);
     const occurrences = classifyAllowanceWindows({
       start,
       end,
+      clockBasis: 'roster_brt',
       enginesOff,
       kind: activityKind,
       activated: event.kind === 'flight',
       originAtContractualBase: String(representative.origin || '').toUpperCase() === String(roster.base || '').toUpperCase(),
       destinationAtContractualBase: String((dutyFlights.at(-1) || representative).destination || '').toUpperCase() === String(roster.base || '').toUpperCase(),
       breakfastIncluded,
+      breakfastBasePresence,
     });
     const source = activityKind === 'stay_external' ? 'Pernoite fora da base'
       : activityKind === 'reserve' ? 'Reserva no aeroporto'
@@ -3528,68 +4518,104 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster) {
       const labels: Record<string, string> = { breakfast: 'Café', lunch: 'Almoço', dinner: 'Jantar', supper: 'Ceia' };
       const slotHours: Record<string, [number, number]> = { breakfast: [5, 8], lunch: [11, 13], dinner: [19, 20], supper: [0, 1] };
       const [windowStartHour, windowEndHour] = slotHours[occurrence.slot] || [0, 23];
-      const windowStart = new Date(`${occurrence.iso}T00:00:00`);
-      windowStart.setHours(windowStartHour, 0, 0, 0);
-      const windowEnd = new Date(`${occurrence.iso}T00:00:00`);
-      windowEnd.setHours(windowEndHour, 0, 0, 0);
-      const occurrenceEvent = dutyFlights.find((candidate, index) => {
+      const windowStart = rosterOperationalDateAt(occurrence.iso, windowStartHour);
+      const windowEnd = rosterOperationalDateAt(occurrence.iso, windowEndHour);
+      const occurrenceEvent = (occurrence.slot === 'breakfast' && occurrence.eventId ? dutyFlights.find(candidate => candidate.id === occurrence.eventId) : null) || dutyFlights.find((candidate, index) => {
         const candidateStart = eventStartDateTime(candidate).getTime();
         const candidateEnd = eventEndDateTime(candidate).getTime() + (index === dutyFlights.length - 1 ? 30 * 60_000 : 0);
         return candidateStart <= windowEnd.getTime() && candidateEnd >= windowStart.getTime();
       }) || (occurrence.slot === 'breakfast' && dutyFlights.at(-1)?.destination?.toUpperCase() === String(roster.base || '').toUpperCase() ? dutyFlights.at(-1)! : representative);
-      add(occurrenceEvent, occurrence.iso, occurrence.slot, labels[occurrence.slot], `${source} · ${occurrence.window}`);
+      add(occurrenceEvent, occurrence.iso, occurrence.slot, labels[occurrence.slot], `${source} · ${occurrence.window}${occurrence.slot === 'breakfast' ? ' · Critério operacional informado pelo usuário: presença na base na janela do café; sem homologação ACT' : ''}`, start, end);
     }
   }
+  const taxiDays = new Set<string>();
+  for (const taxi of [...taxiDepartures.values()].sort((a, b) => a.start.getTime() - b.start.getTime() || financialJourneyGroupKey(a.event).localeCompare(financialJourneyGroupKey(b.event)))) {
+    // User-confirmed ceiling: one taxi allowance per operational BRT day.
+    if (taxiDays.has(taxi.iso)) continue;
+    taxiDays.add(taxi.iso);
+    const cfg = perDiemConfig(roster, taxi.iso, applicability);
+    const selected = cfg.resolveSlot('domestic', 'taxi');
+    const value = selected.kind === 'forecast' ? selected.value : null;
+    const source = 'Táxi previsto · Critério operacional informado pelo usuário: APZ na base · '
+      + taxi.window + ' · máximo uma diária por dia · relógio da escala BRT (UTC-03) · sem homologação ACT';
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      unclassifiedItems.push({ iso: taxi.iso, airport: taxi.event.origin, pendingKind: 'taxi_rate', reason: source + ' · Tarifa de táxi para o período pendente. ' + selected.reason, ...(selected.actCause ? { actCause: selected.actCause } : {}) });
+    } else {
+      rows.push({ partial:false, eventId: taxi.event.id, originIso:taxi.iso, date: dateChip(new Date(taxi.iso + 'T12:00:00')), iso: taxi.iso,
+        label: 'Táxi', value, currency: 'BRL', convertedBRL: value,
+        source: source + ' · ' + selected.reason,
+        airport: taxi.event.origin, rateKey: 'domestic', rateSource: selected.source, rateVersion: selected.version,
+        exchangeRate: 1, calculationStart: taxi.start.toISOString(), calculationEnd: taxi.end.toISOString() });
+    }
+  }
+  if (applicability.session && !applicability.isCurrent()) {
+    rows.length = 0; referenceRows.length = 0; referenceInspections.length = 0;
+    unclassifiedItems.push({ iso: '', airport: '', pendingKind: 'allowance_reference', reason: 'A sessão financeira mudou durante a consulta; atualize a previsão.' });
+  }
   const monthlyRows = rowsForNominalFinancialCompetence(rows, roster);
-  const totalsByCurrency = monthlyRows.reduce((totals, row) => {
-    totals[row.currency] = (totals[row.currency] || 0) + row.value;
-    return totals;
-  }, {} as Partial<Record<PerDiemCurrency, number>>);
-  const pendingCurrencies = (Object.keys(totalsByCurrency) as PerDiemCurrency[])
-    .filter((currency) => currency !== 'BRL' && totalsByCurrency[currency] && cfg.exchangeRates[currency] <= 0);
-  const convertedTotalBRL = monthlyRows.reduce((sum, row) => sum + (row.convertedBRL || 0), 0);
-  const cycle = observedStatementCycle(new Date());
-  const weekly = rows.filter((row) => {
-    const date = new Date(row.iso + 'T12:00:00');
-    return date >= cycle.start && date <= cycle.end;
-  }).reduce((sum, row) => sum + (row.convertedBRL || 0), 0);
-  const currencySummary = (Object.entries(totalsByCurrency) as Array<[PerDiemCurrency, number]>)
-    .filter(([, value]) => value > 0)
+  const monthlyReferenceRows = rowsForNominalFinancialCompetence(referenceRows, roster);
+  const monthlyReferenceInspections = rowsForNominalFinancialCompetence(referenceInspections, roster);
+  const referenceTotalsByCurrency = summarizeMinimumAllowanceRows(monthlyReferenceRows);
+  const monthlyUnclassifiedItems = [...rowsForNominalFinancialCompetence(unclassifiedItems, roster), ...unclassifiedItems.filter(item => !item.iso)];
+  const nativeSummary = summarizeNativeForecastRows(monthlyRows, monthlyUnclassifiedItems);
+  const totalsByCurrency = nativeSummary.totalsByCurrency as Partial<Record<PerDiemCurrency, number>>;
+  const monthlySummary = summarizeForecastRows(monthlyRows, monthlyUnclassifiedItems);
+  const pendingCurrencies = monthlySummary.pendingCurrencies;
+  const convertedTotalBRL = monthlySummary.convertedTotalBRL;
+  const periods = observedAllowancePeriods(now, 'roster_brt');
+  const cycle = periods.accumulation;
+  const weeklyRows = rowsInObservedCycle(rows, cycle);
+  const weeklySummary = summarizeForecastRows(weeklyRows, [...rowsInObservedCycle(unclassifiedItems, cycle), ...unclassifiedItems.filter(item => !item.iso)]);
+  const weekly = weeklySummary.convertedTotalBRL;
+  const previousWeeklyRows = rowsInObservedCycle(rows, periods.previous);
+  const previousWeeklySummary = summarizeForecastRows(previousWeeklyRows, [...rowsInObservedCycle(unclassifiedItems, periods.previous), ...unclassifiedItems.filter(item => !item.iso)]);
+  const currencySummary = !nativeSummary.complete ? (Object.keys(nativeSummary.knownTotalsByCurrency).length ? 'Subtotal estimado: '+Object.entries(nativeSummary.knownTotalsByCurrency).map(([currency,value])=>moneyCurrency(value,currency as PerDiemCurrency)).join(' · ') : nativeSummary.state === 'no_data' ? 'Sem itens previstos' : 'Não calculável') : (Object.entries(totalsByCurrency) as Array<[PerDiemCurrency, number]>)
     .map(([currency, value]) => moneyCurrency(value, currency))
     .join(' · ');
   return {
     rows,
+    referenceRows: monthlyReferenceRows,
+    referenceInspections: monthlyReferenceInspections,
+    referenceTotalsByCurrency,
+    unclassifiedItems,
+    monthlyUnclassifiedItems,
     monthlyRows,
     monthly: convertedTotalBRL,
+    monthlySummary,
+    nativeSummary,
     weekly,
+    weeklyRows,
+    weeklySummary,
+    previousWeeklyRows,
+    previousWeeklySummary,
+    periods,
     totalsByCurrency,
     currencySummary,
     currencyCount: Object.keys(totalsByCurrency).length,
     pendingCurrencies,
     pendingAirports: Array.from(pendingAirports).sort(),
     usedRateKeys: Array.from(usedRateKeys),
-    convertedComplete: pendingCurrencies.length === 0,
+    convertedComplete: monthlySummary.convertedComplete,
     cycle,
-    config: cfg,
-    configured: true,
+    configured: rows.length > 0,
   };
 }
-function nightHoursInsideWindow(start: Date, end: Date): number {
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return 0;
-  const anchor = new Date(start);
-  anchor.setDate(anchor.getDate() - 1);
-  anchor.setHours(22, 0, 0, 0);
-  let total = 0;
-  while (anchor < end) {
-    const windowEnd = new Date(anchor);
-    windowEnd.setDate(windowEnd.getDate() + 1);
-    windowEnd.setHours(5, 0, 0, 0);
-    const overlapStart = Math.max(start.getTime(), anchor.getTime());
-    const overlapEnd = Math.min(end.getTime(), windowEnd.getTime());
-    if (overlapEnd > overlapStart) total += (overlapEnd - overlapStart) / 36e5;
-    anchor.setDate(anchor.getDate() + 1);
+function nightHoursInsideWindow(start: Date | string, end: Date | string, operationalTimeZone = ROSTER_DISPLAY_TIME_ZONE): number {
+  const from = rosterStrictInstant(start), until = rosterStrictInstant(end);
+  if (!from || !until || until < from || !operationalTimeZone) return NaN;
+  let clock: Intl.DateTimeFormat;
+  try { clock = new Intl.DateTimeFormat('en-GB', { timeZone: operationalTimeZone, hour: '2-digit', hourCycle: 'h23' }); }
+  catch { return NaN; }
+  // Canonical instants retain elapsed time through DST folds/gaps. Classify
+  // each minute in the explicitly supplied operational clock, never device TZ.
+  let cursor = from.getTime(), total = 0;
+  while (cursor < until.getTime()) {
+    const hour = Number(clock.formatToParts(new Date(cursor)).find(part => part.type === 'hour')?.value);
+    const next = Math.min(until.getTime(), (Math.floor(cursor / 60000) + 1) * 60000);
+    if (hour >= 22 || hour < 5) total += next - cursor;
+    cursor = next;
   }
-  return total;
+  return total / 36e5;
 }
 
 function financialEventCode(event: ZeroLeg): string {
@@ -3612,43 +4638,61 @@ function financialFlightRule(event: ZeroLeg): { extra: boolean; reason: string }
     : 'tarifa regular' };
 }
 
-function isSundayOrConfiguredHoliday(event: ZeroLeg): boolean {
-  const date = eventStartDateTime(event);
-  if (date.getDay() === 0) return true;
-  const iso = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
-  const configured = storage.get('crewcheck_local_holiday_dates', '').split(',').map(value => value.trim()).filter(Boolean);
-  return configured.includes(iso);
+function isSundayOrConfiguredHoliday(event: ZeroLeg): boolean | null {
+  const iso = rosterInstantIso(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
+  if (!iso) return null;
+  return isSpecialSalaryDate(iso);
 }
 
-function calculateSalary(events: ZeroLeg[], roster: CrewRoster) {
+function isSpecialSalaryDate(iso: string): boolean {
+  const configured = storage.get('crewcheck_local_holiday_dates', '').split(',').map(value => value.trim()).filter(Boolean);
+  return classifyBrazilCalendarDate(iso, configured).special;
+}
+
+function calculateSalary(events: ZeroLeg[], roster: CrewRoster, salaryScope = 'forecast') {
+  const competencePrefix = nominalFinancialCompetencePrefix(roster);
+  events = events.filter(event => Boolean(competencePrefix && rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE })?.startsWith(competencePrefix + '-')));
+  const dsrFence = captureAuthSession();
   const cfg = loadActCompensationConfig(roster);
-  const flightEvents = dedupeProjectedLegs(events.filter((event) => event.kind === 'flight' && !event.placeholder));
+  const pendingRotations = new Set<ZeroLeg>();
+  const flightEvents = dedupeProjectedLegs(events.filter((event) => event.kind === 'flight' && !event.placeholder), pendingRotations);
   const instructor = storage.get('crewcheck_instructor', '0') !== '0';
   const rows: FlightEarningRow[] = flightEvents.map((event) => {
     const km = event.origin && event.destination && event.origin !== event.destination ? flightDistanceKmFromEvent(event) : 0;
     const block = Math.max(0, durationHours(event));
-    const nightHours = nightHoursInsideWindow(eventStartDateTime(event), eventEndDateTime(event));
-    const nightFraction = block > 0 ? Math.min(1, nightHours / block) : 0;
+    const nightHours = event.salaryClockKnown === false ? NaN : nightHoursInsideWindow(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone);
     const payRule = financialFlightRule(event);
-    const premiumAllKm = payRule.extra || isSundayOrConfiguredHoliday(event);
-    const nightKm = premiumAllKm ? km : Math.min(km, Math.max(0, Math.round(km * nightFraction)));
+    const holiday = isSundayOrConfiguredHoliday(event);
+    // The tariff changes inside the leg, at 06:00, 18:00 and midnight.
+    const premium = premiumKmFraction(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone, iso => isSpecialSalaryDate(iso));
+    const timeKnown = event.salaryClockKnown !== false && Number.isFinite(nightHours) && holiday !== null && premium !== null;
+    const nightKm = payRule.extra ? km : Math.min(km, Math.max(0, Math.round(km * (premium ?? 0))));
     const dayKm = Math.max(0, km - nightKm);
     const dayRateApplied = payRule.extra ? cfg.nightKmMetric : cfg.dayKmMetric;
     const nightRateApplied = cfg.nightKmMetric;
-    const dayProduction = dayKm * dayRateApplied;
-    const nightProduction = nightKm * nightRateApplied;
-    const production = dayProduction + nightProduction;
-    const chiefEligible = userIsFirstCcm(event, roster);
+    const dayProduction = dayKm === 0 ? 0 : dayKm * dayRateApplied;
+    const nightProduction = nightKm === 0 ? 0 : nightKm * nightRateApplied;
+    const production = timeKnown ? dayProduction + nightProduction : NaN;
+    const { legKey, chiefMarkable, chiefEligible } = flightRole(event, { iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '', extra: payRule.extra, listedFirst: userIsFirstCcm(event, roster) }, cfg.chiefChoices, cfg.chiefMonths, cfg.chiefProfile);
+    const chiefKey = cfg.chiefChoices && legKey;
     const chief = chiefEligible ? cfg.chiefPerSector : 0;
-    const instructorPay = instructor ? cfg.instructorPerSector : 0;
+    const instructing = instructor && cfg.instructionChoices?.[legKey] === true;
+    const instructorPay = instructing ? cfg.instructorPerSector : 0;
     const workType = flightWorkType(event) || 'OP';
     return {
       id: event.id,
       date: dateChip(event.date),
+      iso: rosterDisplayIso({ ...event, operationalTimeZone: (event as any).operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE }) || '',
       flight: safe(event.flightNumber, 'Voo'),
       route: safe(event.origin, '—') + ' → ' + safe(event.destination, '—'),
       workType,
       km,
+      distanceKnown: Number.isFinite(km) && km > 0,
+      ...(pendingRotations.has(event) && { rotationPending: true }),
+      distanceBasis: Number.isFinite(km) && km > 0 ? 'geographic_estimate' : 'unavailable',
+      confirmedRemunerableKm: null,
+      kmGrouping: 'base_and_premium_tariff',
+      timeKnown,
       dayKm,
       nightKm,
       metric: km > 0 ? production / km : 0,
@@ -3660,6 +4704,9 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster) {
       night: nightProduction,
       total: production + chief + instructorPay,
       chiefEligible,
+      ...(chiefKey && { chiefKey, chiefMarkable }),
+      legKey,
+      ...(instructing && { instructing, instructorEvidence: cfg.instructionEstimated ? cfg.baseConfigured : cfg.instructorPerSector > 0 }),
       dayRateApplied,
       nightRateApplied,
       payRule: isSundayOrConfiguredHoliday(event) ? `${payRule.reason} · domingo/feriado na tarifa dobrada` : payRule.reason,
@@ -3667,31 +4714,59 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster) {
       source: cfg.source,
     };
   });
+  const dutyOf = (index: number) => flightEvents[index].canonical?.journeyId || rows[index].iso;
+  const chiefAmounts = cfg.chiefEstimated ? estimateChiefGratification(rows.map((row, index) => ({ duty: dutyOf(index), chief: row.chiefEligible, production: row.production })), cfg.baseConfigured ? cfg.basePay : null) : null;
+  chiefAmounts?.forEach((amount, index) => { rows[index].chief = amount; rows[index].total += amount; });
+  const instructionAmounts = cfg.instructionEstimated ? estimateInstruction(rows.map((row, index) => ({ duty: dutyOf(index), marked: row.instructing === true })), cfg.baseConfigured ? cfg.basePay : null) : null;
+  instructionAmounts?.forEach((amount, index) => { rows[index].instructor = amount; rows[index].total += amount; });
   const activityEvents = events.filter((event) => event.kind !== 'flight' && isOperationalEvent(event));
   const reserveEvents = activityEvents.filter((event) => /\b(ASB|RES|RESERVA|RSV)\b/i.test(financialEventCode(event)));
   const standbyEvents = activityEvents.filter((event) => /\b(HSB|HSBE|SOBREAVISO)\b/i.test(financialEventCode(event)));
-  const reserveHours = reserveEvents.reduce((sum, event) => sum + durationHours(event), 0);
-  const standbyHours = standbyEvents.reduce((sum, event) => sum + durationHours(event), 0);
-  const reserve = reserveHours * cfg.reserveHourMetric;
-  const standby = standbyHours * cfg.standbyHourMetric;
+  const reserveFlightStarts = flightEvents.map((event) => eventStartDateTime(event));
+  const reserveAssessment = assessSalaryActivities(reserveEvents, event => payableReserveHours(eventStartDateTime(event), eventEndDateTime(event), reserveFlightStarts), cfg.reserveHourMetric);
+  const standbyAssessment = assessSalaryActivities(standbyEvents, durationHours, cfg.standbyHourMetric);
+  const reserveHours = reserveAssessment.hours;
+  const standbyHours = standbyAssessment.hours;
+  const reserve = reserveAssessment.amount;
+  const standby = standbyAssessment.amount;
   const sectors = flightEvents.length;
   const kmTotal = rows.reduce((sum, row) => sum + row.km, 0);
   const dayKmTotal = rows.reduce((sum, row) => sum + row.dayKm, 0);
   const nightKmTotal = rows.reduce((sum, row) => sum + row.nightKm, 0);
   const blockHours = flightEvents.reduce((sum, event) => sum + durationHours(event), 0);
   const chiefSectors = rows.filter((row) => row.chiefEligible).length;
-  const nightHours = flightEvents.reduce((sum, event) => sum + nightHoursInsideWindow(eventStartDateTime(event), eventEndDateTime(event)), 0);
+  const nightHours = flightEvents.reduce((sum, event) => sum + (event.salaryClockKnown === false ? NaN : nightHoursInsideWindow(event.canonical ? event.canonical.startDateTime : eventStartDateTime(event), event.canonical ? event.canonical.endDateTime : eventEndDateTime(event), (event as any).operationalTimeZone === undefined ? ROSTER_DISPLAY_TIME_ZONE : (event as any).operationalTimeZone)), 0);
   const dayProduction = rows.reduce((sum, row) => sum + row.dayProduction, 0);
   const nightProduction = rows.reduce((sum, row) => sum + row.nightProduction, 0);
-  const production = dayProduction + nightProduction;
+  const production = rows.reduce((sum, row) => sum + row.production, 0);
   const chief = rows.reduce((sum, row) => sum + row.chief, 0);
   const instructorPay = rows.reduce((sum, row) => sum + row.instructor, 0);
-  const gross = cfg.basePay + cfg.fixedAdditions + production + chief + instructorPay + reserve + standby;
+  const dsrMonth = competencePrefix || '';
+  const dsrOwner = financialRateOwner() || '';
+  const dsrContext = dsrFence.isCurrent() ? confirmedPayrollDsrContext(dsrMonth) : null;
+  const monthlyInputs = readMonthlyFinancialSettings(dsrMonth);
+  // Rates are source metadata only; amounts above remain produced by the existing engine.
+  const rateInputs = ['salary.dayKm','salary.nightKm','salary.reserveHour','salary.standbyHour','salary.base'].map(key=>{const rate=confirmedRateAt(key,rosterFinancialDate(roster));return rate?{key,sourceFingerprint:rate.sourceFingerprint,revision:rate.revision,value:rate.value,effectiveFrom:rate.effectiveFrom,effectiveTo:rate.effectiveTo}:null;});
+  const manualInputs = ['crewcheck_act_km_metric_brl','crewcheck_act_day_km_metric_brl','crewcheck_act_night_km_metric_brl','crewcheck_act_reserve_hour_brl','crewcheck_act_standby_hour_brl','crewcheck_act_chief_sector_brl','crewcheck_act_instructor_sector_brl','crewcheck_salary_base_brl','crewcheck_salary_fixed_additions_brl','crewcheck_salary_inss_brl','crewcheck_salary_irrf_brl','crewcheck_salary_other_deductions_brl','crewcheck_salary_fgts_rate'].map(key=>({key,value:readOptionalNumberSetting(key)}));
+  const receipt = salaryDsrReceipt(dsrOwner,dsrMonth,JSON.stringify({version:'salary-engine-dsr-consumer:v1',roster:rosterFingerprint(roster),cfg,rateInputs,manualInputs,monthlyInputs,rows,reserveAssessment,standbyAssessment,dsrContext}),dsrFence,salaryScope);
+  const knownFlight = (key:'production'|'chief'|'instructor')=>observedSalaryFlightSubtotal(rows,key);
+  const dsr = consumeSalaryDsr({ownerId:dsrOwner,month:dsrMonth,receipt,context:dsrContext,isCurrent:dsrFence.isCurrent,parts:[
+    {key:'base',amount:cfg.basePay,knownAmount:cfg.baseConfigured?cfg.basePay:null,complete:cfg.baseConfigured===true},
+    {key:'fixedAdditions',amount:cfg.fixedAdditions,knownAmount:cfg.fixedAdditionsConfigured?cfg.fixedAdditions:null,complete:cfg.fixedAdditionsConfigured===true},
+    // Current imports prove observed work, not an exhaustive category inventory.
+    {key:'production',amount:null,knownAmount:!cfg.requiresManualFunction?knownFlight('production'):null,complete:false},
+    {key:'reserve',amount:null,knownAmount:reserveAssessment.knownCount&&!cfg.requiresManualFunction?reserveAssessment.knownAmount:null,complete:false},
+    {key:'standby',amount:null,knownAmount:standbyAssessment.knownCount&&!cfg.requiresManualFunction?standbyAssessment.knownAmount:null,complete:false},
+    {key:'chief',amount:null,knownAmount:chiefAmounts||readOptionalNumberSetting('crewcheck_act_chief_sector_brl')!==null?knownFlight('chief'):null,complete:false},
+    // The instructor switch only shows the choice; the legs marked in this account are the evidence.
+    {key:'instructor',amount:null,knownAmount:knownFlight('instructor'),complete:false},
+  ]});
+  const gross = dsr.current&&dsr.composition.grossMinor!==null?dsr.composition.grossMinor/100:NaN;
   const inss = Math.max(0, cfg.inssDeduction);
   const irrf = Math.max(0, cfg.irrfDeduction);
   const otherDeductions = Math.max(0, cfg.otherDeductions);
   const fgts = gross * cfg.fgtsRate / 100;
-  const net = Math.max(0, gross - inss - irrf - otherDeductions);
+  const net = salaryDisplaySummary('net',Number.isFinite(gross)?gross:null,Number.isFinite(gross),[dsrMonth],[monthlyInputs]).amount ?? NaN;
   return {
     rows,
     sectors,
@@ -3703,6 +4778,8 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster) {
     nightHours,
     reserveHours,
     standbyHours,
+    reserveAssessment,
+    standbyAssessment,
     production,
     dayProduction,
     nightProduction,
@@ -3719,112 +4796,239 @@ function calculateSalary(events: ZeroLeg[], roster: CrewRoster) {
     net,
     config: cfg,
     configured: cfg.configured,
+    dsr,
   };
 }
-function PerDiemView({ bundle }: { bundle: BundleState }) {
-  const events = buildLegs(bundle.roster);
+function PerDiemMonthView({ bundle, forecastOverride, controls, graph, rangeLabel, nextPayment, fxControl, onExchangeConfigured }: { bundle: BundleState; forecastOverride?: ReturnType<typeof calculatePerDiem> & { scopeIncomplete?: boolean }; controls?: ReactNode; graph?: ReactNode; rangeLabel?: string; nextPayment?: ReactNode; fxControl?:ReactNode; onExchangeConfigured?:()=>void }) {
+  const privacy = useFinancialPrivacy();
+  const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
+  const moneyCurrency = (value: number, currency: PerDiemCurrency) => privacy.amount(new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(value));
   const [revision, setRevision] = useState(0);
-  const forecast = useMemo(() => calculatePerDiem(events, bundle.roster), [bundle.roster, revision]);
+  // A supplied scoped forecast is authoritative even when its coverage is partial.
+  const forecast = useMemo(() => forecastOverride || calculatePerDiem(buildLegs(bundle.roster), bundle.roster), [forecastOverride, bundle.roster, revision]);
+
+  const pendingTaxiRows = forecast.monthlyUnclassifiedItems.filter(item => item.pendingKind === 'taxi_rate');
+  const itemCount = forecast.monthlyRows.length + pendingTaxiRows.length;
+  const itemLabel = `${itemCount} ${itemCount === 1 ? 'item' : 'itens'}`;
+  const currencyLabel = `${forecast.currencyCount} ${forecast.currencyCount === 1 ? 'moeda' : 'moedas'}`;
+  const year = Number(bundle.roster.year), month = Number(bundle.roster.month);
+  const competence = Number.isInteger(year) && year >= 2000 && Number.isInteger(month) && month >= 1 && month <= 12
+    ? new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, 1)))
+    : 'não informada';
 
   function configureExchange() {
+    const session = financialRateSession();
+    if (!session) return;
     const currencies = (Object.keys(forecast.totalsByCurrency) as PerDiemCurrency[]).filter((currency) => currency !== 'BRL');
-    currencies.forEach((currency) => {
+    let changed = false;
+    for (const currency of currencies) {
+      if (session !== financialRateSession()) { toast.error('A sessão mudou. O câmbio não foi aplicado à outra conta.'); return; }
       const key = 'crewcheck_fx_' + currency.toLowerCase() + '_brl';
-      const value = prompt('Cotação informada: 1 ' + currency + ' em BRL', storage.get(key, ''));
-      if (value !== null) storage.set(key, value.replace(',', '.'));
-    });
-    setRevision((value) => value + 1);
-    toast.success('Câmbio atualizado para esta previsão.');
+      const value = prompt('Cotação de referência: 1 ' + currency + ' em BRL (use vírgula decimal)', privacy.hidden ? '' : storage.get(key, '').replace('.', ','));
+      if (value === null) continue;
+      if (session !== financialRateSession()) { toast.error('A sessão mudou. O câmbio não foi aplicado à outra conta.'); return; }
+      const normalized = parseFinancialDecimal(value);
+      if (!normalized || !Number.isFinite(Number(normalized)) || Number(normalized) <= 0) { toast.error('Informe uma cotação positiva válida.'); continue; }
+      const asOf = prompt('Data de referência da cotação (AAAA-MM-DD)', '');
+      if (asOf === null) continue;
+      if (!validFinancialDay(asOf) || asOf > new Date().toISOString().slice(0, 10)) { toast.error('Informe uma data de referência válida, sem data futura.'); continue; }
+      if (!writeFinancialSetting(key, normalized, session) || !writeFinancialSetting(key + '_reference', JSON.stringify({rate: normalized, asOf, source: 'Cotação informada nesta conta'}), session)) { toast.error('Não foi possível salvar o câmbio na sessão que abriu a revisão.'); return; }
+      changed = true;
+    }
+    if (changed) { onExchangeConfigured?.(); setRevision((value) => value + 1); toast.success('Referência de câmbio atualizada para esta previsão.'); }
   }
 
-  return <><Brand back/>
-    <section className="cz-panel-head cz-panel-head-compact">
+  return <><Brand back/><section className="cc-per-diem-content" aria-label="Previsão de diárias">
+    <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact">
       <h1>Diárias</h1>
-      <p>Valores previstos por janela e moeda.</p>
+      {!controls && <p className="cc-per-diem-competence">Competência: {competence}</p>}
+      {rangeLabel && !controls && <p>{rangeLabel}</p>}
+      <p>Estimativa por moeda · sem confirmação de pagamento.</p>
+      {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'estimativa') && <p data-tariff-estimate>Café nacional estimado em 25% da refeição. Confira com o demonstrativo da LATAM.</p>}
+      {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'mínimo do ACT') && <p data-international-estimate>Diária internacional pelo mínimo do ACT, na moeda do país. Confira com o demonstrativo.</p>}
+      {forecast.monthlyRows.some(row => allowanceRowMark(row) === 'reajuste não confirmado') && <p data-taxi-unconfirmed>Táxi no último valor conhecido; reajuste não confirmado.</p>}
     </section>
-    <section className="cz-finance-grid">
-      <KpiCard icon={BriefcaseBusiness} title="Totais por moeda" value={String(forecast.currencyCount)} detail={forecast.currencySummary || 'Sem itens previstos'}/>
-      <KpiCard icon={CalendarDays} title="Convertido previsto" value={forecast.pendingCurrencies.length ? 'Câmbio pendente' : moneyBRL(forecast.monthly)} detail={forecast.pendingCurrencies.length ? 'Informe ' + forecast.pendingCurrencies.join(', ') : 'Conversão conferível'}/>
-      <KpiCard icon={Plane} title="Ciclo do demonstrativo" value={moneyBRL(forecast.weekly)} detail={`${dateChip(forecast.cycle.start)}–${dateChip(forecast.cycle.end)} · paga ${dateChip(forecast.cycle.payment)}`}/>
+    </FinancialScreen>
+    <FinancialActApplicability pending={forecast.monthlyUnclassifiedItems.filter(item => item.actCause && item.iso)} preset={forecast.monthlyRows.some(item=>item.rateSource?.startsWith('system_default:'))}/>
+    {nextPayment}
+    <FinancialScreen names={['statement']}>
+    <section className="cz-finance-grid cc-per-diem-summary" aria-label="Resumo da competência">
+      <KpiCard icon={BriefcaseBusiness} title={rangeLabel ? 'Período consultado' : 'Previsão do mês'} value={privacy.text(forecast.currencySummary || 'Sem itens previstos')} detail={forecast.nativeSummary.complete ? `${itemLabel} · ${currencyLabel} · valores na moeda original` : forecast.nativeSummary.state === 'no_data' ? 'Não há diárias previstas nesta competência' : 'Há dados financeiros pendentes nesta competência'}/>
     </section>
+    {forecast.monthlyRows.some(row => row.currency !== 'BRL') && fxControl}
     {forecast.pendingCurrencies.length > 0 && <section className="cz-toolbox cz-finance-attention">
       <h2>Câmbio necessário</h2>
-      <p>Informe a cotação para converter {forecast.pendingCurrencies.join(', ')} sem somar moedas diferentes.</p>
-      <div className="cz-tool-actions"><button onClick={configureExchange}><DollarSign/> Informar câmbio</button></div>
+      <p>A conversão em reais depende da cotação de {forecast.pendingCurrencies.join(', ')}.</p>
+      <div className="cz-tool-actions"><button onClick={configureExchange} disabled={!forecast.nativeSummary.complete}><DollarSign/> Informar câmbio</button></div>
     </section>}
-    {forecast.pendingAirports.length > 0 && <section className="cz-toolbox cz-finance-attention">
-      <h2>Classificação pendente</h2>
-      <p>{forecast.pendingAirports.join(' · ')}. O valor permanece fora do total até a calibração administrativa.</p>
+    {!forecast.nativeSummary.complete && forecast.nativeSummary.state !== 'no_data' && <section className="cz-toolbox cz-finance-attention">
+      <h2>Dados financeiros pendentes</h2>
+      <p>{forecastOverride?.scopeIncomplete ? 'Há períodos sem escala disponível ou datas inválidas. O total não foi presumido.' : 'Há itens sem classificação ou valores válidos. Confira a origem antes de usar o total.'}</p>
+      {[...new Set(forecast.monthlyUnclassifiedItems.map(item => item.reason).filter(Boolean))].map(reason => <p key={reason}>{reason}</p>)}
     </section>}
-    <section className="cz-finance-table">
-      <h2>Itens previstos</h2>
-      {forecast.rows.length ? forecast.rows.slice(0, 40).map((row, index) =>
-        <div className="cz-finance-row" key={row.iso + '-' + row.label + '-' + index}>
-          <span>{row.date}</span>
-          <strong>{row.label} · {row.airport}</strong>
-          <small>{row.source}{row.convertedBRL === null ? ' · câmbio pendente' : ''}</small>
-          <b>{moneyCurrency(row.value, row.currency)}</b>
-        </div>
-      ) : <article className="cz-empty-real"><BriefcaseBusiness/><h2>Sem diárias confirmadas</h2><p>Carregue uma escala com voos, reservas ou pernoites.</p></article>}
+    </FinancialScreen>
+    <FinancialScreen names={['payment']}>{graph}</FinancialScreen>
+    <FinancialScreen names={['charts']}>
+    <section className="cz-toolbox cc-per-diem-periods">
+      <h3>{forecastOverride ? 'Conversão da previsão' : 'Conversão e semanas de referência'}</h3>
+      <section className="cz-finance-grid" aria-label="Previsões convertidas">
+        <KpiCard icon={CalendarDays} title={forecastOverride ? 'Convertido em reais no período' : 'Convertido em reais no mês'} value={forecastSummaryValue(forecast.monthlySummary, moneyBRL)} detail={forecast.pendingCurrencies.length ? 'Cotação pendente: ' + forecast.pendingCurrencies.join(', ') : forecastOverride ? (rangeLabel || 'Intervalo selecionado') : 'Competência: ' + competence}/>
+        {!forecastOverride && <KpiCard icon={Plane} title="Semana em andamento" value={forecastSummaryValue(forecast.weeklySummary, moneyBRL)} detail={`${dateChip(new Date(rosterOperationalIso(forecast.cycle.start) + 'T12:00:00'))}–${dateChip(new Date(rosterOperationalIso(forecast.cycle.end) + 'T12:00:00'))}`}/>}
+      </section>
+      <p>{forecastOverride ? 'Conversão com as cotações configuradas nesta consulta; não comprova câmbio histórico ou pagamento.' : 'A semana vai de quarta a terça e pode cruzar o mês selecionado.'}</p>
+      {!forecastOverride && <p>Semana anterior ({dateChip(new Date(rosterOperationalIso(forecast.periods.previous.start) + 'T12:00:00'))}–{dateChip(new Date(rosterOperationalIso(forecast.periods.previous.end) + 'T12:00:00'))}): {forecastSummaryValue(forecast.previousWeeklySummary, moneyBRL)}.</p>}
+      {!forecastOverride && forecast.weeklySummary.pendingCurrencies.length > 0 && <p>Cotação pendente na semana: {forecast.weeklySummary.pendingCurrencies.join(', ')}.</p>}
     </section>
-  </>;
+    </FinancialScreen>
+    <FinancialScreen names={['statement']}>
+    <section className="cz-finance-table cc-per-diem-items">
+      <header><h2>Extrato previsto de diárias</h2><span>{itemLabel}</span></header>
+      <p className="cc-per-diem-scope">{rangeLabel || `Competência: ${competence}. Os itens abaixo pertencem ao mês selecionado.`}</p>
+      <PersonalAllowanceReference/>
+      <AllowanceMinimumReference rows={forecast.referenceRows || []} totals={forecast.referenceTotalsByCurrency || {}} inspections={forecast.referenceInspections || []}/>
+      {pendingTaxiRows.map(row => <div className="cz-finance-row" data-financial-iso={row.iso} data-taxi-rate-pending="true" key={'taxi-pending-'+row.iso}>
+        <span>{dateChip(new Date(row.iso+'T12:00:00'))}</span><strong>Táxi · tarifa pendente · {row.airport}</strong><b aria-label="Valor não calculável">—</b>
+        <details className="cc-per-diem-source"><summary>Origem e regra</summary><small>{privacy.text(row.reason || '')}</small></details>
+      </div>)}
+      {pendingTaxiRows.length > 0 && <details className="cc-per-diem-source" data-taxi-rate-review><summary>Revisar tarifa de táxi</summary><FinancialStatementImporter mode="per_diem"/></details>}
+      {forecast.monthlyRows.length ? [...forecast.monthlyRows].sort((a,b)=>a.iso.localeCompare(b.iso)).map((row, index) =>
+        <div className="cz-finance-row" data-financial-iso={row.iso} data-financial-currency={row.currency} key={row.iso + '-' + row.label + '-' + index}>
+          <span>{row.date}</span>
+          <strong>{row.label} · {row.airport}{allowanceRowMark(row) && ' · ' + allowanceRowMark(row)}</strong>
+          <b><MoneyText value={moneyCurrency(row.value, row.currency)}/></b>
+          <details className="cc-per-diem-source"><summary>Origem e regra{row.convertedBRL === null ? ' · cotação pendente' : ''}</summary><small>{privacy.text(row.source)}</small>{row.currency!=='BRL'&&row.convertedBRL!==null&&<small>Estimativa em reais: {moneyBRL(row.convertedBRL)}</small>}{row.fxReferences?.map((quote,index)=><small key={index}>{quote.source} · referência {quote.asOf}{quote.retrievedAt?` · consulta ${quote.retrievedAt}`:''}</small>)}</details>
+        </div>
+      ) : pendingTaxiRows.length ? null : <article className="cz-empty-real"><BriefcaseBusiness/><h2>{forecast.nativeSummary.state === 'no_data' ? 'Sem itens previstos' : 'Previsão pendente'}</h2><p>{forecast.nativeSummary.state === 'no_data' ? 'A escala selecionada não contém diárias previstas nesta competência.' : 'Os dados incompletos não foram tratados como ausência de diárias.'}</p></article>}
+    </section>
+    </FinancialScreen>
+  </section></>;
 }
 
-function SalaryReliableView({ bundle }: { bundle: BundleState }) {
-  const events = buildLegs(bundle.roster);
-  const compliance = currentCompliance(bundle);
-  const salary = useMemo(() => calculateSalary(events, bundle.roster), [bundle.roster]);
-  const variable = salary.production + salary.chief + salary.instructorPay + salary.reserve + salary.standby;
-  const deductions = salary.inss + salary.irrf + salary.otherDeductions;
-
-  return <><Brand back/>
-    <section className="cz-panel-head cz-panel-head-compact">
-      <h1>Salário</h1>
-      <p>Previsão auditável por voo e função.</p>
-    </section>
-    <section className="cz-finance-grid">
-      <KpiCard icon={DollarSign} title="Bruto previsto" value={salary.configured ? moneyBRL(salary.gross) : 'Calibração pendente'} detail={salary.kmTotal + ' km · ' + salary.sectors + ' setores'}/>
-      <KpiCard icon={DollarSign} title="Líquido previsto" value={salary.configured ? moneyBRL(salary.net) : 'Calibração pendente'} detail={moneyBRL(deductions) + ' em descontos informados'}/>
-      <KpiCard icon={Plane} title="Parcela variável" value={moneyBRL(variable)} detail="voos + reserva + sobreaviso + adicionais"/>
-    </section>
-    {salary.config.requiresManualFunction && <section className="cz-toolbox cz-finance-attention"><h2>Função pendente</h2><p>Confirme Comandante/Copiloto e aeronave nas configurações administrativas antes de usar a previsão.</p></section>}
-    <section className="cz-finance-table">
-      <h2>Ganhos variáveis por voo</h2>
-      {salary.rows.length ? salary.rows.slice(0, 40).map((row) =>
-        <div className={'cz-finance-row ' + (row.workType === 'PS' ? 'work-ps' : row.workType === 'OP' ? 'work-op' : '')} key={row.id}>
-          <span>{row.date}</span>
-          <strong>{row.flight} · {workTypeLabel(row.workType)} · {row.route}</strong>
-          <small>{row.dayKm + ' km diurno × ' + moneyBRL(row.dayRateApplied)
-            + '/km · ' + row.nightKm + ' km noturno × ' + moneyBRL(row.nightRateApplied)
-            + '/km · ' + row.payRule
-            + ' · ' + (row.chiefEligible ? '1º CCM identificado' : 'sem adicional de chefe')}</small>
-          <b>{moneyBRL(row.total)}</b>
-        </div>
-      ) : <article className="cz-empty-real"><DollarSign/><h2>Sem voos detectados</h2><p>Importe a escala oficial para relacionar os setores aos valores vigentes.</p></article>}
-    </section>
-    <section className="cz-finance-table">
-      <h2>Composição rastreável</h2>
-      <div className="cz-finance-row"><span>Salário-base</span><strong>Calibrado</strong><small>valor confirmado pelo administrador</small><b>{moneyBRL(salary.config.basePay)}</b></div>
-      <div className="cz-finance-row"><span>Adicionais fixos</span><strong>Calibrados</strong><small>valor vigente</small><b>{moneyBRL(salary.config.fixedAdditions)}</b></div>
-      <div className="cz-finance-row"><span>Produtividade diurna</span><strong>{salary.dayKmTotal} km</strong><small>cada KM classificado uma única vez</small><b>{moneyBRL(salary.dayProduction)}</b></div>
-      <div className="cz-finance-row"><span>Produtividade noturna</span><strong>{salary.nightKmTotal} km</strong><small>janela local 22:00–05:00</small><b>{moneyBRL(salary.nightProduction)}</b></div>
-      <div className="cz-finance-row"><span>Reserva</span><strong>{salary.reserveHours.toFixed(1)} h</strong><small>{moneyBRL(salary.config.reserveHourMetric)}/h · sem dobra</small><b>{moneyBRL(salary.reserve)}</b></div>
-      <div className="cz-finance-row"><span>Sobreaviso</span><strong>{salary.standbyHours.toFixed(1)} h</strong><small>{moneyBRL(salary.config.standbyHourMetric)}/h · sem dobra</small><b>{moneyBRL(salary.standby)}</b></div>
-      <div className="cz-finance-row"><span>Chefe / instrutor</span><strong>{salary.chiefSectors} setor(es)</strong><small>atividade em solo não recebe dobra de KM</small><b>{moneyBRL(salary.chief + salary.instructorPay)}</b></div>
-      <div className="cz-finance-row muted"><span>INSS</span><strong>Informado</strong><small>não calculado por tabela presumida</small><b>-{moneyBRL(salary.inss)}</b></div>
-      <div className="cz-finance-row muted"><span>IRRF</span><strong>Informado</strong><small>não calculado por tabela presumida</small><b>-{moneyBRL(salary.irrf)}</b></div>
-      <div className="cz-finance-row muted"><span>Outros descontos</span><strong>Informados</strong><small>benefícios, consignados ou ajustes</small><b>-{moneyBRL(salary.otherDeductions)}</b></div>
-      {salary.config.fgtsRate > 0 && <div className="cz-finance-row"><span>FGTS</span><strong>{salary.config.fgtsRate}%</strong><small>informativo; não descontado do líquido</small><b>{moneyBRL(salary.fgts)}</b></div>}
-    </section>
-    <section className="cz-toolbox cz-finance-reliability">
-      <ShieldCheck/><div><h2>Conferência</h2><p>{actionableComplianceAlerts(compliance).length} alerta(s) operacional(is). Reserva e sobreaviso permanecem em valor simples. Voo extra/DFS ou acionado usa a tarifa superior uma única vez, sem redobrar o trecho noturno.</p></div>
-    </section>
-  </>;
+function scopedFinancialForecast(snapshots: ReturnType<typeof financeSnapshot>[], range: FinancialRange, missing: string[], quotes?:Record<string,FxQuote>,today=new Date().toISOString().slice(0,10)) {
+  const base = snapshots[0]?.perdiem || {};
+  const evidence = aggregateAllowanceEvidence(snapshots);
+  const nativeRows = financialRowsInRange(evidence.rows, range);
+  const referenceRows = financialRowsInRange(snapshots.flatMap(snapshot => snapshot.perdiem.referenceRows || []), range);
+  const referenceInspections = financialRowsInRange(snapshots.flatMap(snapshot => snapshot.perdiem.referenceInspections || []), range);
+  const referenceTotalsByCurrency = summarizeMinimumAllowanceRows(referenceRows);
+  const rows = quotes===undefined?nativeRows:projectAllowanceFxRows(nativeRows,quotes,today);
+  const pending = evidence.unclassifiedItems;
+  const unclassifiedItems = allowancePendingInRange(pending,range);
+  const native = summarizeNativeForecastRows(rows, unclassifiedItems), converted = summarizeForecastRows(rows, unclassifiedItems);
+  const coverage = financialDayCoverage(allowanceSourceRange(range), nominalFinancialDays(snapshots.map(snapshot=>snapshot.roster)));
+  const scopeIncomplete = !coverage.valid || missing.length > 0 || coverage.missingDays.length > 0;
+  const nativeSummary = scopeIncomplete ? { ...native, complete:false, totalsByCurrency:{}, state:'unclassified' } : native;
+  const monthlySummary = scopeIncomplete ? { ...converted, convertedComplete:false, convertedTotalBRL:null, state:'invalid_amount' } : converted;
+  const currencySummary = !nativeSummary.complete ? (Object.keys(nativeSummary.knownTotalsByCurrency).length ? 'Subtotal estimado: '+Object.entries(nativeSummary.knownTotalsByCurrency).map(([currency,value])=>moneyCurrency(value,currency as PerDiemCurrency)).join(' · ') : nativeSummary.state === 'no_data' ? 'Sem itens previstos' : 'Não calculável') : Object.entries(nativeSummary.totalsByCurrency).map(([currency,value])=>moneyCurrency(value,currency as PerDiemCurrency)).join(' · ');
+  return { ...base, referenceRows, referenceInspections, referenceTotalsByCurrency, rows, monthlyRows:rows, unclassifiedItems, monthlyUnclassifiedItems:unclassifiedItems, nativeSummary, monthlySummary, monthly:monthlySummary.convertedTotalBRL, currencySummary, totalsByCurrency:nativeSummary.totalsByCurrency, currencyCount:Object.keys(nativeSummary.totalsByCurrency).length, pendingCurrencies:monthlySummary.pendingCurrencies, convertedComplete:monthlySummary.convertedComplete, scopeIncomplete } as ReturnType<typeof calculatePerDiem> & { scopeIncomplete:boolean };
 }
-
+function FinancialFreeDayDetails({evaluation}:{evaluation:FreeDayPostponementEvaluation}){
+ const {session,review,boundCurrent,period}=evaluation;
+ const {range}=useFinancialScreen();
+ if(!session)return null;
+ const outside=Boolean(range&&(!range.valid||period&&(period<range.start.slice(0,7)||period>range.end.slice(0,7))));
+ const reference=boundCurrent&&period?period.split('-').reverse().join('/'):null;
+ if(outside)return <section className="cc-financial-free-day" data-comparison-state="outside-period" aria-label="Início de folga"><strong>Início de folga{reference?` · ${reference}`:''}</strong><span role="status">{range?.valid?'Fora do período':'Período inválido'}</span></section>;
+ // Presentation projection only: the canonical review and delivery owner stay unchanged.
+ const visibleReview=range?{...review,alerts:review.alerts.filter(alert=>alert.date>=range.start&&alert.date<=range.end),pending:review.pending.filter(item=>!validFinancialDay(item.date)||item.date>=range.start&&item.date<=range.end)}:review;
+ return <section data-free-day-reference-month={boundCurrent?period||undefined:undefined}>{reference&&<small>Referência · {reference}</small>}<FinancialFreeDayComparison key={session} session={session} review={visibleReview}><FreeDaySourceConsent key={session} session={session} bound={boundCurrent}/></FinancialFreeDayComparison></section>;
+}
+function PerDiemView({ bundle,freeDayEvaluation }: { bundle: BundleState;freeDayEvaluation:FreeDayPostponementEvaluation }) {
+  const fx=useFinancialFx();
+  return <FinancialHistoryExplorer roster={bundle.roster} calculate={financeSnapshot} changesDetails={<FinancialFreeDayDetails evaluation={freeDayEvaluation}/>} mode="allowance" metric={snapshot=>snapshot.perdiem.nativeSummary.totalsByCurrency} rangeMetric={(snapshot,range)=>scopedFinancialForecast([snapshot],range,[]).nativeSummary.totalsByCurrency}
+    periodMetric={(snapshots,range,missing)=>scopedFinancialForecast(snapshots,range,missing).nativeSummary.totalsByCurrency}
+    weeks={(snapshots,range)=>financialWeeks(range).map(week=>({range:week,value:scopedFinancialForecast(snapshots,week,[]).currencySummary}))}
+    render={({snapshots,range,missing,controls,graph,coverageReady,requestRange})=>{
+      const forecast = scopedFinancialForecast(snapshots.map(item=>item.snapshot),range,missing,fx.quotes);
+      const evidence = aggregateAllowanceEvidence(snapshots.map(item=>item.snapshot));
+      const rosters = snapshots.map(item=>item.roster);
+      const coveredDays = nominalFinancialDays(rosters);
+      // Capture identity and payload use native evidence only, never live FX projections.
+      const captureRows = financialRowsInRange(evidence.rows,range).map(row=>({iso:row.iso,label:row.label,currency:row.currency,value:row.value,source:row.source,rateVersion:row.rateVersion}));
+      const selected = snapshots.find(item=>`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`===range.start.slice(0,7)) || {roster:bundle.roster,source:bundle.source};
+      const knownPeriods = new Set(snapshots.map(item=>`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`));
+      const auditRows = projectAllowanceFxRows(evidence.rows,fx.quotes,new Date().toISOString().slice(0,10));
+      const payment = nextAllowancePayment(auditRows, evidence.unclassifiedItems, coverageReady?[...knownPeriods]:[], new Date(), coveredDays, rosters);
+      // The statement summarizes its selected scope, independently of today's next cycle.
+      const statementPayment:NextPayment = {kind:'allowance',range,lines:forecast.monthlyRows,totals:forecast.nativeSummary.complete?forecast.nativeSummary.totalsByCurrency:null,calculationTotals:Object.keys(forecast.nativeSummary.knownTotalsByCurrency).length?forecast.nativeSummary.knownTotalsByCurrency:null,calculationPartial:!forecast.nativeSummary.complete,issues:forecast.monthlyUnclassifiedItems.map(item=>item.reason||'Dados do período pendentes.'),timing:'Crédito a confirmar para este período.',source:'Previsão da escala para o período selecionado; não confirma recebimento.',caption:'Diárias · período selecionado'};
+      const captureFlights = [...new Map(snapshots.flatMap(item=>buildLegs(item.roster).filter(event=>event.kind==='flight'&&event.salaryClockKnown===true&&item.roster.days.some(day=>day.date===event.day.date&&(day.legs||[]).some(leg=>leg.flightNumber===event.flightNumber&&leg.origin===event.origin&&leg.destination===event.destination&&leg.departureTime===event.leg?.departureTime&&leg.arrivalTime===event.leg?.arrivalTime))&&/^\d{2}\/\d{2}\/\d{4}$/.test(event.day.date)).map(event=>({id:event.id,published:true,localDate:event.day.date.split('/').reverse().join('-'),timezone:'America/Sao_Paulo',airport:event.origin,label:`${event.day.date} · ${event.flightNumber} · ${event.origin} → ${event.destination} · ${event.departure} BRT`}))).map(flight=>[flight.id,flight])).values()];
+      return <><CanonicalForecastCapture key={JSON.stringify([getStoredUser()?.email,range,captureRows,captureFlights,forecast.nativeSummary.complete&&!forecast.scopeIncomplete])} flights={captureFlights} rows={captureRows} range={range} complete={forecast.nativeSummary.complete&&!forecast.scopeIncomplete} crewId={selected.roster.crewId} airline={selected.roster.airline||''} coveredDays={coveredDays}/><PerDiemMonthView bundle={{...bundle,roster:selected.roster,source:selected.source}} forecastOverride={forecast} fxControl={<FinancialFxSourceControl/>} onExchangeConfigured={()=>fx.setMode('manual')} nextPayment={<NextPaymentCard payment={payment} statementPayment={statementPayment} requestRange={requestRange} extraDetails={graph}/>} rangeLabel={`Trabalho: ${range.start} até ${range.end}`} controls={controls} graph={<><FinancialStatementReconciliation requestRange={requestRange} coveredMonths={coverageReady?[...knownPeriods]:[]} coveredDays={coverageReady?coveredDays:[]} quotes={fx.quotes} today={new Date().toISOString().slice(0,10)} rows={evidence.rows} unclassified={evidence.unclassifiedItems}/></>}/></>;
+    }}/>
+}
+function salaryDiagnosticItem(snapshot: ReturnType<typeof financeSnapshot>) {
+  const salary = snapshot.salary, roster = snapshot.roster;
+  const month = `${roster.year}-${String(roster.month).padStart(2,'0')}`;
+  return { month, days: roster.days.length, configured: salary.configured, baseConfigured: salary.config.baseConfigured, fixedAdditionsConfigured:salary.config.fixedAdditionsConfigured,
+    requiresManualFunction: salary.config.requiresManualFunction,
+    variableComplete: salary.rows.every(row => row.distanceKnown),
+    pendingActivityCount: salary.reserveAssessment.pendingCount + salary.standbyAssessment.pendingCount,
+    dsrPending: !salary.dsr.isCurrent()||salary.dsr.composition.state!=='complete',
+    inventoryComplete: salary.dsr.inventoryComplete,
+    variable: salary.production + salary.reserve + salary.standby + salary.chief + salary.instructorPay,
+    fixedMonth: reviewedPayrollCycleForOperationalMonth(month)?.fixedMonth };
+}
+function salaryForecastMetric(snapshot: ReturnType<typeof financeSnapshot>, range: FinancialRange): Record<string,number> {
+  return salaryCalculationDiagnostic([salaryDiagnosticItem(snapshot)],range,[]).ready && Number.isFinite(snapshot.salary.gross) ? {BRL:snapshot.salary.gross} : {};
+}
+function SalaryReliableView({ bundle,freeDayEvaluation }: { bundle: BundleState;freeDayEvaluation:FreeDayPostponementEvaluation }) {
+  const {basis,choose:chooseBasis}=useSalaryDisplayBasis();
+  const summaryForMonth=(snapshot:ReturnType<typeof financeSnapshot>,gross:number|null,complete:boolean)=>{
+    const month=`${snapshot.roster.year}-${String(snapshot.roster.month).padStart(2,'0')}`;
+    const coverage=payrollOperationalCoverage(month,snapshot.roster.days.map(day=>day.date));
+    const summary=salaryDisplaySummary(basis,gross,complete&&(basis==='gross'||coverage.complete),[month],[readMonthlyFinancialSettings(month)]);
+    return basis==='net'&&!coverage.complete?{...summary,reason:`Falta conferir ${coverage.missing.length} dia(s) da escala de ${month}.`}:summary;
+  };
+  const metricForBasis=(snapshot:ReturnType<typeof financeSnapshot>,range:FinancialRange):Record<string,number>=>{
+    const gross=salaryForecastMetric(snapshot,range).BRL??null;
+    const summary=summaryForMonth(snapshot,gross,gross!==null);
+    return summary.amount===null?{}:{BRL:summary.amount};
+  };
+  const privacy = useFinancialPrivacy();
+  const moneyBRL = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? privacy.amount(`R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`) : 'Não calculável';
+  const moneyCurrency = (value: number, currency: PerDiemCurrency) => privacy.amount(new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(value));
+  return <FinancialHistoryExplorer roster={bundle.roster} calculate={financeSnapshot} changesDetails={<FinancialFreeDayDetails evaluation={freeDayEvaluation}/>} mode="salary" rangeMetric={metricForBasis} metric={snapshot=>metricForBasis(snapshot,financialRange('month',`${snapshot.roster.year}-${String(snapshot.roster.month).padStart(2,'0')}`,'','',''))}
+    render={({snapshots,availableMonths,selectReferenceMonth,range,missing,controls,graph,requestRange})=>{
+      const fullMonths = range.valid && range.start.endsWith('-01') && range.end===financialRange('month',range.end.slice(0,7),'','','').end;
+      const selected = snapshots.filter(item=>`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`>=range.start.slice(0,7)&&`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`<=range.end.slice(0,7));
+      const diagnosticItems = selected.map(item => salaryDiagnosticItem(item.snapshot));
+      const diagnostic = salaryCalculationDiagnostic(diagnosticItems, range, missing);
+      const available = diagnostic.ready;
+      const deductionScopeReady = fullMonths && missing.length===0 && selected.length>0 && selected.every(item=>item.snapshot.salary.dsr.isCurrent());
+      const gross = available ? selected.reduce((sum,item)=>sum+item.snapshot.salary.gross,0) : null;
+      // A monthly observed subtotal is independently valid even when the
+      // exhaustive inventory/DSR gate prevents a complete salary. Never rate it
+      // over a partial month or reuse a revoked/different account projection.
+      const observed = selected.map(item=>item.snapshot.salary.dsr);
+      const observedOwner = financialRateOwner();
+      const observedMinor = fullMonths && observed.length>0 && new Set(selected.map(item=>`${item.roster.year}-${item.roster.month}`)).size===selected.length && observed.every((dsr,index)=>dsr.isCurrent()&&dsr.composition.ownerId===observedOwner&&dsr.composition.competence===`${selected[index].roster.year}-${String(selected[index].roster.month).padStart(2,'0')}`) ? observed.flatMap(dsr=>dsr.observedSubtotalMinor===null?[]:[dsr.observedSubtotalMinor]) : [];
+      const observedSum = observedMinor.reduce((sum,value)=>sum+value,0);
+      const statementGross = gross ?? (observedMinor.length>0&&observedMinor.every(value=>Number.isSafeInteger(value)&&value>=0)&&Number.isSafeInteger(observedSum)?observedSum/100:null);
+      const completeNetScope=available&&fullMonths&&selected.length>0&&selected.every(item=>payrollOperationalCoverage(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,item.roster.days.map(day=>day.date)).complete);
+      const displaySummary=basis==='gross'?salaryDisplaySummary(basis,statementGross,available&&fullMonths,[],[]):sumSalaryDisplaySummaries(basis,selected.map(item=>summaryForMonth(item.snapshot,item.snapshot.salary.gross,available&&fullMonths)));
+      const rows = financialRowsInRange(snapshots.flatMap(item=>item.snapshot.salary.rows),range);
+      const rowAvailable = (row: FlightEarningRow) => row.distanceKnown && row.timeKnown && Number.isFinite(row.total) && selected.some(item=>item.snapshot.salary.rows.includes(row) && item.snapshot.salary.configured && !item.snapshot.salary.config.requiresManualFunction);
+      const payrollSnapshots=snapshots.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary:item.snapshot.salary,publishedDays:item.roster.days.map(day=>day.date),aircraft:item.roster.days.flatMap(day=>(day.legs||[]).map(leg=>leg.aircraftType)),presetScope:financialPresetScope(item.roster,readFinancialActApplicability())}));
+      return <><Brand back/><section className="cc-per-diem-content cc-salary-history" aria-label="Previsão salarial">
+        <FinancialScreen names={['overview']}><section className="cz-panel-head cz-panel-head-compact"><h1>Salário</h1><p>Estimativa do próximo ciclo</p>{selected.some(item=>item.snapshot.salary.config.tariffEstimate)&&<p data-tariff-estimate>Tarifas estimadas pelo INPC de dezembro/2026. Confira com a folha da LATAM.</p>}</section></FinancialScreen>
+        <PayrollPaymentCard basis={basis} chooseBasis={chooseBasis} availableMonths={availableMonths} selectReferenceMonth={selectReferenceMonth} snapshots={payrollSnapshots} requestRange={requestRange} extraDetails={<><SalaryBreakdownChart gross={gross} deductions={deductionScopeReady?selected.reduce((sum,item)=>sum+item.snapshot.salary.inss+item.snapshot.salary.irrf+item.snapshot.salary.otherDeductions,0):null} net={completeNetScope?selected.reduce((sum,item)=>sum+item.snapshot.salary.net,0):null} period={`${range.start} a ${range.end}`} entries={deductionScopeReady?selected.map(item=>({month:`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,inss:item.snapshot.salary.inss,irrf:item.snapshot.salary.irrf,otherDeductions:item.snapshot.salary.otherDeductions})):[]}/>{graph}</>}/>
+        <FinancialScreen names={['overview','payment']}><VacationForecast rosterRange={range} rosterSources={selected.map(({roster,snapshot:{salary:{dsr}}})=>({
+          roster,ownerId:dsr.composition.ownerId||'',competence:dsr.composition.competence||'',isCurrent:dsr.isCurrent,
+        }))}/></FinancialScreen>
+        <FinancialScreen names={['overview','payment']}><ThirteenthForecast snapshots={payrollSnapshots}/></FinancialScreen>
+        <FinancialScreen names={['statement']}><section className="cz-finance-grid cc-per-diem-summary"><KpiCard icon={DollarSign} title={basis==='gross'?(displaySummary.complete?'Bruto previsto no período':'Subtotal bruto estimado no período'):'Líquido previsto no período'} value={moneyBRL(displaySummary.amount)} detail={basis==='gross'&&!displaySummary.complete?'Parcelas observadas, sem DSR. Inventário integral ainda não comprovado.':displaySummary.reason||(fullMonths?'Salário-base exige fonte ou calibração; somente competências completas são somadas.':'A fonte mensal não permite distribuir salário-base e descontos por semana.')}/></section>
+        </FinancialScreen>
+        <FinancialScreen names={['payment']}>
+        <SalaryCalculationStatus items={diagnosticItems} range={range} missing={missing}/>
+        <section data-salary-dsr aria-label="DSR e parcelas conhecidas">{selected.map(item=>{const dsr=item.snapshot.salary.dsr;if(!dsr.isCurrent())return null;return <div key={`${item.roster.year}-${item.roster.month}`}><strong>{item.roster.month}/{item.roster.year} · DSR conferido: {dsr.composition.dsr.amountMinor===null?'sem holerite':moneyBRL(dsr.composition.dsr.amountMinor/100)}</strong><p>Subtotal conhecido, sem DSR: {moneyBRL(dsr.observedSubtotalMinor===null?null:dsr.observedSubtotalMinor/100)}</p><details><summary>Detalhes do DSR</summary><p>Inventário de atividades incompleto; ausência de registro não confirma zero. Bruto e líquido completos permanecem pendentes.</p>{dsr.composition.reportedDsrMinor!==null&&<p data-reported-dsr>DSR informado no demonstrativo: {moneyBRL(dsr.composition.reportedDsrMinor/100)} · folha {dsr.sourcePayrollMonth} · trabalho {dsr.sourceOperationalMonth}. Separado desta previsão.</p>}</details></div>;})}</section>
+        <details className="cz-toolbox"><summary>Composição mensal e descontos informados</summary>{selected.length?selected.map(item=>{const salary=item.snapshot.salary, itemDiagnostic=salaryCalculationDiagnostic([salaryDiagnosticItem(item.snapshot)],financialRange('month',`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,'','',''),[]), cycle=reviewedPayrollCycleForOperationalMonth(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`), deductionsKnown=salaryDeductionEvidence(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,salary), observedPart=(key:string)=>{const value=salary.dsr.observedParts.find(part=>part.key===key)?.amountMinor;return salary.dsr.isCurrent()&&value!==null&&value!==undefined?moneyBRL(value/100):'Não informado';};return <article key={`${item.roster.year}-${item.roster.month}`}><h2>{item.roster.month}/{item.roster.year}</h2>{cycle && <p data-payroll-competences="reviewed-company-cycle">Variáveis operacionais: {cycle.operationalVariableMonth}. Fixos e competência da folha: {cycle.fixedMonth}. Mês esperado de crédito: {cycle.expectedCreditMonth}; data exata e liquidação não confirmadas. Origem: orientação empresarial fornecida pelo usuário e revisada nesta conta.</p>}<p>Fonte operacional: {item.source}. {privacy.text(salary.config.source)}</p><p>{salary.config.baseLabel||'Salário-base'}: {salary.config.baseConfigured?moneyBRL(salary.config.basePay)+(salary.config.baseFromAct?' (ACT)':''):'Não informado'}. Fixos informados: {salary.config.fixedAdditionsConfigured?moneyBRL(salary.config.fixedAdditions):'Não informado'}.</p>{itemDiagnostic.variable===null&&<p>Variáveis e total: não calculáveis; há dados ou função profissional pendentes.</p>}<p data-salary-observed-parts>Parcelas observadas: voos {observedPart('production')}, chefe {observedPart('chief')}, instrutor {observedPart('instructor')}, reserva {observedPart('reserve')}, sobreaviso {observedPart('standby')}.</p>{[salary.reserveAssessment,salary.standbyAssessment].map((assessment,index)=>assessment.pendingCount>0&&<p key={index} data-salary-activity-pending={index===0?'reserve':'standby'}>{index===0?'Reserva':'Sobreaviso'}: {assessment.knownCount>0?`subtotal com horários comprovados ${moneyBRL(assessment.knownAmount)}; `:''}{assessment.pendingCount} intervalo(s) sem horários publicados comprovados. O subtotal não representa a parcela completa.</p>)}{(salary.reserveAssessment.rows.length>0||salary.standbyAssessment.rows.length>0)&&<details className="cc-per-diem-source"><summary>Horários de reservas e sobreaviso</summary>{[...salary.reserveAssessment.rows,...salary.standbyAssessment.rows].map(row=><p key={row.id}>{row.date} · {row.code} · {row.timeKnown?moneyBRL(row.value!):'Não calculável'}<small>{row.report||'Início ausente'} até {row.release||'Fim ausente'} · {row.issue||'Intervalo publicado; previsão sem confirmação de pagamento.'}</small></p>)}</details>}<p>Descontos informados: INSS {deductionsKnown.inss?moneyBRL(salary.inss):'Não informado'}, IRRF {deductionsKnown.irrf?moneyBRL(salary.irrf):'Não informado'}, outros {deductionsKnown.otherDeductions?moneyBRL(salary.otherDeductions):'Não informado'}. Líquido simulado da competência: {itemDiagnostic.ready&&deductionsKnown.complete&&payrollOperationalCoverage(`${item.roster.year}-${String(item.roster.month).padStart(2,'0')}`,item.roster.days.map(day=>day.date)).complete?moneyBRL(salary.net):'Não calculável'}.</p><p>Valores integrais da competência, sem rateio pelo filtro de dias.</p></article>}):<p>Nenhuma competência disponível.</p>}</details>
+        </FinancialScreen>
+        <FinancialScreen names={['statement']}><section className="cz-finance-table cc-per-diem-items" data-salary-items><h3>Extrato previsto · Componentes por voo · {rows.length} itens</h3><details className="cc-per-diem-source"><summary aria-label="Entender os KM da previsão salarial">?</summary><p data-km-source="operational-estimate">KM exibido nesta previsão é uma estimativa operacional pela distância entre aeroportos. Distância geográfica estimada não confirma KM remunerável. A quilometragem remunerável da folha pode usar a tabela corporativa por trecho. Confira o demonstrativo da empresa.</p><p>O grupo de tarifa majorada pode incluir noturno estimado, extra e domingo/feriado. Não representa KM noturno físico.</p></details><p>Somente as parcelas com vínculo a um voo. Salário-base, reserva, sobreaviso e descontos mensais não são rateados.</p><FlightRolesPanel rows={rows}/>{rows.length?[...rows].sort((a,b)=>a.iso.localeCompare(b.iso)).map(row=><div className="cz-finance-row" key={row.id}><span>{row.iso}</span><strong>{row.flight} · {row.route}{row.rotationPending&&<small data-salary-repeated-flight> · repetido na escala, somado uma vez</small>}</strong><b><MoneyText value={rowAvailable(row)?moneyBRL(row.total):'Não calculável'}/></b><details className="cc-per-diem-source"><summary>Origem e regra</summary><small><span data-salary-distance-basis={row.distanceBasis || 'unavailable'}>{row.distanceKnown?'Distância geográfica estimada entre aeroportos; KM remunerável não confirmado. ':'KM remunerável não confirmado. '}Grupos de tarifa base/majorada: o grupo majorado inclui noturno estimado, extra e domingo/feriado; não representa KM noturno físico.</span>{!row.timeKnown?'Horários ou fuso operacional ausentes ou ambíguos; parcela não calculável. ':''}{!row.distanceKnown?'Distância operacional desconhecida; os zeros internos do motor não são valores confirmados. ':''}{rowAvailable(row)?(privacy.hidden?hiddenValue:`${row.dayKm} km à tarifa base × R$ ${row.dayRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})} · ${row.nightKm} km no grupo de tarifa majorada × R$ ${row.nightRateApplied.toLocaleString('pt-BR',{maximumFractionDigits:10})}`):'Parcela indisponível; distância, tarifas ou função profissional pendentes.'}{row.chiefEligible&&row.chiefKey?` · Chefe de cabine (estimativa: 40% do salário-base por jornada, dividido por 30, + 10% do KM do trecho): ${row.chief>0?moneyBRL(row.chief):'informe o salário-base'}`:''} · {privacy.text(row.payRule)} · {privacy.text(row.source)}</small></details></div>):<p>Sem parcelas por voo disponíveis no intervalo.</p>}</section></FinancialScreen>
+      </section></>;
+    }}/>
+}
 function ReportsView({ bundle }: { bundle: BundleState }) {
   const compliance = currentCompliance(bundle);
-  return <><Brand back/><section className="cz-panel-head"><h1>Relatórios</h1><p>Indicadores premium de jornada, repouso, horas, carga, academia, rotina e alertas.</p></section><section className="cz-report-grid"><article><h2>Conformidade</h2><strong>{(compliance as any).score ?? '—'}/100</strong><p>{(compliance as any).summary || 'Resumo indisponível'}</p></article><article><h2>Carga</h2><strong>{(compliance as any).loadAnalysis?.intensityScore ?? '—'}</strong><p>Índice de intensidade da escala.</p></article><article><h2>Alertas</h2><strong>{actionableComplianceAlerts(compliance).length}</strong><p>Itens confirmados e para revisão.</p></article></section></>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Relatórios</h1><p>Indicadores premium de jornada, repouso, horas, carga, academia, rotina e alertas.</p></section><section className="cz-report-grid"><article><h2>Conformidade</h2><strong>{(compliance as any).score ?? '—'}/100</strong><p>{(compliance as any).summary || 'Resumo indisponível'}</p></article><article><h2>Carga</h2><strong>{(compliance as any).loadAnalysis?.intensityScore ?? '—'}</strong><p>{(compliance as any).loadAnalysis?.aggregateStatus === 'indeterminate' ? 'Índice indeterminado: disponibilidade pendente nos dias mensuráveis.' : (compliance as any).loadAnalysis?.aggregateStatus === 'partial' ? 'Índice parcial: datas com disponibilidade pendente fora do cálculo.' : 'Índice de intensidade da escala.'}</p></article><article><h2>Alertas</h2><strong>{actionableComplianceAlerts(compliance).length}</strong><p>Itens confirmados e para revisão.</p></article></section></>;
 }
 function CalendarToolsView({ actions, bundle, gym }: { actions: QuickActions; bundle: BundleState; gym: any[] }) {
   const [calendars, setCalendars] = useState<GoogleCalendarOption[]>([]);
@@ -3867,10 +5071,26 @@ function CalendarToolsView({ actions, bundle, gym }: { actions: QuickActions; bu
       setBusy(false);
     }
   }
-  return <><Brand back/><section className="cz-panel-head"><h1>Calendário</h1><p>Escolha o calendário de destino, sincronize a escala e mantenha ICS como fallback.</p></section><section className="cz-toolbox"><h2>Calendário de destino</h2><p>{settings.selectedCalendarName || settings.selectedCalendarId || 'Calendário principal'}</p><div className="cz-tool-actions"><button onClick={loadCalendars} disabled={busy}><CalendarDays/> Carregar calendários</button><button onClick={syncSelected} disabled={busy}><CalendarDays/> Sincronizar selecionado</button><button onClick={actions.ics}>Baixar ICS</button></div>{calendars.length > 0 && <select className="cz-calendar-select" value={settings.selectedCalendarId} onChange={(event) => selectCalendar(event.target.value)}>{calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.summary}{calendar.primary ? ' · principal' : ''}</option>)}</select>}</section>{isAdmin() && <section className="cz-diagnostics">{googleCalendarIntegrationDiagnostics().map((d: any) => <p key={d.label}><strong>{d.label}</strong><span>{d.value}</span></p>)}</section>}</>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Calendário</h1><p>Escolha o calendário de destino, sincronize a escala e mantenha ICS como fallback.</p></section><section className="cz-toolbox"><h2>Calendário de destino</h2><p>{settings.selectedCalendarName || settings.selectedCalendarId || 'Calendário principal'}</p><div className="cz-tool-actions"><button onClick={loadCalendars} disabled={busy}><CalendarDays/> Carregar calendários</button><button onClick={syncSelected} disabled={busy}><CalendarDays/> Sincronizar selecionado</button><button onClick={actions.pdf}>Baixar PDF</button><button onClick={actions.ics}>Baixar ICS</button></div>{calendars.length > 0 && <select className="cz-calendar-select" value={settings.selectedCalendarId} onChange={(event) => selectCalendar(event.target.value)}>{calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.summary}{calendar.primary ? ' · principal' : ''}</option>)}</select>}</section>{isAdmin() && <section className="cz-diagnostics">{googleCalendarIntegrationDiagnostics().map((d: any) => <p key={d.label}><strong>{d.label}</strong><span>{d.value}</span></p>)}</section>}</>;
 }
 function ExportToolsView({ actions }: { actions: QuickActions }) {
-  return <><Brand back/><section className="cz-panel-head"><h1>Exportar e compartilhar</h1><p>PDF, compartilhamento nativo, e-mail interno com anexo, WhatsApp, Telegram e calendário.</p></section><section className="cz-toolbox"><div className="cz-tool-actions"><button onClick={actions.pdf}>Baixar PDF</button><button onClick={actions.sharePdf}>Compartilhar PDF</button><button onClick={actions.email}>E-mail com PDF</button><button onClick={actions.whatsapp}>WhatsApp</button><button onClick={actions.telegram}>Telegram</button><button onClick={actions.copy}>Copiar</button><button onClick={actions.ics}>ICS</button><button onClick={actions.google}>Google Calendar</button></div></section></>;
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const requestPdf = async (run: QuickActions['pdf']) => {
+    if (pdfBusy) return;
+    setPdfBusy(true);
+    try { await run(); } finally { setPdfBusy(false); }
+  };
+  return <><Brand back/><section className="cz-panel-head"><h1>Exportar e compartilhar</h1><p>Escolha o formato ou como compartilhar.</p></section><section className="cz-toolbox"><div className="cz-tool-actions" aria-label="Exportar ou compartilhar escala">
+    <button disabled={pdfBusy} onClick={() => requestPdf(actions.pdf)}><FileText aria-hidden="true"/>PDF regular</button>
+    <button disabled={pdfBusy} onClick={() => requestPdf(actions.pdfFridge)}><CalendarDays aria-hidden="true"/>PDF geladeira</button>
+    <button onClick={actions.sharePdf} aria-label="Compartilhar PDF regular"><Share2 aria-hidden="true"/>Compartilhar PDF</button>
+    <button onClick={actions.email} aria-label="Enviar e-mail com PDF regular"><Mail aria-hidden="true"/>E-mail com PDF</button>
+    <button onClick={actions.whatsapp}><Phone aria-hidden="true"/>WhatsApp</button>
+    <button onClick={actions.telegram}><Send aria-hidden="true"/>Telegram</button>
+    <button onClick={actions.copy} aria-label="Copiar resumo da escala"><Copy aria-hidden="true"/>Copiar</button>
+    <button onClick={actions.ics}><CalendarDays aria-hidden="true"/>Calendário (.ics)</button>
+    <button onClick={actions.google}><Globe2 aria-hidden="true"/>Google Calendar</button>
+  </div></section></>;
 }
 
 function wakeupLeadMinutes(): number {
@@ -3904,6 +5124,27 @@ async function postCrewCheckJson(url: string, payload: Record<string, unknown>):
   return authFetch<any>(url, { method: 'POST', body: JSON.stringify(payload), cache: 'no-store' });
 }
 
+function StayAwareWakeupView({event,events,roster}:{event:ZeroLeg;events:ZeroLeg[];roster:CrewRoster}) {
+  const [,refresh]=useState(0);
+  useEffect(()=>{
+    const update=()=>refresh(value=>value+1);
+    const names=['crewcheck:stay-editor-saved','crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired','storage'];
+    names.forEach(name=>window.addEventListener(name,update));
+    const clock=window.setInterval(update,30000);
+    return()=>{names.forEach(name=>window.removeEventListener(name,update));window.clearInterval(clock);};
+  },[]);
+  const selected=alertRosterOwned(roster)?selectCurrentStayOperationalProjection(events):null;
+  const projection=selected?.projection;
+  const reference=selected&&selected.state!=='missing'?{
+    plannedAt:projection?.isCurrent()&&projection.state==='calculated'?projection.calculation?.scheduledAt||null:null,
+    hotelName:projection?.isCurrent()?projection.hotelName:'',
+    apzAt:projection?.isCurrent()?projection.apzAt:null,
+    timeZone:projection?.isCurrent()?projection.record?.timeZone||'UTC':'UTC',
+  }:undefined;
+  // Preserve the flight/job identity. A changed reference never mutates a saved job.
+  return <><WakeupView event={reference?{...event,stayWakeup:reference}:event}/>{selected?.event&&<section className="cz-toolbox"><button onClick={()=>{if(alertRosterOwned(roster)&&projection?.isCurrent())editOperationalStay(selected.event);}}>Editar pernoite</button>{projection?.isCurrent()&&<details><summary>Detalhes do pernoite</summary><p>{projection.hotelName || 'Hotel a confirmar'}</p>{projection.room&&<p>Quarto {projection.room}</p>}</details>}</section>}</>;
+}
+
 function WakeupView({ event }: { event: ZeroLeg }) {
   const [lead, setLead] = useState(() => String(wakeupLeadMinutes()));
   const [channel, setChannel] = useState(() => wakeupChannel());
@@ -3917,6 +5158,7 @@ function WakeupView({ event }: { event: ZeroLeg }) {
   // Continuação de jornada não tem apresentação própria; o despertador usa a
   // decolagem em vez de anunciar "Conexão/Solo" como horário (#512).
   const presentation = publishedPresentationOf(event) || safe(event.departure, 'A confirmar');
+  useEffect(()=>{const updateNotificationChoices=()=>{setLead(String(wakeupLeadMinutes()));setChannel(wakeupChannel());setChatId(storage.get('crewcheck_telegram_chat_id',''));setPhone(storage.get('crewcheck_wakeup_phone',''));};updateNotificationChoices();window.addEventListener('crewcheck:notification-preferences-changed',updateNotificationChoices);window.addEventListener('crewcheck:auth-changed',updateNotificationChoices);return()=>{window.removeEventListener('crewcheck:notification-preferences-changed',updateNotificationChoices);window.removeEventListener('crewcheck:auth-changed',updateNotificationChoices);};},[]);
 
   useEffect(() => {
     Promise.all([
@@ -3927,13 +5169,7 @@ function WakeupView({ event }: { event: ZeroLeg }) {
       .catch(() => setHealth({ ok: false, message: 'Despertador aguardando conexão.' }));
   }, []);
 
-  function savePrefs() {
-    storage.set('crewcheck_wakeup_lead_minutes', lead);
-    storage.set('crewcheck_wakeup_channel', channel);
-    storage.set('crewcheck_telegram_chat_id', chatId);
-    if (admin) storage.set('crewcheck_wakeup_phone', phone);
-    toast.success('Preferências do despertador salvas.');
-  }
+  function savePrefs() { /* Account preferences are saved exclusively in Menu → Notificações. */ }
 
   async function testAlarm(testType: 'telegram-message' | 'telegram-call' | 'phone-call') {
     savePrefs();
@@ -3970,11 +5206,10 @@ function WakeupView({ event }: { event: ZeroLeg }) {
         chatId,
         phone: admin ? phone : '',
         jobKey: `wakeup:${event.id}:${scheduled.toISOString()}:${serverChannel}`,
-        message: `Despertador CrewCheck: prepare-se para ${rosterEventTitle(event)}. Apresentação ${presentation}.`,
+        message: 'Despertador CrewCheck: confira sua preparação no aplicativo.',
       });
-      if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
-      window.setTimeout(() => notifyCrewCheck('Despertador CrewCheck', `Hora de se preparar para ${rosterEventTitle(event)}. Apresentação ${presentation}.`), Math.min(delay, 2147483647));
-      toast.success(payload?.telegramLinked || serverChannel === 'phone' ? 'Despertador ativado no servidor.' : 'Despertador salvo; vincule o Telegram para receber com o app fechado.');
+      window.dispatchEvent(new Event('crewcheck:notification-jobs-changed'));
+      toast.success(payload?.message || 'Solicitação registrada no servidor; entrega não confirmada.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não consegui ativar o despertador no servidor.');
     }
@@ -3990,14 +5225,13 @@ function WakeupView({ event }: { event: ZeroLeg }) {
         jobKey: `snooze:${event.id}:${next.toISOString()}`,
         message: 'Soneca CrewCheck encerrada. Confira sua apresentação e o Planejador de Saída.',
       });
-      window.setTimeout(() => notifyCrewCheck('Soneca CrewCheck', 'Soneca encerrada. Confira sua apresentação.'), 10 * 60000);
       toast.success(`Soneca no servidor ativada até ${wakeupDateLabel(next)}.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não consegui ativar a soneca.');
     }
   }
 
-  return <><Brand back/><section className="cz-panel-head"><h1>Despertador Inteligente</h1><p>Mensagens Telegram ficam disponíveis para todos; ligações via Telegram respeitam a franquia mensal do plano. O teste telefônico segue exclusivo do administrador.</p></section><section className="cz-finance-grid"><KpiCard icon={Clock} title="Horário calculado" value={wakeupDateLabel(planned)} detail={`${lead} min antes da apresentação`}/><KpiCard icon={Bell} title="Canal" value={wakeupChannelLabel(channel)} detail={(channel.includes('liga') || channel === 'ambos') ? (health?.phoneCallMessage || 'Verificando Infobip') : (health?.message || 'Verificando configuração')}/><KpiCard icon={Hotel} title="Hotel/local" value={hotel} detail={`Apresentação ${presentation}`}/></section><section className="cz-toolbox cz-wakeup-card"><h2>Configuração do despertador</h2><p>Vincule o bot para liberar mensagens e ligações via Telegram. Cada ligação via Telegram consome uma unidade da franquia mensal; mensagens e lembretes locais não consomem. O teste telefônico usa as credenciais da Infobip no servidor e só aparece para o administrador.</p><div className="cz-form-grid"><label><span>Canal preferido</span><select value={channel} onChange={(e) => setChannel(e.target.value)}><option value="telegram">Mensagem no Telegram</option><option value="telegram-call">Ligação via Telegram</option>{admin && <option value="ligacao">Ligação telefônica Premium</option>}{admin && <option value="ambos">Ligação telefônica + Telegram</option>}</select></label><label><span>Antecedência</span><select value={lead} onChange={(e) => setLead(e.target.value)}><option value="60">60 min antes</option><option value="75">75 min antes</option><option value="90">90 min antes</option><option value="120">120 min antes</option></select></label><label><span>Chat do Telegram</span><input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="Preenchido ao vincular o bot"/></label>{admin && <label><span>Telefone do administrador com DDI</span><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+5561999999999"/></label>}</div><div className="cz-tool-actions"><button onClick={savePrefs}><Save/> Salvar preferências</button><button onClick={openTelegramBinding}><Send/> Vincular Telegram</button><button onClick={() => testAlarm('telegram-message')} disabled={Boolean(activeTest)}><Send/> {activeTest === 'telegram-message' ? 'Enviando...' : 'Testar Telegram'}</button><button onClick={() => testAlarm('telegram-call')} disabled={Boolean(activeTest)}><Phone/> {activeTest === 'telegram-call' ? 'Ligando...' : 'Testar ligação via Telegram'}</button>{admin && <button onClick={() => testAlarm('phone-call')} disabled={Boolean(activeTest)}><Phone/> {activeTest === 'phone-call' ? 'Ligando...' : 'Testar Infobip Premium'}</button>}<button onClick={activateServerReminder}><Bell/> Ativar no servidor</button><button onClick={snoozeTelegram}><Clock/> Soneca 10 min</button></div>{admin && <p><small>{health?.phoneCallMessage || 'Verificando a integração de ligação Premium…'}</small></p>}</section><section className="cz-stack-list"><article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Bell/></span><div className="cz-roster-copy"><h3>{rosterEventTitle(event)}</h3><p>{programDateLabel(event)} · apresentação {presentation}</p><small>{event.origin} → {event.destination} · {health?.telegram ? 'Telegram configurado' : 'Telegram aguardando vínculo'} · {health?.telegramCall ? 'Ligação Telegram disponível' : 'Ligação Telegram requer usuário autorizado'} · {health?.phoneCall ? `${health?.phoneProvider?.selected === 'infobip' ? 'Infobip' : 'Ligação admin'} configurada` : (health?.phoneCallMessage || 'Ligação admin aguardando canal')}</small></div><ChevronRight className="cz-roster-chevron"/></div><div className="cz-routine-strip"><span>Telegram para todos</span><span>{health?.usage ? `${health.usage.used} / ${health.usage.limit} ligações no mês` : 'Franquia por plano'}</span><span>Teste admin protegido</span><span>Fallback local</span></div></article></section></>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Despertador Inteligente</h1><NotificationReadiness/><p>Mensagens Telegram ficam disponíveis para todos; ligações via Telegram respeitam a franquia mensal do plano. O teste telefônico segue exclusivo do administrador.</p></section><section className="cz-finance-grid"><KpiCard icon={Clock} title="Horário calculado" value={wakeupDateLabel(planned)} detail={`${lead} min antes da apresentação`}/><KpiCard icon={Bell} title="Canal" value={wakeupChannelLabel(channel)} detail={(channel.includes('liga') || channel === 'ambos') ? (health?.phoneCallMessage || 'Verificando Infobip') : (health?.message || 'Verificando configuração')}/><KpiCard icon={Hotel} title="Hotel/local" value={hotel} detail={`Apresentação ${presentation}`}/></section><section className="cz-toolbox cz-wakeup-card"><h2>Configuração do despertador</h2><p>Vincule o bot para liberar mensagens e ligações via Telegram. Cada ligação via Telegram consome uma unidade da franquia mensal; mensagens e lembretes locais não consomem. O teste telefônico usa as credenciais da Infobip no servidor e só aparece para o administrador.</p><p>Preferências do despertador em Menu → Notificações.</p><button onClick={openNotificationSettings}>Revisar preferências de notificação</button><div className="cz-tool-actions"><button onClick={openTelegramBinding}><Send/> Vincular Telegram</button><button onClick={() => testAlarm('telegram-message')} disabled={Boolean(activeTest)}><Send/> {activeTest === 'telegram-message' ? 'Enviando...' : 'Testar Telegram'}</button><button onClick={() => testAlarm('telegram-call')} disabled={Boolean(activeTest)}><Phone/> {activeTest === 'telegram-call' ? 'Ligando...' : 'Testar ligação via Telegram'}</button>{admin && <button onClick={() => testAlarm('phone-call')} disabled={Boolean(activeTest)}><Phone/> {activeTest === 'phone-call' ? 'Ligando...' : 'Testar Infobip Premium'}</button>}<button onClick={activateServerReminder}><Bell/> Ativar no servidor</button><button onClick={snoozeTelegram}><Clock/> Soneca 10 min</button></div>{admin && <p><small>{health?.phoneCallMessage || 'Verificando a integração de ligação Premium…'}</small></p>}</section><section className="cz-stack-list"><article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Bell/></span><div className="cz-roster-copy"><h3>{rosterEventTitle(event)}</h3><p>{programDateLabel(event)} · apresentação {presentation}</p><small>{event.origin} → {event.destination} · {health?.telegram ? 'Telegram configurado' : 'Telegram aguardando vínculo'} · {health?.telegramCall ? 'Ligação Telegram disponível' : 'Ligação Telegram requer usuário autorizado'} · {health?.phoneCall ? `${health?.phoneProvider?.selected === 'infobip' ? 'Infobip' : 'Ligação admin'} configurada` : (health?.phoneCallMessage || 'Ligação admin aguardando canal')}</small></div><ChevronRight className="cz-roster-chevron"/></div><div className="cz-routine-strip"><span>Telegram para todos</span><span>{health?.usage ? `${health.usage.used} / ${health.usage.limit} ligações no mês` : 'Franquia por plano'}</span><span>Teste admin protegido</span><span>Fallback local</span></div></article></section></>;
 }
 
 function PresentationManagerView({ events }: { events: ZeroLeg[] }) {
@@ -4265,6 +5499,8 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
         setAmilMessage('');
       }
       if (!found.length) toast.message(`A busca interna de ${categoryMeta.plural.toLocaleLowerCase()} não retornou opções agora.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'A busca não respondeu agora. Tente novamente quando quiser.');
     } finally {
       setLoading(false);
     }
@@ -4299,12 +5535,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     toast.success('Local removido da sua lista.');
   }
 
-  useEffect(() => { search(); }, [location, category, plan, amilPlan, amilCare, amilState]);
+  // Gym searches are explicit: changing a filter never starts another request.
+  useEffect(() => { if (category !== 'gym') void search(); }, [location, category, plan, amilPlan, amilCare, amilState]);
 
-  useEffect(() => {
-    if (locationMode !== 'current' || coordinates) return;
-    getCurrentGeoPosition().then((position) => setCoordinates({ lat: position.lat, lon: position.lng })).catch(() => undefined);
-  }, [locationMode, coordinates]);
+  // Current location is requested by the explicit location button, not mounting.
 
   useEffect(() => {
     if (!autoCheckIn || category !== 'gym' || !navigator.geolocation) return;
@@ -4423,24 +5657,22 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
 }
 function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleState; setBundle: (b: BundleState) => void; setView: (v: ZeroView) => void }) {
   const admin = isAdmin();
-  const [status, setStatus] = useState<any>(null);
+  const [status, setStatus] = useReducer(reduceConciergeStatus, null);
+  const rosterPreview = conciergeRosterPreview(status);
   const [telegramDiagnostic, setTelegramDiagnostic] = useState<any>(null);
   const [question, setQuestion] = useState('/proximo');
   const [answer, setAnswer] = useState('');
+  const syncBundleRef = useRef(bundle), syncMounted = useRef(false), syncRequest = useRef(0);
+  syncBundleRef.current = bundle;
+  useEffect(() => { syncMounted.current = true; return () => { syncMounted.current = false; }; }, []);
   const [busy, setBusy] = useState('');
   const hasLocalRoster = Array.isArray(bundle.roster?.days) && bundle.roster.days.length > 0;
-  const commands = [
-    ['/proximo', 'Próxima programação'],
-    ['/hoje', 'Programação de hoje'],
-    ['/radar', 'Radar do próximo voo'],
-    ['/saida', 'Planejador de Saída'],
-    ['/metar', 'METAR da origem'],
-    ['/hoteis', 'Hotéis e pernoites'],
-    ['/academias', 'Academias próximas'],
-    ['/rotina', 'Rotina sugerida'],
-  ];
+  const askRequest = useRef(0), refreshRequest = useRef(0);
 
-  async function refresh() {
+
+  async function refresh(canPresent: () => boolean = () => true) {
+    const session = captureAuthSession(), request = ++refreshRequest.current;
+    const current = () => syncMounted.current && request === refreshRequest.current && session.isCurrent() && canPresent();
     try {
       const identity = telegramConciergeIdentity();
       const params = new URLSearchParams(identity);
@@ -4449,24 +5681,49 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
         fetchTelegramConciergeRoster(),
         admin ? fetch('/api/telegram/diagnostic', { cache: 'no-store' }).then((response) => response.json()).catch(() => null) : Promise.resolve(null),
       ]);
+      if (!current()) return;
       setStatus({ ...(linkResponse || {}), roster: rosterPayload?.snapshot || null, hasRoster: Boolean(rosterPayload?.snapshot?.roster || linkResponse?.hasRoster), rosterMessage: rosterPayload?.message || '' });
       setTelegramDiagnostic(diagnosticPayload);
     } catch {
+      if (!current()) return;
       setStatus({ ok: false, linked: false, message: 'Concierge aguardando conexão.' });
     }
   }
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    const clear = () => {
+      askRequest.current += 1; refreshRequest.current += 1; syncRequest.current += 1;
+      setStatus(null); setTelegramDiagnostic(null); setQuestion('/proximo'); setAnswer(''); setBusy('');
+    };
+    const changed = () => { clear(); void refresh(); };
+    const storageChanged = (event: StorageEvent) => {
+      if (event.key === null || ['crewcheck_auth_user', 'crewcheck_auth_token'].includes(event.key)) changed();
+    };
+    window.addEventListener('crewcheck:auth-will-change', clear);
+    window.addEventListener('crewcheck:auth-expired', clear);
+    window.addEventListener('crewcheck:auth-changed', changed);
+    window.addEventListener('storage', storageChanged);
+    void refresh();
+    return () => {
+      window.removeEventListener('crewcheck:auth-will-change', clear);
+      window.removeEventListener('crewcheck:auth-expired', clear);
+      window.removeEventListener('crewcheck:auth-changed', changed);
+      window.removeEventListener('storage', storageChanged);
+    };
+  }, []);
 
   async function syncCurrent() {
+    const requestedBundle = bundle, session = captureAuthSession(), request = ++syncRequest.current;
+    const current = () => syncMounted.current && request === syncRequest.current && session.isCurrent() && syncBundleRef.current === requestedBundle;
     setBusy('sync');
     try {
-      const payload = await syncRosterWithTelegramConcierge(bundle.roster, bundle.source);
-      toast.success(payload.message || 'Escala sincronizada com o Concierge.');
-      await refresh();
+      const payload = await syncRosterWithTelegramConcierge(bundle.roster, bundle.source, current);
+      if (!payload || !current()) return;
+      toast.success(payload.message || 'Escala salva no Concierge.');
+      await refresh(current);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Não consegui sincronizar a escala.');
+      if (current()) toast.message(error instanceof Error ? error.message : 'Sincronização do Concierge não confirmada. A escala continua no app.');
     } finally {
-      setBusy('');
+      if (syncMounted.current && request === syncRequest.current) setBusy('');
     }
   }
   async function importFromTelegram() {
@@ -4491,16 +5748,20 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
   async function ask(value = question) {
     const text = value.trim();
     if (!text) return;
+    const session = captureAuthSession(), request = ++askRequest.current;
+    const current = () => syncMounted.current && request === askRequest.current && session.isCurrent();
     setQuestion(text);
+    setAnswer('');
     setBusy('ask');
     try {
       const payload = await askTelegramConcierge(text);
+      if (!current()) return;
       setAnswer(String(payload.reply || 'Sem resposta.'));
       setStatus((current: any) => ({ ...(current || {}), linked: payload.linked, hasRoster: payload.hasRoster }));
     } catch (error) {
-      setAnswer(error instanceof Error ? error.message : 'O Concierge não respondeu agora.');
+      if (current()) setAnswer(error instanceof Error ? error.message : 'O Concierge não respondeu agora.');
     } finally {
-      setBusy('');
+      if (syncMounted.current && request === askRequest.current) setBusy('');
     }
   }
   async function linkTelegram() {
@@ -4528,12 +5789,24 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
     }
   }
 
-  return <><Brand back/><section className="cz-panel-head"><h1>Concierge Telegram</h1><p>Envie sua escala em PDF ao bot, use os comandos antigos e consulte radar, portão, saída, meteorologia, hotéis, academias e rotina por texto ou voz.</p></section>
+  return <><Brand back/><section className="cz-panel-head"><div className="cc-concierge-heading"><h1>Concierge</h1><EscalaContactButton/></div><p>Encontre os vínculos de canais, o briefing e as consultas disponíveis. Confira o status e a fonte de cada recurso.</p></section>
+    <div data-concierge-preview="true"><ConciergeFlightDashboard roster={status?.hasRoster && status.roster?.roster?.days?.length ? status.roster.roster as unknown as CrewRoster : null}
+      linked={status?.linked} rosterStatus={rosterPreview.value} rosterDetail={rosterPreview.detail} busy={Boolean(busy)}
+      onAsk={value=>void ask(value)} onRefresh={()=>void refresh()} asking={busy==='ask'}
+      answerSlot={<div className="cc-ops-answer-slot">{answer && <article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Wifi/></span><div className="cz-roster-copy"><h3>Resposta do Concierge</h3><p style={{ whiteSpace: 'pre-wrap' }}>{answer}</p></div></div></article>}</div>} />
+    <section className="cz-toolbox">
+      <h2>Teste a conversa</h2>
+      <label><span>Pergunte ao Concierge</span><textarea className="cz-update-textarea" style={{ minHeight: 90 }} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ex.: qual o portão do LA3730?"/></label>
+      <div className="cz-tool-actions"><button onClick={() => ask()} disabled={Boolean(busy) || !question.trim()}><Send/> {busy === 'ask' ? 'Consultando...' : 'Consultar'}</button></div>
+    </section></div>
+    <ConciergeChannels/>
+    <ConciergeFinancialPreview openFinance={(mode) => setView(mode === 'salary' ? 'salary' : 'perdiem')}/>
     <section className="cz-finance-grid">
       <KpiCard icon={Send} title="Telegram" value={status?.linked ? 'Vinculado' : 'Vincular'} detail={status?.message || 'Verificando bot'}/>
-      <KpiCard icon={FileText} title="Escala no bot" value={status?.hasRoster ? 'Sincronizada' : 'Aguardando'} detail={status?.roster?.updatedAt ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(status.roster.updatedAt)) : 'Envie PDF ou sincronize'}/>
-      <KpiCard icon={Wifi} title="Comandos" value="Restaurados" detail="texto, voz e localização"/>
+      <KpiCard icon={FileText} title="Escala no bot" {...rosterPreview}/>
+      <KpiCard icon={Wifi} title="Comandos" value="Prévia" detail="Disponibilidade conforme o canal"/>
     </section>
+    <div className="cc-notification-center"><OperationalBriefing/></div>
     <section className="cz-toolbox">
       <h2>Enviar a escala pelo Telegram</h2>
       <p>1. Vincule o bot. 2. Abra a conversa e envie o PDF oficial como documento. 3. O Concierge valida a escala e responde com o resumo e a próxima programação. Depois você pode importar essa mesma escala no app.</p>
@@ -4541,7 +5814,7 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
         <button onClick={linkTelegram} disabled={Boolean(busy)}><Send/> {status?.linked ? 'Abrir ou refazer vínculo' : 'Vincular e abrir Telegram'}</button>
         <button onClick={syncCurrent} disabled={Boolean(busy) || !hasLocalRoster}><RotateCcw/> {busy === 'sync' ? 'Sincronizando...' : 'Sincronizar escala atual'}</button>
         <button onClick={importFromTelegram} disabled={Boolean(busy)}><Upload/> {busy === 'import' ? 'Importando...' : 'Importar escala recebida'}</button>
-        <button onClick={refresh} disabled={Boolean(busy)}><Radar/> Atualizar status</button>
+        <button onClick={() => refresh()} disabled={Boolean(busy)}><Radar/> Atualizar status</button>
       </div>
       {!hasLocalRoster && <p className="cz-mini-status">Você ainda pode enviar o PDF diretamente ao bot. Para sincronizar do app, importe uma escala primeiro.</p>}
     </section>
@@ -4554,17 +5827,9 @@ function TelegramConciergeView({ bundle, setBundle, setView }: { bundle: BundleS
         <span><b>Fila</b>{Number(telegramDiagnostic?.webhook?.pendingUpdates || 0)} atualização(ões)</span>
         <span><b>Último erro</b>{telegramDiagnostic?.webhook?.lastErrorMessage || 'Nenhum informado'}</span>
       </div>
-      <div className="cz-tool-actions"><button className="primary" onClick={repairWebhook} disabled={Boolean(busy)}><RotateCcw/> {busy === 'webhook' ? 'Revinculando…' : 'Revincular webhook e menu'}</button><button onClick={refresh} disabled={Boolean(busy)}><Radar/> Consultar novamente</button></div>
+      <div className="cz-tool-actions"><button className="primary" onClick={repairWebhook} disabled={Boolean(busy)}><RotateCcw/> {busy === 'webhook' ? 'Revinculando…' : 'Revincular webhook e menu'}</button><button onClick={() => refresh()} disabled={Boolean(busy)}><Radar/> Consultar novamente</button></div>
       {!telegramDiagnostic?.tokenConfigured && <p className="cz-mini-status">Gere um token novo no @BotFather e salve apenas em TELEGRAM_BOT_TOKEN no Render. Nunca cole o token no site, no GitHub ou em mensagens.</p>}
     </section>}
-    <section className="cz-toolbox">
-      <h2>Prévia dos comandos</h2>
-      <p>Teste aqui a mesma resposta operacional que o bot usa. No Telegram, também funciona com perguntas naturais e mensagem de voz.</p>
-      <div className="cz-tool-actions">{commands.map(([command, label]) => <button key={command} onClick={() => ask(command)} disabled={Boolean(busy)}><Send/> {label}</button>)}</div>
-      <label><span>Pergunte ao Concierge</span><textarea className="cz-update-textarea" style={{ minHeight: 90 }} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ex.: qual o portão do LA3730?"/></label>
-      <div className="cz-tool-actions"><button onClick={() => ask()} disabled={Boolean(busy) || !question.trim()}><Send/> {busy === 'ask' ? 'Consultando...' : 'Consultar'}</button></div>
-      {answer && <article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><Wifi/></span><div className="cz-roster-copy"><h3>Resposta do Concierge</h3><p style={{ whiteSpace: 'pre-wrap' }}>{answer}</p></div></div></article>}
-    </section>
     <section className="cz-stack-list"><article className="cz-roster-card"><div className="cz-roster-main"><span className="cz-roster-icon"><ShieldCheck/></span><div className="cz-roster-copy"><h3>Privacidade operacional</h3><p>O texto bruto do PDF não fica no snapshot do Concierge. Senhas, MFA, cookies e credenciais do iFlight não são solicitados nem armazenados.</p></div></div><div className="cz-routine-strip"><span>PDF AIMS</span><span>Crew Roster</span><span>Texto → texto</span><span>Áudio → áudio</span><span>Localização sob demanda</span></div></article></section>
   </>;
 }
@@ -4677,6 +5942,7 @@ function normalizeInitialView(value: string | null): ZeroView {
   if (value === 'alerts' || value === 'irregularities') return 'alerts';
   if (value === 'regulation' || value === 'regulamentacao' || value === 'regulamentação') return 'regulation';
   if (value === 'manual' || value === 'departure' || value === 'smartDeparture') return 'departure';
+  if(value==='notifications')return 'notifications';
   if (value === 'settings') return 'settings';
   if (value === 'import') return 'import';
   if (value === 'features') return 'features';
@@ -4684,6 +5950,8 @@ function normalizeInitialView(value: string | null): ZeroView {
   if (value === 'weather' || value === 'meteo') return 'weather';
   if (value === 'perdiem' || value === 'diarias') return 'perdiem';
   if (value === 'salary' || value === 'salario') return 'salary';
+  if (value === 'concierge') return 'concierge';
+  if(value==='currency'||value==='currency-calculator')return 'currency';
   if (value === 'reports' || value === 'relatorios') return 'reports';
   if (value === 'load' || value === 'carga') return 'load';
   if (value === 'calendar') return 'calendar';
@@ -4694,6 +5962,7 @@ function normalizeInitialView(value: string | null): ZeroView {
   if (value === 'gyms' || value === 'academias' || value === 'academia' || value === 'wellhub') return 'gyms';
   if (value === 'presentation' || value === 'apresentacao') return 'presentation';
   if (value === 'map' || value === 'mapa') return 'map';
+  if (value === 'recap' || value === 'retrospectiva') return 'recap';
   if (value === 'mycar' || value === 'meucarro' || value === 'carro' || value === 'car') return 'mycar';
   if (value === 'iflight' || value === 'push-iflight') return 'iflight';
   if (value === 'database') return 'database';
@@ -4817,46 +6086,252 @@ body.crewcheck-menu-open {
 `;
 
 export default function Home() {
+  const [alertExperienceRevision, setAlertExperienceRevision] = useState(0);
+  useEffect(() => {
+    const sync = () => setAlertExperienceRevision(value => value + 1);
+    const names = [ALERT_REVIEW_EVENT, GROUND_DISPOSITION_EVENT, 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'crewcheck:language-change', 'crewcheck:locale-change'];
+    for (const name of names) window.addEventListener(name, sync);
+    window.addEventListener('storage', sync);
+    return () => { for (const name of names) window.removeEventListener(name, sync); window.removeEventListener('storage', sync); };
+  }, []);
   const [, setLocation] = useLocation();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [view, setView] = useState<ZeroView>(() => new URLSearchParams(window.location.search).has('connect') ? 'community' : normalizeInitialView(sessionStorage.getItem('crewcheck_force_view_once') || sessionStorage.getItem('crewcheck_initial_view')));
+  const [view, setViewState] = useState<ZeroView>(() => new URLSearchParams(window.location.search).has('connect') ? 'community' : new URLSearchParams(window.location.search).get('view') ? normalizeInitialView(new URLSearchParams(window.location.search).get('view')) : normalizeInitialView(sessionStorage.getItem('crewcheck_force_view_once') || sessionStorage.getItem('crewcheck_initial_view')));
+  const activeViewRef = useRef(view); activeViewRef.current = view;
+  const gateNoticeNavigation = useRef(0);
+  useEffect(() => {
+    const restoreFinancialView = () => { const linkedView = new URLSearchParams(window.location.search).get('view'); if (linkedView) setViewState(normalizeInitialView(linkedView)); };
+    let navigationOwner = getStoredUser()?.id || null;
+    const resetAccountNavigation = (event: Event) => {
+      const currentOwner = getStoredUser()?.id || null;
+      const sameOwnerRefresh = event.type === 'crewcheck:auth-changed' && navigationOwner !== null && currentOwner === navigationOwner;
+      navigationOwner = currentOwner;
+      if (sameOwnerRefresh) return;
+      const url = new URL(location.href); url.searchParams.set('view','cockpit');
+      for (const key of ['fmode','fscreen','fkind','fmonth','fday','ffrom','fto','fcurrency','fcomparison']) url.searchParams.delete(key);
+      history.replaceState({...history.state,ccFinancial:undefined,ccFinancialPosition:undefined,ccFinancialLists:undefined,ccFinancialScope:undefined,ccConciergePosition:undefined,ccEnteredFromConcierge:undefined},'',url);
+      window.scrollTo({left:0,top:0,behavior:'instant'});
+      setViewState('cockpit');
+    };
+    window.addEventListener('popstate',restoreFinancialView);
+    const accountEvents = ['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired'];
+    for (const name of accountEvents) window.addEventListener(name,resetAccountNavigation,true);
+    return () => { window.removeEventListener('popstate',restoreFinancialView); for (const name of accountEvents) window.removeEventListener(name,resetAccountNavigation,true); };
+  },[]);
+  function setView(nextView: ZeroView) {
+    gateNoticeNavigation.current += 1;
+    const {peekPendingNavigationContext,clearPendingNavigationContext}=rawNavigationContext;
+    const url = new URL(window.location.href), previousView = activeViewRef.current;
+    const sourceUrl = new URL(url); sourceUrl.searchParams.set('view',previousView);
+    history.replaceState(history.state,'',sourceUrl);
+    const fromConcierge = activeViewRef.current === 'concierge' && ['salary','perdiem'].includes(nextView);
+    if (fromConcierge) {
+      const origin = document.activeElement?.closest<HTMLElement>('[data-financial-origin]');
+      const sourceUrl = new URL(url); sourceUrl.searchParams.set('view','concierge');
+      history.replaceState({...history.state,ccConciergePosition:{x:scrollX,y:scrollY,key:origin?.dataset.financialOrigin||null}},'',sourceUrl);
+    }
+    if (history.state?.crewcheckOverlay || ['salary','perdiem'].includes(nextView) || ['salary','perdiem'].includes(previousView||'')) {
+      if (previousView !== nextView || fromConcierge) {
+        window.dispatchEvent(new Event('crewcheck:financial-navigation-leave'));
+        url.searchParams.set('view',nextView);
+        history[history.state?.crewcheckOverlay?'replaceState':'pushState']({...history.state,crewcheckOverlay:undefined,ccFinancial:undefined,ccFinancialPosition:undefined,ccConciergePosition:undefined,ccEnteredFromConcierge:fromConcierge||(['salary','perdiem'].includes(nextView)&&history.state?.ccEnteredFromConcierge)},'',url);
+      }
+    }
+    if (!history.state?.crewcheckOverlay && !['salary','perdiem'].includes(nextView) && !['salary','perdiem'].includes(previousView)) {
+      url.searchParams.set('view',nextView); history.replaceState(history.state,'',url);
+    }
+    const pendingNavigation = peekPendingNavigationContext();
+    if (!pendingNavigation || pendingNavigation.targetView !== nextView) clearPendingNavigationContext();
+    setViewState(nextView);
+  }
+  const currencyReturnView=useRef<ZeroView>('cockpit'),currencyPreviousView=useRef<ZeroView>(view);
+  if(view==='currency'&&currencyPreviousView.current!=='currency')currencyReturnView.current=['perdiem','salary'].includes(currencyPreviousView.current)?currencyPreviousView.current:'cockpit';
+  currencyPreviousView.current=view;
   const [bundle, setBundle] = useState<BundleState>(loadRoster());
+  const freeDayEvaluation=useFreeDayPostponementReview(bundle.roster,bundle.source);
+  useEffect(() => {
+    // "Minha função" chooses the ACT, so the limits of the loaded roster follow the answer at once.
+    let profile = readStoredProfileFunction();
+    const sync = () => {
+      const next = readStoredProfileFunction();
+      if (next === profile) return;
+      profile = next;
+      setBundle(current => current.roster.days?.length ? { ...current, compliance: analyzeSafe(current.roster) } : current);
+    };
+    window.addEventListener('crewcheck:financial-config-changed', sync);
+    return () => window.removeEventListener('crewcheck:financial-config-changed', sync);
+  }, []);
+  useEffect(() => { if (bundle.roster.days?.length) rememberRosterCrewProfile(bundle.roster); }, [bundle.roster]);
   const [busy, setBusy] = useState(false);
-  const [drawer, setDrawer] = useState(false);
+  const [drawer, setDrawerState] = useState(false);
+  const menuScrollRef = useRef(0);
+  const menuOpenerRef = useRef<HTMLElement | null>(null);
+  const setDrawer = (open: boolean) => {
+    if (open) {
+      menuScrollRef.current = window.scrollY;
+      menuOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    setDrawerState(open);
+  };
   const [showIntro, setShowIntro] = useState(false);
   const [presentationRevision, setPresentationRevision] = useState(0);
   const events = useMemo(() => buildLegs(bundle.roster), [bundle.roster, presentationRevision]);
+  const [gateNoticeTarget, setGateNoticeTarget] = useState<{target:GateNoticeTarget;isCurrent:()=>boolean}|null>(null);
+  const [gateNoticePending, setGateNoticePending] = useState<{target:GateNoticeTarget;isCurrent:()=>boolean;entryView:ZeroView;navigation:number}|null>(null);
+  const [, refreshGateNoticeExpiry] = useState(0);
+  const gateNoticeEvent = gateNoticeTarget?.isCurrent() && alertRosterOwned(bundle.roster)
+    ? gateNoticeRosterEvent(bundle.roster,events,gateNoticeTarget.target) : null;
+  useEffect(()=>{
+    let mounted=true, requestRevision=0;
+    const clear=()=>{
+      requestRevision++;setGateNoticePending(null);
+      // Same-owner refresh/storage changes can leave Radar open. Keep an invalid
+      // notice context so it renders unavailable instead of another next flight.
+      setGateNoticeTarget(notice=>notice?{...notice,isCurrent:()=>false}:null);
+    };
+    const readMarker=()=>{
+      if(!window.location.hash.startsWith('#cc-gate='))return;
+      clear();
+      const request=requestRevision, session=captureAuthSession(), entryView=activeViewRef.current, navigation=gateNoticeNavigation.current;
+      // The reader consumes the marker synchronously with replaceState. Duplicate
+      // hash events cannot refetch it; a later marker starts its own fenced request.
+      void readGateNoticeFromLocation().then(target=>{
+        if (!mounted || request!==requestRevision || !target || !session.isCurrent() || activeViewRef.current!==entryView
+         || gateNoticeNavigation.current!==navigation || !(Date.parse(target.expiresAt)>Date.now())) return;
+        // The authenticated target can arrive before active-roster bootstrap.
+        // Retain it only in this session; a matching owned roster must admit navigation.
+        setGateNoticePending({target,isCurrent:session.isCurrent,entryView,navigation});
+      }).catch(()=>{});
+    };
+    const authEvents=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired'];
+    for(const name of authEvents) window.addEventListener(name,clear);
+    const onStorage=(event:StorageEvent)=>{if(event.key===null || event.key==='crewcheck_auth_token' || event.key==='crewcheck_auth_user') clear();};
+    const onPopstate=()=>{clear();readMarker();};
+    window.addEventListener('storage',onStorage);
+    window.addEventListener('popstate',onPopstate);
+    window.addEventListener('hashchange',readMarker);
+    readMarker();
+    return()=>{mounted=false;requestRevision++;window.removeEventListener('storage',onStorage);window.removeEventListener('popstate',onPopstate);window.removeEventListener('hashchange',readMarker);for(const name of authEvents) window.removeEventListener(name,clear);};
+  },[]);
+  useEffect(()=>{
+    const pending=gateNoticePending;
+    if(!pending)return;
+    if(!pending.isCurrent() || view!==pending.entryView || gateNoticeNavigation.current!==pending.navigation
+      || !(Date.parse(pending.target.expiresAt)>Date.now())) {setGateNoticePending(null);return;}
+    if(!alertRosterOwned(bundle.roster) || !gateNoticeRosterEvent(bundle.roster,events,pending.target))return;
+    // Protected may remount Home on a same-owner token refresh. Persist only
+    // a safe return view after the exact match, never the notice destination.
+    const returnUrl=new URL(window.location.href);
+    returnUrl.searchParams.set('view',pending.entryView==='radar'?'cockpit':pending.entryView);
+    history.replaceState(history.state,'',returnUrl);
+    setGateNoticePending(null);
+    setGateNoticeTarget({target:pending.target,isCurrent:pending.isCurrent});
+    setViewState('radar');
+  },[gateNoticePending,bundle.roster,events,view]);
+  useEffect(()=>{ if(view!=='radar') setGateNoticeTarget(null); },[view]);
+  useEffect(()=>{
+    const notice=gateNoticePending||gateNoticeTarget;
+    if(!notice)return;
+    // A local expiry render only; no polling or additional target/provider fetch.
+    const timer=window.setTimeout(()=>{
+      setGateNoticePending(current=>current===notice?null:current);
+      refreshGateNoticeExpiry(value=>value+1);
+    },Math.min(2147483647,Math.max(0,Date.parse(notice.target.expiresAt)-Date.now()+1)));
+    return()=>window.clearTimeout(timer);
+  },[gateNoticePending,gateNoticeTarget]);
   const event = nextFlight(events);
   const flightEvent = nextRealFlight(events);
   const compliance = currentCompliance(bundle);
+  const regulationContext = view === 'regulation' ? peekAlertRosterContext('regulation') : null;
+  const regulationEvent = resolveRegulationProgram(events, event, regulationContext);
+  const regulationDay = regulationProgramDay(events, regulationEvent);
+  const rosterReadRevision=useMemo(()=>JSON.stringify(bundle.roster),[bundle.roster]);
+  // Changes invalidate original response admission before a new render can use it.
+  setOperationalRadarContext(captureAuthSession().owner,alertRosterOwned(bundle.roster)?rosterReadRevision:'');
+  setBrowserRadarContext(alertRosterOwned(bundle.roster)?rosterReadRevision:'');
+  const [,refreshOperationalArrival]=useState(0);
+  useEffect(()=>{
+    const changed=()=>refreshOperationalArrival(n=>n+1);
+    window.addEventListener('crewcheck:radar-updated',changed);
+    return()=>window.removeEventListener('crewcheck:radar-updated',changed);
+  },[]);
+  const finalRegulationCanonical=(regulationDay as any)?.regulationJourney?.at(-1);
+  const finalRegulationEvent=finalRegulationCanonical?.leg?.workType==='OP'
+    ? events.find(item=>item.canonical?.id===finalRegulationCanonical.id) : undefined;
+  const finalRegulationSnapshot=finalRegulationEvent?readRadarSnapshot(finalRegulationEvent):null;
+  const finalRegulationSignature=finalRegulationEvent?JSON.stringify(finalRegulationEvent.canonical):'';
+  const operationalArrival=useMemo(()=>finalRegulationEvent&&finalRegulationSnapshot
+    ? readOperationalRadarAdmission(finalRegulationSnapshot,radarSnapshotKey(finalRegulationEvent),finalRegulationSignature) : null,
+    [finalRegulationSnapshot,finalRegulationSignature,rosterReadRevision]);
   const gym = currentGym(bundle);
   useWeatherLandingMonitor(flightEvent);
-  useOperationalRadarPulse(flightEvent);
-  useOperationalWeatherPulse(flightEvent);
+  useOperationalRadarPulse(events);
+  useDutyMarginPulse(events, compliance?.legalProfile, readRadarSnapshot);
+  useOperationalWeatherPulse(flightEvent, events);
 
 
   useEffect(() => {
-    const count = actionableComplianceAlerts(compliance).length;
-    if (!count) return;
-    const signature = complianceAlertSignature(compliance) || String(count);
-    publishCrewCheckNotice({
-      id: `compliance:${signature}`,
-      dedupeKey: `compliance:${signature}`,
-      pulseCooldownMs: 6 * 60 * 60_000,
-      category: 'compliance',
-      tone: 'atencao',
-      priority: 'alta',
-      title: `${count} ponto${count === 1 ? '' : 's'} para revisar`,
-      detail: 'Confira os alertas antes de considerar a programação conferida.',
-      systemNotification: 'never',
-      action: { label: 'Revisar', view: 'alerts' },
-    });
-  }, [compliance]);
+    const alerts = alertRosterOwned(bundle.roster) ? actionableComplianceAlerts(reviewableCompliance(compliance, bundle.roster)) : [];
+    const active = alerts.map(alert => complianceAlertIdentity(alert, bundle.roster));
+    reconcileCrewCheckPulse('compliance', active);
+    if (!alertAccount()) return;
+    for (const alert of alerts) {
+      const identity = complianceAlertIdentity(alert, bundle.roster);
+      const cause = alertLocale() === 'pt-BR' ? alert.explain : null;
+      const phone = phoneNoticeDue(alert, identity, bundle.roster);
+      const delivered = publishCrewCheckNotice({
+        id: `compliance:${identity.occurrence}:${identity.version}`,
+        dedupeKey: `compliance:${identity.occurrence}:${identity.version}`,
+        review: identity, scope: 'compliance', category: 'compliance', tone: 'atencao', priority: 'alta',
+        pulseCooldownMs: 6 * 60 * 60_000, compactTitle: alertText().review, title: cause ? cause.headline : `${alertText().review}${alert.date ? ' · ' + alert.date : ''}`, detail: cause ? cause.fact : alertText().reviewHint,
+        systemNotification: phone ? 'always' : 'never', action: { label: alertText().review, view: 'alerts', alert: identity },
+      });
+      if (delivered.notification) recordPhoneNotice(identity);
+    }
+  }, [compliance, bundle.roster, alertExperienceRevision]);
 
   useEffect(() => {
-    const publishWatchSnapshot = () => {
+    const watchSession = captureAuthSession();
+    const watchStayEditorKey=stayEditorKey(getStoredUser()?.id ?? null);
+    let watchInvalidated = false;
+    const invalidateWatchSnapshot = () => {
+      watchInvalidated = true;
       try {
-        const snapshot = buildCrewCheckWatchSnapshot(events, event);
+        const now = Date.now();
+        const empty = buildCrewCheckWatchSnapshot([], { id: 'session-invalidated', kind: 'empty', placeholder: true }, null, now);
+        window.dispatchEvent(new CustomEvent('crewcheck:watch-snapshot', { detail: {
+          ...empty, contextId: 'session-invalidated', validUntilEpochMs: now,
+          headline: 'ABRA O CREWCHECK', detail: 'Sessão alterada. Atualize pelo celular.',
+        } }));
+      } catch {}
+    };
+    const publishWatchSnapshot = () => {
+      if (watchInvalidated || !watchSession.token || !watchSession.owner || !watchSession.isCurrent()) {
+        invalidateWatchSnapshot();
+        return;
+      }
+      try {
+        const now=Date.now();
+        const selected = buildCrewCheckWatchSnapshot(events, event, null, now);
+        const stay=events.find(item=>item.kind==='stay'&&(item.canonical?.id||item.id)===selected.contextId);
+        const hotelReport=stay&&alertRosterOwned(bundle.roster)?savedStayEditorEvent(stay.id,stay):null;
+        if(!watchSession.isCurrent()) { invalidateWatchSnapshot();return; }
+        const localStay=stay&&alertRosterOwned(bundle.roster)?readStayOperationalProjection(stay,now,events):null;
+        const projectedEvents=localStay?.isCurrent()&&localStay.hotelName?events.map(item=>item===stay?{...item,hotel:localStay.hotelName}:item):events;
+        const projectedEvent=projectedEvents.find(item=>item.id===event.id)||event;
+        const base = buildCrewCheckWatchSnapshot(projectedEvents, projectedEvent, null, now, hotelReport);
+        // Mesmo próximo voo e mesma decisão de portão do card da tela inicial.
+        const nextFlightEvent = selectNextFlight(events);
+        const gateInfo = nextFlightEvent ? resolveNextFlightGate({
+          event: nextFlightEvent,
+          radar: readCachedRadarForFlight(localStorage, nextFlightEvent),
+          manual: readManualGate(localStorage, manualGateAccountKey(getStoredUser()), nextFlightEvent),
+        }) : null;
+        const snapshot = applyNextFlightToWatchSnapshot(base, gateInfo, {
+          primaryEventId: event.id,
+          nextFlightScheduleId: nextFlightEvent ? (nextFlightEvent.canonical?.id || nextFlightEvent.id) : '',
+        });
+        if (!watchSession.isCurrent()) { invalidateWatchSnapshot(); return; }
         window.dispatchEvent(new CustomEvent('crewcheck:watch-snapshot', { detail: snapshot }));
       } catch {
         // Watch sync is auxiliary. Never interfere with roster rendering.
@@ -4867,10 +6342,25 @@ export default function Home() {
     const onRequest = () => publishWatchSnapshot();
     window.addEventListener('crewcheck:watch-snapshot-request', onRequest);
     window.addEventListener('crewcheck:native-ready', onRequest);
+    window.addEventListener('crewcheck:radar-updated', onRequest);
+    window.addEventListener(MANUAL_GATE_EVENT, onRequest);
+    window.addEventListener('crewcheck:stay-editor-saved', onRequest);
+    const authEvents = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
+    for (const name of authEvents) window.addEventListener(name, invalidateWatchSnapshot);
+    const onAuthStorage = (change: StorageEvent) => {
+      if (change.key === null || change.key === 'crewcheck_auth_token' || change.key === 'crewcheck_auth_user') invalidateWatchSnapshot();
+      else if(watchStayEditorKey && change.key===watchStayEditorKey) publishWatchSnapshot();
+    };
+    window.addEventListener('storage', onAuthStorage);
     const timer = window.setInterval(publishWatchSnapshot, 60_000);
     return () => {
+      window.removeEventListener('crewcheck:radar-updated', onRequest);
+      window.removeEventListener(MANUAL_GATE_EVENT, onRequest);
+      window.removeEventListener('crewcheck:stay-editor-saved', onRequest);
       window.removeEventListener('crewcheck:watch-snapshot-request', onRequest);
       window.removeEventListener('crewcheck:native-ready', onRequest);
+      for (const name of authEvents) window.removeEventListener(name, invalidateWatchSnapshot);
+      window.removeEventListener('storage', onAuthStorage);
       window.clearInterval(timer);
     };
   }, [events, event.id, event.presentation, event.gate, event.status]);
@@ -4908,7 +6398,11 @@ export default function Home() {
       document.documentElement.style.colorScheme = next;
     };
     const forced = sessionStorage.getItem('crewcheck_force_view_once');
-    if (forced) { setView(normalizeInitialView(forced)); sessionStorage.removeItem('crewcheck_force_view_once'); }
+    if (forced) {
+      const destination = new URLSearchParams(window.location.search);
+      if (!destination.has('view') && !destination.has('connect')) setView(normalizeInitialView(forced));
+      sessionStorage.removeItem('crewcheck_force_view_once');
+    }
     window.addEventListener('crewcheck:open-menu', open);
     window.addEventListener('crewcheck:set-view', setViewFromEvent as EventListener);
     window.addEventListener('crewcheck:theme-change', syncTheme);
@@ -4918,6 +6412,12 @@ export default function Home() {
 
 
   useEffect(() => {
+    if (!drawer) return;
+    const originalView = document.querySelector('.cz-app')?.getAttribute('data-view');
+    const release = acquireOverlayLifecycle(() => setDrawer(false), () => document.querySelector('.cz-app')?.getAttribute('data-view') === originalView, () => menuScrollRef.current, menuOpenerRef.current);
+    // A newly saved start replaces the content behind the Menu; show it from the top.
+    const showSavedStart = () => { menuScrollRef.current = 0; };
+    window.addEventListener('crewcheck:home-layout-saved', showSavedStart);
     try {
       document.documentElement.classList.toggle('crewcheck-menu-open', drawer);
       document.body.classList.toggle('crewcheck-menu-open', drawer);
@@ -4927,24 +6427,30 @@ export default function Home() {
         document.documentElement.classList.remove('crewcheck-menu-open');
         document.body.classList.remove('crewcheck-menu-open');
       } catch {}
+      window.removeEventListener('crewcheck:home-layout-saved', showSavedStart);
+      release();
     };
   }, [drawer]);
 
   useEffect(() => { loadCrewCheckRuntimePatch(); }, []);
 
   async function handleFile(inputEvent: ChangeEvent<HTMLInputElement>) {
+    const plannedImport = beginOwnedPlannedImport();
+    if (!plannedImport.canCommit()) return;
     const file = inputEvent.target.files?.[0];
     if (!file) return;
     setBusy(true);
     try {
       const parsed = await parsePDFResilient(file);
-      const roster = parsed.roster;
+      if (!plannedImport.canCommit()) return;
+      const roster = withImportedDocument(parsed.roster);
       const decision = confirmRosterImport(roster, file.name);
       if (!decision.ok) {
         toast.message(decision.toastText || 'Importação cancelada.');
         return;
       }
-      const plannedSnapshot = preservePlannedRosterBeforeImport(bundle, roster);
+      if (!plannedImport.canCommit()) return;
+      const plannedSnapshot = preservePlannedRosterBeforeImport(bundle, roster, plannedImport.session);
       const importComparison = plannedSnapshot && sameRosterPeriod(plannedSnapshot.roster, roster)
         ? compareRosters(plannedSnapshot.roster, roster)
         : null;
@@ -4954,6 +6460,8 @@ export default function Home() {
       storage.set('crewcheck_last_import_guardian_period', decision.periodLabel);
       storage.set('crewcheck_last_pdf_import_source', parsed.source);
       setBundle({ roster, compliance: newCompliance, source: file.name });
+      // Só um arquivo importado por você define a publicada; a sincronização da conta não.
+      if (!plannedSnapshot || !sameRosterPeriod(plannedSnapshot.roster, roster)) savePlannedRoster(roster, file.name, plannedImport.session);
       if (opensComparison) {
         publishCrewCheckNotice({
           id: `roster-import-change:${roster.year}:${roster.month}:${importComparison?.summary.changedDays || 0}`,
@@ -4962,7 +6470,7 @@ export default function Home() {
           tone: 'atencao',
           priority: 'alta',
           title: 'Escala atualizada',
-          detail: `${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala planejada.`,
+          detail: `${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala publicada.`,
           systemNotification: 'never',
           action: { label: 'Ver mudanças', view: 'compare' },
         });
@@ -4980,16 +6488,21 @@ export default function Home() {
           action: { label: 'Revisar escala', view: 'roster' },
         });
       }
-      syncRosterWithTelegramConcierge(roster, file.name).catch(() => undefined);
+      const conciergeImportSession = captureAuthSession(), conciergeImportRevision = JSON.stringify(roster);
+      const conciergeImportCurrent = () => conciergeImportSession.isCurrent() && plannedImport.canCommit()
+        && sessionStorage.getItem('crewcheck_roster') === conciergeImportRevision;
+      syncRosterWithTelegramConcierge(roster, file.name).catch(() => {
+        if (conciergeImportCurrent()) toast.message('Sincronização do Concierge não confirmada. A escala continua no app.');
+      });
       syncPlatformRoster(roster, newCompliance, file.name).catch(() => toast.message('Escala salva neste dispositivo; a sincronização com o banco será tentada novamente.'));
       sessionStorage.setItem('crewcheck_force_view_once', opensComparison ? 'compare' : 'roster');
       setView(opensComparison ? 'compare' : 'roster');
       toast.success(`${decision.toastText || 'Escala real importada e detalhes liberados.'}${parsed.source === 'server-fallback' ? ' Leitura alternativa concluída.' : ''}`);
-      if (opensComparison) toast.info(`${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala planejada.`);
+      if (opensComparison) toast.info(`${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala publicada.`);
       if (!decision.hasFuture) toast.error('A escala importada não possui programação futura após agora.');
       setLocation('/result');
     } catch (error) {
-      toast.error(sanitizePdfImportError(error));
+      if (plannedImport.canCommit()) toast.error(sanitizePdfImportError(error));
     } finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
   }
 
@@ -4999,39 +6512,44 @@ export default function Home() {
 
   const actions: QuickActions = {
     upload: () => fileRef.current?.click(),
-    pdf: () => { try { const pdf = exportReport(bundle.roster, compliance, gym); pdf.download(); toast.success(`PDF gerado: ${pdf.fileName}`); } catch { toast.error('Não consegui gerar o PDF agora.'); } },
-    ics: () => { try { const ics = generateICalendar(bundle.roster, gym); downloadCalendarFile(ics, `crewcheck-${bundle.roster.year}-${String(bundle.roster.month).padStart(2,'0')}.ics`); toast.success('Arquivo ICS gerado.'); } catch { toast.error('Não consegui gerar o ICS.'); } },
+    pdf: async () => { try { const pdf = await exportReport(bundle.roster, compliance, gym); await pdf.download(); } catch (error) { if (!(error instanceof PdfExportSessionChanged)) toast.error('Não consegui gerar o PDF agora.'); } },
+    pdfFridge: async () => { try { const pdf = await exportReport(bundle.roster, compliance, gym, { mode: 'fridge' }); await pdf.download(); } catch (error) { if (!(error instanceof PdfExportSessionChanged)) toast.error(error instanceof RosterFridgeValidationError ? error.message : 'Não consegui gerar o PDF geladeira agora.'); } },
+    ics: () => { try { const ics = generateICalendar(bundle.roster, gym); downloadCalendarFile(ics, `crewcheck-${bundle.roster.year}-${String(bundle.roster.month).padStart(2,'0')}.ics`); } catch { toast.error('Não consegui gerar o ICS.'); } },
     whatsapp: () => { try { copyCurrentSummarySilently(); shareToWhatsApp(bundle.roster, compliance); toast.success('Resumo enviado para o WhatsApp.'); } catch { toast.error('Não consegui abrir WhatsApp.'); } },
     telegram: () => { openTelegramBinding(); },
     copy: () => { copyToClipboard(bundle.roster, compliance).then(ok => ok ? toast.success('Resumo copiado.') : toast.error('Não consegui copiar.')); },
-    email: async () => { const to = window.prompt('Enviar relatório com PDF para qual e-mail?') || ''; if (!to.trim()) return; try { const pdf = exportReport(bundle.roster, compliance, gym); const result = await sendRosterByEmail({ to: to.trim(), roster: bundle.roster, compliance, gym, attachment: { fileName: pdf.fileName, blob: pdf.blob } }); toast.success(result.message || `Relatório e PDF enviados para ${to.trim()}.`); } catch (error) { toast.error(error instanceof Error ? error.message : 'Não consegui enviar o relatório pelo CrewCheck.'); } },
-    sharePdf: async () => { try { const pdf = exportReport(bundle.roster, compliance, gym); const result = await shareExportedPdfNative(pdf, `CrewCheck · ${bundle.roster.crewName} · ${String(bundle.roster.month).padStart(2, '0')}/${bundle.roster.year}`); toast.success(result === 'shared' ? 'PDF compartilhado.' : 'PDF salvo para compartilhar.'); } catch (error) { if ((error as any)?.name !== 'AbortError') toast.error('Não consegui compartilhar o PDF agora.'); } },
+    email: async () => { const to = window.prompt('Enviar relatório com PDF para qual e-mail?') || ''; if (!to.trim()) return; try { const pdf = await exportReport(bundle.roster, compliance, gym); const result = await sendRosterByEmail({ to: to.trim(), roster: bundle.roster, compliance, gym, attachment: { fileName: pdf.fileName, blob: pdf.blob, assertCurrent: pdf.assertCurrent } }); if (pdf.isCurrent()) toast.success(result.message || `Relatório e PDF enviados para ${to.trim()}.`); } catch (error) { if (!(error instanceof PdfExportSessionChanged)) toast.error(error instanceof Error ? error.message : 'Não consegui enviar o relatório pelo CrewCheck.'); } },
+    sharePdf: async () => { try { const pdf = await exportReport(bundle.roster, compliance, gym); let result: 'shared' | 'downloaded' | 'cancelled'; try { result = await shareExportedPdfNative(pdf, `CrewCheck · ${bundle.roster.crewName} · ${String(bundle.roster.month).padStart(2, '0')}/${bundle.roster.year}`); } catch (error) { if ((error as any)?.name !== 'NotAllowedError') throw error; result = await pdf.download() ? 'downloaded' : 'cancelled'; } if (result === 'shared' && pdf.isCurrent()) toast.success('PDF compartilhado.'); } catch (error) { if (!(error instanceof PdfExportSessionChanged) && (error as any)?.name !== 'AbortError') toast.error('Não consegui compartilhar o PDF agora.'); } },
     google: async () => { try { await connectGoogleCalendar(); const result = await syncRosterToGoogleCalendar(bundle.roster, loadGoogleCalendarSettings(), { gymRecommendations: gym }); toast.success(`Google Calendar: ${(result as any).total || (result as any).created + (result as any).updated || 0} eventos sincronizados.`); } catch { try { googleCalendarIntegrationDiagnostics?.(); } catch {} toast.error('Google Calendar indisponível. Confira login/permissões e ENV do Render.'); } },
-    save: () => { saveRoster(bundle.roster, bundle.source); Promise.allSettled([saveRosterAnalysis({ roster: bundle.roster, compliance, gym, sourceFileName: bundle.source } as any), syncPlatformRoster(bundle.roster, compliance, bundle.source)]).then((results) => results.some((result) => result.status === 'fulfilled') ? toast.success('Escala salva e sincronização atualizada.') : toast.success('Escala salva neste dispositivo; a nuvem será tentada novamente.')); },
+    save: () => { saveRoster(bundle.roster, bundle.source); Promise.allSettled([saveRosterAnalysis({ roster: bundle.roster, compliance, gym, sourceFileName: bundle.source } as any), syncPlatformRoster(bundle.roster, compliance, bundle.source)]).then(([saved]) => { if (announcePendingAccountRosters()) return; toast.success(saved.status === 'fulfilled' && saved.value.importStatus !== 'local_history' ? 'Escala salva na sua conta.' : 'Escala salva neste aparelho.'); }); },
     openActive: () => { openActiveRoster().then(active => { if (active?.roster) { const c = active.compliance || analyzeSafe(active.roster); setBundle({ roster: active.roster, compliance: c, source: 'Escala ativa do banco' }); saveRoster(active.roster, 'Escala ativa do banco'); setView('cockpit'); toast.success('Escala ativa carregada.'); } else { toast.message('Nenhuma escala ativa encontrada. Use Importar escala.'); setView('import'); } }).catch(()=>{ toast.error('Não encontrei escala ativa sincronizada.'); setView('import'); }); },
     logout: () => { logout().finally(() => { window.location.href = '/login'; }); },
     replayIntro: () => { storage.set('crewcheck_intro_seen_v1278', '0'); setShowIntro(true); },
   };
 
   return <main className="cz-app" data-version={DEFAULT_VERSION} data-view={view}>
+    <HomeFinancialEstimateProvider accessKey={view} roster={bundle.roster} calculate={homeAllowancePayment}>
     <div className="cz-wallpaper"/>
     <input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden onChange={handleFile}/>
     <div className="cz-global-header" data-global-internal-header="true">
       <Brand pulse back={view !== 'cockpit'} onMenu={view === 'cockpit' ? () => setDrawer(true) : undefined}/>
     </div>
     <div className="cz-global-header-spacer" aria-hidden="true"/>
-    {busy && <div className="cz-busy"><Plane/><strong>Interpretando escala...</strong></div>}
+    {(view === 'cockpit' || view === 'roster') && <RosterAccountPendingNotice roster={bundle.roster}/>}
+    {busy && <div className="cz-busy"><RosterImportScene/><strong role="status">Lendo sua escala</strong></div>}
     {showIntro && <OpeningVideo onDone={() => setShowIntro(false)}/>}
     <MenuDrawer open={drawer} close={() => setDrawer(false)} view={view} setView={setView} actions={actions}/>
-    {view === 'cockpit' && <Cockpit events={events} compliance={compliance} setView={setView} onUpload={actions.upload} openMenu={() => setDrawer(true)}/>} 
+    {view === 'cockpit' && <Cockpit events={events} compliance={reviewableCompliance(compliance, bundle.roster)} setView={setView} onUpload={actions.upload} openMenu={() => setDrawer(true)}/>}
+    <FreeDayPostponementAlerts evaluation={freeDayEvaluation} roster={bundle.roster} source={bundle.source} view={view} onOpen={() => setView('alerts')}/>
     {view === 'roster' && <Roster roster={bundle.roster} events={events} setView={setView}/>} 
     {view === 'compare' && <CompareRosterView bundle={bundle} onUpload={actions.upload}/>} 
     {view === 'bids' && <BidsView events={events}/>} 
-    {view === 'alerts' && <Alerts compliance={compliance}/>}
-    {view === 'regulation' && <ManualRegulationView compliance={compliance}/>}
+    {view === 'alerts' && <ReviewedAlerts key={alertAccount() || 'unbound'} compliance={compliance} roster={bundle.roster} onImport={actions.upload} onChoose={() => setView('database')}/>}
+    {view === 'regulation' && <ManualRegulationView compliance={compliance} scheduleDay={regulationDay} program={regulationEvent?.canonical} operationalArrival={operationalArrival}/>}
     {view === 'departure' && <Departure event={event}/>}
     {view === 'mycar' && <CarView event={event}/>}
     {view === 'iflight' && <IFlightPushView actions={actions}/>}
+    {view === 'notifications' && <NotificationCenter onOpenConcierge={() => setView('concierge')} deviceSettings={<><NotificationReadiness/><NotificationPermissionSetting/><NotificationSoundSetting/></>}/>}
     {view === 'settings' && <SettingsView setView={setView} actions={actions}/>}
     {view === 'admin' && <AdminControlView/>}
     {view === 'updates' && <UpdateCenterView/>}
@@ -5041,22 +6559,24 @@ export default function Home() {
     {view === 'plans' && <PlatformCenter mode="plans" onBack={() => setView('cockpit')}/>} 
     {view === 'community' && <PlatformCenter mode="community" rosterKey={`${Number(bundle.roster.year || 0)}-${String(Number(bundle.roster.month || 0)).padStart(2, '0')}`} onBack={() => setView('cockpit')} onEmailPdf={actions.email}/>} 
     {view === 'concierge' && <TelegramConciergeView bundle={bundle} setBundle={setBundle} setView={setView}/>}
-    {view === 'radar' && <RadarView event={flightEvent}/>}
+    {view === 'radar' && (gateNoticeTarget && !gateNoticeEvent ? <><Brand back/><p>O voo deste aviso não está mais disponível na escala.</p></> : <RadarView key={gateNoticeEvent ? 'notice:'+gateNoticeEvent.id : 'radar'} event={gateNoticeEvent || flightEvent} noticeEntry={Boolean(gateNoticeEvent)}/>)}
     {view === 'weather' && <WeatherView event={flightEvent}/>}
-    {view === 'perdiem' && <PerDiemView bundle={bundle}/>}
-    {view === 'salary' && <SalaryReliableView bundle={bundle}/>}
+    {view === 'currency' && <CurrencyCalculator/>}
+    {view === 'perdiem' && <PerDiemView bundle={bundle} freeDayEvaluation={freeDayEvaluation}/>}
+    {view === 'salary' && <SalaryReliableView bundle={bundle} freeDayEvaluation={freeDayEvaluation}/>}
     {view === 'reports' && <ReportsView bundle={bundle}/>}
     {view === 'load' && <LoadView bundle={bundle}/>}
     {view === 'calendar' && <CalendarToolsView actions={actions} bundle={bundle} gym={gym}/>}
     {view === 'exports' && <ExportToolsView actions={actions}/>}
     {view === 'routine' && <RoutineView bundle={bundle}/>}
-    {view === 'wakeup' && <WakeupView event={event}/>}
+    {view === 'wakeup' && <StayAwareWakeupView event={event} events={events} roster={bundle.roster}/>}
     {view === 'hotels' && <HotelsView events={events}/>}
     {view === 'gyms' && <GymsView events={events}/>}
     {view === 'presentation' && <PresentationManagerView events={events}/>}
     {view === 'map' && <MonthlyMapView events={events} actions={actions}/>}
+    {view === 'recap' && <YearRecapView roster={bundle.roster} setView={setView}/>}
     {view === 'database' && <DatabaseView setBundle={setBundle} setView={setView}/>}
     {view === 'crew' && <CrewToolsView bundle={bundle}/>}
-    <BottomNav view={view} setView={setView} openMenu={() => setDrawer(true)} alertCount={actionableComplianceAlerts(compliance).length} alertSignature={complianceAlertSignature(compliance)}/>
-  </main>;
+    <BottomNav view={view} setView={setView} openMenu={() => setDrawer(true)} alertCount={actionableComplianceAlerts(reviewableCompliance(compliance, bundle.roster)).length} alertSignature={complianceAlertSignature(reviewableCompliance(compliance, bundle.roster))}/>
+  </HomeFinancialEstimateProvider></main>;
 }

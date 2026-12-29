@@ -1,3 +1,5 @@
+import { stayMenuIntent } from '../concierge/stay-menu.mjs';
+import { amilUnknownMessage } from '../../shared/amil-coverage.mjs';
 import crypto from 'node:crypto';
 import { createPendingGeographicIntent, consumePendingGeographicIntent } from '../v14369/pending-geographic-intent.mjs';
 import { readFileSync } from 'node:fs';
@@ -271,6 +273,23 @@ async function consumeTelegramIntent(db, scope, record) {
   const [result] = await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=? AND payload=CAST(? AS JSON)', [scope.key, JSON.stringify(record)]);
   return result.affectedRows === 1;
 }
+async function closeTelegramIntent(db, scope, filters) {
+  const [rows] = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? LIMIT 1', [scope.key]);
+  const previous = parseJsonColumn(rows[0]?.payload, null);
+  const matches = record => record?.filters.stage === 'close' && record.filters.alertId === filters.alertId && record.filters.status === filters.status;
+  const usable = consumePendingGeographicIntent(previous, scope).intent;
+  // Repeated taps reuse the same deadline and confirmation, including concurrent taps.
+  if (matches(usable)) return usable;
+  const next = createPendingGeographicIntent('hospitais', { ...scope, filters: { ...filters, token: crypto.randomBytes(8).toString('hex') } });
+  const [result] = await db.query(previous
+    ? 'UPDATE crewcheck_telegram_state SET payload=CAST(? AS JSON),updated_at=CURRENT_TIMESTAMP(3) WHERE state_key=? AND payload=CAST(? AS JSON)'
+    : 'INSERT IGNORE INTO crewcheck_telegram_state(state_key,payload) VALUES(?,?)',
+  previous ? [JSON.stringify(next), scope.key, JSON.stringify(previous)] : [scope.key, JSON.stringify(next)]);
+  if (result.affectedRows === 1) return next;
+  const current = await readTelegramIntent(db, scope);
+  // A concurrent different action wins; never overwrite its newer intent.
+  return matches(current) ? current : null;
+}
 const conciergeMenuKeyboard = { inline_keyboard: [[{ text: 'Menu Concierge', callback_data: 'cc_nav:menu' }]] };
 function abortButton(token) {
   return { text: 'Voltar ao menu', callback_data: `cc_emergency_abort:${token}` };
@@ -453,35 +472,6 @@ function healthPlan(profile = {}) {
   };
 }
 
-function coveredAmilProviders(planCode, careKind = 'hospital') {
-  const emergencyCodes = new Set(['PA', 'PS', 'PS CARD', 'PSO']);
-  const hospitalCodes = new Set(['H', 'H CARD', 'H ORT', 'HD']);
-  return (AMIL_NETWORK_SNAPSHOT.providers || []).filter((provider) => {
-    const codes = Array.isArray(provider?.plans?.[planCode]) ? provider.plans[planCode] : [];
-    if (!codes.length) return false;
-    if (careKind === 'clinic') return provider.category === 'diagnostic' || codes.includes('DIAGNOSTICO');
-    return codes.some((code) => emergencyCodes.has(code) || hospitalCodes.has(code));
-  });
-}
-
-function providerNameMatches(placeName, providerName) {
-  const ignored = new Set(['HOSPITAL', 'CLINICA', 'CLINICAS', 'CENTRO', 'MEDICO', 'MEDICA', 'PRONTO', 'SOCORRO', 'UNIDADE', 'SA', 'LTDA', 'DA', 'DE', 'DO', 'DAS', 'DOS']);
-  const left = normalizeSearch(placeName).split(' ').filter((token) => token.length >= 3 && !ignored.has(token));
-  const right = normalizeSearch(providerName).split(' ').filter((token) => token.length >= 3 && !ignored.has(token));
-  if (!left.length || !right.length) return normalizeSearch(placeName) === normalizeSearch(providerName);
-  const overlap = left.filter((token) => right.includes(token)).length;
-  return overlap / Math.min(left.length, right.length) >= 0.66;
-}
-
-function amilCoverageMatch(place, providers) {
-  return providers.find((provider) => {
-    if (!providerNameMatches(place.name, provider.name)) return false;
-    const address = normalizeSearch(place.address);
-    const addressTokens = address.split(' ');
-    return !provider.city || !address || address.includes(normalizeSearch(provider.city)) || addressTokens.includes(normalizeSearch(provider.state));
-  }) || null;
-}
-
 async function openNearbyPlaces(kind, origin, maxResultCount = 6) {
   const key = mapsKey();
   if (!key || !origin) return [];
@@ -550,18 +540,15 @@ function carePlaceKeyboard(place) {
 }
 
 async function sendOpenCareResults(db, email, chatId, kind, origin, sendMessage = sendTelegramRich) {
+  if (kind === 'hospital') {
+    await sendMessage(chatId, amilUnknownMessage());
+    return { count: 0, coverageStatus: 'unknown' };
+  }
   const medical = await emergencyMedical(db, email);
   const plan = healthPlan(medical.data || {});
   let places = await openNearbyPlaces(kind, origin, 6);
   let coverageLabel = '';
-  if (kind === 'hospital' && plan.amil) {
-    const covered = coveredAmilProviders(plan.code, 'hospital');
-    places = places.map((place) => ({ ...place, coveredProvider: amilCoverageMatch(place, covered) })).filter((place) => place.coveredProvider).slice(0, 6);
-    coverageLabel = `Rede publicada Amil ${plan.code}`;
-  } else {
-    places = places.slice(0, 6);
-    if (kind === 'hospital' && plan.provider) coverageLabel = `Plano informado: ${plan.provider} ${plan.code} · rede não importada; cobertura não filtrada`.trim();
-  }
+  places = places.slice(0, 6);
   const categoryLabel = kind === 'hospital' ? 'hospitais e pronto-atendimentos' : 'farmácias';
   if (!places.length) {
     const coverageMessage = kind === 'hospital' && plan.amil
@@ -707,6 +694,21 @@ async function closeAlert(db, email, status = 'cancelled', alertId = '') {
   return { changed: true, alertId: selected };
 }
 
+async function activeAlerts(db, email) {
+  const [rows] = await db.query(`SELECT id,emergency_kind,created_at,recipients
+    FROM crewcheck_platform_emergency_alerts WHERE owner_email=? AND status='active'
+    ORDER BY created_at DESC,id`, [email]);
+  return rows.map(row => {
+    const stored = parseJsonColumn(row.recipients, []);
+    const recipients = (Array.isArray(stored) ? stored : []).map(recipient => ({
+      name: cleanText(recipient.name, 160), source: recipient.source === 'same-hotel' ? 'same-hotel' : 'saved-contact', ok: recipient.ok === true,
+    }));
+    // No medical text, location, owner, contact addresses, hashes or encrypted IDs.
+    return { alertId: row.id, kind: emergencyKind(row.emergency_kind), createdAt: row.created_at,
+      sent: recipients.filter(recipient => recipient.ok).length, failed: recipients.filter(recipient => !recipient.ok).length, recipients };
+  });
+}
+
 async function acknowledgeEmergencyHelp(db, alertId, callback = {}) {
   const chatId = String(callback?.message?.chat?.id || callback?.from?.id || '');
   const chatHash = crypto.createHash('sha256').update(chatId).digest('hex');
@@ -795,6 +797,7 @@ async function handlePreferences(req, res, context) {
 
 export async function handleEmergencyRoute(req, res, url) {
   if (!url.pathname.startsWith('/api/platform/emergency')) return false;
+  if (url.pathname === '/api/platform/emergency/active') res.setHeader('Cache-Control', 'no-store');
   if (!flag('CREWCHECK_EMERGENCY_ENABLED', true)) {
     sendJson(res, 404, { ok: false, message: 'Central de emergência desativada.' });
     return true;
@@ -802,6 +805,11 @@ export async function handleEmergencyRoute(req, res, url) {
   const context = await requireIdentity(req, res);
   if (!context) return true;
   await ensureEmergencySchema(context.db);
+  if (url.pathname === '/api/platform/emergency/active' && req.method === 'GET') {
+    try { sendJson(res, 200, { ok: true, alerts: await activeAlerts(context.db, context.email) }); }
+    catch { sendJson(res, 503, { ok: false, message: 'Não consegui carregar os alertas ativos. Tente novamente.' }); }
+    return true;
+  }
   if (url.pathname === '/api/platform/emergency/profile') {
     await handleProfile(req, res, context);
     return true;
@@ -813,7 +821,7 @@ export async function handleEmergencyRoute(req, res, url) {
   if (url.pathname === '/api/platform/emergency/cancel' && req.method === 'POST') {
     const body = await readBody(req, 100_000);
     const cancelled = body.confirmed === true ? await closeAlert(context.db, context.email, 'cancelled', cleanText(body.alertId, 64)) : { changed: false, alertId: '' };
-    sendJson(res, 200, { ok: true, cancelled: cancelled.changed, alertId: cancelled.alertId, message: cancelled.changed ? 'Último alerta cancelado; os destinatários foram avisados.' : 'Nenhum alerta ativo encontrado.' });
+    sendJson(res, 200, { ok: true, cancelled: cancelled.changed, alertId: cancelled.alertId, message: cancelled.changed ? 'Alerta selecionado cancelado; os destinatários foram avisados.' : 'O alerta selecionado não está ativo ou não pertence a você.' });
     return true;
   }
   if (url.pathname === '/api/platform/emergency/assisted' && req.method === 'POST') {
@@ -892,14 +900,30 @@ async function registeredHotelOrigin(db, email) {
   };
 }
 
+// Explicit internal menu navigation; the existing guard and confirmation flow
+// still authorize the original callback sender before any emergency action.
+export async function openEmergencyTelegramMenu(callback, sendTelegramMessage) {
+  return handleEmergencyTelegramUpdate({ callback_query: callback }, sendTelegramMessage, { openMenu: true });
+}
+
 export async function handleEmergencyTelegram(update = {}, sendTelegramMessage) {
+  const callback = update?.callback_query;
+  if (/^cc_emergency_(?:ok|close|finish):/.test(String(callback?.data || ''))) {
+    // Acknowledge before DB/auth/transport work, including failures and stale buttons.
+    await answerEmergencyCallback(callback.id, 'Solicitação recebida. Verifique a mensagem na conversa.');
+  }
+  return handleEmergencyTelegramUpdate(update, sendTelegramMessage);
+}
+
+async function handleEmergencyTelegramUpdate(update = {}, sendTelegramMessage, options = {}) {
   if (!flag('CREWCHECK_EMERGENCY_ENABLED', true)) return false;
   const callback = update?.callback_query;
   const message = callback?.message || update?.message || update?.edited_message || {};
   const chatId = String(message?.chat?.id || '');
   const text = String(message?.text || message?.caption || '').trim();
+  if (!options.openMenu && stayMenuIntent(text)) return false;
   const data = String(callback?.data || '').trim();
-  const emergencyCommand = /^\/emergencia(?:@\S+)?\b/i.test(text) || /^🚨?\s*emerg[êe]ncia\b/i.test(text);
+  const emergencyCommand = options.openMenu === true || /^\/emergencia(?:@\S+)?\b/i.test(text) || /^🚨?\s*emerg[êe]ncia\b/i.test(text);
   const hospitalCommand = /^\/(?:hospitais?|prontoatendimento)(?:@\S+)?\b/i.test(text) || /^(?:🏥\s*)?(?:hospitais?|pronto[- ]?(?:socorro|atendimento))$/i.test(text);
   const pharmacyCommand = /^\/farmacias?(?:@\S+)?\b/i.test(text) || /^(?:💊\s*)?farm[aá]cias?$/i.test(text);
   const hotelCommand = /^\/(?:hoteis|hotéis|hotel)(?:@\S+)?\b/i.test(text) || /^(?:🏨\s*)?hot[eé]is$/i.test(text);
@@ -962,10 +986,10 @@ export async function handleEmergencyTelegram(update = {}, sendTelegramMessage) 
     const match = text.toUpperCase().match(/S\s*(450|750)/);
     if (match) {
       const plan = await updateHealthPlan(db, linked.email, 'Amil', `S${match[1]}`);
-      await sendTelegramMessage(chatId, `Plano salvo com criptografia: ${plan.provider} ${plan.code}. As buscas de hospitais passam a exibir somente correspondências da rede publicada para esse plano.`);
+      await sendTelegramMessage(chatId, `Plano salvo com criptografia: ${plan.provider} ${plan.code}. Esta abreviação não confirma a variante/rede nem cobertura por unidade. Consulte o Guia Amil; só uma confirmação oficial atual pode entrar na lista de compatíveis.`);
     } else if (/nenhum|remover|limpar/i.test(text)) {
       await updateHealthPlan(db, linked.email, '', '');
-      await sendTelegramMessage(chatId, 'Preferência de plano removida. As buscas voltarão a mostrar locais abertos sem filtro de cobertura.');
+      await sendTelegramMessage(chatId, 'Preferência de plano removida. Hospitais sem confirmação oficial não entram na lista de compatíveis.');
     } else {
       const medical = await emergencyMedical(db, linked.email);
       const plan = healthPlan(medical.data || {});
@@ -974,7 +998,13 @@ export async function handleEmergencyTelegram(update = {}, sendTelegramMessage) 
     return true;
   }
 
-  if (hospitalCommand || pharmacyCommand) {
+  if (hospitalCommand) {
+    if (intent) await consumeTelegramIntent(db, scope, intent);
+    await sendTelegramMessage(chatId, amilUnknownMessage());
+    return true;
+  }
+
+  if (pharmacyCommand) {
     if (intent) await consumeTelegramIntent(db, scope, intent);
     const kind = hospitalCommand ? 'hospital' : 'pharmacy';
     const origin = await emergencyOrigin(db, linked.email);
@@ -1018,7 +1048,8 @@ export async function handleEmergencyTelegram(update = {}, sendTelegramMessage) 
     const [rows] = await db.query("SELECT id,created_at,recipients FROM crewcheck_platform_emergency_alerts WHERE id=? AND owner_email=? AND status='active' LIMIT 1", [alertId, linked.email]);
     const alert = rows[0];
     if (!alert) { await sendTelegramMessage(chatId, 'Este alerta já foi encerrado ou não pertence a você.'); return true; }
-    const pending = await writeTelegramIntent(db, scope, { stage: 'close', alertId, status: data.startsWith('cc_emergency_ok:') ? 'assisted' : 'cancelled' });
+    const pending = await closeTelegramIntent(db, scope, { stage: 'close', alertId, status: data.startsWith('cc_emergency_ok:') ? 'assisted' : 'cancelled' });
+    if (!pending) { await sendTelegramMessage(chatId, 'Outra ação foi iniciada. Use a confirmação mais recente.'); return true; }
     const names = (parseJsonColumn(alert.recipients, []) || []).filter(r => r.ok).map(r => r.name).join(', ');
     await sendTelegramMessage(chatId, `Encerrar alerta ${alert.id}\nData: ${alert.created_at}\nDestinatários que serão avisados: ${names}`, { reply_markup: { inline_keyboard: [[{ text: 'Confirmar encerramento e aviso', callback_data: `cc_emergency_finish:${pending.filters.token}` }], [abortButton(pending.filters.token)]] } });
     return true;
@@ -1074,13 +1105,9 @@ export async function handleEmergencyTelegram(update = {}, sendTelegramMessage) 
       const origin = await emergencyOrigin(db, linked.email);
       const result = await sendAlert(db, { email: linked.email, profile: profiles[0] || {}, payload: linked.payload }, { kind, locationUrl: origin?.locationUrl || '', requesterChatId: chatId, requesterUsername: callback?.from?.username || linked.payload?.username || '' });
       const delivered = result.recipients.filter((recipient) => recipient.ok).map((recipient) => `• ${recipient.name}`).join('\n');
-      await saveEmergencySession(db, linked.email, { pendingKind: '', pendingAction: kind === 'medical' && !origin ? 'hospital' : '' });
+      await saveEmergencySession(db, linked.email, { pendingKind: '', pendingAction: '' });
       await sendTelegramMessage(chatId, [`🚨 Alerta confirmado e entregue a ${result.sent} contato(s):`, delivered, ...(result.failed ? [`Entrega parcial: ${result.failed} contato(s) sem confirmação de entrega. Não reenviarei automaticamente.`] : []), '', 'Você receberá uma confirmação quando alguém tocar em “Vou ajudar”.', 'Quando houver assistência, toque no botão abaixo para evitar deslocamentos duplicados.', '', 'Em risco imediato, acione também o serviço público/local de emergência.'].join('\n'), { reply_markup: alertStatusKeyboard(result.alertId) });
-      if (kind === 'medical') {
-        if (!origin) await writeTelegramIntent(db, scope, { stage: 'care', action: 'hospital' });
-        if (origin) await sendOpenCareResults(db, linked.email, chatId, 'hospital', origin, sendTelegramMessage);
-        else await sendTelegramMessage(chatId, 'Compartilhe a localização para eu procurar hospitais e pronto-atendimentos abertos agora, filtrados pelo seu plano quando disponível.', { reply_markup: locationRequestKeyboard() });
-      }
+      if (kind === 'medical') await sendTelegramMessage(chatId, amilUnknownMessage());
     } catch (error) {
       // Never restore the consumed token or overwrite a newer draft. Unknown outcomes
       // (timeouts, malformed replies, persistence errors) require checking delivery first.

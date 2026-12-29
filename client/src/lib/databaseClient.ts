@@ -2,6 +2,11 @@ import type { CrewRoster } from './pdfParser';
 import type { ComplianceResult, GymRecommendation } from './complianceEngine';
 import { isActionableComplianceAlert } from './complianceAlertSemantics';
 import { authFetch, getStoredUser, getToken } from './authClient';
+import { captureAuthSession as captureRosterReadSession } from './authClient';
+import { clearPendingAccountRoster, pendingAccountRosterKey, readPendingAccountRosters } from './rosterAccountPending';
+import { keepPublishedRestWindows } from './freeDayStartEvidence';
+import { withRosterClockBasis } from './rosterClockBasis';
+import { rosterContainsPublication, rosterImportInstant } from './rosterImportOrder';
 
 export interface DatabaseStatus {
   ok: boolean;
@@ -81,6 +86,14 @@ function hasCrewCheckAuthToken(): boolean {
   try { return Boolean(getToken()); } catch { return false; }
 }
 
+// No automatic resend exists for these states: the offline queue in offlineSync.ts has no live
+// caller after full prepare. A status message never promises a later sync; it says what stays on
+// this device and that sync is pending (#1291 holds the durable outbox design).
+export const DATABASE_STATUS_MESSAGES = Object.freeze({
+  unavailable: 'Banco indisponível. Dados deste dispositivo continuam aqui; sincronização pendente.',
+  unavailableSignedOut: 'Banco indisponível e sem login. Dados deste dispositivo ficam só aqui.',
+});
+
 function localDatabaseStatus(message = 'Sessão offline/local ativa. Faça login para sincronizar com o banco em nuvem.', health: Partial<DatabaseStatus> = {}): DatabaseStatus {
   return { ...health, ok: Boolean(health.connected), connected: Boolean(health.connected), databaseConfigured: Boolean(health.databaseConfigured ?? health.configured), localOnly: true, message };
 }
@@ -93,7 +106,7 @@ export async function getDatabaseStatus(): Promise<DatabaseStatus> {
   } catch {}
   if (!hasCrewCheckAuthToken()) {
     return localDatabaseStatus(
-      health.connected ? 'Banco principal disponível. Faça login para sincronizar esta conta.' : 'Modo local protegido ativo. A sincronização será retomada quando o banco voltar.',
+      health.connected ? 'Banco principal disponível. Faça login para sincronizar esta conta.' : DATABASE_STATUS_MESSAGES.unavailableSignedOut,
       { ...health, databaseConfigured: Boolean(health.configured) }
     );
   }
@@ -103,7 +116,7 @@ export async function getDatabaseStatus(): Promise<DatabaseStatus> {
   } catch (error: any) {
     const code = String(error?.code || error?.payload?.code || '').toUpperCase();
     if (code === 'AUTH_REQUIRED' || error?.status === 401) return localDatabaseStatus('Login expirado. Histórico local ativo; entre novamente para sincronizar.', health);
-    return localDatabaseStatus(health.message || 'Banco temporariamente indisponível. O histórico local permanece ativo e será sincronizado depois.', health);
+    return localDatabaseStatus(health.message || DATABASE_STATUS_MESSAGES.unavailable, health);
   }
 }
 
@@ -119,31 +132,54 @@ function normalizeSingleActiveSummary(items: SavedRosterSummary[]): SavedRosterS
   });
 }
 
-export async function listSavedRosters(limit = 72): Promise<SavedRosterSummary[]> {
-  const local = getLocalRosterSummaries(limit);
+export async function listSavedRosters(limit = 72, strictHistory = false, options: { preserveRevisions?: boolean; onUnavailable?: () => void } = {}): Promise<SavedRosterSummary[]> {
+  const session = captureRosterReadSession();
+  const assertListSession = () => {
+    if (!session.isCurrent()) throw Object.assign(new Error('A sessão mudou durante a leitura do histórico.'), { code: 'STALE_SESSION' });
+  };
+  const local = getLocalRosterSummaries(limit, options.preserveRevisions);
+  assertListSession();
   if (!hasCrewCheckAuthToken()) return normalizeSingleActiveSummary(local);
   try {
+    assertListSession();
     const payload = await jsonFetch<{ ok: boolean; rosters: SavedRosterSummary[] }>(`/api/rosters?limit=${limit}&manager=1`);
+    assertListSession();
+    if (strictHistory && (!payload.ok || !Array.isArray(payload.rosters))) throw new Error('Resposta de histórico inválida.');
+    if (!payload.ok || !Array.isArray(payload.rosters)) {
+      options.onUnavailable?.();
+      assertListSession();
+      return normalizeSingleActiveSummary(local);
+    }
     let online = payload.rosters || [];
-    if (!online.some((item) => item.isActive)) {
+    if (!strictHistory && !online.some((item) => item.isActive)) {
       try {
+        assertListSession();
         const active = await jsonFetch<{ ok: boolean; roster?: SavedRosterSummary | null }>(`/api/rosters/active`, { cache: 'no-store' });
+        assertListSession();
         if (active?.roster?.id) online = [active.roster, ...online];
       } catch {
+        assertListSession();
         // Alguns backends antigos ainda não expõem /active; o histórico local cobre o iOS.
       }
     }
+    assertListSession();
     const seen = new Set<string>();
     const merged: SavedRosterSummary[] = [];
     for (const item of [...online, ...local]) {
-      const key = item.checksum || `${item.year || ''}:${item.month || ''}:${item.crewId || item.crewName || item.id}`;
+      const key = options.preserveRevisions ? `${item.id}:${item.createdAt}:${item.checksum || ''}` : item.checksum || `${item.year || ''}:${item.month || ''}:${item.crewId || item.crewName || item.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
       merged.push(item);
     }
     const sorted = merged.sort((a, b) => Number(Boolean(b.isActive)) - Number(Boolean(a.isActive)) || String(b.year || 0).localeCompare(String(a.year || 0)) || Number(b.month || 0) - Number(a.month || 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, limit);
     return normalizeSingleActiveSummary(sorted);
-  } catch {
+  } catch (error) {
+    assertListSession();
+    if (strictHistory) throw error;
+    // Opt-in read status: preserve local history without presenting an offline
+    // fallback as a successful remote inventory. Never expose transport payloads.
+    options.onUnavailable?.();
+    assertListSession();
     return normalizeSingleActiveSummary(local);
   }
 }
@@ -155,7 +191,12 @@ function estimateBase64Bytes(value?: string | null): number {
   return raw ? Math.floor(raw.length * 3 / 4) : 0;
 }
 
-function trimHeavyRosterBackupPayload<T extends SaveRosterPayload>(payload: T): T {
+// The saved copy keeps no source text: what only that text proves goes to each day first.
+const withPublishedEvidence = (roster: CrewRoster): CrewRoster => keepPublishedRestWindows(withRosterClockBasis(roster));
+
+function trimHeavyRosterBackupPayload<T extends SaveRosterPayload>(source: T): T {
+  // Also covers copies this device read before the clocks had a field of their own.
+  const payload = { ...source, roster: withPublishedEvidence(source.roster) };
   const declaredSize = Number(payload.sourceFileSize || 0) || 0;
   const estimatedSize = estimateBase64Bytes(payload.sourceFileDataBase64);
   const effectiveSize = Math.max(declaredSize, estimatedSize);
@@ -172,6 +213,77 @@ export async function saveRosterAnalysis(payload: SaveRosterPayload): Promise<Sa
     body: JSON.stringify(onlinePayload),
   });
   return result.roster;
+}
+
+/**
+ * Sends the imports this device could not confirm on the account, on the person's request.
+ * Each POST makes its roster the account's active one, so months go oldest import first and
+ * the roster on screen goes last. A month the account received again later is never replaced.
+ * The device history is not rewritten: a late upload is not a new import.
+ */
+export async function sendPendingRosters(current: CrewRoster): Promise<{ sent: number; newerOnAccount: number; remaining: number }> {
+  const session = captureRosterReadSession();
+  const assertSession = () => {
+    if (!session.isCurrent()) throw Object.assign(new Error('A conta mudou durante o envio da escala.'), { code: 'STALE_SESSION' });
+  };
+  const key = pendingAccountRosterKey();
+  const pending = readPendingAccountRosters(key).sort((a, b) => a.savedAt.localeCompare(b.savedAt));
+  const result = { sent: 0, newerOnAccount: 0, remaining: pending.length };
+  if (!pending.length || !hasCrewCheckAuthToken()) return result;
+
+  const periodOf = (roster: CrewRoster) => ({ crew: crewIdentityToken(roster), year: Number(roster.year), month: Number(roster.month) });
+  const same = (a: ReturnType<typeof periodOf>, b: ReturnType<typeof periodOf>) => a.crew === b.crew && a.year === b.year && a.month === b.month;
+  const post = async (payload: SaveRosterPayload) => {
+    const response = await jsonFetch<{ ok: boolean }>('/api/rosters', { method: 'POST', body: JSON.stringify(payload) });
+    assertSession();
+    if (!response?.ok) throw new Error('Envio da escala não confirmado.');
+  };
+  const payloadOf = (item: LocalHistoryItem): SaveRosterPayload => ({ roster: withPublishedEvidence(item.roster), compliance: item.compliance, gym: item.gym, sourceFileName: item.sourceFileName });
+
+  let onAccount: SavedRosterSummary[];
+  try {
+    const listed = await jsonFetch<{ ok: boolean; rosters: SavedRosterSummary[] }>('/api/rosters?limit=72&manager=1', { cache: 'no-store' });
+    assertSession();
+    if (!listed?.ok || !Array.isArray(listed.rosters)) return result;
+    onAccount = listed.rosters;
+  } catch {
+    assertSession();
+    return result;
+  }
+
+  const history = readLocalHistory();
+  const onScreen = periodOf(current);
+  let replacedActive = false;
+  for (const item of [...pending.filter((entry) => !same(entry, onScreen)), ...pending.filter((entry) => same(entry, onScreen))]) {
+    const saved = history.find((entry) => same(periodOf(entry.roster), item));
+    const newer = onAccount.find((entry) => crewIdentityToken(entry) === item.crew && Number(entry.year) === item.year
+      && Number(entry.month) === item.month && (rosterImportInstant(entry.createdAt) ?? 0) > Date.parse(item.savedAt));
+    if (saved && newer) {
+      // Either another device imported this month later, or this very upload arrived and only its answer was lost.
+      const remote = (await openSavedRoster(newer.id, newer).catch(() => null))?.roster;
+      assertSession();
+      if (!remote) break;
+      if (rosterContainsPublication(remote, saved.roster) && rosterContainsPublication(saved.roster, remote)) result.sent += 1;
+      else result.newerOnAccount += 1;
+    } else if (saved) {
+      try {
+        await post(payloadOf(saved));
+      } catch {
+        assertSession();
+        break;
+      }
+      result.sent += 1;
+      replacedActive = !same(item, onScreen);
+    }
+    clearPendingAccountRoster(item, key);
+    result.remaining -= 1;
+  }
+  if (replacedActive && current.days?.length) {
+    // Another month was sent last and is now active on the account: put the one in use back.
+    const saved = history.find((entry) => same(periodOf(entry.roster), onScreen));
+    if (saved) await post(payloadOf(saved)).catch(() => assertSession());
+  }
+  return result;
 }
 
 function assertExpectedRosterPeriod(roster: CrewRoster, expected?: Pick<SavedRosterSummary, 'year' | 'month'>): void {
@@ -209,6 +321,10 @@ function assertExpectedRosterCrew(roster: CrewRoster, expected?: Pick<SavedRoste
 }
 
 export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSummary, 'year' | 'month' | 'crewId' | 'crewName'>): Promise<{ roster: CrewRoster; compliance: ComplianceResult; gym: GymRecommendation[] }> {
+  const session = captureRosterReadSession();
+  const assertReadSession = () => {
+    if (!session.isCurrent()) throw Object.assign(new Error('A sessão mudou durante a leitura da escala.'), { code: 'STALE_SESSION' });
+  };
   const local = findLocalRoster(id, expected);
   if (id.startsWith('local-') || id.startsWith('offline-')) {
     if (local) {
@@ -237,14 +353,17 @@ export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSum
 
   let lastError: unknown = null;
   for (const endpoint of attempts) {
+    assertReadSession();
     try {
       const payload = await jsonFetch<{ ok: boolean; data: { roster: CrewRoster; compliance: ComplianceResult; gym: GymRecommendation[] } }>(endpoint);
+      assertReadSession();
       if (payload?.data?.roster?.days?.length) {
         assertExpectedRosterPeriod(payload.data.roster, expected);
         assertExpectedRosterCrew(payload.data.roster, expected);
         return payload.data;
       }
     } catch (error) {
+      assertReadSession();
       if ((error as any)?.code === 'ROSTER_PERIOD_MISMATCH') throw error;
       // An identity mismatch is a wrong-crew answer, never a reason to keep trying
       // the next endpoint and fall back to whatever the device happens to hold.
@@ -253,6 +372,7 @@ export async function openSavedRoster(id: string, expected?: Pick<SavedRosterSum
     }
   }
 
+  assertReadSession();
   if (local) {
     assertExpectedRosterPeriod(local.roster, expected);
     assertExpectedRosterCrew(local.roster, expected);
@@ -469,7 +589,7 @@ export interface StoredPeriodStats {
   gymAvoidDays: number;
   heavyDays: number;
   score: number;
-  intensityScore: number;
+  intensityScore: number | null;
   alertsCount: number;
   criticalAlertsCount: number;
 }
@@ -481,7 +601,7 @@ export interface StoredStatsBlock {
     firstPeriod: string | null;
     lastPeriod: string | null;
     avgScore: number;
-    avgIntensity: number;
+    avgIntensity: number | null;
     avgAlerts: number;
     avgCriticalAlerts: number;
     avgFlightSegments: number;
@@ -511,7 +631,7 @@ export async function getStoredStats(): Promise<StoredStatsResponse> {
 
 const LEGACY_LOCAL_HISTORY_KEY = 'crewcheck_local_history_v1';
 
-function localHistoryKey(): string {
+export function localHistoryKey(): string {
   try {
     const user = getStoredUser();
     const raw = String(user?.id || user?.email || 'anon').trim().toLowerCase();
@@ -583,7 +703,7 @@ function normalizeLocalHistoryItem(raw: any, index = 0): LocalHistoryItem | null
   };
 }
 
-function readLocalHistory(): LocalHistoryItem[] {
+function readLocalHistory(preserveRevisions = false, requireTimestamps = false): LocalHistoryItem[] {
   const seen = new Set<string>();
   const items: LocalHistoryItem[] = [];
   for (const key of localHistoryKeys()) {
@@ -593,9 +713,10 @@ function readLocalHistory(): LocalHistoryItem[] {
       const parsed = JSON.parse(raw);
       const list = Array.isArray(parsed) ? parsed : [parsed];
       list.forEach((entry, index) => {
+        if (requireTimestamps && !Number.isFinite(Date.parse(entry?.createdAt || entry?.updatedAt || ''))) return;
         const item = normalizeLocalHistoryItem(entry, index);
         if (!item) return;
-        const dedupe = item.checksum || periodHistoryKey(item);
+        const dedupe = preserveRevisions ? `${item.id}:${item.createdAt}` : item.checksum || periodHistoryKey(item);
         if (seen.has(dedupe)) return;
         seen.add(dedupe);
         items.push(item);
@@ -613,7 +734,7 @@ function readLocalHistory(): LocalHistoryItem[] {
 // caller actually asked for, and fail closed when it is not there: returning "some
 // entry with that id" is how one crew member's roster reached another's session.
 function localRosterCandidates(id: string): LocalHistoryItem[] {
-  return readLocalHistory().filter((item) => item.id === id || item.checksum === id);
+  return readLocalHistory(true).filter((item) => item.id === id || item.checksum === id);
 }
 
 function findLocalRoster(id: string, expected?: Pick<SavedRosterSummary, 'crewId' | 'crewName'> | null): LocalHistoryItem | null {
@@ -722,12 +843,12 @@ function readLocalActiveRosterSnapshot(): LocalHistoryItem | null {
   return readLocalActiveRosterSnapshots()[0] || null;
 }
 
-function getLocalRosterSummaries(limit: number): SavedRosterSummary[] {
+function getLocalRosterSummaries(limit: number, preserveRevisions = false): SavedRosterSummary[] {
   const seen = new Set<string>();
   const activeSnapshots = readLocalActiveRosterSnapshots();
-  const sourceItems = [...activeSnapshots, ...readLocalHistory()];
+  const sourceItems = preserveRevisions ? readLocalHistory(true, true) : [...activeSnapshots, ...readLocalHistory()];
   const unique = sourceItems.filter((item) => {
-    const key = periodHistoryKey(item);
+    const key = preserveRevisions ? `${item.id}:${item.createdAt}` : periodHistoryKey(item);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -744,7 +865,8 @@ function getLocalRosterSummaries(limit: number): SavedRosterSummary[] {
     month: Number(item.roster.month) || null,
     sourceFileName: item.sourceFileName || null,
     score: Number(item.compliance?.score ?? 0),
-    intensityScore: Number(item.compliance?.loadAnalysis?.intensityScore ?? 0),
+    // null = indeterminate load (every measurable day pending), never a confirmed 0.
+    intensityScore: item.compliance?.loadAnalysis?.intensityScore === null ? null : Number(item.compliance?.loadAnalysis?.intensityScore ?? 0),
     alertsCount: Array.isArray(item.compliance?.alerts) ? item.compliance.alerts.filter(isActionableComplianceAlert).length : 0,
     criticalAlertsCount: Array.isArray(item.compliance?.alerts) ? item.compliance.alerts.filter((a: any) => a?.severity === 'error').length : 0,
     checksum: item.checksum,
@@ -794,6 +916,8 @@ function crewIdentityToken(source: CrewIdentitySource | null | undefined): strin
   return name ? `NAME:${name}` : '';
 }
 
+export { crewIdentityToken as financialRosterCrewIdentity };
+
 function periodHistoryKey(item: LocalHistoryItem): string {
   // P0_580_HISTORY_CREW_IDENTITY_GUARD: a placeholder crewId must never collapse
   // different crew members into the same nominal-period history slot. Prefer a
@@ -834,7 +958,7 @@ function buildLocalStoredStats(): StoredStatsResponse {
       gymAvoidDays: gym.filter((g: any) => g.priority === 'avoid' || g.priority === 'low').length,
       heavyDays: compliance?.loadAnalysis?.hardestDays?.length || 0,
       score: Number(compliance?.score ?? 0),
-      intensityScore: Number(compliance?.loadAnalysis?.intensityScore ?? 0),
+      intensityScore: compliance?.loadAnalysis?.intensityScore === null ? null : Number(compliance?.loadAnalysis?.intensityScore ?? 0),
       alertsCount: alerts.length,
       criticalAlertsCount: alerts.filter((a: any) => a?.severity === 'error').length,
     };
@@ -855,13 +979,14 @@ function buildLocalStoredStats(): StoredStatsResponse {
 }
 
 function summarizePeriods(periods: StoredPeriodStats[]): StoredStatsBlock['summary'] {
-  const avg = (selector: (item: StoredPeriodStats) => number) => periods.length ? Math.round(periods.reduce((sum, item) => sum + selector(item), 0) / periods.length) : 0;
+  const avg = (selector: (item: StoredPeriodStats) => number, items = periods) => items.length ? Math.round(items.reduce((sum, item) => sum + selector(item), 0) / items.length) : 0;
   return {
     rostersCount: periods.length,
     firstPeriod: periods[0]?.period || null,
     lastPeriod: periods[periods.length - 1]?.period || null,
     avgScore: avg((p) => p.score),
-    avgIntensity: avg((p) => p.intensityScore),
+    // Periods with an indeterminate load stay out; none known -> null, not 0.
+    avgIntensity: periods.some((p) => p.intensityScore !== null) ? avg((p) => p.intensityScore ?? 0, periods.filter((p) => p.intensityScore !== null)) : null,
     avgAlerts: avg((p) => p.alertsCount),
     avgCriticalAlerts: avg((p) => p.criticalAlertsCount),
     avgFlightSegments: avg((p) => p.flightSegments),

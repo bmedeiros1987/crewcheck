@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronUp, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { getStoredUser } from '@/lib/authClient';
@@ -23,10 +24,10 @@ export type HomeLayoutSlot = {
 };
 
 const modeCopy: Record<HomeMode, { label: string; detail: string }> = {
+  'roster-mixed': { label: 'Escala e atalhos', detail: 'Consulta rápida da escala e seus atalhos na mesma tela.' },
   roster: { label: 'Escala rápida', detail: 'Consulte o dia e abra a atividade na escala detalhada.' },
   shortcuts: { label: 'Atalhos', detail: 'Seus atalhos fixados e mais usados, com alertas essenciais.' },
-  'roster-mixed': { label: 'Escala e atalhos', detail: 'Consulta rápida da escala e seus atalhos na mesma tela.' },
-  standard: { label: 'Padrão CrewCheck', detail: 'Resumo e ações na ordem recomendada.' },
+  standard: { label: 'Resumo completo', detail: 'Resumo e ações na ordem recomendada.' },
   personalized: { label: 'Personalizada', detail: 'Seus atalhos primeiro, com a programação e os alertas.' },
   mixed: { label: 'Mista', detail: 'Essenciais CrewCheck com seus favoritos.' },
 };
@@ -35,7 +36,7 @@ function copyPreference(value: HomeLayoutPreference): HomeLayoutPreference {
   return { ...value, order: [...value.order], visible: [...value.visible] };
 }
 
-export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster, editorOnly = false }: { slots: HomeLayoutSlot[]; standardContent?: ReactNode; shortcuts?: ReactNode; quickRoster?: ReactNode; editorOnly?: boolean }) {
+export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster, departure, editorOnly = false, onSaved }: { onSaved?: () => void; departure?: ReactNode; slots: HomeLayoutSlot[]; standardContent?: ReactNode; shortcuts?: ReactNode; quickRoster?: ReactNode; editorOnly?: boolean }) {
   const accountId = (() => { try { return getStoredUser()?.id || null; } catch { return null; } })();
   const [saved, setSaved] = useState(() => readHomeLayout(window.localStorage, accountId));
   const [draft, setDraft] = useState(() => copyPreference(saved));
@@ -113,6 +114,8 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
     setEditing(editorOnly);
     window.dispatchEvent(new Event("crewcheck:personalization"));
     setStatus('Preferência salva nesta conta e neste dispositivo.');
+    window.dispatchEvent(new Event('crewcheck:home-layout-saved'));
+    onSaved?.();
   }
 
   function restore() {
@@ -125,20 +128,22 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
     setDraft(copyPreference(next));
     setEditing(editorOnly);
     window.dispatchEvent(new Event("crewcheck:personalization"));
-    setStatus('Padrão CrewCheck restaurado.');
+    setStatus(`Início padrão restaurado: ${modeCopy[DEFAULT_HOME_LAYOUT.mode].label}.`);
   }
 
+  const editorHeading = <header className="cc-home-editor-fixed-heading"><div><small>PRÉVIA E PREFERÊNCIAS</small><h2 id="cc-home-layout-editor-title">Como você quer começar?</h2></div>{!editorOnly && <button type="button" className="icon" onClick={cancel} aria-label="Cancelar personalização"><X/></button>}</header>;
+  const headingHost = editorOnly ? document.getElementById('cc-menu-fixed-heading') : null;
   return <section className="cc-home-layout" data-home-mode={preference.mode} data-home-preview={editing ? 'true' : 'false'}>
     <header className="cc-home-layout-heading">
-      <div><small>INÍCIO</small><strong>{modeCopy[preference.mode].label}</strong><span>{modeCopy[preference.mode].detail}</span></div>
-      <button type="button" ref={personalizeRef} onClick={beginEdit}><SlidersHorizontal aria-hidden="true"/> Personalizar início</button>
+      <div><strong>{modeCopy[preference.mode].label}</strong></div>
+      <button type="button" ref={personalizeRef} className="cc-home-personalize" aria-label="Personalizar início" title="Personalizar início" onClick={beginEdit}><SlidersHorizontal aria-hidden="true"/></button>
     </header>
 
     {editing && <section className="cc-home-layout-editor" aria-labelledby="cc-home-layout-editor-title">
-      <header><div><small>PRÉVIA E PREFERÊNCIAS</small><h2 id="cc-home-layout-editor-title">Como você quer começar?</h2></div>{!editorOnly && <button type="button" className="icon" onClick={cancel} aria-label="Cancelar personalização"><X/></button>}</header>
+      {headingHost ? createPortal(editorHeading, headingHost) : editorHeading}
       <div className="cc-home-mode-options" role="radiogroup" aria-label="Modo da tela inicial">
         {(Object.keys(modeCopy) as HomeMode[]).map((mode) => <button key={mode} type="button" role="radio" ref={(element) => { if (element) radioRefs.current[mode] = element; }} tabIndex={draft.mode === mode ? 0 : -1} onKeyDown={(event) => selectWithKeyboard(event, mode)} aria-checked={draft.mode === mode} data-active={draft.mode === mode ? 'true' : 'false'} onClick={() => setDraft((current) => ({ ...current, mode }))}>
-          <span>{draft.mode === mode && <Check aria-hidden="true"/>}</span><b>{modeCopy[mode].label}</b><small>{modeCopy[mode].detail}</small>
+          <span>{draft.mode === mode && <Check aria-hidden="true"/>}</span><b>{modeCopy[mode].label}{mode === DEFAULT_HOME_LAYOUT.mode && <em className="cc-home-mode-default">Padrão</em>}</b><small>{modeCopy[mode].detail}</small>
         </button>)}
       </div>
       {draft.mode === 'personalized' && <div className="cc-home-slot-editor">
@@ -153,11 +158,12 @@ export function HomeLayoutShell({ slots, standardContent, shortcuts, quickRoster
           </article>;
         })}
       </div>}
-      <footer><button type="button" onClick={restore}><RotateCcw/> Restaurar padrão</button><span/><button type="button" onClick={cancel}>Cancelar</button><button type="button" className="primary" onClick={save}><Check/> Salvar</button></footer>
+      <footer className="cc-home-editor-actions"><button type="button" className="primary" onClick={save}><Check aria-hidden="true"/> Salvar</button><button type="button" onClick={cancel}><X aria-hidden="true"/> Cancelar</button><button type="button" className="restore" onClick={restore}><RotateCcw aria-hidden="true"/> Restaurar padrão</button></footer>
     </section>}
 
     <p className="cc-home-layout-status" role="status" aria-live="polite">{status}</p>
     <div className="cc-home-layout-content">
+      {departure}
       {(preference.mode === 'personalized' || preference.mode === 'shortcuts') && shortcuts}
       {preference.mode === 'shortcuts' ? <>{['summary', 'limits'].map(id => <div key={id} data-home-slot={id}>{slotById.get(id as HomeSlotId)?.content}</div>)}</>
         : (preference.mode === 'roster' || preference.mode === 'roster-mixed') && quickRoster
