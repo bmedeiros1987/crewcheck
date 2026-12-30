@@ -640,6 +640,21 @@ test('Settings return: sample Android permission without replacing, revoking or 
   assert.equal((await h.probe({due:'second'})).attempts,1);
 });
 
+test('Settings return: a clock moved back offers revalidation instead of a dead end', async t => {
+  const h = await open(t);
+  await h.program();
+  h.w.Date.now = () => 1900000000000 - 2000;
+  h.returnFromSettings();
+  await h.until(() => h.button('Validar sessão deste aparelho'), 'no way to recover the access');
+  assert.equal(Boolean(h.button(confirm)), false);
+  assert.equal(h.button(cancel).disabled, false);
+  h.button('Validar sessão deste aparelho').click();
+  await h.until(() => h.button(confirm)?.disabled === false, 'revalidation did not restore access');
+  assert.equal(Boolean(h.button('Validar sessão deste aparelho')), false);
+  assert.equal(h.calls.some(c => ['cancel', 'revoke'].includes(c.action)), false);
+  assert.equal((await h.probe()).states[first], 'scheduled');
+});
+
 test('Settings return: a delayed grant from the previous stay cannot enable another stay', async t => {
   const h = await open(t);
   h.holdPermissions(true);

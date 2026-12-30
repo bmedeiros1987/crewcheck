@@ -111,7 +111,7 @@ export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, 
     {nativeTestReady && !cancelled && !cancelling && blocked && <p role="status">
       {nativePermission === 'checking' ? 'Verificando o acesso do despertador…' : nativePermission === 'denied'
         ? 'Acesso indisponível. Confira as notificações, o canal do despertador e Alarmes e lembretes nas Configurações do Android.'
-        : 'Não foi possível verificar o acesso do despertador. Volte das Configurações para tentar de novo.'}
+        : 'Não foi possível verificar o acesso do despertador. Valide a sessão deste aparelho para tentar de novo.'}
     </p>}
     {nativeTestReady && !cancelled && !cancelling && !blocked && calculated.action === 'calculated' && calculated.scheduledAt && calculated.hotelReportAt &&
       <button type="button" disabled={calculated.eligible !== true} onClick={program}>Confirmar tentativa de notificação neste aparelho</button>}
