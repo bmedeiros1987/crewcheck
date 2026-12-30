@@ -14,6 +14,7 @@ assert(links,'shipping CSS required');
 fs.writeFileSync(path.join(output,'index.html'),'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+links+'<link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>');
 const server=http.createServer((req,res)=>{
   const pathname=new URL(req.url,'http://local').pathname;
+  if(pathname==='/neutral'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><title>Neutral test page</title>');return;}
   const file=pathname==='/'?path.join(output,'index.html'):pathname==='/fixture.js'?path.join(output,'app.js'):pathname==='/fixture.css'?path.join(output,'app.css'):path.join(process.cwd(),'dist',pathname);
   if (!file.startsWith(process.cwd())||!fs.existsSync(file)){res.writeHead(404).end();return;}
   res.setHeader('Content-Type',file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'text/html; charset=utf-8');res.end(fs.readFileSync(file));
@@ -61,26 +62,52 @@ try {
     assert.equal(await readState(),3);assert.equal(await pending.count(),1);
     assert.equal(await pending.locator('details').count(),1);
     assert.deepEqual(await page.evaluate(()=>window.inbox.reviews()),[]);
-    // Reload, same session. Receipts remain, but no title/date/credential or regulatory record was written.
-    await page.reload({waitUntil:'networkidle'});await group.waitFor();await assertCount('0 Não lidos');
-    const receipt=await page.evaluate(()=>({data:sessionStorage.getItem('crewcheck:alert-read:v1'),local:localStorage.getItem('crewcheck:alert-read:v1')}));
-    assert.equal(receipt.local,null);const parsed=JSON.parse(receipt.data);assert.deepEqual(Object.keys(parsed).sort(),['keys','owner']);assert.equal(parsed.keys.length,3);
-    assert.ok(parsed.keys.every(key=>/^[0-9a-f]{16}:[0-9a-f]{16}$/.test(key)));
-    assert.doesNotMatch(receipt.data,/sintético|2020|2099|synthetic-session/i);
-    await page.evaluate(()=>window.inbox.revise());await assertCount('1 Não lidos');
+    // Neither browser storage receives a reading receipt. Profile-only refresh
+    // keeps the current document's receipts, but invalidates older callbacks.
+    assert.deepEqual(await page.evaluate(()=>({data:sessionStorage.getItem('crewcheck:alert-read:v1'),local:localStorage.getItem('crewcheck:alert-read:v1')})),{data:null,local:null});
+    await page.evaluate(()=>{window.stale=window.inbox.stale();window.inbox.profileRefresh();});
+    await assertCount('0 Não lidos');assert.equal(await page.evaluate(()=>window.stale()),false);
+    await page.evaluate(()=>window.inbox.revise());await assertCount('1 Não lidos'); // Coded alert changed only its title.
     await all().click();await assertCount('0 Não lidos');
-    // Select all (including a read row) and clear by toolbar; no writes.
+    assert.match(await page.locator('.cc-alert-center').innerText(),/Marcado como lido nesta janela/);
     await page.getByRole('button',{name:'Selecionar todos',exact:true}).click();
     assert.equal(await page.locator('.cc-alert-select input:checked').count(),3);
     await page.getByRole('button',{name:'Limpar seleção',exact:true}).first().click();
     assert.equal(await page.locator('.cc-alert-select input:checked').count(),0);
+    // A restored document must not keep receipts or old selections/callbacks.
+    await page.getByRole('button',{name:'Selecionar todos',exact:true}).click();
+    assert.equal(await page.locator('.cc-alert-select input:checked').count(),3);
+    await page.evaluate(()=>{window.stale=window.inbox.stale();window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));});
+    await assertCount('3 Não lidos');assert.equal(await page.evaluate(()=>window.stale()),false);
+    assert.equal(await page.locator('.cc-alert-select input:checked').count(),0);
+    assert.doesNotMatch(await page.locator('.cc-alert-center').innerText(),/Marcado como lido nesta janela/);
+    await all().click();await assertCount('0 Não lidos');
+    // Backgrounding also ends the visible-document lifetime even if a browser
+    // misses an auth event while frozen. This synthetic visibility event covers
+    // the mobile case not necessarily reproduced by headless tab switching.
+    const visibilityStale=await page.evaluate(()=>{const stale=window.inbox.stale();Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'});document.dispatchEvent(new Event('visibilitychange'));const denied=!stale();delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));return denied;});
+    assert.equal(visibilityStale,true);await assertCount('3 Não lidos');
+    await all().click();await assertCount('0 Não lidos');
+    // Same-session refresh intentionally starts fresh: no unique server login ID.
+    await page.reload({waitUntil:'networkidle'});await group.waitFor();await assertCount('3 Não lidos');
+    await all().click();await assertCount('0 Não lidos');
+    // Actual navigation to a page without application listeners. In another tab,
+    // log out/relogin with exactly the same token and account; restore original.
+    // Seed old pre-release record to prove it is never restored.
+    await page.evaluate(()=>window.inbox.legacy());
+    await page.goto(origin+'/neutral',{waitUntil:'networkidle'});
+    const other=await context.newPage();await other.goto(origin+'/neutral',{waitUntil:'networkidle'});
+    const identical=await other.evaluate(()=>{const token=localStorage.getItem('crewcheck_auth_token'),user=localStorage.getItem('crewcheck_auth_user');localStorage.removeItem('crewcheck_auth_token');localStorage.removeItem('crewcheck_auth_user');localStorage.setItem('crewcheck_auth_token',token);localStorage.setItem('crewcheck_auth_user',user);return token===localStorage.getItem('crewcheck_auth_token')&&user===localStorage.getItem('crewcheck_auth_user');});
+    assert.equal(identical,true);await other.close();
+    await page.goto(origin,{waitUntil:'networkidle'});await group.waitFor();await assertCount('3 Não lidos');
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('crewcheck:alert-read:v1')),null);
+    await all().click();await assertCount('0 Não lidos');
     await page.evaluate(()=>{window.stale=window.inbox.stale();window.inbox.switch('synthetic-b');});
     await assertCount('3 Não lidos');assert.equal(await page.evaluate(()=>window.stale()),false);
     await page.evaluate(()=>window.inbox.switch('synthetic-a'));await assertCount('3 Não lidos');
-    // Blocked receipt storage fails closed; neither content nor review changes.
-    await page.evaluate(()=>{const original=Storage.prototype.setItem;window.restoreSet=()=>{Storage.prototype.setItem=original;};Storage.prototype.setItem=function(key,value){if(key==='crewcheck:alert-read:v1')throw Error('synthetic blocked');return original.call(this,key,value);};});
-    await all().click();await assertCount('3 Não lidos');assert.match(await page.locator('.cc-alert-center').innerText(),/Não foi possível salvar/);
-    await page.evaluate(()=>window.restoreSet());
+    // Failed credential-storage reads deny existing callbacks, not the analysis.
+    const failed=await page.evaluate(()=>{const stale=window.inbox.stale(),original=Storage.prototype.getItem;Storage.prototype.getItem=function(key){if(key==='crewcheck_auth_token')throw Error('synthetic blocked');return original.call(this,key);};try{return stale();}finally{Storage.prototype.getItem=original;}});
+    assert.equal(failed,false);await assertCount('3 Não lidos');
     await all().click();await assertCount('0 Não lidos');assert.equal(await cards.count(),2);assert.equal(await pending.count(),1);
     assert.deepEqual(await page.evaluate(()=>window.inbox.reviews()),[]);
     const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
@@ -91,4 +118,4 @@ try {
     results.push({width,theme,scale,passed:true});await context.close();
   }
 } finally {await browser.close();server.close();}
-console.log('PASS alert reading, individual/selection/all, pending and critical remain, version, same-session reload, account fence, storage failure, layout '+JSON.stringify(results));
+console.log('PASS alert reading, individual/selection/all, pending and critical remain, version, no persistent receipt, profile refresh, title revision, same-token missed-event navigation, same-session reload reset, account fence, failed credential read, layout '+JSON.stringify(results));

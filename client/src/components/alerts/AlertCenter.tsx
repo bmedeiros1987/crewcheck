@@ -34,7 +34,7 @@ export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysi
   const receipts = readAlertReads(readScope);
   const selectable = [...items.filter(item => !isGroundAlertIgnored(item.identity)), ...pendingItems];
   const selectableKeys = new Set(selectable.map(item => alertReadKey(item.identity, item.alert)));
-  const selectionScope = readScope ? owner + ':' + alertRosterVersion(roster) : '';
+  const selectionScope = readScope ? owner + ':' + readScope.epoch + ':' + alertRosterVersion(roster) : '';
   const chosen = new Set(selection.scope === selectionScope && selectionScope ? selection.keys.filter(key => selectableKeys.has(key)) : []);
   const unreadKeys = [...selectableKeys].filter(key => !receipts.has(key));
   const selectableUnread = unreadKeys.filter(key => chosen.has(key));
@@ -55,7 +55,7 @@ export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysi
     const allowed = keys.filter(key => selectableKeys.has(key) && !receipts.has(key));
     if (!allowed.length) return;
     const saved = saveAlertReads(readScope, allowed);
-    setStatus(saved ? copy.stored : copy.failed);
+    setStatus(saved ? copy.readStored : copy.failed);
     if (saved) clearSelection();
   }
   function readLabel(item: typeof items[number]) {
@@ -75,13 +75,14 @@ export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysi
     window.addEventListener('crewcheck:set-view', focusTarget);
     window.addEventListener(GROUND_DISPOSITION_EVENT, sync);
     window.addEventListener('storage', sync);
-    window.addEventListener(ALERT_READ_EVENT, sync);
+    const readSync = () => { setStatus(''); sync(); };
+    window.addEventListener(ALERT_READ_EVENT, readSync);
     const resetSelection = () => { clearSelection(); setStatus(''); sync(); };
     const accounts = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
     for (const name of accounts) window.addEventListener(name, resetSelection);
-    const storageAccount = (event: StorageEvent) => { if (!event.key || ['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key)) resetSelection(); };
+    const storageAccount = (event: StorageEvent) => { if (!event.key || event.key === 'crewcheck_auth_token') resetSelection(); else if (event.key === 'crewcheck_auth_user') sync(); };
     window.addEventListener('storage', storageAccount);
-    return () => { window.removeEventListener('crewcheck:set-view', focusTarget); window.removeEventListener(GROUND_DISPOSITION_EVENT, sync); window.removeEventListener('storage', sync); window.removeEventListener(ALERT_READ_EVENT, sync); for (const name of accounts) window.removeEventListener(name, resetSelection); window.removeEventListener('storage', storageAccount); };
+    return () => { window.removeEventListener('crewcheck:set-view', focusTarget); window.removeEventListener(GROUND_DISPOSITION_EVENT, sync); window.removeEventListener('storage', sync); window.removeEventListener(ALERT_READ_EVENT, readSync); for (const name of accounts) window.removeEventListener(name, resetSelection); window.removeEventListener('storage', storageAccount); };
   }, []);
   useEffect(() => { if (currentTarget) { const element = pendingTargetRef.current || targetRef.current; element?.focus({ preventScroll: true }); element?.scrollIntoView({ block: 'center' }); } }, [target?.alertOccurrence, target?.alertVersion, currentTarget?.identity.occurrence, currentTarget?.identity.version]);
   function mark(item: typeof items[number]) {
