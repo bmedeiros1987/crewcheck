@@ -1,20 +1,8 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import ts from 'typescript';
+import { loadClientModules } from './lib/ts-module-harness.mjs';
 
-const source = fs.readFileSync('client/src/lib/canonicalRoster.ts', 'utf8');
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
-const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-canonical-period-'));
-const tempFile = path.join(tempDir, 'canonicalRoster.cjs');
-fs.writeFileSync(tempFile, compiled);
-// canonicalRoster imports ./rosterContinuity at runtime; emit it beside the module under test.
-fs.writeFileSync(path.join(tempDir, 'rosterContinuity.js'), ts.transpileModule(
-  fs.readFileSync('client/src/lib/rosterContinuity.ts', 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText);
-const require = createRequire(import.meta.url);
-const { normalizeRosterDays } = require(tempFile);
+const modules = loadClientModules({ files: ['client/src/lib/canonicalRoster.ts'], prefix: 'crewcheck-canonical-' });
+const { normalizeRosterDays } = modules.load('canonicalRoster');
+modules.cleanup();
 
 const roster = {
   crewName: 'Teste', crewId: '1', base: 'GRU', rank: 'CCM', airline: 'LATAM',

@@ -1,0 +1,10 @@
+// Test-only setup for LifeReminderAndroidTest. Loaded with --init-script by its
+// workflow, so the app's own build file and every other build stay unchanged.
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        project.extensions.getByName('android').testOptions.unitTests.includeAndroidResources = true
+        project.dependencies.add('testImplementation', 'junit:junit:4.13.2')
+        project.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
+    }
+}

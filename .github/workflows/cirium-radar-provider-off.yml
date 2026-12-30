@@ -10,9 +10,14 @@ on:
       - 'scripts/regression-radar-paid-sequence.mjs'
       - 'scripts/regression-cirium-flex-status.mjs'
       - 'scripts/regression-radar-status-complement.mjs'
+      - 'scripts/regression-radar-real-flight-roster.mjs'
       - 'scripts/regression-flightaware-status-adapter.mjs'
       - 'scripts/regression-radar-flightaware-off.mjs'
       - 'scripts/regression-radar-paid-ledger-mysql.mjs'
+      - 'server/oag-radar.mjs'
+      - 'server/radar-quota.mjs'
+      - 'scripts/regression-radar-quota-mysql.mjs'
+      - 'scripts/regression-oag-ledger-mysql.mjs'
       - 'docs/radar-cirium-flightaware-sequential.md'
       - 'shared/radar-field-evidence.mjs'
       - 'shared/airport-timezones.mjs'
@@ -57,6 +62,7 @@ jobs:
       - name: Sequential primary/fallback and authenticated handler offline
         run: |
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-flightaware-status-adapter.mjs; done
+          for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-radar-real-flight-roster.mjs; done
           node scripts/regression-radar-sequential.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-radar-paid-sequence.mjs; done
           node scripts/regression-radar-flightaware-off.mjs
@@ -68,6 +74,7 @@ jobs:
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-flightaware-status-adapter.mjs; done
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-radar-status-complement.mjs; done
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-cirium-flex-status.mjs; done
+          for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-radar-real-flight-roster.mjs; done
           node scripts/regression-radar-sequential.mjs
           node scripts/regression-radar-paid-sequence.mjs
           node scripts/regression-radar-flightaware-off.mjs
@@ -95,6 +102,16 @@ jobs:
           RADAR_LEDGER_QA: isolated-mysql
           RADAR_LEDGER_QA_SOCKET: /tmp/crewcheck-radar-sql-qa-ci/mysqld.sock
         run: node scripts/regression-radar-paid-ledger-mysql.mjs
+      - name: OAG reservation on real InnoDB (late lock and commit, give back, UTC day, restart)
+        env:
+          RADAR_LEDGER_QA: isolated-mysql
+          RADAR_LEDGER_QA_SOCKET: /tmp/crewcheck-radar-sql-qa-ci/mysqld.sock
+        run: node scripts/regression-oag-ledger-mysql.mjs
+      - name: AirLabs count on real InnoDB (late lock and commit, give back, day change, restart, outage)
+        env:
+          RADAR_LEDGER_QA: isolated-mysql
+          RADAR_LEDGER_QA_SOCKET: /tmp/crewcheck-radar-sql-qa-ci/mysqld.sock
+        run: node scripts/regression-radar-quota-mysql.mjs
       - name: Remove disposable SQL
         if: always()
         run: docker rm --force crewcheck-radar-sql-qa || true

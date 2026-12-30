@@ -9,7 +9,8 @@ on:
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckNotificationReceiver.java'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java'
       - 'android-wrapper/app/src/test/java/com/crewcheck/app/LifeReminderAndroidTest.java'
-      - 'android-wrapper/app/build.gradle'
+      - 'scripts/ci/life-reminder-tests.init.gradle'
+      - 'client/src/components/v1434/CrewCheckLifeView.tsx'
       - 'scripts/regression-life-reminder-contract.mjs'
       - 'scripts/regression-life-reminder-planner.mjs'
       - 'client/src/components/v14313/LifeConciergePanel.tsx'
@@ -61,7 +62,7 @@ jobs:
         with:
           gradle-version: '8.13'
       - name: Actual adapter, OS shadows, receiver and complete release compile
-        run: gradle -p android-wrapper --no-daemon --console=plain :app:testReleaseUnitTest --tests com.crewcheck.app.LifeReminderAndroidTest
+        run: gradle -p android-wrapper --init-script "$GITHUB_WORKSPACE/scripts/ci/life-reminder-tests.init.gradle" --no-daemon --console=plain :app:testReleaseUnitTest --tests com.crewcheck.app.LifeReminderAndroidTest
       - name: Require all Android cases without skips
         run: |
           python3 - <<'PY'

@@ -1,9 +1,9 @@
 # Life local reminders on Android • held QA integration
 
-The local QA branch reuses #1111 at `48e237725486c9fa40a5e5fbf8a3952736d04041`.
-Its base is main `1dee6361ac0279d3a92071e7ec7b59fe2fc6b8cf`, including #1420 and #1421.
-Keep the draft on hold. There is no authorization here for release, a store
-operation, remote transport or access to a personal device.
+This branch reuses #1111 at `48e237725486c9fa40a5e5fbf8a3952736d04041` and is
+reconciled with main `eadac747`, which already contains the Life account
+boundary of #1350. Keep the draft on hold. There is no authorization here for
+release, a store operation, remote transport or access to a personal device.
 
 ## Ownership and migration
 
@@ -26,7 +26,8 @@ The integration never enumerates the tray to infer tasks. It never derives
 Life ownership from text, proximity in time, a matching hash or the channel.
 There is no all-module cancellation, silent migration or automatic replay on
 upgrade. A legacy job and a new Life slot may both fire even after the user
-turns the new slots off. The Android settings panel explains this limitation.
+turns the new slots off. An installed app without the selective methods says so
+when the user switches reminders off.
 Existing generic cancellation on logout remains separate.
 
 The unchanged #1420 generic receiver accepts deadlines encoded with either
@@ -113,12 +114,11 @@ StayAlarm host and overnight lease flags remain OFF.
 
 ## Planner, account and device
 
-LifeConciergePanel uses captureAuthSession at mount. A stale Android panel
-cannot save preferences or request scheduling using a fresh account's native
-context. Reopen Life if the account changed. This local fence neither verifies
-remote identity nor isolates the existing shared Life data stores. Keep #1350
-for the wider account boundary. Keep #1085 session guards and invalidate calls
-during a future composition. #1353 handles browser timer lifetime separately.
+LifeConciergePanel and CrewCheckLifeView sit inside withLifeAccountBoundary and
+check their mount session before every action, so a stale panel cannot save,
+schedule or cancel for the next account. This local fence does not verify remote
+identity. Keep #1085 session guards and invalidate calls during a future
+composition. #1353 handles browser timer lifetime separately.
 
 The planner currently offers one daily slot per kind, e.g.
 `hydration:2026-12-22:daily`. The date is the local civil day of the target.
@@ -126,7 +126,8 @@ Changing title, body, order or time within the day does not change the ID.
 Two valid slots with different IDs can have identical title, body and target.
 The generated app keeps the quiet-time filter. Saving disabled preferences
 cancels current Life daily slots individually, including recovery of failed
-cleanup. It reports an unconfirmed cancellation if any operation fails.
+cleanup. Pausing Life and erasing its local data do the same. Each reports an
+unconfirmed cancellation if any operation fails.
 Planning replaces eligible slots. It does not infer cancellation of a previous
 slot solely because the next plan omits it.
 
@@ -150,14 +151,13 @@ The original client hunks are main963 `lifeConcierge.ts`
 `saveLifeAdaptivePreferences`256–265, `timeToday`604–609,
 `periodReminderTime`611–616 and `scheduleLifeRemindersForToday`618–643. Their
 held equivalents293–302/646–651/653–658/660–685 have identical method bytes.
-`LifeConciergePanel` main save/schedule152–179 overlaps held161–190: retain the
-held `healthSession.isCurrent()` guards. This composition reuses captureAuthSession to guard the two reminder actions.
-Deduplicate this check with #1085 and retain the wider account boundary of #1350.
+`LifeConciergePanel` save/schedule overlaps the held copy: retain the
+session guards of both sides.
 
-Both fronts use Robolectric4.14.1 test-only dependencies and Android resource
-test options. Deduplicate identical Gradle entries during a future composition,
-while preserving #1085's optional exact-Wear test source set. No gate exception
-or ownership allowlist change is proposed.
+The Robolectric4.14.1 dependencies and resource option live in
+`scripts/ci/life-reminder-tests.init.gradle`, loaded only by this workflow.
+`app/build.gradle` is unchanged. If #1085 adds the same entries there, drop the
+init script. No gate exception or ownership allowlist change is proposed.
 
 Future order: independent review of this exact draft and its tests; coordinate
 an immutable composition baseline with #1085's owner; run both complete suites

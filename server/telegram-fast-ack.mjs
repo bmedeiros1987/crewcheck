@@ -14,6 +14,7 @@ import { handleFreeDayHeld } from './free-day-held.mjs';
 import { handleVoluntarySources } from './free-day-sources.mjs';
 import { handleSourceQueue } from './free-day-source-queue.mjs';
 import { safeScheduleJob, safeCancelJob, dispatchClaimedJob, phoneScheduleCapability } from './notification-job-safety.mjs';
+import { publicRuntimeSummary, publicSchedulerCycle } from './notification-public-health.mjs';
 import { buildInfobipTtsRequest, infobipPublicStatus } from './v1396/infobip.mjs';
 
 const originalCreateServer = http.createServer.bind(http);
@@ -379,6 +380,7 @@ async function runSchedulerCycle() {
     summary.commute = await runCommuteMonitorCycle(db);
   } catch (error) {
     summary.error = String(error?.message || error).slice(0, 500);
+    console.warn('[notifications] cycle failed:', String(error?.code || error?.name || 'ERROR').slice(0, 60));
   } finally {
     summary.finishedAt = new Date().toISOString();
     lastCycle = summary;
@@ -408,6 +410,7 @@ async function repairTelegramWebhook() {
       lastWebhookCheck = { ok: true, repaired: false, pending: Number(info.pending_update_count || 0), checkedAt: new Date().toISOString() };
     }
   } catch (error) {
+    console.warn('[notifications] webhook check failed:', String(error?.code || error?.name || 'ERROR').slice(0, 60));
     lastWebhookCheck = { ok: false, configured: true, error: String(error?.message || error).slice(0, 300), checkedAt: new Date().toISOString() };
   }
 }
@@ -519,16 +522,16 @@ async function runtimeHealth(_req, res) {
     // exposed together on purpose: after a fresh deploy, in-memory alone would say
     // "never ran" even if the scheduler had been healthy for days beforehand.
     scheduler: {
-      running: schedulerRunning, intervalMs: INTERVAL_MS, lastCycle,
+      running: schedulerRunning, intervalMs: INTERVAL_MS, lastCycle: publicSchedulerCycle(lastCycle),
       persistedState: schedulerHealthState(heartbeat),
       persistedLastStartedAt: heartbeat?.last_started_at || null,
       persistedLastFinishedAt: heartbeat?.last_finished_at || null,
       persistedLastStatus: heartbeat?.last_status || null,
       persistence: lastHeartbeatWrite,
     },
-    commute: { enabled: true, lastCycle: lastCommuteCycle, learningWindowDays: 90 },
-    telegram: lastWebhookCheck,
-    infobip: infobipPublicStatus(),
+    commute: { enabled: true, lastCycle: publicRuntimeSummary(lastCommuteCycle), learningWindowDays: 90 },
+    telegram: publicRuntimeSummary(lastWebhookCheck),
+    infobip: { configured: infobipPublicStatus().configured },
     message: database ? 'Runtime de notificações ativo.' : 'Runtime ativo, mas o banco está indisponível.',
   });
 }

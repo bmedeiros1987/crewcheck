@@ -16,6 +16,9 @@ on:
       - 'scripts/follow-flight/**'
       - 'shared/followedFlights.*'
       - 'scripts/regression-followed-flights*.mjs'
+      - 'scripts/regression-ui-symbols-browser.mjs'
+      - 'scripts/ui-symbols/**'
+      - 'client/src/components/navigation/**'
       - 'scripts/departure-roster-projection/**'
       - 'scripts/regression-departure-roster-projection*.mjs'
       - 'shared/departureRosterProjection.*'
@@ -101,6 +104,7 @@ jobs:
         run: |
           ROSTER_PRODUCTION_CSS="$(node -e 'const fs=require("fs");const files=fs.readdirSync("dist/assets").filter(f=>/^index-.*\.css$/.test(f));if(files.length!==1)throw Error("Expected one production stylesheet");process.stdout.write("dist/assets/"+files[0])')" node scripts/regression-roster-months-browser.mjs
           node scripts/regression-roster-layout-session-browser.mjs
+          node scripts/regression-ui-symbols-browser.mjs
           node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4197 --strictPort > "$RUNNER_TEMP/route-preview.log" 2>&1 &
           route_preview_pid=$!
           trap 'kill "$route_preview_pid" 2>/dev/null || true' EXIT

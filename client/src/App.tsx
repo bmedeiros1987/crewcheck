@@ -1,4 +1,5 @@
 import BackToTop from './components/BackToTop';
+import WhatsNewNotice from './components/WhatsNewNotice';
 import { useStartupCopy } from './components/startupCopy';
 import { StartupProgress, type StartupStage } from "./components/StartupProgress";
 import { useEffect, useState, type ReactNode } from "react";
@@ -60,10 +61,18 @@ function applyCrewThemeMode(mode: CrewThemeMode) {
 
 function CrewCheckOpeningSplash({ label, stage = "session" }: { label?: string; stage?: StartupStage }) {
   const copy = useStartupCopy();
-  return <div className="cc1270-loader" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="sync" fetchPriority="high" /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
+  return <div className="cc1270-loader cc-startup-shell" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="sync" fetchPriority="high" /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
 }
 
 async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: string) {
+  if (!isCurrent() || !accountKey) return;
+  // The prepared roster startup already refuses a demo whenever this owner's
+  // choice exists (explicit, automatic, cleared or corrupt). Looking up a partner
+  // profile cannot change that decision. Do not parse/promote the choice here.
+  // An unknown owner still follows the original verified-profile path below.
+  try {
+    if (window.localStorage.getItem(`crewcheck_roster_choice_v1_${encodeURIComponent(accountKey)}`) !== null) return;
+  } catch { return; } // Unreadable storage cannot authorize a demo.
   const controller = new AbortController();
   let expired = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -150,12 +159,17 @@ function Protected({ children }: { children: ReactNode }) {
   return <TermsGate>{children}</TermsGate>;
 }
 
+function UpdatesPage() { return <PublicUpdatesPage technical={isStoredAdmin()} />; }
+
 function AdminOnly({ children }: { children: ReactNode }) {
+  return isStoredAdmin() ? <>{children}</> : <NotFound />;
+}
+
+function isStoredAdmin(): boolean {
   const user = getStoredUser();
   const role = String((user as any)?.role || window.localStorage.getItem('crewcheck_role') || '').toLowerCase();
   const email = String(user?.email || '').toLowerCase();
-  const admin = role.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(email);
-  return admin ? <>{children}</> : <NotFound />;
+  return role.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(email);
 }
 
 function CrewCheckGlobalBottomMenu() { return null; }
@@ -168,7 +182,7 @@ function Router() {
     <Route path="/share/:token">{(params) => <SharedRosterPage token={params.token} />}</Route>
     <Route path="/admin/partners">{() => <Protected><AdminOnly><AdminPartnerAccountsPage /></AdminOnly></Protected>}</Route>
     <Route path="/telegram">{() => <Protected><TelegramConnectPage /></Protected>}</Route>
-    <Route path="/atualizacoes" component={PublicUpdatesPage} />
+    <Route path="/atualizacoes" component={UpdatesPage} />
     <Route path="/sobre" component={AboutUsPage} />
     <Route path="/about" component={AboutUsPage} />
     <Route path="/status" component={SystemStatusPage} />
@@ -259,6 +273,6 @@ export default function App() {
 
   return <ErrorBoundary>
     <Toaster richColors position={appMode ? "top-center" : "top-right"} />
-    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop />
+    <NativePlayUpdateNotice /><PwaInstallNotice /><Router /><CrewCheckGlobalBottomMenu /><BackToTop /><WhatsNewNotice />
   </ErrorBoundary>;
 }

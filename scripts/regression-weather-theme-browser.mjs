@@ -115,6 +115,7 @@ if (!baseline) {
 const entry = `
 import React, {useState,useEffect,useMemo,useRef,useCallback} from 'react';
 import {alertText} from '@/lib/alertExperienceText';
+import {BackSymbol,TodayCalendarIcon} from '@/components/navigation/HeaderSymbols';
 import {isFinancialSetting,readFinancialSetting,writeFinancialSetting} from '@/lib/financialSettingStore';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {createPortal} from 'react-dom';

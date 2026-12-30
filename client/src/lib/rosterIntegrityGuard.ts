@@ -1,4 +1,5 @@
 import type { CrewRoster, FlightLeg, RosterDay } from './pdfParser';
+import { sourceClockOffset } from './rosterClockBasis';
 import { buildCanonicalRosterEvents, normalizeRosterDays, type CanonicalRosterEvent } from './canonicalRoster';
 
 export type RosterIntegritySeverity = 'blocker' | 'review';
@@ -30,7 +31,6 @@ export type RosterIntegrityReport = {
   checkedPublishedPresentations: number;
 };
 
-const OPERATIONAL_UTC_OFFSET_MINUTES = 3 * 60;
 const MAX_PUBLISHED_PRESENTATION_LEAD_MINUTES = 180;
 const MIN_REST_BETWEEN_JOURNEYS_MINUTES = 12 * 60;
 
@@ -82,10 +82,10 @@ function addCivilDays(value: string, amount: number): string | null {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
-function operationalDateFromIso(value: string): string | null {
-  const timestamp = Date.parse(value);
+function departureDateInSourceClock(event: CanonicalRosterEvent): string | null {
+  const timestamp = Date.parse(event.startDateTime);
   if (!Number.isFinite(timestamp)) return null;
-  const shifted = new Date(timestamp - OPERATIONAL_UTC_OFFSET_MINUTES * 60_000);
+  const shifted = new Date(timestamp + sourceClockOffset(event.origin, event.publishedDay.clockBasis, timestamp) * 60_000);
   return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
 }
 
@@ -233,7 +233,7 @@ export function auditCanonicalRosterIntegrity(
         && lead <= MAX_PUBLISHED_PRESENTATION_LEAD_MINUTES
       ) {
         const expectedDate = addCivilDays(day.date, 1);
-        const actualDate = operationalDateFromIso(event.startDateTime);
+        const actualDate = departureDateInSourceClock(event);
         if (expectedDate && actualDate !== expectedDate) {
           issues.push(issue(
             'MIDNIGHT_DEPARTURE_DATE_MISMATCH',

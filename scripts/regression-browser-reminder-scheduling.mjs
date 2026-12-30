@@ -17,18 +17,22 @@ function sourceFunction(path, name) {
   return ts.transpileModule(match, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 const runtimePath = 'client/src/lib/crewcheckPremiumRuntime.ts';
-const runtime = ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
-const feedback = ['currentReminderSession', 'scheduleReminders', 'savePreferences']
+// Stable authenticated fixture for boundary/feedback contracts. The owner suite
+// executes the complete runtime and actual auth-generation implementation.
+const runtime = `const pendingBrowserNotificationTimers = new Map();
+const captureAuthSession = () => ({ token: 'synthetic-runtime-token', owner: 'synthetic-runtime-owner', isCurrent: () => true });\n`
+  + ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
+const feedback = ['scheduleReminders', 'savePreferences']
   .map(name => sourceFunction('client/src/components/v14313/LifeConciergePanel.tsx', name)).join('\n');
 let cases = 0;
 function check(name, run) { run(); cases++; console.log(`PASS ${name}`); }
-function setup({ permission = 'granted', supported = true, throws = false, native } = {}) {
+function setup({ permission = 'granted', supported = true, throws = false, native, sessionCurrent = true } = {}) {
   const timers = [], notifications = [], messages = [];
   function Notification(title, options) { notifications.push({ title, ...options }); }
   Notification.permission = permission;
   const window = { setTimeout(callback, delay) { if (throws) throw new Error('timer unavailable'); timers.push({ callback, delay }); return timers.length; }, ...(native ? { CrewCheckNative: native } : {}) };
   if (supported) window.Notification = Notification;
-  const context = vm.createContext({ window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => 1, toast: { warning: message => messages.push({kind: 'warning',message}), info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
+  const context = vm.createContext({ lifeSession: {isCurrent:()=>sessionCurrent}, window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => 1, toast: { warning: message => messages.push({ kind: 'warning', message }), info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
   vm.runInContext(runtime + '\n' + feedback, context);
   return { context, timers, notifications, messages, schedule: epoch => context.scheduleNotification('Reminder', 'Body', epoch) };
 }
@@ -60,15 +64,34 @@ check('missing permission feedback explains browser settings', () => { const s =
 check('disabled reminder feedback', () => { const s = setup(); s.context.preferences.remindersEnabled = false; s.context.scheduleLifeRemindersForToday = () => 0; s.context.scheduleReminders(); assert.match(s.messages[0].message, /Ative os lembretes/); });
 check('native feedback retained', () => { const s = setup({ native: { scheduleNotification() { return true; } } }); s.context.scheduleReminders(); assert.equal(s.messages[0].kind, 'success'); assert.doesNotMatch(s.messages[0].message, /nesta aba/); });
 
-check('a stale Life panel cannot schedule or switch off a new account', () => {
-  const {context, messages} = setup();
-  context.window.AndroidCrewCheckNative = {};
-  context.reminderSession = { token: 'fixture', owner: 'A', isCurrent: () => false };
-  let actions = 0;
-  context.scheduleLifeRemindersForToday = context.saveLifeAdaptivePreferences = () => { actions++; };
-  context.scheduleReminders();
-  context.savePreferences();
-  assert.equal(actions, 0);
-  assert.deepEqual(messages.map(m => m.kind), ['warning', 'warning']);
+check('stale account never schedules or reports reminder success',()=>{const s=setup({sessionCurrent:false});s.context.scheduleLifeRemindersForToday=()=>{throw Error('stale scheduler invoked')};s.context.scheduleReminders();assert.equal(s.timers.length,0);assert.equal(s.messages.length,0);});
+
+// Switching reminders off must cancel what was already scheduled, and never claim it when it is not confirmed.
+for (const { name, before, after, cancelled, legacyScheduler, cancels, kind } of [
+  { name: 'off cancels and confirms', before: true, after: false, cancelled: true, legacyScheduler: false, cancels: 1, kind: 'success' },
+  { name: 'off with unconfirmed cancellation warns', before: true, after: false, cancelled: false, legacyScheduler: false, cancels: 1, kind: 'warning' },
+  { name: 'off on an older app says reminders may still arrive', before: true, after: false, cancelled: true, legacyScheduler: true, cancels: 1, kind: 'info' },
+  { name: 'saving while on cancels nothing', before: true, after: true, cancelled: true, legacyScheduler: false, cancels: 0, kind: 'success' },
+]) check(`saving reminders: ${name}`, () => {
+  const s = setup(); let calls = 0, saves = 0;
+  Object.assign(s.context, { legacyScheduler, preferences: { remindersEnabled: after }, setPreferences() {}, setContext() {}, getLifeRoutineContext: () => ({}),
+    getLifeAdaptivePreferences: () => ({ remindersEnabled: before }), saveLifeAdaptivePreferences: value => { saves++; return value; },
+    cancelDailyLifeReminders: () => { calls++; return cancelled; } });
+  s.context.savePreferences();
+  assert.equal(saves, 1); assert.equal(calls, cancels); assert.deepEqual(s.messages.map(m => m.kind), [kind]);
 });
+check('stale account never saves or cancels reminders', () => {
+  const s = setup({ sessionCurrent: false });
+  s.context.getLifeAdaptivePreferences = s.context.saveLifeAdaptivePreferences = s.context.cancelDailyLifeReminders = () => { throw Error('stale panel acted'); };
+  s.context.savePreferences(); assert.equal(s.messages.length, 0);
+});
+
+const pauseSource = sourceFunction('client/src/components/v1434/CrewCheckLifeView.tsx', 'pauseLife');
+for (const [cancelled, kind] of [[true, 'success'], [false, 'warning']]) check(`pausing Life cancels reminders, confirmed=${cancelled}`, () => {
+  const s = setup(); let calls = 0;
+  Object.assign(s.context, { consent: { active: true }, KEYS: { consent: 'consent' }, setConsent() {}, writeStored() {}, cancelDailyLifeReminders: () => { calls++; return cancelled; } });
+  vm.runInContext(pauseSource, s.context); s.context.pauseLife();
+  assert.equal(calls, 1); assert.deepEqual(s.messages.map(m => m.kind), [kind]);
+});
+
 console.log(JSON.stringify({ status: 'PASS', cases, scope: 'actual-source runtime and feedback; no real APIs or notifications' }));

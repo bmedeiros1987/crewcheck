@@ -12,7 +12,7 @@ class Clock extends Date {
   constructor(...args) { super(...(args.length ? args : [clock])); }
   static now() { return clock; }
 }
-const storage = { getItem: key => key.includes('adaptive-preferences') ? '{"remindersEnabled":true}' : null };
+const storage = {};
 const records = {}, calls = [], scope = 'fixture-A';
 let legacy = 0, fault = '';
 const bridge = {
@@ -29,7 +29,17 @@ const bridge = {
 const window = { localStorage:storage, AndroidCrewCheckNative:bridge,
   CrewCheckPremium:{ scheduleNotification(){ legacy++;return true; } } };
 const api = {};
-vm.runInNewContext(code,{ window, exports:api, Date:Clock });
+let stored = '{"remindersEnabled":true}', cleared = 0;
+const modules = {
+  './gymVisits': { rememberGymVisit() {} },
+  './lifeAccountStorage': {
+    readLifeAccountJson: (key,fallback) => key.includes('adaptive-preferences') && stored ? JSON.parse(stored) : fallback,
+    writeLifeAccountJson: () => true, removeLifeAccountValue: () => true,
+    clearLifeAccountStorage: () => { cleared++; return true; },
+  },
+};
+window.dispatchEvent = () => true;
+vm.runInNewContext(code,{ window, exports:api, Date:Clock, CustomEvent:class {}, require:name => modules[name] });
 const schedule=()=>{ calls.length=0;return api.scheduleLifeRemindersForToday(); };
 const water='hydration:2026-12-22:daily';
 const other='hydration:2026-12-22:evening';
@@ -59,6 +69,10 @@ fault='';calls.length=0;
 assert.equal(api.cancelDailyLifeReminders(),true);
 assert.deepEqual(calls,[{schemaVersion:1,context:scope,id:water,revision:2,op:'cancel'}]);
 fault='partial';assert.equal(api.cancelDailyLifeReminders(),false);
+// Erasing Life data turns the preference off: it cancels too, and an unconfirmed cancel is not a clean erase.
+assert.equal(api.clearLifeConciergeData(),false);assert.equal(cleared,1);
+fault='';calls.length=0;assert.equal(api.clearLifeConciergeData(),true);
+assert.deepEqual(calls.map(r=>[r.id,r.op]),[[water,'cancel']]);
 fault='';clock=Date.parse('2026-12-23T00:03:00+14:00');
 process.env.TZ='Pacific/Kiritimati';
 if (code.includes('function isLifeQuietTime(')) {

@@ -183,7 +183,7 @@ export { runSchedulerCycle };
   await mod.runSchedulerCycle();
   assert.equal(mod.dbPoolCalls, 3, 'terceiro ciclo também não pode ficar bloqueado pelos dois anteriores');
   assert.equal(mod.schedulerRunning, false, 'ciclo bem-sucedido deve terminar com schedulerRunning=false');
-  assert.equal(mod.lastCycle.operationalBriefing.status, 'disabled', 'Briefing OFF uses the real producer without touching its DB path');
+  assert.deepEqual(mod.lastCycle.operationalBriefing, { status: 'observed', planned: 0, blocked: 0 }, 'Without any opt-in, the real producer plans nothing');
   assert.equal(mod.lastCycle.crewCheckPush.enabled, false, 'Web Push desativado permanece inerte no ciclo real');
   assert.equal(mod.lastCycle.crewCheckPush.selected, 0);
   assert.equal(mod.lastCycle?.error, undefined, 'ciclo bem-sucedido não deve registrar summary.error');
