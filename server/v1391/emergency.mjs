@@ -634,10 +634,12 @@ async function sendAlert(db, identity, input) {
   const message = lines.join('\n');
   const results = [];
   for (const recipient of recipients.values()) {
+    // The contact button must not open a chat that changed accounts while the alerts go out.
+    const contactMoved = requesterContact && await telegramChatMovedAway(db, identity.email, requesterChatId).catch(() => true);
     const replyMarkup = { inline_keyboard: [
       [{ text: '✅ Vou ajudar', callback_data: `cc_emergency_help:${alertId}` }],
       [
-        ...(requesterContact ? [{ text: '💬 Contatar tripulante', url: requesterContact }] : []),
+        ...(requesterContact && !contactMoved ? [{ text: '💬 Contatar tripulante', url: requesterContact }] : []),
         ...(locationUrl ? [{ text: '📍 Ver localização', url: locationUrl }] : []),
       ],
     ].filter((row) => row.length) };

@@ -20,8 +20,9 @@ function fixture() {
   if(sql.startsWith('SELECT public_id'))return [[{public_id:owner}]];
   if(sql.startsWith('SELECT id FROM crewcheck_platform_rosters'))return [[{id:source.id}]];
   if(sql.startsWith('SELECT p.email AS account_email'))return [[copy(source)]];
+  if(sql.startsWith("SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%'"))return [[...records].filter(([key,value])=>key.startsWith('link-')&&value.email===args[0]).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
   if(sql.startsWith('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE'))return [[...records].filter(([key,value])=>key.startsWith('briefing-consent:')&&value.enabled).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
-  if(sql.startsWith('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key=?'))return [[...records].filter(([key,value])=>key===args[0]||key.startsWith('link-email:')&&String(value.chatId)===args[1]).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
+  if(sql.startsWith('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key=?'))return [[...records].filter(([key,value])=>key===args[0]||key.startsWith('link-')&&String(value.chatId)===args[1]).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
   if(sql.startsWith('SELECT payload FROM crewcheck_telegram_state WHERE state_key='))return [records.has(args[0])?[{payload:copy(records.get(args[0]))}]:[]];
   if(sql.startsWith("SELECT state_key FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%'"))return [[...records].filter(([key,value])=>key.startsWith('link-email:')&&key!==args[0]&&String(value.chatId)===args[1]).slice(0,1).map(([state_key])=>({state_key}))];
   if(sql.startsWith('UPDATE crewcheck_telegram_state SET updated_at='))return [{affectedRows:1}];

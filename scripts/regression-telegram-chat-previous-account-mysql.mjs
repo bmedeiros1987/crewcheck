@@ -193,6 +193,33 @@ await check('the previous private chat of the same account no longer opens it', 
   await put(`link-chat:${CHAT}`, link(OLD, CHAT, 'cc_a'));
   assert.equal((await inbound(app)).linked, false);
 });
+// The current holder leaves for another chat. The account before it must not get the old chat back.
+const mainLink = async (email, chatId, code, day) => { for (const key of [`link-email:${email}`, `link-chat:${chatId}`, `link-code:${code}`]) await put(key, { ...link(email, chatId, code), linkedAt: `2026-10-0${day}T00:00:00Z` }); };
+const NEXT = '9000099999';
+const nobodyHolds = async app => { assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(NEXT)); assert.equal((await inbound(app)).linked, false); };
+await check('leaving a chat with a leftover of an older account: moved by the new version', async () => {
+  const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2);
+  await app.bind(NEW, NEXT, 'cc_c'); await nobodyHolds(app);
+  await app.bind(OLD, CHAT, 'cc_d'); assert.deepEqual(await destinations(app, OLD), all(CHAT)); assert.equal((await inbound(app)).email, OLD);
+});
+await check('leaving a chat with a leftover of an older account: moved by the previous version', async () => {
+  const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2); await mainLink(NEW, NEXT, 'cc_c', 3);
+  await nobodyHolds(app);
+});
+await check('leaving a chat: older links written back before or after do not reopen it', async () => {
+  for (const when of ['before', 'after', 'both']) {
+    await db.query('DELETE FROM crewcheck_telegram_state');
+    const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await app.bind(NEW, CHAT, 'cc_b');
+    if (when !== 'after') await mainLink(OLD, CHAT, 'cc_a', 1);
+    await new Promise(resolve => setTimeout(resolve, 5)); await app.bind(NEW, NEXT, 'cc_c');
+    if (when !== 'before') await mainLink(OLD, CHAT, 'cc_a', 1);
+    await nobodyHolds(app);
+  }
+});
+await check('an older link of the same account written back does not return it to the chat it left', async () => {
+  const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(OLD, NEXT, 'cc_b', 2); await mainLink(OLD, CHAT, 'cc_a', 1);
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.equal((await inbound(app)).linked, false);
+});
 await check('the alarm test ignores a chat remembered by the app', async () => {
   const app = server();
   const run = async (identity, chatId = CHAT) => { app.sent.length = 0; try { await app.handleAlarmTest({ method: 'POST', identity: { token: 'synthetic', ...identity }, body: { testType: 'telegram-message', chatId, message: 'Teste' } }, {}); } catch {} return app.sent.map(([chat]) => chat); };
