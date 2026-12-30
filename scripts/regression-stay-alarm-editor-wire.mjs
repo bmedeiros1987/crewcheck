@@ -341,6 +341,26 @@ test('a cancellation confirmed after leaving the editor is saved and still shown
   await wait(30);
   assert.equal(Boolean(h.button(confirm)), false, 'a cancelled stay must not offer programming');
 });
+for (const early of [false, true]) test('leaving and returning while cancelling cannot rearm the stay, program ' + (early ? 'before' : 'after') + ' the receipt', async t => {
+  const h = await open(t, { holdCancel: true });
+  await h.program();
+  const release = await h.pauseCancellation();
+  h.w.unmountEditor();
+  h.w.remountEditor();
+  await h.until(() => h.w.document.body.textContent.includes('Despertar calculado'), 'editor did not return');
+  await wait(30);
+  if (early) {
+    assert.match(await h.click(confirm), /cancelamento.*andamento/i);
+    assert.equal(h.calls.filter(c => c.action === 'replace').length, 1);
+  }
+  release();
+  await h.until(() => h.w.messages.includes('Cancelamento confirmado.'), 'confirmed cancellation was lost');
+  await wait(30);
+  assert.equal(Boolean(h.button(confirm)), false, 'the returned editor still offers programming');
+  assert.equal((await h.probe()).states[first], 'cancelled');
+  assert.equal(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
+  assert.equal((await h.probe({ due: 'first' })).attempts, 0);
+});
 test('an unconfirmed cancellation after leaving the editor does not claim a renewed session', async t => {
   const h = await open(t, { holdCancel: true, missingAck: true });
   await h.program();

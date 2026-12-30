@@ -221,9 +221,18 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     window.addEventListener('crewcheck:auth-changed', reset); window.addEventListener('crewcheck:auth-expired', reset);
     const onStorage = (event: StorageEvent) => { if (['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key || '')) reset(); };
     window.addEventListener('storage', onStorage);
+    // A receipt can belong to a cancellation started before this editor opened.
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.change !== 'native-alarm-cancelled' || owner.current !== getToken()) return;
+      const cached = drafts.current.get(detail.eventId);
+      if (cached) cached.alarmCancelled = true;
+      if (previousId.current === detail.eventId) setAlarmCancelled(true);
+    };
+    window.addEventListener('crewcheck:stay-editor-saved', onSaved);
     if (owner.current !== getToken()) reset();
     refresh().catch(() => undefined);
-    return () => { editSession.current++; window.removeEventListener('crewcheck:auth-changed', reset); window.removeEventListener('crewcheck:auth-expired', reset); window.removeEventListener('storage', onStorage); };
+    return () => { editSession.current++; window.removeEventListener('crewcheck:auth-changed', reset); window.removeEventListener('crewcheck:auth-expired', reset); window.removeEventListener('storage', onStorage); window.removeEventListener('crewcheck:stay-editor-saved', onSaved); };
   }, []);
 
   // Restore the whole form before the new selection can receive input.
@@ -572,6 +581,8 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
       breakfastPlan={breakfastPlan} onBreakfastPlan={value => { dirty.current = true; void nativeHost.current?.invalidate(); setBreakfastPlan(value); }} onChoice={choice => { dirty.current = true; void nativeHost.current?.invalidate(); setAlarmChoice(choice); }}
       nativeTestReady={hostReady} nativePermission={nativePermission} cancelling={cancelling} cancelled={alarmCancelled} onProgram={async (alarmAt: string, hotelReportAt: string) => {
         if (!editorSessionCurrent()) return toast.info('A conta mudou. Reabra este pernoite.');
+        if (nativeHost.current?.cancelPending?.({ accountId: stayEditorAccount(), eventId: selected.id }))
+          return toast.info('O cancelamento deste pernoite ainda está em andamento. Aguarde a confirmação.');
         const session = editSession.current;
         const result = await alarmController.current.replace({ accountId: stayEditorAccount(), eventId: selected.id,
           confirmed: true, apzConfirmed, permission: nativeHost.current?.permission() ? 'granted' : 'denied',

@@ -297,6 +297,29 @@ test('same-account login during inspect survives and a new explicit menu cancell
   assert.equal(f.runtime.ready(),true);
 });
 
+test('another caller cannot queue a new alarm behind a cancellation that has not settled', async()=>{
+  const {f,input,result,inspect} = await startMenuCancellation();
+  const key = 'stay-hotel-apz:account-a:same-stay';
+  const other = {key, alarmAt:'2030-10-11T07:00:00Z', hotelReportAt:'2030-10-11T08:30:00Z', confirmed:true, apzConfirmed:true, mode:'relative'};
+  assert.equal(f.runtime.cancelPending(input), true);
+  const sent = f.messages.length;
+  assert.deepEqual(await f.runtime.replace(other), {state:'not-programmed', reason:'cancellation-pending', key});
+  assert.equal(f.messages.length, sent);
+  receipt(f,inspect,'scheduled',1);
+  await new Promise(resolve=>setImmediate(resolve));
+  receipt(f,f.messages.at(-1),'cancelled',2);
+  assert.equal((await result).state,'cancelled');
+  assert.equal(f.runtime.cancelPending(input), false);
+  const next = f.runtime.replace(other);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(JSON.parse(f.messages.at(-1).payload).action,'inspect');
+  receipt(f,f.messages.at(-1),'cancelled',2);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(JSON.parse(f.messages.at(-1).payload).action,'replace');
+  f.logout(); void f.runtime.revoke();
+  assert.equal((await next).state,'unknown');
+});
+
 test('same-account login after transmitting an unconfirmed cancellation still fences that scope',async()=>{
   const {f,result,inspect} = await startMenuCancellation();
   receipt(f,inspect,'scheduled',1);
