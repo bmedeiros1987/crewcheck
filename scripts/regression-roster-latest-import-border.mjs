@@ -39,6 +39,8 @@ try {
     stdin: {
       contents: `export { saveRosterAnalysis, openRosterDisplayWindow } from ${lib('databaseClient.ts')};
         export { homeOperationalRoster } from ${lib('homeOperationalRoster.ts')};
+        export { normalizeRosterSchedule } from ${lib('rosterNormalizer.ts')};
+        export { rosterContainsPublication } from ${lib('rosterImportOrder.ts')};
         export { buildCanonicalRosterEvents } from ${lib('canonicalRoster.ts')};
         export { selectNextFlight } from ${lib('nextFlightGate.ts')};
         export { parseCrewRosterReportRows } from ${lib('pdfParser.ts')};
@@ -181,6 +183,90 @@ try {
   const newerWindow = await app.openRosterDisplayWindow(changed);
   assert.deepEqual(newerWindow.days.filter(d=>d.date==='01/01/2033').map(d=>d.publishedRestWindow), [{start:'12:15',end:'12:14(+1)'}],'changed rest time is kept from the latest import');
   assert.equal(app.addPublishedRestContinuations([sourceEvent,{...sourceEvent,id:'conflict',canonical:{...sourceEvent.canonical,publishedDay:{...restDay,publishedRestWindow:{start:'11:49',end:'11:46(+1)'}}}}]).length,2,'conflicting windows: no guess');
+  // Exercise the actual parser rather than constructing a DH day by hand.
+  const decLines = ['Roster Report 01-Dec-2032 to 31-Dec-2032 SYNTHETIC OWNER | 900001 | JJCC320 BSB CCM',
+    ...Array.from({length:8},(_,i)=>`${String(i+23)}-Dec-2032 DO BSB 11:48 BSB 11:47(+1) 00:00 00:00`),
+    '31-Dec-2032 DH BSB 11:48 BSB 11:47(+1) 00:00 00:00',
+    '01-Jan-2033 DH BSB 11:48 BSB 11:47(+1) 00:00 00:00',
+    '02-Jan-2033 DO BSB 11:48 BSB 11:47(+1) 00:00 00:00',
+    '03-Jan-2033 DO BSB 11:48 BSB 11:47(+1) 00:00 00:00',
+    '04-Jan-2033 LA9010 DH BSB 13:40 GRU 15:40 00:00 00:00',
+    'LEGEND','05-Jan-2033 DH BSB 11:48 BSB 11:47(+1) 00:00 00:00'];
+  const parseLines = lines => app.parseCrewRosterReportRows(lines.map((text,i)=>({page:1,key:760-i*20,text,items:[{str:text,x:80,y:760-i*20,page:1,width:20}]})),lines.join('\n'));
+  const decParsed = parseLines(decLines);
+  for (const day of ['31/12/2032','01/01/2033']) {
+    const matches = decParsed.days.filter(d=>d.date===day);
+    assert.equal(matches.length,1,'no duplicate DH/OTHER for '+day);
+    assert.equal(matches[0].type,'DO'); assert.equal(matches[0].pairingCode,'DH');
+    assert.deepEqual(matches[0].publishedRestWindow,{start:'11:48',end:'11:47(+1)'});
+    assert.equal(matches[0].dutyReport,null); assert.equal(matches[0].dutyDebrief,null);
+  }
+  const deadhead=decParsed.days.find(d=>d.date==='04/01/2033');
+  assert.equal(deadhead.legs[0].workType,'DH','flight deadhead is not holiday');
+  assert(!decParsed.days.some(d=>d.date==='05/01/2033'&&d.pairingCode==='DH'),'legend cannot publish holiday');
+  const unproven = parseLines(decLines.map(row=>row.startsWith('01-Jan-2033 DH')?row.replaceAll('BSB','GRU'):row));
+  assert(!unproven.days.some(d=>d.date==='01/01/2033'&&d.pairingCode==='DH'),'unknown/off-base row cannot assert DH');
+  for (const wrongDate of ['01-Zzz-2033','01-Jan-2033 Mon','32-Jan-2033','31-Feb-2033']) {
+    const invalid=parseLines(decLines.map(row=>row.startsWith('01-Jan-2033 DH')?row.replace('01-Jan-2033',wrongDate):row));
+    assert(!invalid.days.some(d=>d.pairingCode==='DH'&&d.date!=='31/12/2032'),'malformed date or weekday cannot assert DH: '+wrongDate);
+  }
+  const withWeekday=parseLines(decLines.map(row=>row.startsWith('01-Jan-2033 DH')?row.replace('01-Jan-2033','01-Jan-2033 Sat'):row));
+  assert.equal(withWeekday.days.filter(d=>d.date==='01/01/2033'&&d.pairingCode==='DH').length,1,'agreeing weekday is valid');
+  // Run the actual production sanitizer body without loading the server or DB.
+  const serverSource=fs.readFileSync(path.join(root,'server/platform.mjs'),'utf8');
+  const sanitizerStart=serverSource.indexOf('function sanitizeRoster(roster) {');
+  assert(sanitizerStart>=0);
+  const sanitizerEnd=serverSource.indexOf('\n}',sanitizerStart)+2;
+  const sanitize=new Function(serverSource.slice(sanitizerStart,sanitizerEnd)+'; return sanitizeRoster;')();
+  const decSanitized=sanitize(decParsed);
+  reset(); await importPdf(decSanitized);
+  const generated = app.normalizeRosterSchedule({...newJanuary,days:[code('31/12/2032','DO'),code('03/01/2033','DO')]});
+  const spacers=generated.days.filter(d=>d.continuityPlaceholder===true);
+  assert.deepEqual(spacers.map(d=>d.date),['01/01/2033','02/01/2033']);
+  // Prove both a marked new spacer and an old one with its exact raw text
+  // survive the real raw-text-stripping account sanitizer.
+  const legacySpacer={...spacers[1]};delete legacySpacer.continuityPlaceholder;
+  const blank=sanitize({...newJanuary,days:[spacers[0],legacySpacer,...newJanuary.days]});
+  assert(blank.days.slice(0,2).every(d=>d.continuityPlaceholder===true&&d.rawText===''));
+  // Publication identity also fences pending-device upload acknowledgements.
+  // A sanitized unknown is not the same imported content as a proven spacer.
+  const only=(day)=>({...newJanuary,days:[day]});
+  const markedBlank=only(blank.days[0]);
+  const unknown=only({...blank.days[0],continuityPlaceholder:undefined});
+  assert.equal(app.rosterContainsPublication(markedBlank,unknown),false);
+  assert.equal(app.rosterContainsPublication(unknown,markedBlank),false);
+  for (const contradictory of [{dutyHours:2},{flyingHours:2},{isNextDay:true},{dutyHours:''}]) {
+    const invalid=only({...blank.days[0],...contradictory});
+    assert.equal(app.rosterContainsPublication(markedBlank,invalid),false,'contradicted spacer not same publication');
+    assert.equal(app.rosterContainsPublication(invalid,markedBlank),false);
+    assert.equal(Object.hasOwn(sanitize(invalid).days[0],'continuityPlaceholder'),false);
+    reset();await importPdf(decSanitized);await importPdf(invalid);
+    assert.equal((await screens(invalid)).days.find(d=>d.date==='01/01/2033').type,'OTHER','contradicted spacer cannot resurrect old DH');
+  }
+  reset();await importPdf(decSanitized);await importPdf(blank);
+  assert.equal(app.rosterContainsPublication(markedBlank,only(spacers[0])),true,'same proven spacer before/after sanitizer');
+  assert.equal(app.rosterContainsPublication(only(spacers[0]),markedBlank),true,'identity stable in reverse');
+  assert.equal(app.rosterContainsPublication(only(legacySpacer),only(blank.days[1])),true,'legacy exact raw marker equals typed sanitized spacer');
+  assert.equal(app.rosterContainsPublication(only(blank.days[1]),only(legacySpacer)),true);
+  await importPdf(blank);
+  const recovered=await screens(blank);
+  for (const [date,kind] of [['01/01/2033','DH'],['02/01/2033','DO'],['03/01/2033','DO']]) {
+    assert.deepEqual(recovered.days.filter(d=>d.date===date).map(d=>d.pairingCode),[kind],'empty newer day must not overwrite published '+date);
+  }
+  assert.equal(recovered.days.find(d=>d.date==='04/01/2033').legs[0].flightNumber,'LA9005','explicit newer change still wins');
+  assert(recovered.days.some(d=>d.date==='06/01/2033'),'new published day retained');
+  // A blank-looking old account row with stripped raw text may conceal an
+  // explicit unknown source token; without provenance it must not resurrect
+  // an older day off. This is not a cancellation interpreter.
+  reset(); await importPdf(decSanitized);
+  const ambiguous=sanitize({...newJanuary,days:[{...code('01/01/2033','OTHER'),pairingCode:'',rawText:'CANCELLED'},...newJanuary.days]});
+  assert.equal(ambiguous.days[0].continuityPlaceholder,undefined);
+  assert.equal(sanitize({...newJanuary,days:[{...spacers[0],rawText:'CANCELLED'}]}).days[0].continuityPlaceholder,undefined,'contradictory source cancels a stale spacer marker');
+  assert.equal(sanitize({...newJanuary,days:[{...spacers[0],pairingCode:'CANCELLED'}]}).days[0].continuityPlaceholder,undefined,'explicit code cannot carry spacer marker');
+  await importPdf(ambiguous);
+  assert.deepEqual((await screens(ambiguous)).days.filter(d=>d.date==='01/01/2033').map(d=>[d.type,d.pairingCode]),[['OTHER','']],'unmarked unknown must not resurrect old DH');
+  const splitDate = {...decParsed,days:[...decParsed.days,{...code('31/12/2032','DO'),publishedRestWindow:{start:'10:48',end:'10:47(+1)'}}]};
+  assert.equal(app.buildCanonicalRosterEvents(splitDate).filter(e=>e.date==='31/12/2032'&&e.kind==='rest').length,2,'DO and DH separately published on same date remain distinct');
   console.log('PASS last imported roster wins on HOME and calendar: both orders, reimport, vacation, account/crew isolation, undated snapshot');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });

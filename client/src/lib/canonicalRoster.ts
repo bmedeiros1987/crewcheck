@@ -621,7 +621,7 @@ export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
 
     const activityKey = day.legs?.length
       ? `${date}|VOO|${day.dutyReport || ''}|${day.legs[0]?.flightNumber || day.pairingCode || ''}`
-      : `${date}|${day.type || day.pairingCode || 'OTHER'}|${day.dutyReport || ''}|${day.dutyDebrief || ''}`;
+      : `${date}|${day.type || day.pairingCode || 'OTHER'}|${day.pairingCode === 'DH' ? 'DH|' : ''}${day.dutyReport || ''}|${day.dutyDebrief || ''}`;
     const current = byActivity.get(activityKey);
     if (!current) {
       const seen = new Set<string>();
