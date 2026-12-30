@@ -78,9 +78,19 @@ const allowed = [
 ];
 
 // This is a path-ownership exception, not a way around the content/lifecycle
-// audit below. Default local invocations stay strictly isolated. The only
-// opt-in lane is the exact, reviewed OFF FCM scope from #1218.
+// audit below. Default local invocations stay strictly isolated. One opt-in
+// lane is the exact, reviewed OFF FCM scope from #1218; the other is discovery
+// of the canonical writer when the old workflow would not have run at all.
 const gradlePath = 'android-wrapper/app/build.gradle';
+const canonicalWriter = 'scripts/v139/apply.mjs';
+// Exactly the legacy discovery triggers, other than the shared Gradle path.
+// Everything else in the legacy workflow path list is under mycrewcare (case
+// insensitive), the Android debug source-set, or one of the comparison files.
+const isMccOwnedPath = path => /mycrewcare/i.test(path)
+  || path.startsWith('android-wrapper/app/src/debug/')
+  || path === 'scripts/ci/mcc-comparison.mjs'
+  || path === 'scripts/regression-mcc-comparison.mjs';
+const wasDiscovered = path => isMccOwnedPath(path) || path === gradlePath;
 const fcmGradlePaths = new Set([
   '.github/workflows/android.yml',
   gradlePath,
@@ -105,7 +115,9 @@ const comparison = {
   headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
   checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
 };
-const changed = [...mccChangedPaths(comparison)];
+const ciSharedDiscovery = process.argv?.includes('--reviewed-fcm-gradle')
+  || process.argv?.includes('--canonical-writer-discovery');
+const changed = [...mccChangedPaths(comparison, '.', {requireMergeComposition: ciSharedDiscovery})];
 let ownershipScope = 'isolated-mcc';
 if (process.argv?.includes('--reviewed-fcm-gradle') && changed.includes(gradlePath)
     && changed.every((path) => fcmGradlePaths.has(path))) {
@@ -128,6 +140,28 @@ if (process.argv?.includes('--reviewed-fcm-gradle') && changed.includes(gradlePa
   assert.equal(changes[0].slice(1).trim(), "implementation 'com.google.firebase:firebase-messaging:25.1.3'",
     'Unproven shared Gradle delta: unexpected dependency');
   ownershipScope = 'reviewed-fcm-gradle';
+} else if (process.argv?.includes('--canonical-writer-discovery') && changed.includes(canonicalWriter)
+    && !changed.some(wasDiscovered)) {
+  // This lane covers normal v139 changes, whether alone or with other
+  // unrelated paths, previously outside MCC discovery. No established MCC
+  // path trigger can take it. Do not permit MCC-related textual changes hidden
+  // in a generic writer or entry point; inspect immutable added/deleted lines.
+  const { baseSha, headSha } = comparison;
+  const marker = '[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]|[mM][cC][cC][tT][eE][sS][tT]|[mM][cC][cC][-_]([cC]omparison|[oO]wnership)';
+  const signalled = execFileSync('git', [
+    'diff', '--no-ext-diff', '--no-renames', '--merge-base', '--name-only', '-z', '-G', marker,
+    baseSha, headSha, '--',
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
+  assert.equal(signalled.length, 0, 'Canonical writer discovery contains MCC content; isolate the MCC change for full ownership audit');
+  // Preparation may legitimately generate ordinary UI/Android files. It must
+  // not mutate or add MCC-owned source/contract/debug files through the writer
+  // lane. The shared Gradle effective contract and complete content audit still
+  // run below/on both sides of preparation.
+  const dirty = execFileSync('git', ['diff','--name-only','-z','HEAD','--'], {encoding:'utf8'}).split('\0').filter(Boolean);
+  const added = execFileSync('git', ['ls-files','--others','--exclude-standard','-z'], {encoding:'utf8'}).split('\0').filter(Boolean);
+  assert.equal([...dirty, ...added].some(isMccOwnedPath), false,
+    'Canonical writer discovery must not materialize MCC-owned files');
+  ownershipScope = 'canonical-writer-content';
 } else {
   const unexpected = changed.filter((path) => !allowed.includes(path));
   assert.deepEqual(
@@ -220,7 +254,7 @@ const controllerSource = read('shared/myCrewCareController.mjs');
 assert.match(controllerSource, /export const MYCREWCARE_UI_ENABLED = false;/);
 assert.match(controllerSource, /nativeReady\(bridge\)/);
 assert.doesNotMatch(controllerSource, /setTimeout|setInterval|WorkManager/);
-const mountable = execFileSync('git', ['ls-files', 'client/src'], { encoding: 'utf8' }).trim().split('\n')
+const mountable = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', 'client/src'], { encoding: 'utf8' }).split('\0').filter(Boolean)
   .filter((path) => /\.(tsx?|jsx?)$/.test(path) && !/myCrewCare|MyCrewCare/.test(path));
 for (const path of mountable) {
   assert.doesNotMatch(read(path), /MyCrewCareV3Panel|useMyCrewCareV3|myCrewCareV3Runtime|myCrewCareController/, `${path} must not mount the disabled MyCrewCare interface`);
