@@ -54,3 +54,12 @@ function followCandidate(event: ZeroLeg): FollowedFlight | null {
  // No additional query effects or changes to the original roster.
  fs.writeFileSync(file,source);
 }
+
+// Keep non-roster travel outside RadarView, including when there is no active leg.
+if (!source.includes('import { PasseLivreRadar }')) {
+  const radar = "    {view === 'radar' && (";
+  if (source.split(radar).length !== 2) throw Error('Missing unique Radar render site');
+  source = "import { PasseLivreRadar } from '@/components/radar/PasseLivreRadar';\n" +
+    source.replace(radar, "    {view === 'radar' && !gateNoticeTarget && <PasseLivreRadar/>}\n" + radar);
+  fs.writeFileSync(file, source);
+}

@@ -66,6 +66,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     // CrewCheck v10.8.49 — Reliable Location, Web permissions, Routes/Directions fallback e iFlight compacto.
     private static final int FILE_CHOOSER_REQUEST_CODE = 4242;
+    private static final int SCREENSHOT_CHOOSER_REQUEST_CODE = 4243;
     private static final int NATIVE_PDF_PICKER_REQUEST_CODE = 4343;
     private static final int LOCATION_PERMISSION_REQUEST_CODE = 4545;
     private static final int NOTIFICATION_PERMISSION_REQUEST_CODE = 4646;
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
     private TextView portalMaskStatusText;
     private View portalMaskView;
     private ValueCallback<Uri[]> filePathCallback;
+    private int pendingWebFileRequest;
     private String activeIFlightRequestId;
     private String activeIFlightConfigJson = "{}";
     private boolean closingPortalWithResult = false;
@@ -227,23 +229,29 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
-                if (MainActivity.this.filePathCallback != null) {
-                    MainActivity.this.filePathCallback.onReceiveValue(null);
-                }
-                MainActivity.this.filePathCallback = filePathCallback;
-
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                // Do not replace an outstanding callback with a different input's callback.
+                if (MainActivity.this.filePathCallback != null) return false;
+                boolean screenshot = fileChooserParams != null && acceptsScreenshot(fileChooserParams.getAcceptTypes());
+                Intent intent = new Intent(screenshot ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/pdf");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "application/octet-stream"});
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                if (screenshot) {
+                    intent.setType("image/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/png", "image/jpeg", "image/webp"});
+                } else {
+                    intent.setType("application/pdf");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "application/octet-stream"});
+                    intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                }
 
-                Intent chooser = Intent.createChooser(intent, "Escolher PDF da escala");
+                Intent chooser = Intent.createChooser(intent, screenshot ? "Escolher captura de tela" : "Escolher PDF da escala");
+                MainActivity.this.filePathCallback = filePathCallback;
+                pendingWebFileRequest = screenshot ? SCREENSHOT_CHOOSER_REQUEST_CODE : FILE_CHOOSER_REQUEST_CODE;
                 try {
-                    startActivityForResult(chooser, FILE_CHOOSER_REQUEST_CODE);
+                    startActivityForResult(chooser, pendingWebFileRequest);
                 } catch (Exception ex) {
                     MainActivity.this.filePathCallback = null;
+                    pendingWebFileRequest = 0;
                     return false;
                 }
                 return true;
@@ -2756,24 +2764,58 @@ try{
         handleIncomingPdfIntent(intent);
     }
 
+    private static boolean isScreenshotType(String type) {
+        return "image/png".equals(type) || "image/jpeg".equals(type) || "image/webp".equals(type);
+    }
+
+    private static boolean acceptsScreenshot(String[] acceptTypes) {
+        if (acceptTypes == null) return false;
+        boolean found = false;
+        for (String group : acceptTypes) {
+            if (group == null) continue;
+            for (String entry : group.split(",")) {
+                String type = entry.trim().toLowerCase(Locale.ROOT);
+                if (type.isEmpty()) continue;
+                if (!isScreenshotType(type) && !"image/*".equals(type)) return false;
+                found = true;
+            }
+        }
+        return found;
+    }
+
+    private void finishWebFileRequest(int requestCode, int resultCode, Intent data) {
+        if (filePathCallback == null || requestCode != pendingWebFileRequest) return;
+        ValueCallback<Uri[]> callback = filePathCallback;
+        filePathCallback = null;
+        pendingWebFileRequest = 0;
+        Uri[] result = null;
+        Uri uri = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+        if (uri != null && "content".equals(uri.getScheme())) {
+            try {
+                String type = getContentResolver().getType(uri);
+                if (requestCode == SCREENSHOT_CHOOSER_REQUEST_CODE) {
+                    // The OCR reader checks the file signature and dimensions before decoding.
+                    if (isScreenshotType(type)) result = new Uri[]{uri};
+                } else if ("application/pdf".equals(type) || "application/octet-stream".equals(type)) {
+                    result = new Uri[]{uri};
+                    getContentResolver().takePersistableUriPermission(uri, data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+            } catch (RuntimeException ignored) {
+                // A PDF provider may grant temporary access only.
+            }
+        }
+        callback.onReceiveValue(result);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
-            if (filePathCallback == null) return;
-            Uri[] result = null;
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                Uri uri = data.getData();
-                if (uri != null) {
-                    try {
-                        final int takeFlags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                        getContentResolver().takePersistableUriPermission(uri, takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    } catch (Exception ignored) {}
-                    result = new Uri[]{uri};
-                }
-            }
-            filePathCallback.onReceiveValue(result);
-            filePathCallback = null;
+            finishWebFileRequest(requestCode, resultCode, data);
+            return;
+        }
+        if (requestCode == SCREENSHOT_CHOOSER_REQUEST_CODE) {
+            finishWebFileRequest(requestCode, resultCode, data);
             return;
         }
         if (requestCode == NATIVE_PDF_PICKER_REQUEST_CODE) {
@@ -2807,6 +2849,7 @@ try{
 
     @Override
     protected void onDestroy() {
+        finishWebFileRequest(pendingWebFileRequest, Activity.RESULT_CANCELED, null);
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {
