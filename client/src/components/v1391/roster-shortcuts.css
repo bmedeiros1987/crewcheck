@@ -201,9 +201,18 @@ html[data-crew-theme="light"] .cc-roster-quick-marks i { filter: brightness(.72)
 .cc-roster-date-track button[aria-pressed="true"] .cc-roster-quick-marks i { background: currentColor; }
 /* Keep the first activity above the phone navigation on short screens. */
 @media (max-height: 680px) {
+  .cc-roster-heading { margin-block: 0 2px; }
+  .cc-roster-shortcuts { margin-block: 0; }
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-period-v1399 {
+    padding-block: 4px !important;
+    row-gap: 4px !important;
+  }
   html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-day-header-v1397 {
-    margin-bottom: 7px !important;
-    padding-bottom: 7px !important;
+    margin-bottom: 6px !important;
+    padding-bottom: 6px !important;
+  }
+  html body #root .cz-app[data-version] .cc-roster-days-v1397[data-roster-layout="cards"] .cc-roster-duration-v1397 {
+    padding-block: 3px !important;
   }
 }
 @media print { .cc-roster-shortcuts { display:none; } }
