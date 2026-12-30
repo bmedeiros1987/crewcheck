@@ -25,8 +25,15 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
     static final String ACTION="com.crewcheck.app.STAY_HOTEL_ALARM";
     private final Context context;
     private final SharedPreferences journal;
+    private final StayAlarmDurableAuthority durable;
+    private final boolean qaBoot;
     public StayAlarmAndroid(Context context) {
-        this.context=context.getApplicationContext();journal=this.context.getSharedPreferences("crewcheck_stay_alarm_journal_v1",Context.MODE_PRIVATE);
+        this.context=context.getApplicationContext();
+        qaBoot=StayAlarmQaAlerts.enabled(this.context);
+        journal=qaBoot
+            ? this.context.createDeviceProtectedStorageContext().getSharedPreferences(StayAlarmQaBoot.JOURNAL,Context.MODE_PRIVATE)
+            : this.context.getSharedPreferences(StayAlarmPhysicalFixture.journalName(this.context),Context.MODE_PRIVATE);
+        durable=StayAlarmDurableAuthorityAndroid.open(this.context);
     }
     static String digest(String key) {
         try {byte[] bytes=MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
@@ -37,16 +44,26 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
         return new Intent(context,StayAlarmReceiver.class).setAction(ACTION)
             .setData(Uri.parse("crewcheck-stay-alarm://job/"+digest(key)));
     }
+    private String channelId() { return StayAlarmQaAlerts.enabled(context) ? StayAlarmQaAlerts.CHANNEL_ID : CHANNEL; }
     @Override public long now(){return System.currentTimeMillis();}
     @Override public boolean permitted() {
-        NotificationManager notifications=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
-        AlarmManager alarms=(AlarmManager)context.getSystemService(Context.ALARM_SERVICE);
-        if(alarms==null||notifications==null||!notifications.areNotificationsEnabled())return false;
-        if(Build.VERSION.SDK_INT>=33&&context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return false;
-        if(Build.VERSION.SDK_INT>=31&&!alarms.canScheduleExactAlarms())return false;
-        // No channel creation/configuration or permission UI in this adapter.
-        NotificationChannel channel=notifications.getNotificationChannel(CHANNEL);
-        return channel!=null&&channel.getImportance()!=NotificationManager.IMPORTANCE_NONE;
+        return permissionState().ready();
+    }
+    /** Same capability snapshot feeds admission and the synthetic diagnostics.
+     * Reads only; no grants, settings intents, channel changes or battery bypass. */
+    public StayAlarmPermissionState permissionState() {
+        NotificationManager notifications=null;AlarmManager alarms=null;
+        int alarmService=-1,notificationService=-1,enabled=-1,post=-1,exact=-1,channel=-1;
+        try{alarms=(AlarmManager)context.getSystemService(Context.ALARM_SERVICE);alarmService=alarms==null?0:1;}catch(Exception ignored){}
+        try{notifications=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);notificationService=notifications==null?0:1;}catch(Exception ignored){}
+        if(notifications!=null){
+            try{enabled=notifications.areNotificationsEnabled()?1:0;}catch(Exception ignored){}
+            try{NotificationChannel value=notifications.getNotificationChannel(channelId());
+                channel=value!=null&&value.getImportance()!=NotificationManager.IMPORTANCE_NONE?1:0;}catch(Exception ignored){}
+        }
+        try{post=Build.VERSION.SDK_INT<33||context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED?1:0;}catch(Exception ignored){}
+        try{exact=Build.VERSION.SDK_INT<31?1:alarms==null?0:alarms.canScheduleExactAlarms()?1:0;}catch(Exception ignored){}
+        return new StayAlarmPermissionState(alarmService,notificationService,enabled,post,exact,channel);
     }
     @Override public void replace(StayAlarmEngine.Record r) {
         if(!permitted())throw new SecurityException("permission unavailable");
@@ -68,21 +85,28 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
     @Override public void notify(StayAlarmEngine.Record r) {
         if(!permitted())throw new SecurityException("permission unavailable");
         NotificationManager notifications=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
-        Intent open=context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        if(open==null)throw new IllegalStateException("app unavailable");
-        open.setData(Uri.parse("crewcheck-stay-alarm://open/"+digest(r.key)));
-        PendingIntent tap=PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification value=new Notification.Builder(context,CHANNEL).setContentTitle("Despertador do pernoite")
-            .setContentText("Confira sua programação no CrewCheck.").setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(tap).setAutoCancel(true).build();
-        notifications.notify(digest(r.key),0,value);
+        Notification.Builder notification=new Notification.Builder(context,channelId())
+            .setContentTitle(qaBoot?"Despertador CrewCheck · QA":"Despertador do pernoite")
+            .setContentText(qaBoot?"Alarme local de teste.":"Confira sua programação no CrewCheck.")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setSmallIcon(android.R.drawable.ic_dialog_info).setAutoCancel(true);
+        if(!qaBoot||StayAlarmQaBoot.unlocked(context)) {
+            Intent open=context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            if(open==null&&!qaBoot)throw new IllegalStateException("app unavailable");
+            if(open!=null) {
+                open.setData(Uri.parse("crewcheck-stay-alarm://open/"+digest(r.key)));
+                notification.setContentIntent(PendingIntent.getActivity(context,0,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
+            }
+        }
+        StayAlarmQaAlerts.addActions(context,notification,r);
+        notifications.notify(digest(r.key),0,notification.build());
     }
     private static JSONObject encode(StayAlarmEngine.Record r)throws Exception {
         JSONObject value=new JSONObject();value.put("v",1);value.put("key",r.key);value.put("owner",r.owner);value.put("ownerEpoch",r.ownerEpoch);
         value.put("event",r.event);value.put("operation",r.operation);value.put("revision",r.revision);
         value.put("alarmAt",r.alarmAt);value.put("alarm",r.alarm);value.put("apz",r.apz);value.put("mode",r.mode);value.put("state",r.state);return value;
     }
-    private static long integer(JSONObject value,String name)throws Exception {
+    static long integer(JSONObject value,String name)throws Exception {
         Object raw=value.get(name);if(!(raw instanceof Integer)&&!(raw instanceof Long))throw new IllegalArgumentException(name);
         return ((Number)raw).longValue();
     }
@@ -93,23 +117,33 @@ public final class StayAlarmAndroid implements StayAlarmEngine.Store,StayAlarmEn
     }
     @Override public StayAlarmEngine.Record read(String key)throws Exception {
         String raw=journal.getString("r:"+digest(key),null);if(raw==null)return null;
-        StayAlarmEngine.Record r=decode(raw);if(!key.equals(r.key))throw new SecurityException("journal identity");return r;
+        StayAlarmEngine.Record r=readRecord(raw);if(!key.equals(r.key))throw new SecurityException("journal identity");return r;
+    }
+    private StayAlarmEngine.Record readRecord(String raw)throws Exception {
+        return qaBoot?StayAlarmQaBoot.decode(raw):decode(raw);
     }
     @Override public void commit(StayAlarmEngine.Record r)throws Exception {
-        if(!journal.edit().putString("r:"+digest(r.key),encode(r).toString()).commit())throw new IllegalStateException("journal commit failed");
+        JSONObject value=qaBoot?StayAlarmQaBoot.encode(r):encode(r);
+        if(qaBoot&&"scheduled".equals(r.state)&&!durable.grant(r))throw new IllegalStateException("durable authority commit failed");
+        if(!journal.edit().putString("r:"+digest(r.key),value.toString()).commit()){
+            if(qaBoot)StayAlarmDurableAuthority.blockUncertain();
+            throw new IllegalStateException("journal commit failed");
+        }
+        if(!qaBoot&&"scheduled".equals(r.state)&&!durable.grant(r))throw new IllegalStateException("durable authority commit failed");
     }
     @Override public List<StayAlarmEngine.Record> all()throws Exception {
         List<StayAlarmEngine.Record> records=new ArrayList<>();
         for(String key:journal.getAll().keySet())if(key.startsWith("r:")) {
-            StayAlarmEngine.Record r=decode(journal.getString(key,""));
+            StayAlarmEngine.Record r=readRecord(journal.getString(key,""));
             if(!key.equals("r:"+digest(r.key)))throw new SecurityException("journal identity");records.add(r);
         }return records;
     }
-    /** Only a future trusted native host may issue this lease AFTER physical
-     * validation. There is no writer or JavascriptInterface for it in this PR. */
+    /** Online session authority admits mutations; durable authority exists only
+     * after an explicitly confirmed schedule and is bounded by that stay's APZ. */
     public static StayAlarmEngine.Owner owner(Context context) {
-        // No process/session authority after restart => fail closed; reverify.
-        return StayAlarmHostAndroid.owner();
+        if(!StayAlarmHostAndroid.PREPARED_HOST_ENABLED&&!StayAlarmHostAndroid.testHostEnabled(context))
+            return new StayAlarmEngine.Owner(){public boolean enabled(){return false;}public String activeOwner(){return null;}public String epoch(){return null;}};
+        return new StayAlarmCompositeOwner(StayAlarmHostAndroid.owner(),StayAlarmDurableAuthorityAndroid.open(context.getApplicationContext()));
     }
     public static StayAlarmEngine engine(Context context) {StayAlarmAndroid driver=new StayAlarmAndroid(context);return new StayAlarmEngine(driver,driver,owner(context));}
 }

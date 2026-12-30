@@ -26,8 +26,9 @@ if (!source.includes(marker)) {
     card?.scrollIntoView({ block: 'center' }); card?.focus({ preventScroll: true });
   }, [selectedEventId]);
   function savedFor(event: ZeroLeg) {
-    const operational = readStayOperationalProjection(event, Date.now(), events);
-    const local = operational.isCurrent() && operational.record ? {...operational.record,apzConfirmed:Boolean(operational.apzAt)} : null;
+    // The projection compares the whole roster twice; read it only for stays edited here.
+    const operational = savedStayEditorEvent(event.id) ? readStayOperationalProjection(event, Date.now(), events) : null;
+    const local = operational?.isCurrent() && operational.record ? {...operational.record,apzConfirmed:Boolean(operational.apzAt)} : null;
     if (local) return { ...local.draft, localEditorOnly: true, apzDate: local.apzConfirmed ? local.apzDate : '', timeZone: local.apzConfirmed ? local.timeZone : '', presentationTime: local.apzConfirmed ? local.draft.presentationTime : '', leadMinutes: local.choice?.mode === 'relative' ? local.choice.leadMinutes : undefined };`);
   block = block.replace("if (selectedEventId) setSelectedEventId('');", '// Retain removed explicit identity.');
   block = block.replace("return saved.find((item) =>", "const legacy = saved.find((item) =>").replace("|| saved.find((item) => String(item.stayDate || '').slice(0, 10) === date);", "|| saved.find((item) => String(item.stayDate || '').slice(0, 10) === date);\n    return legacy ? { ...legacy, presentationTime: '' } : null;");

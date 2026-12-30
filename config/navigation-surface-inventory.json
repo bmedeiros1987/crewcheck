@@ -27,6 +27,7 @@
     { "id": "emergency", "owner": "operacao", "classification": "ESPECIALIZADA" },
     { "id": "bids", "owner": "escala", "classification": "ESPECIALIZADA" },
     { "id": "monthly-map", "owner": "escala", "classification": "ESPECIALIZADA" },
+    { "id": "year-recap", "owner": "escala", "classification": "ESPECIALIZADA" },
     { "id": "history", "owner": "relatorios", "classification": "ESPECIALIZADA" },
     { "id": "crew-locker", "owner": "relatorios", "classification": "ESPECIALIZADA" },
     { "id": "perdiem", "owner": "financeiro", "classification": "CONTEXTUAL" },

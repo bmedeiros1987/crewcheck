@@ -160,6 +160,7 @@ await import('../v14410/apply.mjs');
 await import('../p0-maps-embed-preview/apply.mjs');
 await import('../p0-flightdeck-ui-audit/apply.mjs');
 await import('../p1-visitor-outage-recovery/apply.mjs');
+await import('../visitor-access-key/apply.mjs');
 await import('../p0-elevenlabs-stt-key-isolation/apply.mjs');
 await import('../p0-build-identity/apply.mjs');
 await import('../p0-580-transposed-vc-boundary/apply.mjs');
@@ -211,6 +212,7 @@ await import('../wellhub-deeplinks/apply.mjs');
 await import('../stay-editor/apply.mjs');
 await import('../bids-default/apply.mjs');
 await import('../bids-default/wakeup-layout.mjs');
+await import('../wakeup-spoken-program-apply.mjs');
 await import('../cirium-radar-off/apply.mjs');
 await import('../concierge-gate-functional.mjs');
 await import('../pulse-alert-experience/apply.mjs');
@@ -218,6 +220,9 @@ await import('../p1-infobip-whatsapp-off/apply.mjs');
 await import('../telegram-concierge-menu/apply.mjs');
 await import('../departure-roster-projection/apply.mjs');
 await import('../follow-flight/apply.mjs');
+await import('../ui-symbols/apply.mjs');
+await import('../home-departure/apply.mjs');
+await import('../roster-archive/apply.mjs');
 
 }
 

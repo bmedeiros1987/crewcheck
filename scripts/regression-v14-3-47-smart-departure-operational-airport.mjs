@@ -81,12 +81,19 @@ try {
   }).outputText;
   const continuityModulePath = path.join(tempDir, 'rosterContinuity.mjs');
   const canonicalModulePath = path.join(tempDir, 'canonicalRoster.mjs');
-  fs.writeFileSync(continuityModulePath, transpile(continuity), 'utf8');
-  const executableCanonical = transpile(canonical).replace(
+  const siblings = (source) => source
+    .replace("from './rosterClockBasis';", "from './rosterClockBasis.mjs';")
+    .replace("from './rosterImportOrder';", "from './rosterImportOrder.mjs';");
+  fs.writeFileSync(path.join(tempDir, 'rosterDisplayDate.mjs'), transpile(read('client/src/lib/rosterDisplayDate.ts')), 'utf8');
+  fs.writeFileSync(path.join(tempDir, 'rosterImportOrder.mjs'), transpile(read('client/src/lib/rosterImportOrder.ts')).replace("from './rosterDisplayDate';", "from './rosterDisplayDate.mjs';"), 'utf8');
+  const zones = pathToFileURL(path.resolve('shared/airport-timezones.mjs')).href;
+  fs.writeFileSync(path.join(tempDir, 'rosterClockBasis.mjs'), transpile(read('client/src/lib/rosterClockBasis.ts')).replace('../../../shared/airport-timezones.mjs', zones), 'utf8');
+  const executableCanonical = siblings(transpile(canonical)).replace(
     /from ['"]\.\/rosterContinuity['"];/,
     "from './rosterContinuity.mjs';",
   );
   assert.match(executableCanonical, /from '\.\/rosterContinuity\.mjs';/, 'módulo canônico de teste não foi conectado à continuidade');
+  fs.writeFileSync(continuityModulePath, siblings(transpile(continuity)), 'utf8');
   fs.writeFileSync(canonicalModulePath, executableCanonical, 'utf8');
   const canonicalModule = await import(`${pathToFileURL(canonicalModulePath).href}?v=${Date.now()}`);
 

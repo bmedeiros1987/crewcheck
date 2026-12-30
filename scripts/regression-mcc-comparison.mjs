@@ -24,7 +24,7 @@ function fixture(run) {
 }
 const event=(base,head)=>({repository:repo,pull_request:{base:{sha:base,repo},head:{sha:head}}});
 const resolve=(base,head,checkout=head)=>resolveMccComparison({eventName:'pull_request',event:event(base,head),githubSha:checkout,repository});
-function audit(plan,root){vm.runInNewContext(gate,{assert,process:{env:{CREWCHECK_MCC_BASE_SHA:plan.baseSha,CREWCHECK_MCC_HEAD_SHA:plan.headSha,CREWCHECK_MCC_CHECKOUT_SHA:plan.checkoutSha}},mccChangedPaths:p=>mccChangedPaths(p,root)},{timeout:10000});}
+function audit(plan,root,reviewed=false){vm.runInNewContext(gate,{assert,process:{argv:reviewed?['--reviewed-fcm-gradle']:[],env:{CREWCHECK_MCC_BASE_SHA:plan.baseSha,CREWCHECK_MCC_HEAD_SHA:plan.headSha,CREWCHECK_MCC_CHECKOUT_SHA:plan.checkoutSha}},mccChangedPaths:p=>mccChangedPaths(p,root),execFileSync:(command,args,opts)=>execFileSync(command,args,{...opts,cwd:root})},{timeout:10000});}
 test('allowed MCC change works without origin/main; moving unrelated refs cannot alter comparison',()=>fixture(({root,git,write,commit,base})=>{
  write('shared/myCrewCareLogistics.mjs');const head=commit(),plan=resolve(base,head);
  assert.deepEqual(mccChangedPaths(plan,root),['shared/myCrewCareLogistics.mjs']);audit(plan,root);
@@ -97,20 +97,19 @@ test('workflow retains all gates and broad unknown namespace discovery',()=>{
  assert.match(workflow,/ref: \$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/,'PR checkout must pin the immutable event head instead of a drifting synthetic merge');
  assert.match(workflow,/Resolve immutable MCC comparison/);
  assert.match(workflow,/run: GITHUB_SHA="\$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}" node scripts\/ci\/mcc-comparison\.mjs/,'helper must receive the same immutable SHA that was checked out');
- assert.match(workflow,/\['diff', '--merge-base', '--unified=0', base, head/,'Gradle proof must use the helper-compatible merge-base delta');
+ assert.match(gateSource,/'diff', '--no-ext-diff', '--no-renames', '--merge-base', '--unified=0'/,'Gradle proof must use the helper-compatible merge-base delta');
  assert.equal(workflow.split('node scripts/assert-mycrewcare-v3-ownership.mjs').length-1,2,'full auditor must remain raw + prepared');
  const broad="**/*[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]";
  assert.ok(workflow.includes(broad+"*'"));assert.ok(workflow.includes(broad+"*/**'"));
  for(const marker of ['UTC America/Sao_Paulo Pacific/Auckland','node scripts/assert-mycrewcare-v3-ownership.mjs','Complete canonical preparation','TypeScript','Web build',':app:compileDebugJavaWithJavac',':app:compileReleaseJavaWithJavac','scripts/assert-mycrewcare-debug-release.mjs --compiled'])assert.ok(workflow.includes(marker),marker);
  assert.equal(workflow.split('node scripts/assert-mycrewcare-v3-ownership.mjs').length-1,2);
  for(const name of ['scripts/ci/mcc-comparison.mjs','scripts/regression-mcc-comparison.mjs'])assert.ok(workflow.includes(`'${name}'`));
- assert.match(workflow,/- name: Classify MCC ownership scope without weakening the auditor/);
- assert.match(workflow,/path === 'scripts\/v139\/apply\.mjs'/,'canonical v139 writer must force full MCC audit');
- assert.equal((workflow.match(/if: env\.CREWCHECK_MCC_FULL_AUDIT == 'true'/g)||[]).length,2,'raw/prepared ownership audit must share the same scope fence');
+ assert.equal((workflow.match(/node scripts\/assert-mycrewcare-v3-ownership\.mjs --reviewed-fcm-gradle/g)||[]).length,2,'complete source auditor must run raw and prepared with independently proven path lane');
+ assert.equal((workflow.match(/node --test scripts\/regression-mcc-comparison\.mjs/g)||[]).length,2);
+ assert.doesNotMatch(workflow,/CREWCHECK_MCC_FULL_AUDIT|\n        if:/,'no conditional skip of MCC content or focused tests');
+ assert.ok(workflow.includes("- 'scripts/v139/apply.mjs'"),'canonical writer must trigger ownership audit');
  assert.equal((workflow.match(/MCC effective Gradle contract (?:before|after) canonical preparation/g)||[]).length,2,'effective Gradle MCC contract must run raw and prepared');
- assert.match(workflow,/- name: MCC routing\/equivalence regressions \(always\)\n        run: node --test scripts\/regression-mcc-comparison\.mjs/,'equivalence regression must execute even when full MCC audit is skipped');
- assert.match(workflow,/- name: Counterprove Gradle-only tampering \(always\)\n        run: \|/,'effective Gradle counterproofs must execute outside the full-audit condition');
- assert.match(workflow,/- name: Prove Gradle-only delta is unrelated to MCC \(fail closed\)\n        if: env\.CREWCHECK_MCC_FULL_AUDIT != 'true'/,'Gradle-only path must prove its delta rather than bypass ownership');
+ assert.match(workflow,/- name: Counterprove Gradle-only tampering \(always\)\n        run: \|/,'effective Gradle counterproofs must execute unconditionally');
  assert.ok(workflow.includes("- 'android-wrapper/app/build.gradle'"),'shared Gradle remains a discovery trigger for the equivalent gate');
  assert.match(workflow,/resolvedConfiguration\.resolvedArtifacts/,'effective dependency resolution must be inspected');
  assert.match(workflow,/buildTypes\.getByName\('debug'\)\.applicationIdSuffix/,'effective debug applicationIdSuffix must be inspected');
@@ -124,96 +123,78 @@ test('workflow retains all gates and broad unknown namespace discovery',()=>{
 });
 
 
-test('scope routing keeps FCM-only Gradle changes out of the MCC ownership auditor but sends mixed MCC diffs into it',()=>{
- const classifier=workflow.match(/const isMccSignal = \(path\) => \(\n([\s\S]*?)\n          \);\n          const mccSignals/)?.[1];
- assert.ok(classifier,'workflow classifier must remain extractable for counterproofs');
- const isMccSignal=new Function('path',`return (${classifier});`);
- const fcmOnly=[
-  'android-wrapper/app/build.gradle',
-  'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java',
-  'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckFirebaseMessagingService.java',
-  'client/src/lib/androidPushLifecycle.ts',
-  'docs/android-native-push-off-20261023.md',
+const gradleFile='android-wrapper/app/build.gradle';
+const webkit="    implementation 'androidx.webkit:webkit:1.17.1'\n";
+const fcm="    implementation 'com.google.firebase:firebase-messaging:25.1.3'\n";
+const gradleBase=`dependencies {\n${webkit}}\n`;
+const gradleFcm=`dependencies {\n${webkit}${fcm}}\n`;
+const mainJava='android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java';
+const fcmPaths=[mainJava,'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckFirebaseMessagingService.java','client/src/lib/androidPushLifecycle.ts','client/src/main.tsx'];
+test('reviewed FCM exact lane works; local ownership remains strict and other paths are refused',()=>{
+ for(const extra of [null,'shared/myCrewCareLogistics.mjs','server.mjs','client/src/pages/Home.tsx','scripts/v139/apply.mjs','android-wrapper/app/src/debug/AndroidManifest.xml','shared/unrelated.mjs'])fixture(({root,write,commit})=>{
+  write(gradleFile,gradleBase);const base=commit();write(gradleFile,gradleFcm);for(const file of fcmPaths)write(file);if(extra)write(extra);const head=commit();
+  assert.throws(()=>audit(resolve(base,head),root),/outside its isolated/);
+  if(extra)assert.throws(()=>audit(resolve(base,head),root,true),/outside its isolated/);
+  else audit(resolve(base,head),root,true);
+ });
+});
+
+test('Gradle path proof accepts one exact addition, rejects downgrade, suffix decoy, deletion, extra line or duplicate',()=>{
+ for(const [candidate,accepted] of [
+  [gradleFcm,true],
+  [gradleBase+"configurations.configureEach { resolutionStrategy.force 'androidx.webkit:webkit:1.16.0' }\n",false],
+  [gradleFcm+'// applicationIdSuffix ".mcctest" decoy\nandroid.buildTypes.debug.applicationIdSuffix = ".shared"\n',false],
+  [gradleFcm.replace(webkit,''),false],
+  [gradleFcm+'\n',false],
+  [gradleFcm.replace(fcm,fcm+fcm),false],
+ ])fixture(({root,write,commit})=>{
+  write(gradleFile,gradleBase);const base=commit();write(gradleFile,candidate);const head=commit();
+  if(accepted)audit(resolve(base,head),root,true);
+  else assert.throws(()=>audit(resolve(base,head),root,true),/Unproven shared Gradle delta/);
+ });
+});
+
+test('Gradle proof excludes independent advancement in the base',()=>fixture(({root,git,write,commit})=>{
+ write(gradleFile,gradleBase);const common=commit();write(gradleFile,gradleFcm);const head=commit();
+ git(['checkout','--detach',common]);write(gradleFile,gradleBase+'// independent base-only change\n');const advanced=commit();
+ git(['checkout','--detach',head]);audit(resolve(advanced,head),root,true);
+}));
+
+// Execute the actual complete auditor, including content and lifecycle guards,
+// in a tiny synthetic Git repository. Copy only the checked-in source files
+// consumed by the production gate; no provider, credentials or real user data.
+test('reviewed FCM path lane still executes actual disabled UI/native/content/lifecycle guards',()=>fixture(({root,git,write,commit})=>{
+ const sourceFiles=[
+  'scripts/assert-mycrewcare-v3-ownership.mjs','scripts/ci/mcc-comparison.mjs',
+  ...fs.readdirSync('shared').filter(p=>/^myCrewCare.*\.mjs$/.test(p)).map(p=>'shared/'+p),
+  ...[...gateSource.matchAll(/read\('([^']+)'\)/g)].map(x=>x[1]),
+  ...[...gateSource.matchAll(/^  '(client\/src\/[^']+|docs\/mycrewcare-v3-persistent-session\.md)',?$/gm)].map(x=>x[1]).filter(p=>fs.existsSync(p)),
+  mainJava,'android-wrapper/app/src/main/AndroidManifest.xml','client/src/main.tsx',
  ];
- assert.equal(fcmOnly.some(isMccSignal),false,'#1218-style FCM-only diff must use the Gradle-equivalence path, not MCC ownership');
- assert.equal(
-  ['android-wrapper/app/build.gradle','scripts/v139/apply.mjs'].some(isMccSignal),
-  true,
-  'canonical preparation writer must force full MCC ownership audit',
- );
- for(const foreign of ['android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java','server.mjs','shared/unrelated.mjs']){
-  const mixed=['shared/myCrewCareLogistics.mjs',foreign];
-  assert.equal(mixed.some(isMccSignal),true,'real MCC change must force the full ownership auditor');
- }
- assert.equal(['android-wrapper/app/src/debug/AndroidManifest.xml'].some(isMccSignal),true,'MCC debug overlay must force the full ownership auditor');
- assert.equal(isMccSignal('scripts/v139/apply.mjs'),true,'v139 canonical writer must never use the Gradle-only route');
-});
-
-test('canonical writer route preserves disabled MCC UI contract',()=>{
- const guardLine="assert.match(controllerSource, /export const MYCREWCARE_UI_ENABLED = false;/);";
- assert.ok(gateSource.includes(guardLine),'existing disabled-UI content assertion must remain in the auditor');
- const uiDisabled=/export const MYCREWCARE_UI_ENABLED = false;/;
- assert.match('export const MYCREWCARE_UI_ENABLED = false;',uiDisabled);
- assert.doesNotMatch('export const MYCREWCARE_UI_ENABLED = true;',uiDisabled,'MYCREWCARE_UI_ENABLED=true must violate the existing content contract');
- const classifier=workflow.match(/const isMccSignal = \(path\) => \(\n([\s\S]*?)\n          \);\n          const mccSignals/)?.[1];
- assert.ok(classifier,'workflow classifier must remain extractable for canonical-writer counterproof');
- const route=new Function('path',`return (${classifier});`);
- assert.equal(route('scripts/v139/apply.mjs'),true,'writer capable of materializing guarded MCC content must force full audit');
-});
-
-test('actual Gradle-only proof executes the workflow code and fails closed on unproven deltas',()=>{
- const body=workflow.match(/\/\/ mcc-gradle-delta-proof:js:start\n([\s\S]*?)\n          \/\/ mcc-gradle-delta-proof:js:end/)?.[1];
- assert.ok(body,'Gradle-only proof body must remain extractable from the workflow');
- const script=body.replace(/^          /gm,'');
- const run=(mutate)=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-gradle-delta-proof-'));
-  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-  try{
-   git(['init','-q']);
-   git(['config','user.name','Synthetic Gate Test']);
-   git(['config','user.email','synthetic@example.invalid']);
-   fs.mkdirSync(path.join(root,'android-wrapper/app'),{recursive:true});
-   const file=path.join(root,'android-wrapper/app/build.gradle');
-   fs.writeFileSync(file,"dependencies {\n    implementation 'androidx.webkit:webkit:1.17.1'\n}\n");
-   git(['add','.']);git(['commit','-qm','base']);const base=git(['rev-parse','HEAD']);
-   mutate(file);
-   git(['add','.']);git(['commit','-qm','head']);const head=git(['rev-parse','HEAD']);
-   return spawnSync(process.execPath,['--input-type=module','--eval',script],{
-    cwd:root,encoding:'utf8',env:{...process.env,CREWCHECK_MCC_BASE_SHA:base,CREWCHECK_MCC_HEAD_SHA:head},
-   });
-  }finally{fs.rmSync(root,{recursive:true,force:true});}
- };
- let result=run(file=>fs.appendFileSync(file,"    implementation 'com.google.firebase:firebase-messaging:25.1.3'\n"));
- assert.equal(result.status,0,result.stderr);
- result=run(file=>fs.appendFileSync(file,"configurations.configureEach { resolutionStrategy.force 'androidx.webkit:webkit:1.16.0' }\n"));
- assert.notEqual(result.status,0,'resolutionStrategy.force must fail the no-MCC Gradle proof');
- assert.match(result.stderr,/Unproven shared Gradle delta/);
- result=run(file=>fs.appendFileSync(file,'// applicationIdSuffix ".mcctest" decoy\nandroid.buildTypes.debug.applicationIdSuffix = ".shared"\n'));
- assert.notEqual(result.status,0,'comment decoy plus late applicationIdSuffix override must fail the no-MCC Gradle proof');
- assert.match(result.stderr,/Unproven shared Gradle delta/);
-
- const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcc-gradle-advanced-base-'));
- const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
- try{
-  git(['init','-q']);git(['config','user.name','Synthetic Gate Test']);git(['config','user.email','synthetic@example.invalid']);
-  fs.mkdirSync(path.join(root,'android-wrapper/app'),{recursive:true});
-  const file=path.join(root,'android-wrapper/app/build.gradle');
-  fs.writeFileSync(file,"dependencies {\n    implementation 'androidx.webkit:webkit:1.17.1'\n}\n");
-  git(['add','.']);git(['commit','-qm','common']);const common=git(['rev-parse','HEAD']);
-  fs.appendFileSync(file,"    implementation 'com.google.firebase:firebase-messaging:25.1.3'\n");
-  git(['add','.']);git(['commit','-qm','head-fcm']);const head=git(['rev-parse','HEAD']);
-  git(['checkout','--detach',common]);
-  fs.appendFileSync(file,'// base-only comment that must not contaminate the head delta\n');
-  git(['add','.']);git(['commit','-qm','advanced-base']);const advancedBase=git(['rev-parse','HEAD']);
-  git(['checkout','--detach',head]);
-  const plan=resolve(advancedBase,head,head);
-  assert.deepEqual(mccChangedPaths(plan,root),['android-wrapper/app/build.gradle']);
-  const advanced=spawnSync(process.execPath,['--input-type=module','--eval',script],{
-   cwd:root,encoding:'utf8',env:{...process.env,CREWCHECK_MCC_BASE_SHA:advancedBase,CREWCHECK_MCC_HEAD_SHA:head},
-  });
-  assert.equal(advanced.status,0,advanced.stderr);
- }finally{fs.rmSync(root,{recursive:true,force:true});}
-});
+ for(const file of new Set(sourceFiles))write(file,fs.readFileSync(file,'utf8'));
+ // The dependency must be inserted into the real checked-in dependencies block.
+ const originalGradle=fs.readFileSync(gradleFile,'utf8');
+ const syntheticGradle=originalGradle.replace(/(implementation ['"]androidx\.webkit:webkit:1\.17\.1['"])/,`$1\n${fcm.trim()}`);
+ assert.notEqual(syntheticGradle,originalGradle);
+ const base=commit();write(gradleFile,syntheticGradle);
+ const originalMain=fs.readFileSync('client/src/main.tsx','utf8');
+ write('client/src/main.tsx',originalMain+'\n// synthetic FCM entry point change\n');const head=commit();
+ const run=(h=head)=>spawnSync(process.execPath,['scripts/assert-mycrewcare-v3-ownership.mjs','--reviewed-fcm-gradle'],{
+  cwd:root,encoding:'utf8',env:{...process.env,CREWCHECK_MCC_BASE_SHA:base,CREWCHECK_MCC_HEAD_SHA:h,CREWCHECK_MCC_CHECKOUT_SHA:h},
+ });
+ let result=run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/reviewed-fcm-gradle/);
+ // A malicious mount in an allowed shared path still fails the full source audit.
+ write('client/src/main.tsx',originalMain+'\nimport MyCrewCareV3Panel from "./components/mycrewcare/MyCrewCareV3Panel";\nconst forbidden = <MyCrewCareV3Panel />;\n');let bad=commit();result=run(bad);
+ assert.notEqual(result.status,0);assert.match(result.stderr,/must not mount the disabled MyCrewCare interface/);
+ git(['checkout','--detach',head]);write(mainJava,fs.readFileSync(mainJava,'utf8')+'\n// wire MyCrewCareRuntimeV3\n');bad=commit();result=run(bad);
+ assert.notEqual(result.status,0);assert.match(result.stderr,/must not wire the disabled MyCrewCare runtime/);
+ // Preparation operates on a working tree with the same verified commit.
+ git(['checkout','--detach',head]);write('client/src/main.tsx',originalMain+'\nconst forbidden = <MyCrewCareV3Panel />;\n');result=run();
+ assert.notEqual(result.status,0);assert.match(result.stderr,/must not mount the disabled MyCrewCare interface/);
+ write('client/src/main.tsx',originalMain+'\n// synthetic FCM entry point change\n');
+ write('shared/myCrewCareController.mjs',fs.readFileSync('shared/myCrewCareController.mjs','utf8').replace('MYCREWCARE_UI_ENABLED = false','MYCREWCARE_UI_ENABLED = true'));result=run();
+ assert.notEqual(result.status,0);assert.match(result.stderr,/MYCREWCARE_UI_ENABLED = false/);
+}));
 
  test('criss-cross merge bases are rejected instead of selecting an arbitrary ancestor',()=>fixture(({root,git,write,commit,base})=>{
   write('left');const left=commit();git(['checkout','--detach',base]);write('right');const right=commit();

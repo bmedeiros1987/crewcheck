@@ -14,7 +14,7 @@ export function authFixture() {
   const window={localStorage:storage(data),sessionStorage:storage(sessionData),addEventListener:(name,fn)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name).add(fn);},removeEventListener:(name,fn)=>listeners.get(name)?.delete(fn),dispatchEvent:event=>{for(const fn of [...listeners.get(event.type)||[]])fn(event);}};
   const context={exports:{},require,window,localStorage:window.localStorage,sessionStorage:window.sessionStorage,Event:class{constructor(type){this.type=type;}},CustomEvent:class{constructor(type){this.type=type;}},AbortController,
     setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),
-    fetch:(url,options)=>new Promise((resolve,reject)=>{requests.push({url,options,reject,respond:(status,payload)=>resolve({ok:status>=200&&status<300,status,json:async()=>payload})});options?.signal?.addEventListener('abort',()=>reject(new Error('SYNTHETIC_ABORT')),{once:true});})};
+    fetch:(url,options)=>new Promise((resolve,reject)=>{requests.push({url,options,resolve,reject,respond:(status,payload)=>resolve({ok:status>=200&&status<300,status,json:async()=>payload})});options?.signal?.addEventListener('abort',()=>reject(new Error('SYNTHETIC_ABORT')),{once:true});})};
   vm.runInNewContext(compile(fs.readFileSync('client/src/lib/authClient.ts','utf8')),context);
   const auth=context.exports;
   const ast=ts.createSourceFile('App.tsx',fs.readFileSync('client/src/App.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);

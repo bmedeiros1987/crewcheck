@@ -39,6 +39,7 @@ on:
       - 'client/src/lib/regulationAircraftEvidence.ts'
       - 'client/src/lib/useRegulationOperationalArrival.ts'
       - 'scripts/regression-regulation-automatic*.mjs'
+      - 'scripts/regression-regulation-theme-contrast-browser.mjs'
       - 'scripts/regression-regulation-review-arrival-composition-browser.mjs'
       - 'scripts/regression-regulation-native-composition-browser.mjs'
       - 'scripts/regression-regulation-selected-source-browser.mjs'
@@ -48,6 +49,8 @@ on:
       - 'scripts/regression-regulation-window-selection.mjs'
       - 'scripts/p0-530-adjacent-month-retention/**'
       - 'scripts/regression-regulation-temporal-scenario.mjs'
+      - 'scripts/regression-regulation-delay-rest.mjs'
+      - 'shared/regulationDelayRest.mjs'
       - 'scripts/regression-regulation-scenario-ui.cjs'
       - 'client/src/lib/navigationContext.ts'
       - 'client/src/lib/rosterFocus.ts'
@@ -96,6 +99,7 @@ on:
       - 'client/src/lib/regulationAircraftEvidence.ts'
       - 'client/src/lib/useRegulationOperationalArrival.ts'
       - 'scripts/regression-regulation-automatic*.mjs'
+      - 'scripts/regression-regulation-theme-contrast-browser.mjs'
       - 'scripts/regression-regulation-review-arrival-composition-browser.mjs'
       - 'scripts/regression-regulation-native-composition-browser.mjs'
       - 'scripts/regression-regulation-selected-source-browser.mjs'
@@ -105,6 +109,8 @@ on:
       - 'scripts/regression-regulation-window-selection.mjs'
       - 'scripts/p0-530-adjacent-month-retention/**'
       - 'scripts/regression-regulation-temporal-scenario.mjs'
+      - 'scripts/regression-regulation-delay-rest.mjs'
+      - 'shared/regulationDelayRest.mjs'
       - 'scripts/regression-regulation-scenario-ui.cjs'
       - 'client/src/lib/navigationContext.ts'
       - 'client/src/lib/rosterFocus.ts'
@@ -124,7 +130,7 @@ permissions:
 
 defaults:
   run:
-    shell: bash -o pipefail {0}
+    shell: bash -e -o pipefail {0}
 
 concurrency:
   group: p1-roster-regulation-${{ github.ref }}
@@ -133,7 +139,7 @@ concurrency:
 jobs:
   validate:
     name: Contextual roster regulation round trip
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -178,6 +184,7 @@ jobs:
           node scripts/regression-regulation-context-explanation.mjs
           node scripts/regression-canonical-journey-label.mjs
           node scripts/regression-regulation-temporal-scenario.mjs
+          for tz in UTC America/Sao_Paulo Pacific/Auckland; do TZ="$tz" node scripts/regression-regulation-delay-rest.mjs || exit 1; done
           node scripts/regression-regulation-deadline-summary.mjs
           node scripts/regression-regulation-review-gates.mjs
           node scripts/regression-regulation-operational-arrival.mjs
@@ -190,10 +197,13 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/regulation-browser/package.json
         run: |
+          [[ $- == *e* ]] || { echo 'Browser regression shell must propagate failures'; exit 1; }
           node scripts/regression-regulation-native-composition-browser.mjs
           node scripts/regression-regulation-review-arrival-composition-browser.mjs
           node scripts/regression-regulation-selected-source-browser.mjs
           node scripts/regression-regulation-automatic-browser.mjs
+          node scripts/regression-regulation-theme-contrast-browser.mjs
+          REGULATION_PRODUCTION_CSS="$(node -e 'const fs=require("node:fs");const files=fs.readdirSync("dist/assets").filter(f=>/^index-.*\.css$/.test(f));if(files.length!==1)throw Error("Expected one production stylesheet");process.stdout.write("dist/assets/"+files[0])')" node scripts/regression-regulation-automatic-browser.mjs
           node scripts/regression-regulation-no-roster-home-browser.mjs
           node scripts/regression-regulation-deadline-browser.mjs
           node scripts/regression-regulation-review-gates-browser.mjs

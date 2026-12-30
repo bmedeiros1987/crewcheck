@@ -4,6 +4,27 @@ const CREWCHECK_UPDATE_ENTRY='__CREWCHECK_UPDATE_ENTRY__';
 const CREWCHECK_UPDATE_ASSETS=[];
 const CREWCHECK_UPDATE_HTML_HASH='__CREWCHECK_UPDATE_HTML_HASH__';
 async function matchesBuildHtml(response){if(!response)return false;const bytes=await response.clone().arrayBuffer();const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(value=>value.toString(16).padStart(2,'0')).join('');return hash===CREWCHECK_UPDATE_HTML_HASH;}
+// A waiting cache can outlive a rollback. Use a public, network-only GET in
+// the worker, so neither the old controller nor a signed-in page supplies it.
+async function servedPublication(deadline) {
+  try {
+    const root = new URL('/', self.location.origin);
+    const local = root.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(root.hostname);
+    if (root.protocol !== 'https:' && !local) return null;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    const response = await fetch(root.href, {
+      cache: 'no-store', credentials: 'omit', mode: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer',
+      // Do not rely on the browser adding a wire-level directive for shared caches.
+      headers: { 'Cache-Control': 'no-cache, no-store' },
+      ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? {signal: AbortSignal.timeout(remaining)} : {}),
+    });
+    if (response.url !== root.href || response.redirected || response.status !== 200 || hasPrivateCachePolicy(response)
+        || !/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type') || '')
+        || !(await matchesBuildHtml(response))) return null;
+    return Date.now() < deadline;
+  } catch { return null; }
+}
 const UPDATE_READY_KEY='/__crewcheck_update_ready__';
 const CACHE_NAME = 'crewcheck-v14.3-offline-shell';
 const RUNTIME_CACHE = 'crewcheck-v14.3-offline-runtime';
@@ -36,9 +57,16 @@ function isSameOriginAsset(value) {
   }
 }
 
+function hasPrivateCachePolicy(response) {
+  return /(?:^|,)\s*private(?:\s|,|=|$)/i.test(response.headers.get('cache-control') || '')
+    || /(?:^|,)\s*(?:authorization|cookie|\*)\s*(?:,|$)/i.test(response.headers.get('vary') || '');
+}
 async function precachePreparedShell() {
   const cache = await caches.open(CACHE_NAME);
+  // Preserve the build-owned pair even when every fetch hits the prepared shell.
+  await caches.open(RUNTIME_CACHE);
   const indexResponse = await fetch('/', { cache: 'no-store' });
+  if (hasPrivateCachePolicy(indexResponse)) throw new Error('Private update entry response');
   if (!indexResponse.ok) throw new Error(`CrewCheck shell unavailable (${indexResponse.status})`);
   const html = await indexResponse.clone().text();
   if(/^[a-f0-9]{20}$/.test(CREWCHECK_UPDATE_BUILD_ID)&&!(await matchesBuildHtml(indexResponse)))throw new Error('Announced worker build does not match served entry');
@@ -60,6 +88,7 @@ async function precachePreparedShell() {
     if (url === '/' || url === '/index.html') return;
     const response = await fetch(url, { cache: 'no-store' });
     if(!response.ok)throw new Error('Incomplete update download');
+    if(hasPrivateCachePolicy(response))throw new Error('Private update asset response');
     if(/\.(?:m?js)(?:\?|$)/.test(url)&&!/(?:java|ecma)script/.test(response.headers.get('content-type')||''))throw new Error('Update script was not served');
     if(/\.css(?:\?|$)/.test(url)&&!/(?:text\/css)/.test(response.headers.get('content-type')||''))throw new Error('Update stylesheet was not served');
     await cache.put(url, response.clone());
@@ -169,6 +198,7 @@ async function cleanupRetiredBuildCaches(arrivingClientId = '') {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
+    await withBuildCacheLock(purgeUnsafeRuntimeEntries);
     await cleanupRetiredBuildCaches();
     const openPages=await self.clients.matchAll({type:'window',includeUncontrolled:true});
     if(openPages.length===0)await cleanupSharedPdfs();
@@ -182,12 +212,31 @@ self.addEventListener('message', (event) => {
   if(type==='CREWCHECK_UPDATE_INFO'||type==='CREWCHECK_ACTIVATE_UPDATE')event.waitUntil((async()=>{
     let own=false;try{own=event.source?.type==='window'&&new URL(event.source.url).origin===self.location.origin;}catch{}
     if(!own)return;
-    const cache=await caches.open(CACHE_NAME),response=await cache.match(UPDATE_READY_KEY),ready=response?await response.json().catch(()=>null):null;
-    const valid=/^[a-f0-9]{20}$/.test(CREWCHECK_UPDATE_BUILD_ID)&&ready?.buildId===CREWCHECK_UPDATE_BUILD_ID&&Array.isArray(ready.urls)&&(await matchesBuildHtml(await cache.match('/index.html')))&&(await Promise.all(ready.urls.map(url=>cache.match(url)))).every(Boolean);
-    if(type==='CREWCHECK_UPDATE_INFO'){event.ports[0]?.postMessage({ready:valid,buildId:CREWCHECK_UPDATE_BUILD_ID});return;}
-    const accepted=valid&&event.data.buildId===CREWCHECK_UPDATE_BUILD_ID;
-    event.ports[0]?.postMessage({accepted,buildId:CREWCHECK_UPDATE_BUILD_ID});
-    if(accepted)await self.skipWaiting();
+    const deadline = Date.now() + 4000; // finish before the page's 5 s acknowledgement timeout
+    const buildId = CREWCHECK_UPDATE_BUILD_ID;
+    const activating = type === 'CREWCHECK_ACTIVATE_UPDATE';
+    const eligible = () => !activating || (event.data.buildId === buildId
+      && ['top-level','auxiliary'].includes(event.source.frameType)
+      && self.serviceWorker && self.registration.waiting === self.serviceWorker);
+    let publication = null;
+    try {
+      if (eligible() && /^[a-f0-9]{20}$/.test(buildId)) {
+        const cache = await caches.open(CACHE_NAME);
+        const manifest = await (await cache.match(UPDATE_READY_KEY))?.json();
+        if (manifest?.buildId === buildId && Array.isArray(manifest.urls)
+            && await matchesBuildHtml(await cache.match('/index.html'))
+            && (await Promise.all(manifest.urls.map(url => cache.match(url)))).every(Boolean)) {
+          publication = await servedPublication(deadline);
+        }
+      }
+    } catch { /* An incomplete cache cannot prove availability. */ }
+    const served = Boolean(publication && eligible() && Date.now() < deadline);
+    if (!activating) {
+      event.ports[0]?.postMessage({ready:served, served, buildId});
+      return;
+    }
+    event.ports[0]?.postMessage({accepted:served, served, buildId});
+    if (served) await self.skipWaiting();
   })());
   if (type === 'CLEAR_CREWCHECK_CACHE') {
     event.waitUntil(
@@ -200,6 +249,75 @@ self.addEventListener('message', (event) => {
 
 function isApiRequest(url) {
   return url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/');
+}
+
+// Privacy boundary: generic runtime caching is for public static assets only.
+function isPublicBuildRequest(request) {
+  const url = new URL(request.url);
+  return request.method === 'GET' && url.origin === self.location.origin
+    && !['authorization','proxy-authorization','cookie','x-api-key','x-auth-token'].some(name => request.headers?.has(name))
+    && [...url.searchParams.keys()].every(name => ['v','brand'].includes(name))
+    && (url.pathname === '/manifest.json' || (/^(?:\/assets\/|\/icons\/|\/fonts\/)/.test(url.pathname)
+      && /\.(?:m?js|css|woff2?|ttf|png|jpe?g|webp|svg|ico|mp3|mp4|ogg|wav|webm|json)$/.test(url.pathname)));
+}
+function isPublicRuntimeRequest(request) {
+  const pathname = new URL(request.url).pathname;
+  return isPublicBuildRequest(request) && (pathname === '/manifest.json' || !/\.(?:mp3|mp4|ogg|wav|webm|json)$/.test(pathname));
+}
+function isPublicAssetType(request, response, listedShell = false) {
+  const pathname = new URL(request.url).pathname;
+  const type = (response?.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (pathname === '/manifest.json') return type === 'application/json' || type === 'application/manifest+json';
+  if (/\.json$/.test(pathname)) return listedShell && type === 'application/json';
+  if (/\.m?js$/.test(pathname)) return /^(?:text|application)\/(?:javascript|ecmascript)$/.test(type);
+  if (/\.css$/.test(pathname)) return type === 'text/css';
+  // The production static server uses octet-stream for public binary assets.
+  // Only exact shell-manifest membership may authorize that compatibility path.
+  if (listedShell && type === 'application/octet-stream'
+      && /\.(?:woff2?|ttf|png|jpe?g|webp|svg|ico|mp3|mp4|ogg|wav|webm)$/.test(pathname)) return true;
+  if (/\.(?:mp3|mp4|ogg|wav|webm)$/.test(pathname)) return listedShell && /^(?:audio|video)\//.test(type);
+  if (/\.(?:woff2?|ttf)$/.test(pathname)) return /^(?:font\/|application\/(?:font|x-font))/.test(type);
+  return /^image\//.test(type);
+}
+function isPublicRuntimeResponse(request, response) {
+  return isPublicRuntimeRequest(request) && isPublicAssetType(request, response) && response?.status === 200
+    && /(?:^|,)\s*(?:public|max-age\s*=)/i.test(response.headers.get('cache-control') || '')
+    && response.type !== 'opaque' && !response.redirected
+    && !/(?:^|,)\s*(?:no-store|private)(?:\s|,|=|$)/i.test(response.headers.get('cache-control') || '')
+    && !hasPrivateCachePolicy(response);
+}
+const BUILD_CACHE_NAME_PATTERN = /^crewcheck-v[\d.]+-(?:offline-)?(?:shell|runtime)(?:-[a-zA-Z0-9]+)*$/;
+async function matchPublicBuildAsset(request) {
+  // Keep prior build chunks, but never search shared-PDF, OCR or arbitrary origin caches.
+  if (!isPublicBuildRequest(request)) return undefined;
+  const names = await caches.keys();
+  for (const name of new Set([CACHE_NAME, RUNTIME_CACHE, ...names.filter(name => BUILD_CACHE_NAME_PATTERN.test(name))])) {
+    const cache = await caches.open(name);
+    // Inspect the stored request as well: Cache.match ignores Authorization by default.
+    for (const stored of await cache.keys(request)) {
+      const response = await cache.match(stored);
+      const isShell = /-(?:offline-)?shell(?:-|$)/.test(name);
+      const ready = isShell ? await cache.match(UPDATE_READY_KEY) : null;
+      const manifest = ready ? await ready.json().catch(() => null) : null;
+      const listed = Array.isArray(manifest?.urls) && manifest.urls.some(value => new URL(value, self.location.origin).href === request.url);
+      // Prepared shell downloads deliberately use no-store; only explicitly listed
+      // public build assets may use that exception, never generic runtime entries.
+      const shellSafe = isShell && listed && isPublicBuildRequest(stored)
+        && isPublicAssetType(stored, response, true) && response?.status === 200 && !response.redirected
+        && !hasPrivateCachePolicy(response);
+      if (shellSafe || (isPublicRuntimeResponse(stored, response) && isPublicRuntimeResponse(request, response))) return response;
+    }
+  }
+}
+async function purgeUnsafeRuntimeEntries() {
+  // Scoped entry deletion only; no whole-cache deletion or shared-PDF/roster mutation.
+  for (const name of await caches.keys()) {
+    if (!/^crewcheck-v[\d.]+-(?:offline-)?runtime(?:-[a-zA-Z0-9]+)*$/.test(name)) continue;
+    const cache = await caches.open(name);
+    for (const request of await cache.keys()) {
+      if (!isPublicRuntimeResponse(request, await cache.match(request))) await cache.delete(request);
+    }
+  }
 }
 
 self.addEventListener('fetch', (event) => {
@@ -229,6 +347,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  if (['authorization','proxy-authorization','cookie','x-api-key','x-auth-token'].some(name => request.headers?.has(name))) {
+    event.respondWith(fetch(request, { cache: 'no-store' }).catch(() => Response.error()));
+    return;
+  }
+
   if (isApiRequest(url)) {
     event.respondWith(
       fetch(request, { cache: 'no-store' }).catch(() => new Response(
@@ -250,7 +373,7 @@ self.addEventListener('fetch', (event) => {
       await cleanupRetiredBuildCaches(arrivingClientId).catch(() => undefined);
       try {
         const response = await fetch(request, { cache: 'no-store' });
-        if (response.ok && /^[a-f0-9]{20}$/.test(CREWCHECK_UPDATE_BUILD_ID) && (await matchesBuildHtml(response))) {
+        if (response.ok && !hasPrivateCachePolicy(response) && /^[a-f0-9]{20}$/.test(CREWCHECK_UPDATE_BUILD_ID) && (await matchesBuildHtml(response))) {
           const cache = await caches.open(CACHE_NAME);
           await cache.put('/', response.clone());
           await cache.put('/index.html', response.clone());
@@ -265,16 +388,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith((async () => {
-    const shell = await caches.open(CACHE_NAME);
-    const runtime = await caches.open(RUNTIME_CACHE);
-    // Preserve old chunks used by still-open forms/tabs after explicit activation.
-    const cached = (await shell.match(request)) || (await runtime.match(request)) || (await caches.match(request));
+    const cached = await matchPublicBuildAsset(request);
     if (cached) return cached;
+    const runtime = await caches.open(RUNTIME_CACHE);
 
     try {
       const response = await fetch(request, { cache: 'no-store' });
-      if (response && response.status === 200) {
-        await runtime.put(request, response.clone());
+      if (isPublicRuntimeResponse(request, response)) {
+        await runtime.put(new Request(request.url), response.clone());
         await trimCache(RUNTIME_CACHE);
       }
       return response;

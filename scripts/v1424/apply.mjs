@@ -69,7 +69,8 @@ patchFile('client/src/pages/Home.tsx', (source) => {
     );
   }
 
-  if (!next.includes("['concierge','Telegram','Conectar, PDF, comandos e voz',Send]")) throw new Error('[v1424] Telegram não foi consolidado no menu.');
+  if (!next.includes("['concierge','Telegram','Conectar, PDF, comandos e voz',Send]")
+    && !next.includes("['concierge','Concierge','Vínculos, briefing e consultas',Send]")) throw new Error('[v1424] Telegram não foi consolidado no menu.');
   return next;
 });
 
@@ -77,7 +78,12 @@ patchFile('server.mjs', (source) => {
   let next = source;
 
   const throttleStart = next.indexOf('const crewcheckLiveLocationThrottle = new Map();');
-  const throttleEnd = throttleStart >= 0 ? next.indexOf('\n\n// CrewCheck Reliability crash guard', throttleStart) : -1;
+  // Replace only the generated location throttle block, not unrelated declarations
+  // between it and the global crash guard (e.g. Radar quota/source singletons).
+  const decisionStart = throttleStart >= 0 ? next.indexOf('function crewcheckLiveLocationDecision(', throttleStart) : -1;
+  const decisionClose = decisionStart >= 0 ? next.indexOf('\n}', decisionStart) : -1;
+  const throttleEnd = decisionClose >= 0 ? decisionClose + 2 : -1;
+  if (throttleStart >= 0 && throttleEnd <= throttleStart) throw new Error('[v1424] Bloco de localização incompleto; preparação cancelada.');
   const improvedThrottle = `const crewcheckLiveLocationThrottle = new Map();
 const crewcheckTelegramUpdateClaims = new Map();
 

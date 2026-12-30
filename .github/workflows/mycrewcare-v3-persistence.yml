@@ -8,6 +8,7 @@ on:
       - '**/*[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]*'
       - '**/*[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]*/**'
       - 'scripts/ci/mcc-comparison.mjs'
+      - 'scripts/v139/apply.mjs'
       - 'scripts/regression-mcc-comparison.mjs'
       - 'shared/myCrewCareLogistics*'
       - 'shared/myCrewCarePersistentSession*'
@@ -88,32 +89,6 @@ jobs:
           cache: npm
       - name: Resolve immutable MCC comparison (fail closed)
         run: GITHUB_SHA="${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}" node scripts/ci/mcc-comparison.mjs
-      - name: Classify MCC ownership scope without weakening the auditor
-        run: |
-          node --input-type=module <<'NODE'
-          // mcc-scope-classifier:js:start
-          import fs from 'node:fs';
-          import { mccChangedPaths } from './scripts/ci/mcc-comparison.mjs';
-          const plan = {
-            baseSha: process.env.CREWCHECK_MCC_BASE_SHA,
-            headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
-            checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
-          };
-          const changed = mccChangedPaths(plan);
-          const isMccSignal = (path) => (
-            /mycrewcare/i.test(path)
-            || path.startsWith('android-wrapper/app/src/debug/')
-            || path === 'scripts/ci/mcc-comparison.mjs'
-            || path === 'scripts/regression-mcc-comparison.mjs'
-            || path === 'scripts/v139/apply.mjs'
-            || path === '.github/workflows/mycrewcare-v3-persistence.yml'
-          );
-          const mccSignals = changed.filter(isMccSignal);
-          const fullAudit = mccSignals.length > 0;
-          fs.appendFileSync(process.env.GITHUB_ENV, `CREWCHECK_MCC_FULL_AUDIT=${fullAudit ? 'true' : 'false'}\n`);
-          console.log(JSON.stringify({ fullAudit, mccSignals, changed }));
-          // mcc-scope-classifier:js:end
-          NODE
       - run: npm ci
       - uses: actions/setup-java@v5
         with:
@@ -155,38 +130,6 @@ jobs:
               }
           }
           GRADLE
-      - name: MCC routing/equivalence regressions (always)
-        run: node --test scripts/regression-mcc-comparison.mjs
-      - name: Prove Gradle-only delta is unrelated to MCC (fail closed)
-        if: env.CREWCHECK_MCC_FULL_AUDIT != 'true'
-        run: |
-          node --input-type=module <<'NODE'
-          // mcc-gradle-delta-proof:js:start
-          import assert from 'node:assert/strict';
-          import { execFileSync } from 'node:child_process';
-          const base = process.env.CREWCHECK_MCC_BASE_SHA;
-          const head = process.env.CREWCHECK_MCC_HEAD_SHA;
-          const diff = execFileSync(
-            'git',
-            ['diff', '--merge-base', '--unified=0', base, head, '--', 'android-wrapper/app/build.gradle'],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-          );
-          const changed = diff.split('\n')
-            .filter((line) => (line.startsWith('+') || line.startsWith('-')) && !line.startsWith('+++') && !line.startsWith('---'))
-            .map((line) => line.slice(1).trim())
-            .filter(Boolean);
-          assert.ok(changed.length > 0, 'Gradle-only routing requires an explicit shared Gradle delta');
-          const allowed = new Set([
-            "implementation 'com.google.firebase:firebase-messaging:25.1.3'",
-          ]);
-          const unexpected = changed.filter((line) => !allowed.has(line));
-          assert.deepEqual(
-            unexpected,
-            [],
-            'Unproven shared Gradle delta requires MCC ownership audit: ' + unexpected.join(' | '),
-          );
-          // mcc-gradle-delta-proof:js:end
-          NODE
       - name: MCC effective Gradle contract before canonical preparation
         run: gradle -p android-wrapper --no-daemon --console=plain -I "$RUNNER_TEMP/mcc-effective-contract.gradle" :app:assertMccEffectiveContract
       - name: Counterprove Gradle-only tampering (always)
@@ -221,9 +164,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/mycrewcare-dom" --no-package-lock --ignore-scripts jsdom@22.1.0
           echo "WAKEUP_JSDOM_PACKAGE=$RUNNER_TEMP/mycrewcare-dom/package.json" >> "$GITHUB_ENV"
       - name: Focused contracts before canonical preparation
-        if: env.CREWCHECK_MCC_FULL_AUDIT == 'true'
         run: |
-          node scripts/assert-mycrewcare-v3-ownership.mjs
+          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle
+          node --test scripts/regression-mcc-comparison.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/regression-mycrewcare-v3.mjs scripts/regression-mycrewcare-controller.mjs
             TZ="$zone" node --test scripts/regression-mycrewcare-consumer-boundary.mjs scripts/regression-mycrewcare-partial-hotel.mjs scripts/regression-mycrewcare-snapshot-monotonic.mjs scripts/regression-mycrewcare-sso-draft.mjs scripts/regression-mycrewcare-ownership-paths.mjs
@@ -234,9 +177,9 @@ jobs:
       - name: MCC effective Gradle contract after canonical preparation
         run: gradle -p android-wrapper --no-daemon --console=plain -I "$RUNNER_TEMP/mcc-effective-contract.gradle" :app:assertMccEffectiveContract
       - name: Focused contracts after canonical preparation
-        if: env.CREWCHECK_MCC_FULL_AUDIT == 'true'
         run: |
-          node scripts/assert-mycrewcare-v3-ownership.mjs
+          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle
+          node --test scripts/regression-mcc-comparison.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/regression-mycrewcare-v3.mjs scripts/regression-mycrewcare-controller.mjs
             TZ="$zone" node --test scripts/regression-mycrewcare-consumer-boundary.mjs scripts/regression-mycrewcare-partial-hotel.mjs scripts/regression-mycrewcare-snapshot-monotonic.mjs scripts/regression-mycrewcare-sso-draft.mjs scripts/regression-mycrewcare-ownership-paths.mjs

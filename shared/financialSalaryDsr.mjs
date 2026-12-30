@@ -55,6 +55,11 @@ function dsrMinor(basis, working, rest) {
   const result = (numerator*2n+divisor)/(divisor*2n);
   return result <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(result) : null;
 }
+/** Same clause and rounding for screens that show an estimate, never a proof. */
+export function estimateCabinDsrMinor(basisMinor, regime) {
+  if (!minor(basisMinor) || !['NB','WB'].includes(regime)) return null;
+  return regime === 'NB' ? dsrMinor(basisMinor, 22, 8) : dsrMinor(basisMinor, 21, 9);
+}
 function contextOf(args) {
   const bounds = monthBounds(args?.competence);
   return text(args?.ownerId) && bounds ? {ownerId:args.ownerId, competence:args.competence, bounds} : null;

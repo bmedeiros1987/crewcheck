@@ -77,16 +77,58 @@ const allowed = [
   'shared/myCrewCareSyncPolicy.mjs',
 ];
 
-function changedFiles() {
-  return [...mccChangedPaths({
-    baseSha: process.env.CREWCHECK_MCC_BASE_SHA,
-    headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
-    checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
-  })];
-}
-
-const changed = changedFiles();
-if (changed.length > 0) {
+// This is a path-ownership exception, not a way around the content/lifecycle
+// audit below. Default local invocations stay strictly isolated. The only
+// opt-in lane is the exact, reviewed OFF FCM scope from #1218.
+const gradlePath = 'android-wrapper/app/build.gradle';
+const fcmGradlePaths = new Set([
+  '.github/workflows/android.yml',
+  gradlePath,
+  'android-wrapper/app/src/main/AndroidManifest.xml',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckFirebaseMessagingService.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/NativePushPolicy.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/NativePushRuntime.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/NativePushSession.java',
+  'client/src/lib/androidPushHost.ts',
+  'client/src/lib/androidPushLifecycle.ts',
+  'client/src/main.tsx',
+  'docs/android-native-push-off-20261023.md',
+  'scripts/assert-android-native-push-off-manifest.py',
+  'scripts/fixtures/NativePushSessionFixture.java',
+  'scripts/regression-android-native-push-off.mjs',
+  'scripts/regression-android-native-registry-client-off.mjs',
+  'scripts/regression-stay-alarm-android.mjs',
+]);
+const comparison = {
+  baseSha: process.env.CREWCHECK_MCC_BASE_SHA,
+  headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
+  checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
+};
+const changed = [...mccChangedPaths(comparison)];
+let ownershipScope = 'isolated-mcc';
+if (process.argv?.includes('--reviewed-fcm-gradle') && changed.includes(gradlePath)
+    && changed.every((path) => fcmGradlePaths.has(path))) {
+  // mccChangedPaths above has already verified exact commit objects, checkout,
+  // unique merge base and regular file modes. The delta here uses that same
+  // immutable merge base (not mutable origin/main or a workspace diff).
+  const { baseSha, headSha } = comparison;
+  const delta = execFileSync('git', [
+    'diff', '--no-ext-diff', '--no-renames', '--merge-base', '--unified=0',
+    baseSha, headSha, '--', gradlePath,
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const changes = [];
+  let inHunk = false;
+  for (const line of delta.split('\n')) {
+    if (line.startsWith('@@ ')) inHunk = true;
+    else if (inHunk && /^[+-]/.test(line)) changes.push(line);
+  }
+  assert.equal(changes.length, 1, 'Unproven shared Gradle delta: require exactly one dependency addition');
+  assert.equal(changes[0][0], '+', 'Unproven shared Gradle delta: removal is prohibited');
+  assert.equal(changes[0].slice(1).trim(), "implementation 'com.google.firebase:firebase-messaging:25.1.3'",
+    'Unproven shared Gradle delta: unexpected dependency');
+  ownershipScope = 'reviewed-fcm-gradle';
+} else {
   const unexpected = changed.filter((path) => !allowed.includes(path));
   assert.deepEqual(
     unexpected,
@@ -162,6 +204,16 @@ assert.match(sessionSource, /secure-random-unavailable/);
 assert.doesNotMatch(sessionSource, /Math\.random/);
 assert.match(sessionSource, /cleanup-error/);
 assert.match(build, /androidx\.webkit:webkit:1\.17\.1/);
+
+// The reviewed FCM lane includes shared Android entry points. Guard their
+// content in every lane, including after canonical preparation, rather than
+// treating a path-list match as permission to wire MyCrewCare.
+for (const path of [
+  'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java',
+  'android-wrapper/app/src/main/AndroidManifest.xml',
+]) {
+  assert.doesNotMatch(read(path), /mycrewcare/i, `${path} must not wire the disabled MyCrewCare runtime`);
+}
 
 // Interface wiring stays off and unmounted until a separately reviewed change.
 const controllerSource = read('shared/myCrewCareController.mjs');
@@ -299,4 +351,5 @@ console.log(JSON.stringify({
   status: 'PASS',
   scope: 'MyCrewCare v3 isolated ownership, strict cache schema and fail-closed lifecycle',
   changed,
+  ownershipScope,
 }));

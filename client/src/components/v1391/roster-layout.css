@@ -276,12 +276,19 @@ html[data-crew-theme="light"] .cc-calendar-roster { box-shadow: 0 14px 34px rgba
 
 .cc-calendar-roster > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 18px 20px;
   border-bottom: 1px solid var(--ccr-line);
   background: linear-gradient(135deg, rgba(167, 139, 250, .10), rgba(53, 213, 236, .05));
+}
+/* With large text on narrow screens the count badge moves below the title instead of
+   squeezing it into one letter per line. */
+.cc-calendar-roster > header > div {
+  flex: 1 1 14em;
+  min-width: 0;
 }
 .cc-calendar-roster > header small {
   color: #a78bfa;
@@ -400,9 +407,9 @@ html[data-crew-theme="light"] .cc-calendar-roster { box-shadow: 0 14px 34px rgba
 }
 .cc-calendar-day article {
   padding: 10px;
-  border-left: 3px solid #a78bfa;
+  border-left: 3px solid var(--cc-roster-accent, #94a3b8);
   border-radius: 8px;
-  background: color-mix(in srgb, #a78bfa 7%, var(--ccr-panel-soft));
+  background: color-mix(in srgb, var(--cc-roster-accent, #94a3b8) 7%, var(--ccr-panel-soft));
 }
 .cc-calendar-day article strong,
 .cc-calendar-day article span,
@@ -617,7 +624,7 @@ html:not([data-crew-theme="light"]) .cc-aims-change-badge {
 .cc-roster-premium-v1397 > .cc139-brand { float:left; width:44px; margin-right:10px !important; }
 .cc-roster-premium-v1397 > .cc139-brand > span { display:none; }
 .cc-roster-premium-v1397 > .cc139-brand > button { width:44px; height:44px; }
-.cc-roster-premium-v1397 > .cc139-head { width:auto; min-height:52px; margin-left:54px !important; padding-top:8px !important; }
+.cc-roster-premium-v1397 > .cc139-head { width:auto; min-height:52px; margin-left:4px !important; padding-top:8px !important; }
 .cc-roster-premium-v1397 .cc-roster-compact-picker { clear:both; }
 .cc-roster-premium-v1397 .cc-roster-period-v1399 { grid-template-columns:minmax(0,1fr) auto !important; }
 .cc-roster-premium-v1397 .cc-roster-period-v1399 label { display:flex !important; gap:6px !important; min-width:0; }
@@ -641,3 +648,16 @@ html:not([data-crew-theme="light"]) .cc-aims-change-badge {
 
 .cc-roster-premium-v1397 .cc-roster-changes-link{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:inherit;text-decoration:none;border-radius:12px}
 .cc-roster-premium-v1397 .cc-roster-changes-link:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+/* National holidays/Sundays: numeral only; existing today and focus treatments survive. */
+.cc-calendar-roster td[data-calendar-special="true"] .cc-calendar-day > header time {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+}
+.cc-calendar-roster td[data-calendar-special="true"][data-today="false"] .cc-calendar-day > header time {
+  color: var(--ccr-cyan);
+}
+.cc-calendar-day > header button[aria-pressed="true"] {
+  border-color: var(--ccr-cyan);
+}
