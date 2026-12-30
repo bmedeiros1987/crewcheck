@@ -16,8 +16,8 @@ await db.query('DELETE FROM crewcheck_telegram_state');
 const owners = await import('../server/telegram-chat-owner.mjs').catch(() => ({}));
 const extract = (file, name) => {
   const source = fs.readFileSync(file, 'utf8');
-  const start = source.indexOf(`async function ${name}(`), end = source.indexOf('\n}\n', start) + 3;
-  assert(start >= 0 && end > start, name);
+  const start = Math.max(source.indexOf(`\nasync function ${name}(`), source.indexOf(`\nfunction ${name}(`)) + 1, end = source.indexOf('\n}\n', start) + 3;
+  assert(start > 0 && end > start, name);
   return source.slice(start, end);
 };
 const build = (file, names, deps) => new Function(...Object.keys(deps), `${names.map(name => extract(file, name)).join('\n')};return {${names.join(',')}};`)(...Object.values(deps));
@@ -37,7 +37,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 function server({ pool = db, configured = true, beforePool = async () => {} } = {}) {
   const files = { links: { pending: {}, linked: {} }, rosters: { snapshots: {} } }, sent = [];
   // Like the real files, every read returns a fresh copy.
-  const api = build('server.mjs', ['telegramTryBindFromWebhook', 'telegramLinkedRecordForEmail', ...(owners.moveTelegramChat ? ['saveTelegramLinkDetails'] : []), ...(prepared ? ['persistTelegramLinkRecord', 'refreshLinkedTelegramUsername'] : [])], {
+  const api = build('server.mjs', ['telegramTryBindFromWebhook', 'telegramLinkedRecordForEmail', ...(owners.moveTelegramChat ? ['saveTelegramLinkDetails', 'conciergeDbConfigured', 'telegramLinkForChat', 'telegramChatBlocked'] : []), 'telegramProfileForChat', 'telegramProfileForChatAsync', 'handleAlarmTest', ...(prepared ? ['persistTelegramLinkRecord', 'refreshLinkedTelegramUsername'] : [])], {
     ...owners, telegramLinksRead: () => clone(files.links), telegramLinksWrite: value => { files.links = clone(value); },
     telegramRostersRead: () => clone(files.rosters), telegramRostersWrite: value => { files.rosters = clone(value); },
     conciergeSafeKey: value => String(value || '').trim().toLowerCase(), conciergeDbPool: async () => { await beforePool(); return pool; }, conciergeDbGet: get, conciergeDbPut: put,
@@ -45,6 +45,8 @@ function server({ pool = db, configured = true, beforePool = async () => {} } = 
     envAny: () => configured ? 'mysql://synthetic' : '', telegramUsernameFromChat: async () => { await api.whileWaiting?.(); return 'synthetic'; },
     conciergeMergeChatSnapshot: async () => {}, conciergeSaveSnapshotAsync: async () => {}, normalizeTelegramUsername: value => String(value || ''),
     sendTelegramMessage: async (chat, text) => { sent.push([String(chat), text]); }, conciergeKeyboard: {}, callMeBotAuthorizationKeyboard: () => ({}), DEFAULT_CONCIERGE_NAME: 'Synthetic',
+    alarmRequestIdentity: req => req.identity, cc1371AuthRequired: () => true, readJsonBody: async req => req.body, crewcheckRateLimit: () => 0, crewcheckAlarmTestRateLimit: {},
+    cleanVoiceCallText: value => value, telegramDefaultChatId: () => 'default-chat', telegramLinkedChatIdForEmailAsync: async email => (await api.telegramLinkedRecordForEmail(email))?.chatId || '', sendJson: () => {},
   });
   const bind = async (email, chat, code) => { await put(`pending:${code}`, { code, email }); return api.telegramTryBindFromWebhook({ chat: { id: Number(chat) }, from: { username: 'synthetic' } }, `/start ${code}`); };
   return Object.assign(api, { bind, files, sent });
@@ -99,7 +101,7 @@ await check('a group shared by two accounts is not changed', async () => {
 });
 await check('a database refusal rolls back, links nothing and keeps the code valid', async () => {
   await seedLink(OLD, CHAT, 'cc_old');
-  const pool = { getConnection: async () => { const c = await db.getConnection(); return { beginTransaction: () => c.beginTransaction(), commit: () => c.commit(), rollback: () => c.rollback(), release: () => c.release(),
+  const pool = { query: (...args) => db.query(...args), getConnection: async () => { const c = await db.getConnection(); return { beginTransaction: () => c.beginTransaction(), commit: () => c.commit(), rollback: () => c.rollback(), release: () => c.release(),
     query: (sql, args) => { if (sql.startsWith('INSERT')) throw new Error('synthetic refusal'); return c.query(sql, args); } }; } };
   const app = server({ pool });
   assert.equal(await app.bind(NEW, CHAT, 'cc_new'), true);
@@ -129,7 +131,7 @@ await check('a stale local copy is refused and dropped', async () => {
   assert.equal(await app.telegramLinkedRecordForEmail(OLD), null); assert.equal(app.files.links.linked[OLD], undefined);
 });
 await check('SOS commands use the account that holds the chat now', async () => {
-  const { profileForChat } = build('server/v1391/emergency.mjs', ['profileForChat'], { parseJsonColumn: parsedJson, safeEmail: value => String(value || '').toLowerCase() });
+  const { profileForChat } = build('server/v1391/emergency.mjs', ['profileForChat'], { ...owners, parseJsonColumn: parsedJson, safeEmail: value => String(value || '').toLowerCase() });
   await seedLink(OLD, CHAT, 'cc_old'); await seedLink(NEW, CHAT, 'cc_new');
   await db.query("UPDATE crewcheck_telegram_state SET updated_at='2099-01-01' WHERE state_key=?", [`snapshot:${OLD}`]);
   assert.equal((await profileForChat(db, CHAT)).email, NEW);
@@ -147,6 +149,60 @@ await check('an outdated local copy of the same account is replaced by the datab
   await seedLink(OLD, CHAT, 'cc_new'); app.files.links.linked[OLD] = link(OLD, CHAT, 'cc_outdated');
   assert.equal(await app.saveTelegramLinkDetails(link(OLD, CHAT, 'cc_outdated')), false);
   assert.equal((await app.telegramLinkedRecordForEmail(OLD)).code, 'cc_new');
+});
+// What the previous version of the server does when it answers late: it writes the old link back.
+async function lateWriteByPreviousVersion(email, chatId, code) { await seedLink(email, chatId, code); }
+const inbound = async app => (await app.telegramProfileForChatAsync({ chat: { id: Number(CHAT), type: 'private' }, from: { first_name: 'Synthetic' } }));
+await check('two server versions at once: a late write of the previous one does not return the chat', async () => {
+  const app = server();
+  await seedLink(OLD, CHAT, 'cc_old'); await app.bind(NEW, CHAT, 'cc_new');
+  await lateWriteByPreviousVersion(OLD, CHAT, 'cc_old');
+  app.files.links.linked[OLD] = link(OLD, CHAT, 'cc_old');
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+  assert.equal((await inbound(app)).email, NEW); assert.equal(await app.telegramChatBlocked(OLD, CHAT), true); assert.equal(await app.telegramChatBlocked(NEW, CHAT), false);
+  const { profileForChat } = build('server/v1391/emergency.mjs', ['profileForChat'], { ...owners, safeEmail: value => String(value || '').toLowerCase() });
+  assert.equal((await profileForChat(db, CHAT)).email, NEW);
+  assert.equal(await app.saveTelegramLinkDetails(link(OLD, CHAT, 'cc_old')), false);
+});
+await check('two server versions at once: a new link made by the previous one is respected', async () => {
+  const app = server();
+  await app.bind(OLD, CHAT, 'cc_old');
+  const late = { ...link(NEW, CHAT, 'cc_new'), linkedAt: new Date(Date.now() + 1000).toISOString() };
+  for (const key of [`link-email:${NEW}`, `link-chat:${CHAT}`, 'link-code:cc_new']) await put(key, late);
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT)); assert.equal((await inbound(app)).email, NEW);
+});
+await check('messages received use the database, not the outdated local copy', async () => {
+  const app = server();
+  await seedLink(NEW, CHAT, 'cc_new'); app.files.links.linked[OLD] = link(OLD, CHAT, 'cc_old');
+  assert.equal((await inbound(app)).email, NEW);
+  await db.query('DELETE FROM crewcheck_telegram_state');
+  const none = await inbound(app); assert.equal(none.linked, false); assert.equal(none.email, `telegram:${CHAT}`); assert.equal(none.accessKeyHash, '');
+  const offline = server({ pool: { query: async () => { throw new Error('synthetic outage'); } } });
+  offline.files.links.linked[OLD] = link(OLD, CHAT, 'cc_old');
+  assert.equal((await inbound(offline)).linked, false); assert.equal(await offline.telegramChatBlocked(OLD, CHAT), true);
+});
+await check('two old accounts with nothing to tell them apart are both refused', async () => {
+  const app = server();
+  await put(`link-email:${OLD}`, link(OLD, CHAT, 'cc_old')); await put(`link-email:${NEW}`, link(NEW, CHAT, 'cc_new'));
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(null)); assert.equal((await inbound(app)).linked, false);
+});
+await check('the previous private chat of the same account no longer opens it', async () => {
+  const app = server();
+  await app.bind(OLD, CHAT, 'cc_a'); await app.bind(OLD, '9000099999', 'cc_b');
+  assert.equal((await inbound(app)).linked, false); assert.deepEqual(await destinations(app, OLD), all('9000099999'));
+  await put(`link-chat:${CHAT}`, link(OLD, CHAT, 'cc_a'));
+  assert.equal((await inbound(app)).linked, false);
+});
+await check('the alarm test ignores a chat remembered by the app', async () => {
+  const app = server();
+  const run = async (identity, chatId = CHAT) => { app.sent.length = 0; try { await app.handleAlarmTest({ method: 'POST', identity: { token: 'synthetic', ...identity }, body: { testType: 'telegram-message', chatId, message: 'Teste' } }, {}); } catch {} return app.sent.map(([chat]) => chat); };
+  await seedLink(OLD, CHAT, 'cc_old'); await app.bind(NEW, CHAT, 'cc_new');
+  assert.deepEqual(await run({ email: OLD }), []); assert.deepEqual(await run({ email: NEW }, '9000099999'), [CHAT]);
+});
+await check('the password code reads the link right before each Telegram send', async () => {
+  const source = fs.readFileSync('server/v139/auth.mjs', 'utf8');
+  assert.match(source, /sendTelegram\(\(await telegramLink\(db, email\)\)\?\.chatId, message\)/);
+  assert.match(source, /callTelegram\(\(await telegramLink\(db, email\)\)\?\.username, spoken\)/);
 });
 if (prepared) await check('a late reply of the previous account does not take the chat back', async () => {
   const app = server();

@@ -21,6 +21,7 @@ function fixture() {
   if(sql.startsWith('SELECT id FROM crewcheck_platform_rosters'))return [[{id:source.id}]];
   if(sql.startsWith('SELECT p.email AS account_email'))return [[copy(source)]];
   if(sql.startsWith('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE'))return [[...records].filter(([key,value])=>key.startsWith('briefing-consent:')&&value.enabled).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
+  if(sql.startsWith('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key=?'))return [[...records].filter(([key,value])=>key===args[0]||key.startsWith('link-email:')&&String(value.chatId)===args[1]).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
   if(sql.startsWith('SELECT payload FROM crewcheck_telegram_state WHERE state_key='))return [records.has(args[0])?[{payload:copy(records.get(args[0]))}]:[]];
   if(sql.startsWith("SELECT state_key FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%'"))return [[...records].filter(([key,value])=>key.startsWith('link-email:')&&key!==args[0]&&String(value.chatId)===args[1]).slice(0,1).map(([state_key])=>({state_key}))];
   if(sql.startsWith('UPDATE crewcheck_telegram_state SET updated_at='))return [{affectedRows:1}];
@@ -182,6 +183,13 @@ test('briefing link diagnosis is read-only, account scoped and fail closed',asyn
   assert(!JSON.stringify(output.body).includes('synthetic-only'));assert(!JSON.stringify(output.body).includes('other@example.invalid'));
   if(!linked)await assert.rejects(()=>f.grant());
  }
+});
+test('a late write by the previous version cannot send the previous account briefing to the new holder',async()=>{
+ const f=fixture(),OTHER='other@example.invalid';await f.grant();
+ f.records.set('link-email:'+OTHER,{email:OTHER,chatId:CHAT,code:'newer',linkedAt:'2099-10-05T00:00:00Z'});
+ await assert.rejects(()=>f.grant({expectedRevision:1}));
+ await runTelegramBriefingCycle(f.db,f.options);assert.equal(f.sent.length,0);assert.equal(f.jobs.filter(j=>j.status==='pending').length,0);
+ await assert.rejects(()=>repairTelegramBriefingBinding(f.db,f.identity,f.options));
 });
 test('link recovery repairs only same-account private records, on explicit POST, without consent or sends',async()=>{
  const F='link-email:'+EMAIL,R='link-chat:'+CHAT,OTHER='other@example.invalid';

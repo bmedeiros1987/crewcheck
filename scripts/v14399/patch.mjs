@@ -49,8 +49,8 @@ export function patchAuthResetArtifactBridge(source) {
   );
   next = replaceOnce(
     next,
-    `  if (!issued) return sendJson(res, 200, generic);\n\n  const link = await telegramLink(db, email);`,
-    `  if (!issued || !resetArtifact) return sendJson(res, 200, generic);\n\n  const code = resetArtifact.code;\n  const resetId = resetArtifact.id;\n  const link = await telegramLink(db, email);`,
+    `  if (!issued) return sendJson(res, 200, generic);\n\n  const channels = {`,
+    `  if (!issued || !resetArtifact) return sendJson(res, 200, generic);\n\n  const code = resetArtifact.code;\n  const resetId = resetArtifact.id;\n  const channels = {`,
     'reset artifact values after commit',
   );
   next = replaceOnce(

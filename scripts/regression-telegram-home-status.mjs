@@ -65,7 +65,7 @@ function harness(opts={}) {
  const reject=()=>{throw Error('Unexpected provider, snapshot write or transport');};
  const env=vm.createContext({Date,crypto,Buffer,createTelegramMenu:deps=>createTelegramMenu(deps,()=>clock),createTelegramMenuTransport,telegramStatusFromRoster,
    telegramApiUrl:method=>'https://fixture.invalid/'+method,fetch:fake,telegramProfileForChat:profile,
-   conciergeDbGet:async()=>null,telegramLinksRead:reject,telegramLinksWrite:reject,conciergeSafeKey:v=>String(v).trim().toLowerCase(),
+   conciergeDbConfigured:()=>false,telegramLinkForChat:reject,telegramLinksRead:reject,telegramLinksWrite:reject,conciergeSafeKey:v=>String(v).trim().toLowerCase(),
    conciergeLoadSnapshot:async()=>{reads++;if(opts.throwRead)throw Error('unavailable');if(opts.revisionAt===reads)snapshot=body('LA9999');return structuredClone(snapshot);},
    conciergeInactiveCodes:new Set(['DO','DR','VC','OFF']),buildTelegramConciergeReply:reject,answerTelegramCallback:async()=>{},
    conciergeWeatherKeyboard:reject,conciergeSettingsKeyboard:{},sendHumanTelegramVoiceReply:reject,openEmergencyTelegramMenu:reject,buildDutyFacts:reject,

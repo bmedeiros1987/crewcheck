@@ -3,21 +3,40 @@
 const accountKey = (value) => String(value || '').trim().toLowerCase();
 export const isPrivateTelegramChat = (chatId) => /^[1-9][0-9]{0,19}$/.test(String(chatId ?? ''));
 
-// True only when link-chat names a different account. A missing or unreadable reverse record keeps
-// the current behaviour, so older links do not lose their notices.
-export function chatHeldByAnotherAccount(email, chatId, reverse) {
-  if (!isPrivateTelegramChat(chatId)) return false;
-  const holder = accountKey(reverse?.email);
-  return Boolean(holder && holder !== accountKey(email));
+const parsed = (value) => { if (typeof value !== 'string') return value || null; try { return JSON.parse(value); } catch { return null; } };
+const linkedTime = (link) => { const time = Date.parse(link?.linkedAt); return Number.isFinite(time) ? time : -Infinity; };
+
+// Who holds a private chat now: the account with the newest confirmed /start. `link-chat` alone is
+// not enough: during a deploy, the previous version can still write an older link over it. That late
+// write keeps its old `linkedAt`, so the newer `link-email` wins. `db.query` is mysql2's ([rows]).
+// Returns { link } (null when nobody holds it) or { ambiguous: true } when it cannot be told.
+export async function telegramChatHolder(db, chatId) {
+  const chat = String(chatId ?? '');
+  if (!isPrivateTelegramChat(chat)) return { link: null };
+  const [rows] = await db.query(`SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key=?
+    OR (state_key LIKE 'link-email:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?)`, [`link-chat:${chat}`, chat]);
+  let found = (rows || []).map((row) => ({ reverse: row.state_key === `link-chat:${chat}`, link: parsed(row.payload) }))
+    .filter((item) => accountKey(item.link?.email));
+  const reverse = found.find((item) => item.reverse);
+  if (reverse && !found.some((item) => !item.reverse && accountKey(item.link.email) === accountKey(reverse.link.email))) {
+    // Only link-chat names this account. It is outdated if the account moved on to another chat.
+    const [own] = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? LIMIT 1', [`link-email:${accountKey(reverse.link.email)}`]);
+    const current = parsed(own?.[0]?.payload);
+    if (isPrivateTelegramChat(current?.chatId) && String(current.chatId) !== chat && linkedTime(current) >= linkedTime(reverse.link)) found = found.filter((item) => item !== reverse);
+  }
+  if (!found.length) return { link: null };
+  const newest = Math.max(...found.map((item) => linkedTime(item.link)));
+  const latest = found.filter((item) => linkedTime(item.link) === newest);
+  const winner = latest.find((item) => item.reverse) || latest[0];
+  if (latest.some((item) => accountKey(item.link.email) !== accountKey(winner.link.email)) && !winner.reverse) return { ambiguous: true, link: null };
+  return { link: winner.link };
 }
 
-// `db.query` is mysql2's: it resolves to [rows].
+// True when this account must not use the chat, because another one holds it or it cannot be told.
 export async function telegramChatMovedAway(db, email, chatId) {
   if (!isPrivateTelegramChat(chatId)) return false;
-  const [rows] = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? LIMIT 1', [`link-chat:${chatId}`]);
-  let reverse = rows?.[0]?.payload;
-  if (typeof reverse === 'string') { try { reverse = JSON.parse(reverse); } catch { reverse = null; } }
-  return chatHeldByAnotherAccount(email, chatId, reverse);
+  const holder = await telegramChatHolder(db, chatId);
+  return Boolean(holder.ambiguous || (holder.link && accountKey(holder.link.email) !== accountKey(email)));
 }
 
 const PUT = 'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW()';
@@ -51,6 +70,9 @@ export async function moveTelegramChat(pool, link) {
       await connection.query(`UPDATE crewcheck_telegram_state SET payload=JSON_SET(payload,'$.chatId',''),updated_at=updated_at
         WHERE state_key LIKE 'snapshot:%' AND state_key NOT IN (?,?) AND ${sameChat}`, [`snapshot:${owner}`, `snapshot:telegram:${chat}`, chat]);
     }
+    // The account's own previous private chat no longer opens it either.
+    if (isPrivateTelegramChat(chat)) await connection.query(`DELETE FROM crewcheck_telegram_state WHERE state_key LIKE 'link-chat:%'
+      AND state_key<>? AND state_key NOT LIKE 'link-chat:-%' AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),''))=?`, [`link-chat:${chat}`, owner]);
     for (const key of linkKeys(link)) await connection.query(PUT, [key, JSON.stringify(link)]);
     await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?', [`pending:${link.code}`]);
   });
@@ -63,12 +85,12 @@ export async function updateTelegramLinkIfCurrent(pool, link) {
   return inTransaction(pool, async (connection) => {
     const read = async (key) => {
       const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [key]);
-      const payload = rows[0]?.payload;
-      return typeof payload === 'string' ? JSON.parse(payload) : payload || null;
+      return parsed(rows[0]?.payload);
     };
     const current = await read(`link-email:${accountKey(link.email)}`);
     if (!current || !sameLink(current, link)) return false;
-    if (chatHeldByAnotherAccount(link.email, link.chatId, await read(`link-chat:${link.chatId}`))) return false;
+    await read(`link-chat:${link.chatId}`);
+    if (await telegramChatMovedAway(connection, link.email, link.chatId)) return false;
     for (const key of linkKeys(link)) await connection.query(PUT, [key, JSON.stringify(link)]);
     return true;
   });

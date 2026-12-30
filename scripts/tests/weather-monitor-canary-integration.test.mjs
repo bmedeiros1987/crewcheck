@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createTelegramMenu, requestedWeatherAirport } from '../../server/concierge/telegram-menu.mjs';
 import { interpretConciergeNaturalTextV14341 as interpretConciergeNaturalTextV14338 } from '../../server/v14341/concierge-semantic.mjs';
-import { chatHeldByAnotherAccount } from '../../server/telegram-chat-owner.mjs';
 import * as policy from '../../server/weather/monitor-readiness.mjs';
 import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from '../../server/weather/critical-observation.mjs';
 
@@ -54,7 +53,7 @@ function fixture() {
     process: { env },
     envAny: keys => keys.map(key => env[key]).find(Boolean) || '',
     conciergeSafeKey: value => String(value || '').trim().toLowerCase(),
-    chatHeldByAnotherAccount,
+    telegramChatBlocked: async () => false,
     conciergeDbGet: async key => { reads++; if (key.startsWith('weather:')) genericStateReads++; return structuredClone(records.get(key) || null); },
     conciergeDbPut: async (key, value) => { if (key.startsWith('weather:')) genericStateWrites++; records.set(key, structuredClone(value)); return true; },
     conciergeDbListSnapshots: async () => [structuredClone(snapshot), structuredClone(other)],

@@ -91,8 +91,8 @@ async function handleCallMeBotAuthorize(req, res) {
   const body = await readJsonBody(req, 30_000);
   const user = telegramRequestUser(req, body);
   if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faca login para autorizar as ligacoes via Telegram.' });
+  const linked = await telegramLinkedRecordForEmail(user.email);
   const data = telegramLinksRead();
-  const linked = data.linked?.[user.email] || await telegramLinkedRecordForEmail(user.email);
   if (!linked?.chatId || !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, message: 'Vincule o Telegram antes de autorizar o CallMeBot.' });
   const username = await refreshLinkedTelegramUsername(linked, data);
   if (!username) return sendJson(res, 400, { ok: false, message: 'Crie um @usuario publico no Telegram e atualize o status antes de continuar.' });
@@ -113,8 +113,8 @@ async function handleCallMeBotVerify(req, res) {
   const body = await readJsonBody(req, 30_000);
   const user = telegramRequestUser(req, body);
   if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faca login para testar as ligacoes via Telegram.' });
+  const linked = await telegramLinkedRecordForEmail(user.email);
   const data = telegramLinksRead();
-  const linked = data.linked?.[user.email] || await telegramLinkedRecordForEmail(user.email);
   if (!linked?.chatId || !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, message: 'Vincule o Telegram antes de testar o CallMeBot.' });
   const username = await refreshLinkedTelegramUsername(linked, data);
   if (!username) return sendJson(res, 400, { ok: false, message: 'O Telegram vinculado precisa de um @usuario publico.' });
