@@ -20,6 +20,7 @@ on:
       - 'scripts/regression-aims-preaction-stability.cjs'
       - 'scripts/regression-roster-layout-preference.mjs'
       - 'scripts/regression-roster-direct-actions-browser.mjs'
+      - 'scripts/regression-roster-list-clock-geometry-browser.mjs'
       - 'scripts/regression-roster-detail-lifecycle.mjs'
       - 'client/src/lib/overlayLifecycle.ts'
       - 'scripts/regression-roster-summary-browser.mjs'
@@ -78,6 +79,7 @@ jobs:
           node scripts/regression-roster-geometry-diagnostics.cjs
           node scripts/regression-roster-detail-lifecycle.mjs
           ROSTER_PRODUCTION_CSS="$(node -e 'const fs=require("node:fs");const files=fs.readdirSync("dist/assets").filter(f=>/^index-.*\.css$/.test(f));if(files.length!==1)throw Error("Expected one production stylesheet");process.stdout.write("dist/assets/"+files[0])')" node scripts/regression-roster-direct-actions-browser.mjs
+          ROSTER_PRODUCTION_CSS="$(node -e 'const fs=require("node:fs");const files=fs.readdirSync("dist/assets").filter(f=>/^index-.*\.css$/.test(f));if(files.length!==1)throw Error("Expected one production stylesheet");process.stdout.write("dist/assets/"+files[0])')" node scripts/regression-roster-list-clock-geometry-browser.mjs
           ROSTER_PRODUCTION_CSS="$(node -e 'const fs=require("node:fs");const files=fs.readdirSync("dist/assets").filter(f=>/^index-.*\.css$/.test(f));if(files.length!==1)throw Error("Expected one production stylesheet");process.stdout.write("dist/assets/"+files[0])')" node scripts/regression-roster-summary-browser.mjs
       - name: Verify synthetic document zoom, gestures, exact events and accessibility
         env:
@@ -94,6 +96,7 @@ jobs:
             artifacts/aims-document
             artifacts/aims-document-app
             artifacts/roster-direct-actions
+            artifacts/roster-list-clock-geometry
             artifacts/roster-summary
           if-no-files-found: warn
           retention-days: 7

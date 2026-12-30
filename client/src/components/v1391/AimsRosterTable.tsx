@@ -1,3 +1,4 @@
+import { RosterClockValue, RosterDateSuffix } from './RosterClockBoundary';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
 import { rosterCardPresentation, rosterMemoSignature, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
@@ -130,9 +131,9 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
               {!iso && <p className="cc-aims-unconfirmed-date">{rosterUnconfirmedDateText(event)}</p>}
               <dl className="cc-aims-published-fields">
                 {card.presentation && <div><dt>Apresentação</dt><dd>{card.presentation}</dd></div>}
-                <div><dt>Partida / início{card.startDate && ` · ${card.startDate}`}</dt><dd>{card.start}</dd></div>
+                <div><dt>Partida / início<RosterDateSuffix date={card.startDate} clock={card.start}/></dt><dd><RosterClockValue clock={card.start} date={card.startDate}/></dd></div>
                 {card.nonOperational ? card.context && <div><dt>Local</dt><dd>{card.context}</dd></div> : <><div><dt>Origem</dt><dd>{event.origin || '—'}</dd></div><div><dt>Destino</dt><dd>{event.destination || '—'}</dd></div></>}
-                <div><dt>Chegada / fim{card.endDate && ` · ${card.endDate}`}</dt><dd>{card.end}</dd></div>
+                <div><dt>Chegada / fim<RosterDateSuffix date={card.endDate} clock={card.end}/></dt><dd><RosterClockValue clock={card.end} date={card.endDate}/></dd></div>
                 {card.datesUnconfirmed && <div><dt>Datas</dt><dd>Virada de dia indicada; datas a confirmar</dd></div>}
                 {card.hotel && <div><dt>Hotel publicado</dt><dd>{card.hotel}</dd></div>}
                 <div className="cc-aims-source-details"><dt>Dados da fonte · {card.code}</dt><dd>{details(event)}</dd></div>

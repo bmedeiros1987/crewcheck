@@ -1,3 +1,4 @@
+import { RosterClockValue, RosterDateSuffix } from './RosterClockBoundary';
 import { allowanceRowMark } from '@/lib/latamAllowanceCatalog';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
 import { addPublishedRestContinuations, filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
@@ -496,17 +497,17 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 {mode === 'rest' && rosterDisplaySortInstant(event) === null && <p>Data publicada; ordem no dia não confirmada.</p>}
                 {(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397">
                   {card.presentation && <span><small>Apresentação</small><b>{card.presentation}</b></span>}
-                  <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
-                  <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
+                  <span><small>{rosterClockLabels[mode][0]}<RosterDateSuffix date={card.startDate} clock={card.start}/></small><b><RosterClockValue clock={card.start} date={card.startDate}/></b></span>
+                  <span><small>{rosterClockLabels[mode][1]}<RosterDateSuffix date={card.endDate} clock={card.end}/></small><b><RosterClockValue clock={card.end} date={card.endDate}/></b></span>
                   {card.detail && <span className="wide"><small>Detalhes da etapa</small><b>{card.detail}</b></span>}
                 </div>}
 
                 {!(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397 cc-roster-program-time-grid-v1397" aria-label="Horários publicados da programação">
-                  <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
-                  <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
+                  <span><small>{rosterClockLabels[mode][0]}<RosterDateSuffix date={card.startDate} clock={card.start}/></small><b><RosterClockValue clock={card.start} date={card.startDate}/></b></span>
+                  <span><small>{rosterClockLabels[mode][1]}<RosterDateSuffix date={card.endDate} clock={card.end}/></small><b><RosterClockValue clock={card.end} date={card.endDate}/></b></span>
                 </div>}
 
-                {rowOpen && restCard && <p className="cc-roster-summary-v1397">Descanso depois da jornada · {restHours ? `${readableHours(restHours)} · ${restCard.start} → ${restCard.end}${restCard.endDate && ` (${restCard.endDate})`}` : 'duração a confirmar'}<small>{restCard.note}</small></p>}
+                {rowOpen && restCard && <p className="cc-roster-summary-v1397">Descanso depois da jornada · {restHours ? <>{readableHours(restHours)} · <RosterClockValue clock={restCard.start} date={restCard.startDate}/> → <RosterClockValue clock={restCard.end} date={restCard.endDate}/><RosterDateSuffix date={restCard.endDate} clock={restCard.end} before=" (" after=")"/></> : 'duração a confirmar'}<small>{restCard.note}</small></p>}
                 {card.nonOperational && <p className="cc-roster-summary-v1397">{card.note}{card.context && ` · ${card.context}`}{card.hotel && ` · Hotel: ${card.hotel}`}</p>}
                 {card.datesUnconfirmed && <p>Virada de dia indicada; datas a confirmar.</p>}
                 {['reserve', 'standby', 'training', 'duty'].includes(mode) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}

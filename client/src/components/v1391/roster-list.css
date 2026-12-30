@@ -27,8 +27,8 @@ html body #root .cz-app[data-version] .cc-roster-list-kind { margin-block:0 8px!
 html body #root .cz-app[data-version] .cc-roster-list-rest small { color:var(--ccl-muted)!important; font-size:calc(.78rem * var(--cc-text-scale,1))!important; }
 /* Enlarged text: the clocks go below the title instead of squeezing it. */
 @media(max-width:600px) {
-  html[data-crew-text-size="200"] body #root .cz-app[data-version] .cc-roster-list-row > button { grid-template-columns:24px minmax(0,1fr) 16px; }
-  html[data-crew-text-size="200"] .cc-roster-list-clock { grid-column:2; grid-row:2; }
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-list-row > button { grid-template-columns:24px minmax(0,1fr) 16px; }
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-roster-list-clock { grid-column:2; grid-row:2; }
 }
 @media print { .cc-roster-list-row > button > svg { display:none; } }
 

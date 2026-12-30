@@ -1,3 +1,4 @@
+import { RosterClockValue, RosterDateSuffix } from './RosterClockBoundary';
 import { classifyBrazilCalendarDate } from '@/lib/brazilNationalHolidays';
 import { rosterCardPresentation, rosterClockLabels } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
@@ -93,8 +94,8 @@ export function CalendarRosterView({ events, periodEvents = events, filtered = f
                       <button type="button" aria-label={`Abrir ${card.title} em ${iso}`} onClick={() => onSelectDay?.(iso)}><strong className="cc-roster-card-heading"><RosterActivityIcon mode={card.mode}/>{card.title}</strong></button>
                       {card.context && <span>{card.context}</span>}
                       {card.presentation && <small>Apresentação {card.presentation}</small>}
-                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][0]}{card.startDate && ` · ${card.startDate}`}: {card.start}</small>
-                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][1]}{card.endDate && ` · ${card.endDate}`}: {card.end}</small>
+                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][0]}<RosterDateSuffix date={card.startDate} clock={card.start}/>: <RosterClockValue clock={card.start} date={card.startDate}/></small>
+                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][1]}<RosterDateSuffix date={card.endDate} clock={card.end}/>: <RosterClockValue clock={card.end} date={card.endDate}/></small>
                       {card.datesUnconfirmed && <small>Virada de dia indicada; datas a confirmar</small>}
                       {card.hotel && <small>Hotel · {card.hotel}</small>}
                     </article>; })}
