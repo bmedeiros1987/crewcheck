@@ -1,3 +1,4 @@
+import { stayDateCovered } from '@/lib/stayRosterWindow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { loadStayEditor, persistStayEditor, persistStayDisplayPreference, stayEditorAccount } from '@/lib/stayEditorStore';
 import { preparedStayAlarmAdapter } from '../../lib/stayAlarmHost';
@@ -83,7 +84,7 @@ function labelDate(date: Date) {
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date);
 }
 
-export default function PresentationStayManagerView({ events, initialStayId, initialFocus, embedded = false }: { events: RosterEvent[]; initialStayId?: string; initialFocus?: 'time-zone' | 'emergency-sharing'; embedded?: boolean }) {
+export default function PresentationStayManagerView({ events, initialStayId, initialFocus, knownStayDates, embedded = false }: { events: RosterEvent[]; knownStayDates?: ReadonlySet<string>; initialStayId?: string; initialFocus?: 'time-zone' | 'emergency-sharing'; embedded?: boolean }) {
   const renderToken = getToken(), renderAccount = stayEditorAccount();
   const editorSessionCurrent = () => Boolean(renderToken && renderAccount)
     && renderToken === getToken() && renderAccount === stayEditorAccount();
@@ -288,17 +289,17 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     const stillCurrent = (end: number) => !Number.isFinite(end) || end >= now - 86400000;
     const rosterChanged = previous !== null && [...previous].some(([id, before]) => {
       const after = current.get(id);
-      return after ? after.signature !== before.signature : stillCurrent(before.end);
+      return after ? after.signature !== before.signature : stayDateCovered(id, knownStayDates) && stillCurrent(before.end);
     });
     const recentDay = new Date(now - 86400000).toISOString().slice(0, 10);
     const savedChanged = Object.entries(loadStayEditor().stays || {}).some(([id, record]: [string, any]) => {
       if (typeof record?.signature !== 'string') return false;
       const after = current.get(id);
       if (after) return after.signature !== record.signature;
-      return record.alarmState !== 'cancelled' && typeof record.apzDate === 'string' && record.apzDate >= recentDay;
+      return stayDateCovered(id, knownStayDates) && record.alarmState !== 'cancelled' && typeof record.apzDate === 'string' && record.apzDate >= recentDay;
     });
     if (rosterChanged || savedChanged) invalidateDurableAlarms();
-  }, [canonicalRoster]);
+  }, [canonicalRoster, knownStayDates]);
 
   function chooseHotel(hotel: (typeof CREW_HOTEL_CATALOG)[number]) {
     dirty.current = true;

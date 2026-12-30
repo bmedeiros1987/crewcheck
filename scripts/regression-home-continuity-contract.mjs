@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {repairHomeContinuity, repairHomeDestinations, repairRosterDeparture} from './roster-startup/home-continuity.mjs';
+import { build } from 'esbuild';
+import {repairHomeContinuity, repairHomeDestinations, repairRosterDeparture, repairStayWindow} from './roster-startup/home-continuity.mjs';
 
 const fence = 'rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster';
 const old = `${fence}
@@ -54,3 +55,48 @@ if (home.includes(fence)) {
 assert.throws(()=>repairHomeDestinations(''), /anchor missing/);
 assert.throws(()=>repairRosterDeparture(''), /anchor missing/);
 console.log('HOME continuity: narrow repair, fail-closed anchors and repeat stability PASS');
+
+// December → January, no switching the active roster, no duplicate fetch.
+const stayFixture = old + '\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
+const stayFixed = repairStayWindow(stayFixture);
+assert.equal(repairStayWindow(stayFixed), stayFixed);
+assert.equal(repairStayWindow(stayFixture.replace('events={events} embedded/>','events={events}/>')), stayFixed);
+assert.throws(() => repairStayWindow(stayFixture.replace('<HotelsView events={events}/>', '')), /anchor missing/);
+assert.throws(() => repairStayWindow(stayFixture + '\n<HotelsView events={events}/>'), /anchor missing/);
+if (home.includes(fence)) {
+  assert.equal(repairStayWindow(home), home);
+  assert.match(home, /<HotelsView events=\{stayWindow.events\}\/>/);
+  assert.match(home, /<PresentationStayManagerView events=\{stayWindow.events\} knownStayDates=\{stayWindow.knownDates\} embedded\/>/);
+}
+const compiled = await build({
+  stdin: { contents: "export * from './client/src/lib/stayRosterWindow.ts'; export { markReconciledRosterWindow, resolveRosterDays } from './client/src/lib/rosterImportOrder.ts';", resolveDir: process.cwd() },
+  bundle: true, write: false, format: 'esm', platform: 'node',
+});
+const { stayRosterWindow, stayDateCovered, markReconciledRosterWindow, resolveRosterDays } =
+  await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const row = (date, pairingCode, extra = {}) => ({ date, type: 'LAYOVER', pairingCode, legs: [], ...extra });
+const dec = row('27/12/2026', 'DEC');
+const spill = row('01/01/2027', 'OLD');
+const oldHistory = row('15/11/2026', 'HISTORY');
+const janNew = row('01/01/2027', 'NEW');
+const january = row('10/01/2027', 'JAN_NO_CLOCK');
+const blank = row('11/01/2027', '', { type: 'OTHER', continuityPlaceholder: true });
+const feb = row('01/02/2027', 'FEB');
+const active = { year: 2026, month: 12, days: [dec, spill] };
+const next = { year: 2027, month: 1, days: [janNew, january, blank] };
+const { days } = resolveRosterDays([{ roster: active, importedAt: 1 }, { roster: next, importedAt: 2 }]);
+const display = markReconciledRosterWindow({ ...active, days: [oldHistory, ...days, feb] });
+const toEvents = days => days.map(day => ({ id: day.date + '|' + day.pairingCode, day }));
+const activeEvents = toEvents(active.days), displayEvents = toEvents(display.days);
+const result = stayRosterWindow(active, display, activeEvents, displayEvents);
+assert.deepEqual(result.events.map(e => e.day.pairingCode), ['DEC','NEW','JAN_NO_CLOCK','']);
+assert.equal(result.events[2], displayEvents.find(e => e.day === january), 'clockless stay remains the exact event');
+assert.equal(stayDateCovered('10/01/2027|stay|A', result.knownDates), true);
+assert.equal(stayDateCovered('11/01/2027|stay|A', result.knownDates), false, 'spacer is not a removal');
+assert.equal(stayDateCovered('01/02/2027|stay|A', result.knownDates), false);
+const fallback = stayRosterWindow(active, active, activeEvents, displayEvents);
+assert.equal(fallback.events, activeEvents);
+assert.equal(stayDateCovered('10/01/2027|stay|A', fallback.knownDates), false, 'pending history never proves cancellation');
+assert.deepEqual(active.days, [dec, spill]);
+assert.equal(stayDateCovered('legacy-id'), true);
+console.log('Hotel January window: rollover, latest publication, clockless date, bounded history and missing-date guard PASS');

@@ -71,3 +71,17 @@ export function repairHistoryReadSession(source) {
   ]) source = replaceOne(source, before, after);
   return source;
 }
+
+/** Keep hotel lookup and its editor on the same bounded publication window. */
+export function repairStayWindow(source) {
+  const anchor = '  const rosterEvents = useMemo(() => buildLegs(rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster), [rosterWindow, bundle.roster]);';
+  const memo = anchor + '\n  const stayWindow = useMemo(() => stayRosterWindow(bundle.roster, rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster, events, rosterEvents), [bundle.roster, rosterWindow, events, rosterEvents]);';
+  source = replaceOne(source, anchor, memo);
+  const importLine = "import { stayRosterWindow } from '@/lib/stayRosterWindow';";
+  if (!source.includes(importLine)) source = importLine + '\n' + source;
+  source = replaceOne(source, '<HotelsView events={events}/>', '<HotelsView events={stayWindow.events}/>');
+  const rawEditor = '<PresentationStayManagerView events={events}/>';
+  const embeddedEditor = '<PresentationStayManagerView events={events} embedded/>';
+  if (source.includes(rawEditor) && source.includes(embeddedEditor)) throw new Error('HOME destination anchor duplicated: stay editor');
+  return replaceOne(source, source.includes(rawEditor) ? rawEditor : embeddedEditor, '<PresentationStayManagerView events={stayWindow.events} knownStayDates={stayWindow.knownDates} embedded/>');
+}
