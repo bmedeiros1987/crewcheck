@@ -2,6 +2,56 @@ import assert from 'node:assert/strict';import fs from 'node:fs';import os from 
 // Days outside the viewport are drawn when scrolled near, on the next frame.
 const drawn=async(page,locator)=>{await locator.scrollIntoViewIfNeeded();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
 const {captureRosterGeometry}=createRequire(import.meta.url)('./lib/roster-geometry-diagnostics.cjs');
+async function verifyQuickAccess(page) {
+  const quick = value => page.locator(`button[data-roster-quick-layout="${value}"]`);
+  const day = iso => page.locator(`button[data-roster-quick-day="${iso}"]`);
+  const [today, tomorrow] = await page.evaluate(() => [window.__today, window.__nextDay]);
+  const empty = '2032-10-31';
+  const geometry = await page.locator('[data-roster-quick-layout]').evaluateAll(buttons => buttons.map(b => {
+    const { width, height } = b.getBoundingClientRect();
+    return { mode:b.dataset.rosterQuickLayout, width, height, visible:getComputedStyle(b).visibility === 'visible' && !b.closest('dialog') };
+  }));
+  assert.deepEqual(geometry.map(b => b.mode).sort(), ['aims','calendar','cards','list']);
+  assert.ok(geometry.every(b => b.visible && b.width >= 48 && b.height >= 48), JSON.stringify(geometry));
+
+  async function check(mode, date = null) {
+    const actual = await page.evaluate(() => {
+      const pressed = attr => [...document.querySelectorAll(`[${attr}][aria-pressed="true"]`)].map(b => b.getAttribute(attr));
+      return {
+        quick:pressed('data-roster-quick-layout'), dialog:pressed('data-roster-layout-choice'),
+        date:document.querySelector('.cc-roster-direct-date input')?.value ?? null,
+        opened:document.querySelector('.cc-roster-options-dialog').open,
+        overflow:document.documentElement.scrollWidth > innerWidth + 1 || scrollX !== 0
+      };
+    });
+    assert.deepEqual(actual, {quick:[mode], dialog:[mode], date, opened:false, overflow:false});
+  }
+
+  await check('cards');
+  await quick('calendar').press('Enter');
+  await page.locator('.cc-calendar-roster').waitFor();
+  await check('calendar');
+  await quick('aims').click();
+  await page.locator('.cc-doc-viewport').waitFor();
+  await check('aims');
+  await quick('list').click();
+  await check('list');
+  await day(tomorrow).click();
+  await check('list', tomorrow);
+  await quick('cards').click();
+  await check('cards', tomorrow);
+  await day(empty).click();
+  await check('cards', empty);
+  await page.locator('.cc-roster-days-v1397 .cc-roster-empty-v1397').waitFor();
+  await day(today).click();
+  await check('cards', today);
+  await page.locator('[data-roster-quick-month]').click();
+  await check('cards');
+  assert.equal(await page.locator('[data-roster-event-id="tomorrow"]').count(), 1);
+  assert.equal(await page.evaluate(() => JSON.stringify(window.__initial) === window.__before), true);
+}
+
+
 async function verifyClockLabels(page,{width,theme,scale,out,browser}) {
  await page.evaluate(()=>{
   const clone=id=>structuredClone(window.__initial.find(e=>e.id===id)),day='2032-10-31',next='2032-11-01',later='2032-11-02';
@@ -148,7 +198,9 @@ async function verifyCivilRestDays(page,openOptions,choice){
 const {chromium}=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||import.meta.url)('playwright');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'roster-actions-'));const css=process.env.ROSTER_PRODUCTION_CSS;assert(css&&fs.existsSync(css),'explicit compiled shipping CSS required');await buildRosterLegendFixture(path.join(dir,'app.js'));
 const server=http.createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('content-type','application/javascript');res.end(fs.readFileSync(path.join(dir,'app.js')));}else if(req.url==='/style.css'){res.setHeader('content-type','text/css');res.end(fs.readFileSync(css));}else{res.setHeader('content-type','text/html');res.end('<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/app.js"></script>');}});let browser;const results=[];const out=path.resolve(process.env.ROSTER_ACTION_EVIDENCE||'artifacts/roster-direct-actions');fs.mkdirSync(out,{recursive:true});
 try{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
-for(const width of [320,390,1440])for(const theme of ['light','dark'])for(const scale of [1,2]){const context=await browser.newContext({viewport:{width,height:900},timezoneId:width===320?'America/Los_Angeles':'UTC',serviceWorkers:'block'});let external=0;const errors=[];await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));await context.addInitScript(({theme,scale})=>{const RealDate=Date;window.Date=class extends RealDate{constructor(...a){super(...(a.length?a:['2032-10-19T15:00:00Z']));}static now(){return RealDate.parse('2032-10-19T15:00:00Z');}};localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'synthetic-actions-A'}));localStorage.setItem('crewcheck_auth_token','synthetic-only');const apply=()=>{if(!document.documentElement)return false;document.documentElement.dataset.crewTheme=theme;document.documentElement.dataset.crewTextSize=String(scale*100);document.documentElement.style.setProperty('--cc-text-scale',String(scale));return true;};if(!apply())new MutationObserver((_,o)=>{if(apply())o.disconnect();}).observe(document,{childList:true});},{theme,scale});const page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',e=>errors.push(e.message));await page.goto(origin);if(process.env.ROSTER_FALLBACK_FONT){assert.equal(process.env.ROSTER_FALLBACK_FONT,'DejaVu Sans');await page.addStyleTag({content:'html body #root .cz-app[data-version] .cc-roster-options-dialog .cc-roster-view-toolbar :is(button,span),html body #root .cz-app[data-version] .cc-roster-flight-grid-v1397 small{font-family:"DejaVu Sans"!important}'});}if(process.env.ROSTER_SCROLLBAR_GUTTER==='stable')await page.addStyleTag({content:'dialog.cc-roster-options-dialog{scrollbar-gutter:stable}'});await page.evaluate(()=>window.__setSurface('roster'));await page.locator('.cc-roster-premium-v1397').waitFor();const openOptions=async()=>{if(!await page.locator('.cc-roster-options-dialog').evaluate(d=>d.open))await page.getByRole('button',{name:'Exibir opções da escala',exact:true}).click();};await openOptions();const toolbar=page.getByRole('region',{name:'Exibição da escala',exact:true});assert.equal(await toolbar.count(),1,'DIRECT_ACTIONS: view choices must be directly available, without opening Exibição');const formatGroup=toolbar.getByRole('group',{name:'Formato da escala',exact:true});assert.equal(await formatGroup.count(),1);assert.equal(await formatGroup.getByRole('button').count(),4);for(const [value,name]of Object.entries({cards:'Formato Completa',list:'Formato Simplificada',aims:'Formato AIMS · CrewCheck AIMS',calendar:'Formato Agenda · Calendário'})){const button=formatGroup.getByRole('button',{name,exact:true});assert.equal(await button.count(),1);assert.equal(await button.getAttribute('data-roster-layout-choice'),value);}assert.equal(await page.locator('details.cc-roster-view-options').count(),0);assert.equal(await page.locator('select[aria-label="Formato da escala"]').count(),0);const before=await page.evaluate(()=>JSON.stringify(window.__initial));
+for(const width of [320,390,1440])for(const theme of ['light','dark'])for(const scale of [1,2]){const context=await browser.newContext({viewport:{width,height:900},timezoneId:width===320?'America/Los_Angeles':'UTC',serviceWorkers:'block'});let external=0;const errors=[];await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));await context.addInitScript(({theme,scale})=>{const RealDate=Date;window.Date=class extends RealDate{constructor(...a){super(...(a.length?a:['2032-10-19T15:00:00Z']));}static now(){return RealDate.parse('2032-10-19T15:00:00Z');}};localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'synthetic-actions-A'}));localStorage.setItem('crewcheck_auth_token','synthetic-only');const apply=()=>{if(!document.documentElement)return false;document.documentElement.dataset.crewTheme=theme;document.documentElement.dataset.crewTextSize=String(scale*100);document.documentElement.style.setProperty('--cc-text-scale',String(scale));return true;};if(!apply())new MutationObserver((_,o)=>{if(apply())o.disconnect();}).observe(document,{childList:true});},{theme,scale});const page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',e=>errors.push(e.message));await page.goto(origin);if(process.env.ROSTER_FALLBACK_FONT){assert.equal(process.env.ROSTER_FALLBACK_FONT,'DejaVu Sans');await page.addStyleTag({content:'html body #root .cz-app[data-version] .cc-roster-options-dialog .cc-roster-view-toolbar :is(button,span),html body #root .cz-app[data-version] .cc-roster-flight-grid-v1397 small{font-family:"DejaVu Sans"!important}'});}if(process.env.ROSTER_SCROLLBAR_GUTTER==='stable')await page.addStyleTag({content:'dialog.cc-roster-options-dialog{scrollbar-gutter:stable}'});await page.evaluate(()=>window.__setSurface('roster'));await page.locator('.cc-roster-premium-v1397').waitFor();const openOptions=async()=>{if(!await page.locator('.cc-roster-options-dialog').evaluate(d=>d.open))await page.getByRole('button',{name:'Exibir opções da escala',exact:true}).click();};
+await verifyQuickAccess(page);
+await openOptions();const toolbar=page.getByRole('region',{name:'Exibição da escala',exact:true});assert.equal(await toolbar.count(),1,'DIRECT_ACTIONS: view choices must be directly available, without opening Exibição');const formatGroup=toolbar.getByRole('group',{name:'Formato da escala',exact:true});assert.equal(await formatGroup.count(),1);assert.equal(await formatGroup.getByRole('button').count(),4);for(const [value,name]of Object.entries({cards:'Formato Completa',list:'Formato Simplificada',aims:'Formato AIMS · CrewCheck AIMS',calendar:'Formato Agenda · Calendário'})){const button=formatGroup.getByRole('button',{name,exact:true});assert.equal(await button.count(),1);assert.equal(await button.getAttribute('data-roster-layout-choice'),value);}assert.equal(await page.locator('details.cc-roster-view-options').count(),0);assert.equal(await page.locator('select[aria-label="Formato da escala"]').count(),0);const before=await page.evaluate(()=>JSON.stringify(window.__initial));
 const choice=value=>page.locator(`[data-roster-layout-choice="${value}"]`);for(const [value,target]of [['list','.cc-roster-days-v1397'],['calendar','.cc-calendar-roster'],['aims','.cc-doc-viewport'],['cards','.cc-roster-days-v1397']]){await openOptions();await choice(value).focus();await page.keyboard.press('Enter');await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});await page.locator(target).waitFor();assert.equal(await choice(value).getAttribute('aria-pressed'),'true');assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('.cc-roster-options-trigger')),true,'native dialog restores focus');await openOptions();await choice(value).click();await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});assert.equal(await choice(value).getAttribute('aria-pressed'),'true','repeated choice remains idempotent');}
 await openOptions();await toolbar.getByRole('button',{name:'Dia ampliado',exact:true}).click();await page.getByLabel('Dia da escala',{exact:true}).waitFor();assert.equal(await toolbar.getByRole('button',{name:'Dia ampliado',exact:true}).getAttribute('aria-pressed'),'true');await toolbar.getByRole('button',{name:'Mês completo',exact:true}).click();assert.equal(await page.getByLabel('Dia da escala',{exact:true}).count(),0);
 await page.keyboard.press('Tab');await choice('list').focus();const focus=await choice('list').evaluate(e=>({style:getComputedStyle(e).outlineStyle,width:parseFloat(getComputedStyle(e).outlineWidth)}));assert.ok(focus.style!=='none'&&focus.width>=2);await page.keyboard.press('Enter');assert.equal(await choice('list').getAttribute('aria-pressed'),'true');await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});await openOptions();await toolbar.getByRole('button',{name:'Restaurar padrão',exact:true}).click();await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});await openOptions();assert.equal(await choice('cards').getAttribute('aria-pressed'),'true');assert.equal(await toolbar.getByRole('button',{name:'Restaurar padrão',exact:true}).isDisabled(),true);
