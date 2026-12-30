@@ -43,7 +43,9 @@ const entry = `
   window.ready = () => preparedStayAlarmAdapter()?.ready();
   const events = window.roster.map(row => ({ ...row, date: new Date(row.canonical.startDateTime) }));
   let root;
-  const mount = () => { root = createRoot(document.querySelector('main')); root.render(<PresentationStayManagerView events={events} initialStayId="first" embedded/>); };
+  const mount = () => { root = createRoot(document.querySelector('main')); root.render(<PresentationStayManagerView events={events} initialStayId={events[0].id} embedded
+    knownStayDates={window.activeStays && new Set(window.activeStays.map(id => id.split('|')[0]))}
+    alarmInventory={window.activeStays && events.filter(event => window.activeStays.includes(event.id))}/>); };
   window.remountEditor = mount;
   window.unmountEditor = () => root.unmount();
   if (window.deferEditor) window.mountEditor = mount;
@@ -59,9 +61,12 @@ const confirm = 'Confirmar tentativa de notificação neste aparelho';
 const cancel = 'Cancelar despertador deste pernoite';
 const unconfirmed = /Cancelamento não confirmado.*todos os despertadores.*cancele de novo/;
 
-async function open(t, { host = true, holdCancel = false, holdInspect = false, missingAck = false, disk, firstInput } = {}) {
+async function open(t, { host = true, holdCancel = false, holdInspect = false, missingAck = false, activeStays, disk, firstInput } = {}) {
   // Inert origin metadata for the real editor's origin check. No page or subresource is loaded.
   const dom = new JSDOM('<main></main>', { url: 'https://crewcheck.online/', runScripts: 'outside-only', pretendToBeVisual: true });
+  // Date coverage reads the published day from the canonical id.
+  const ids = activeStays ? { first: '2030-03-18|stay|BSB', second: '2030-03-19|stay|BSB' } : { first: 'first', second: 'second' };
+  dom.window.activeStays = activeStays?.map(name => ids[name]);
   const w = dom.window, calls = [], unexpected = [], errors = [];
   const child = spawn('java', ['-cp', disk ? diskCp : cp, 'com.crewcheck.app.StayAlarmEditorWireFixture', ...(disk ? [disk] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
   const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -113,7 +118,7 @@ async function open(t, { host = true, holdCancel = false, holdInspect = false, m
   selectOwner('A');
   w.Date.now = () => 1900000000000;
   const prefs = emptyStayEditor('A');
-  w.roster = ['first','second'].map((id, index) => {
+  w.roster = [ids.first, ids.second].map((id, index) => {
     const day = '2030-03-' + (18 + index), start = day + 'T00:00:00Z', end = day + 'T12:00:00Z';
     prefs.stays[id] = { eventId: id, signature: [id, start, end, 'BSB', 'BSB'].join('|'),
       draft: { hotelName: 'Hotel de teste', airport: 'BSB', stayDate: day, room: '', presentationTime: '00:30', leadMinutes: '', shareSameHotel: false },
@@ -158,8 +163,8 @@ async function open(t, { host = true, holdCancel = false, holdInspect = false, m
     if (host) await until(() => button(confirm), 'host failed to become ready');
   }
   const select = async id => {
-    const control = w.document.querySelector('option[value="first"]').parentElement;
-    control.value = id;
+    const control = w.document.querySelector(`option[value="${ids.first}"]`).parentElement;
+    control.value = ids[id];
     control.dispatchEvent(new w.Event('change', { bubbles: true }));
     await until(() => w.document.querySelector('input[type=date]').value === (id === 'first' ? '2030-03-18' : '2030-03-19'), 'wrong selected stay');
     await wait(15);
@@ -371,6 +376,31 @@ test('suspension during the read-only inspection keeps every scheduled stay', as
   await h.until(() => h.w.messages.some(m => /não confirmado/.test(m)), 'missing unconfirmed notice');
   assert.equal(h.calls.some(c => ['cancel', 'revoke'].includes(c.action)), false);
   assert.equal((await h.probe({ due: 'first' })).attempts, 1);
+});
+test('a history-only stay cannot touch native alarms, also while the active stay is being cancelled', async t => {
+  const h = await open(t, { holdCancel: true, activeStays: ['first'] });
+  const firstId = '2030-03-18|stay|BSB', secondId = '2030-03-19|stay|BSB';
+  assert.equal(h.calls.some(c => c.action === 'revoke'), false, 'a history stay is not a removed stay');
+  await h.program();
+  const release = await h.pauseCancellation();
+  await h.select('second');
+  assert.match(h.w.document.body.textContent, /despertador somente na escala ativa confirmada/);
+  const offered = () => [confirm, cancel, 'Validar sessão deste aparelho'].map(label => Boolean(h.button(label)));
+  assert.deepEqual(offered(), [false, false, false]);
+  const sent = h.calls.length;
+  const time = h.w.document.querySelector('.cc139-form input[type=time]');
+  Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype, 'value').set.call(time, '23:59');
+  time.dispatchEvent(new h.w.Event('input', { bubbles: true }));
+  await wait(30);
+  assert.equal(h.calls.length, sent, 'a history edit reached the native host');
+  release();
+  await h.until(() => readStayEditor(h.w.localStorage, 'A').stays[firstId].alarmState === 'cancelled', 'active cancellation was lost');
+  assert.deepEqual(offered(), [false, false, false]);
+  assert.notEqual(readStayEditor(h.w.localStorage, 'A').stays[secondId].alarmState, 'cancelled');
+  assert.deepEqual((await h.probe()).states, { [stayAlarmIdentity('A', firstId)]: 'cancelled' });
+  assert.equal(h.calls.some(c => c.action === 'revoke'), false);
+  await h.select('first');
+  assert.equal(Boolean(h.button(confirm)), false);
 });
 test('switching stays while cancelling preserves the new selection and its latest saved data', async t => {
   const h = await open(t, { holdCancel: true });
