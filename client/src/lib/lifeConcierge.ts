@@ -653,6 +653,13 @@ function nativeLifeReminders() {
   return { records, update };
 }
 
+/** The generic Android scheduler may hold reminders that cannot be told apart, so never promise they are gone. */
+export function olderLifeRemindersPossible(): boolean {
+  // The mark is absent until this account first schedules through the selective bridge.
+  return typeof (window as any).AndroidCrewCheckNative?.scheduleNotification === 'function' &&
+    readLifeAccountJson<boolean | null>(KEYS.nativeReminders, null) === null;
+}
+
 export function cancelDailyLifeReminders(): boolean {
   let life: ReturnType<typeof nativeLifeReminders>;
   // An unreadable native state is only a failure if this account may have a job there.
@@ -663,7 +670,7 @@ export function cancelDailyLifeReminders(): boolean {
     if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
     try { if (!life.update(id)) ok = false; } catch { ok = false; }
   }
-  if (ok && readLifeAccountJson(KEYS.nativeReminders, false)) removeLifeAccountValue(KEYS.nativeReminders);
+  if (ok && readLifeAccountJson(KEYS.nativeReminders, false)) writeLifeAccountJson(KEYS.nativeReminders, false);
   return ok;
 }
 

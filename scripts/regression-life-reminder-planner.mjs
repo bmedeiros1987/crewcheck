@@ -28,14 +28,14 @@ const bridge = {
 const window = { localStorage:storage, AndroidCrewCheckNative:bridge,
   CrewCheckPremium:{ scheduleNotification(){ legacy++;return true; } } };
 const api = {};
-let stored = '{"remindersEnabled":true}', cleared = 0, marked = false;
+let stored = '{"remindersEnabled":true}', cleared = 0, marked;
 const modules = {
   './gymVisits': { rememberGymVisit() {} },
   './lifeAccountStorage': {
-    readLifeAccountJson: (key,fallback) => key.includes('native-reminders') ? marked : key.includes('adaptive-preferences') && stored ? JSON.parse(stored) : fallback,
+    readLifeAccountJson: (key,fallback) => key.includes('native-reminders') ? marked ?? fallback : key.includes('adaptive-preferences') && stored ? JSON.parse(stored) : fallback,
     writeLifeAccountJson: (key,value) => { if (key.includes('native-reminders')) marked = value; return true; },
-    removeLifeAccountValue: key => { if (key.includes('native-reminders')) marked = false; return true; },
-    clearLifeAccountStorage: () => { cleared++; marked = false; return true; },
+    removeLifeAccountValue: key => { if (key.includes('native-reminders')) marked = undefined; return true; },
+    clearLifeAccountStorage: () => { cleared++; marked = undefined; return true; },
   },
 };
 window.dispatchEvent = () => true;
@@ -44,6 +44,8 @@ const schedule=()=>{ calls.length=0;return api.scheduleLifeRemindersForToday(); 
 const water='hydration:2026-12-22:daily';
 const other='hydration:2026-12-22:evening';
 const at=clock+7200000;
+bridge.scheduleNotification=()=>true;
+assert.equal(api.olderLifeRemindersPossible(),true,'before the first selective schedule, older jobs cannot be ruled out');
 const readable=bridge.lifeReminderState;
 bridge.lifeReminderState=()=>JSON.stringify({schemaVersion:1,module:'life',available:false});
 assert.equal(api.cancelDailyLifeReminders(),true,'never scheduled: unavailable state is not a failed cancel');
@@ -55,6 +57,7 @@ assert.equal(api.cancelDailyLifeReminders(),false,'scheduled before: unavailable
 assert.equal(api.clearLifeConciergeData(),false);assert.equal(marked,true,'erase keeps the pending retry');cleared=0;
 bridge.lifeReminderState=readable;
 assert.equal(api.cancelDailyLifeReminders(),true);assert.equal(marked,false);
+assert.equal(api.olderLifeRemindersPossible(),false);
 assert.equal(schedule(),3);
 assert.deepEqual(calls.map(r=>r.id).sort(),[water,'movement:2026-12-22:daily','study:2026-12-22:daily']);
 assert.ok(calls.every(r=>r.revision===1 && r.context===scope && r.op==='replace'));

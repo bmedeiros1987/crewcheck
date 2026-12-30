@@ -67,14 +67,14 @@ check('native feedback retained', () => { const s = setup({ native: { scheduleNo
 check('stale account never schedules or reports reminder success',()=>{const s=setup({sessionCurrent:false});s.context.scheduleLifeRemindersForToday=()=>{throw Error('stale scheduler invoked')};s.context.scheduleReminders();assert.equal(s.timers.length,0);assert.equal(s.messages.length,0);});
 
 // Switching reminders off must cancel what was already scheduled, and never claim it when it is not confirmed.
-for (const { name, before, after, cancelled, legacyScheduler, cancels, kind } of [
-  { name: 'off cancels and confirms', before: true, after: false, cancelled: true, legacyScheduler: false, cancels: 1, kind: 'success' },
-  { name: 'off with unconfirmed cancellation warns', before: true, after: false, cancelled: false, legacyScheduler: false, cancels: 1, kind: 'warning' },
-  { name: 'off on an older app says reminders may still arrive', before: true, after: false, cancelled: true, legacyScheduler: true, cancels: 1, kind: 'info' },
-  { name: 'saving while on cancels nothing', before: true, after: true, cancelled: true, legacyScheduler: false, cancels: 0, kind: 'success' },
+for (const { name, before, after, cancelled, olderJobs, cancels, kind } of [
+  { name: 'off cancels and confirms', before: true, after: false, cancelled: true, olderJobs: false, cancels: 1, kind: 'success' },
+  { name: 'off with unconfirmed cancellation warns', before: true, after: false, cancelled: false, olderJobs: false, cancels: 1, kind: 'warning' },
+  { name: 'off with older jobs possible says reminders may still arrive', before: true, after: false, cancelled: true, olderJobs: true, cancels: 1, kind: 'info' },
+  { name: 'saving while on cancels nothing', before: true, after: true, cancelled: true, olderJobs: false, cancels: 0, kind: 'success' },
 ]) check(`saving reminders: ${name}`, () => {
   const s = setup(); let calls = 0, saves = 0;
-  Object.assign(s.context, { legacyScheduler, preferences: { remindersEnabled: after }, setPreferences() {}, setContext() {}, getLifeRoutineContext: () => ({}),
+  Object.assign(s.context, { olderLifeRemindersPossible: () => olderJobs, preferences: { remindersEnabled: after }, setPreferences() {}, setContext() {}, getLifeRoutineContext: () => ({}),
     getLifeAdaptivePreferences: () => ({ remindersEnabled: before }), saveLifeAdaptivePreferences: value => { saves++; return value; },
     cancelDailyLifeReminders: () => { calls++; return cancelled; } });
   s.context.savePreferences();

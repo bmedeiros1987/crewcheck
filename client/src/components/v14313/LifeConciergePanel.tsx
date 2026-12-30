@@ -31,6 +31,7 @@ import {
   cancelLifeSession,
   cancelDailyLifeReminders,
   finishLifeSession,
+  olderLifeRemindersPossible,
   getActiveLifeSession,
   getLifeAdaptivePreferences,
   getLifeRoutineContext,
@@ -91,9 +92,6 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
   const [patternsOpen, setPatternsOpen] = useState(true);
   const [feedback, setFeedback] = useState<'yes' | 'no' | ''>('');
   const [tick, setTick] = useState(Date.now());
-  const android = typeof window === 'undefined' ? undefined : (window as any).AndroidCrewCheckNative;
-  // Installed apps older than the selective bridge cannot cancel one routine reminder.
-  const legacyScheduler = typeof android?.scheduleNotification === 'function' && typeof android?.updateLifeReminder !== 'function';
 
   const refresh = useCallback(() => {
     if (!lifeSession.isCurrent()) return;
@@ -164,7 +162,7 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
 
   function savePreferences() {
     if (!lifeSession.isCurrent()) return;
-    const wasEnabled = getLifeAdaptivePreferences().remindersEnabled;
+    const olderMayArrive = getLifeAdaptivePreferences().remindersEnabled && olderLifeRemindersPossible();
     const saved = saveLifeAdaptivePreferences(preferences);
     setPreferences(saved);
     setContext(getLifeRoutineContext());
@@ -173,8 +171,8 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
         toast.warning('Preferências salvas, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Salve de novo para tentar outra vez.');
         return;
       }
-      if (wasEnabled && legacyScheduler) {
-        toast.info('Preferências salvas. Nesta versão do app, lembretes já programados para hoje ainda podem chegar.');
+      if (olderMayArrive) {
+        toast.info('Preferências salvas. Lembretes programados antes ainda podem chegar hoje.');
         return;
       }
     }
