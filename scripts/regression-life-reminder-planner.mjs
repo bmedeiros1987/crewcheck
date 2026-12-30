@@ -28,12 +28,12 @@ const bridge = {
 const window = { localStorage:storage, AndroidCrewCheckNative:bridge,
   CrewCheckPremium:{ scheduleNotification(){ legacy++;return true; } } };
 const api = {};
-let stored = '{"remindersEnabled":true}', cleared = 0, marked;
+let stored = '{"remindersEnabled":true}', cleared = 0, marked, full = false;
 const modules = {
   './gymVisits': { rememberGymVisit() {} },
   './lifeAccountStorage': {
     readLifeAccountJson: (key,fallback) => key.includes('native-reminders') ? marked ?? fallback : key.includes('adaptive-preferences') && stored ? JSON.parse(stored) : fallback,
-    writeLifeAccountJson: (key,value) => { if (key.includes('native-reminders')) marked = value; return true; },
+    writeLifeAccountJson: (key,value) => { if (full) return false; if (key.includes('native-reminders')) marked = value; return true; },
     removeLifeAccountValue: key => { if (key.includes('native-reminders')) marked = undefined; return true; },
     clearLifeAccountStorage: () => { cleared++; marked = undefined; return true; },
   },
@@ -46,6 +46,7 @@ const other='hydration:2026-12-22:evening';
 const at=clock+7200000;
 bridge.scheduleNotification=()=>true;
 assert.equal(api.olderLifeRemindersPossible(),true,'before the first selective schedule, older jobs cannot be ruled out');
+full=true;assert.equal(schedule(),0);assert.equal(calls.length,0,'no arming when the mark cannot be stored');full=false;
 const readable=bridge.lifeReminderState;
 bridge.lifeReminderState=()=>JSON.stringify({schemaVersion:1,module:'life',available:false});
 assert.equal(api.cancelDailyLifeReminders(),true,'never scheduled: unavailable state is not a failed cancel');

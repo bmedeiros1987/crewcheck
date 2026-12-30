@@ -707,7 +707,8 @@ export function scheduleLifeRemindersForToday(): number {
     planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
   // Remembered before arming, so even an interrupted request is known to need a cancel.
-  if (life && planned.length) writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) });
+  // If that cannot be stored, do not arm what could later look cancelled.
+  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return 0;
   let count = 0;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime()).slice(0, 3).forEach((item) => {
     if (item.time.getTime() <= now.getTime() + 60_000) return;
