@@ -43,9 +43,10 @@ const entry = `
   window.ready = () => preparedStayAlarmAdapter()?.ready();
   const events = window.roster.map(row => ({ ...row, date: new Date(row.canonical.startDateTime) }));
   let root;
-  const mount = () => { root = createRoot(document.querySelector('main')); root.render(<PresentationStayManagerView events={events} initialStayId={events[0].id} embedded
-    knownStayDates={window.activeStays && new Set(window.activeStays.map(id => id.split('|')[0]))}
-    alarmInventory={window.activeStays && events.filter(event => window.activeStays.includes(event.id))}/>); };
+  window.renderEditor = () => root.render(<PresentationStayManagerView events={events} initialStayId={events[0].id} embedded
+    knownStayDates={window.activeStays && new Set(window.unproven ? [] : window.activeStays.map(id => id.split('|')[0]))}
+    alarmInventory={window.activeStays && events.filter(event => window.activeStays.includes(event.id))}/>);
+  const mount = () => { root = createRoot(document.querySelector('main')); window.renderEditor(); };
   window.remountEditor = mount;
   window.unmountEditor = () => root.unmount();
   if (window.deferEditor) window.mountEditor = mount;
@@ -198,6 +199,7 @@ async function open(t, { host = true, holdCancel = false, holdInspect = false, m
       assert.deepEqual(await stopped,[0,null]);
       return result.callbacks.sort((a,b)=>a.alarm-b.alarm);
     },
+    async prove(value) { w.unproven = !value; w.renderEditor(); await wait(30); },
     async pauseInspection() {
       button(cancel).closest('details').open = true;
       button(cancel).click();
@@ -390,11 +392,15 @@ test('a history-only stay cannot touch native alarms, also while the active stay
   const h = await open(t, { holdCancel: true, activeStays: ['first'] });
   const firstId = '2030-03-18|stay|BSB', secondId = '2030-03-19|stay|BSB';
   assert.equal(h.calls.some(c => c.action === 'revoke'), false, 'a history stay is not a removed stay');
+  const offered = () => [confirm, cancel, 'Validar sessão deste aparelho'].map(label => Boolean(h.button(label)));
+  assert.deepEqual(offered(), [true, true, false]);
+  await h.select('second');
+  assert.deepEqual(offered(), [false, false, false], 'history stay offers a native action');
+  await h.select('first');
   await h.program();
   const release = await h.pauseCancellation();
   await h.select('second');
   assert.match(h.w.document.body.textContent, /despertador somente na escala ativa confirmada/);
-  const offered = () => [confirm, cancel, 'Validar sessão deste aparelho'].map(label => Boolean(h.button(label)));
   assert.deepEqual(offered(), [false, false, false]);
   const sent = h.calls.length;
   const time = h.w.document.querySelector('.cc139-form input[type=time]');
@@ -410,7 +416,40 @@ test('a history-only stay cannot touch native alarms, also while the active stay
   assert.equal(h.calls.some(c => c.action === 'revoke'), false);
   await h.select('first');
   assert.equal(Boolean(h.button(confirm)), false);
+  h.w.dispatchEvent(new h.w.Event('pagehide'));
+  await h.until(() => offered()[2], 'active stay cannot revalidate');
+  await h.select('second');
+  assert.deepEqual(offered(), [false, false, false], 'history stay offers validation');
 });
+// The active publication can be unproven for a while. An edit made then must
+// still stop the old alarm as soon as the proof returns.
+for (const order of ['stay selected', 'switch then prove', 'prove then switch']) for (const field of ['time', 'room']) {
+  test('edit of the ' + field + ' while the active roster is unproven, ' + order, async t => {
+    const h = await open(t, { activeStays: ['first', 'second'] });
+    const id = stayAlarmIdentity('A', '2030-03-18|stay|BSB');
+    await h.program();
+    await h.prove(false);
+    assert.equal(Boolean(h.button(cancel)), false);
+    const input = h.w.document.querySelector('.cc139-form input' + (field === 'time' ? '[type=time]' : '[placeholder="Opcional e protegido"]'));
+    Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype, 'value').set.call(input, field === 'time' ? '23:59' : 'QA');
+    input.dispatchEvent(new h.w.Event('input', { bubbles: true }));
+    await wait(30);
+    assert.equal(h.calls.some(c => ['cancel', 'revoke'].includes(c.action)), false, 'unproven edit reached native');
+    if (order === 'switch then prove') await h.select('second');
+    await h.prove(true);
+    if (order === 'prove then switch') await h.select('second');
+    if (order !== 'stay selected') await h.select('first');
+    await wait(30);
+    const state = await h.probe();
+    if (field === 'time') {
+      assert.notEqual(state.states[id], 'scheduled', 'the old alarm survived the edit');
+      assert.equal(h.calls.filter(c => c.action === 'revoke').length, 1);
+    } else {
+      assert.equal(state.states[id], 'scheduled', 'a room edit must keep the alarm');
+      assert.equal(h.w.ready(), true);
+    }
+  });
+}
 test('switching stays while cancelling preserves the new selection and its latest saved data', async t => {
   const h = await open(t, { holdCancel: true });
   await h.program();

@@ -152,6 +152,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   const dirty = useRef(false);
   const restoringDraft = useRef<StayDraft | null>(null);
   const programPicker = useRef<HTMLSelectElement>(null);
+  const deferredInvalidations = useRef(new Set<string>());
   const owner = useRef(getToken());
   const editSession = useRef(0);
   const [cancelling, setCancelling] = useState(false);
@@ -219,7 +220,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   }
 
   useEffect(() => {
-    const reset = () => { restoringDraft.current = null; apzDateExplicit.current = false; editSession.current++; owner.current = getToken(); setCancelling(false); drafts.current.clear(); dirty.current = false; previousId.current = ''; setStays([]); setHomeAddress(''); setPostalCode(''); setBusy(false); setQuery(''); setSelectedId(''); setHotelTimeZone(''); setApzDate(''); setAlarmChoice(undefined); setBreakfastPlan('unknown'); const settings = loadStayEditor(); setDisplayPreference(settings.timeZonePreference); setDefaultLead(settings.defaultLeadMinutes); setDefaultInput(String(settings.defaultLeadMinutes)); setDefaultWithoutBreakfast(settings.defaultWithoutBreakfastMinutes); setWithoutBreakfastInput(String(settings.defaultWithoutBreakfastMinutes)); setApzConfirmed(false); setApzSource('absent'); setAlarmCancelled(false); setTransport(emptyTransport()); setScreenshotImport(undefined); setDraft({ hotelName: '', airport: '', stayDate: '', room: '', presentationTime: '', leadMinutes: '', shareSameHotel: false }); };
+    const reset = () => { restoringDraft.current = null; deferredInvalidations.current.clear(); apzDateExplicit.current = false; editSession.current++; owner.current = getToken(); setCancelling(false); drafts.current.clear(); dirty.current = false; previousId.current = ''; setStays([]); setHomeAddress(''); setPostalCode(''); setBusy(false); setQuery(''); setSelectedId(''); setHotelTimeZone(''); setApzDate(''); setAlarmChoice(undefined); setBreakfastPlan('unknown'); const settings = loadStayEditor(); setDisplayPreference(settings.timeZonePreference); setDefaultLead(settings.defaultLeadMinutes); setDefaultInput(String(settings.defaultLeadMinutes)); setDefaultWithoutBreakfast(settings.defaultWithoutBreakfastMinutes); setWithoutBreakfastInput(String(settings.defaultWithoutBreakfastMinutes)); setApzConfirmed(false); setApzSource('absent'); setAlarmCancelled(false); setTransport(emptyTransport()); setScreenshotImport(undefined); setDraft({ hotelName: '', airport: '', stayDate: '', room: '', presentationTime: '', leadMinutes: '', shareSameHotel: false }); };
     window.addEventListener('crewcheck:auth-changed', reset); window.addEventListener('crewcheck:auth-expired', reset);
     const onStorage = (event: StorageEvent) => { if (['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key || '')) reset(); };
     window.addEventListener('storage', onStorage);
@@ -287,7 +288,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     if (selected && dirty.current) drafts.current.set(selected.id, { draft, manual, timeZone: hotelTimeZone, choice: alarmChoice, breakfastPlan, apzDate, dateExplicit: apzDateExplicit.current, signature: eventSignature.current, apzConfirmed, apzSource, alarmCancelled, transport, screenshotImport });
     dirty.current = false; setNeedsReview(false); setSelectedId(id);
   }
-  function discardEdits() { if (!selected) return; setScreenshotEpoch(value => value + 1); drafts.current.delete(selected.id); dirty.current = false; previousId.current = ''; setStays(items => [...items]); }
+  function discardEdits() { if (!selected) return; setScreenshotEpoch(value => value + 1); drafts.current.delete(selected.id); deferredInvalidations.current.delete(selected.id); dirty.current = false; previousId.current = ''; setStays(items => [...items]); }
   function inferDate(clock: string, zone = hotelTimeZone) {
     if (selected?.kind !== 'stay' || apzDateExplicit.current) return;
     const date = inferStayApzDate({ event: selected, events, clock, timeZone: zone, now: Date.now() });
@@ -310,8 +311,20 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   // Read both flags before the next input can mark a saved stay dirty or clear
   // the draft restoration marker. Typing a room must keep the existing alarm.
   useLayoutEffect(() => {
-    if (dirty.current && nativeSelection && !restoringDraft.current && editorSessionCurrent()) void nativeHost.current?.invalidate();
+    if (!dirty.current || restoringDraft.current || !editorSessionCurrent()) return;
+    if (nativeSelection) void nativeHost.current?.invalidate();
+    else if (nativeHost.current && selected?.kind === 'stay') deferredInvalidations.current.add(selected.id);
   }, [apzDate, draft.presentationTime, apzEpoch, apzConfirmed, hotelTimeZone, alarmChoice, defaultLead, defaultWithoutBreakfast, breakfastPlan, draft.hotelName]);
+  // An edit made before the active roster was proven could not reach the native
+  // host. Stop the old alarm once that same stay is proven, selected or not.
+  useLayoutEffect(() => {
+    if (!editorSessionCurrent()) return;
+    const proven = [...deferredInvalidations.current].filter(id => stayDateCovered(id, knownStayDates)
+      && operational.some(event => event.id === id && stayIdentityMatches(event, alarmInventory)));
+    if (!proven.length) return;
+    for (const id of proven) deferredInvalidations.current.delete(id);
+    invalidateDurableAlarms();
+  });
   // Consume only the restored render. Later edits to time or zone must revoke
   // even when they leave the draft object itself untouched.
   useEffect(() => {
