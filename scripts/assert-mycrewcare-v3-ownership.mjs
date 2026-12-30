@@ -29,6 +29,13 @@ const allowed = [
 
   'android-wrapper/app/src/debug/AndroidManifest.xml',
   'android-wrapper/app/src/debug/java/com/crewcheck/app/CrewCheckMyCrewCareDebugActivity.java',
+  'android-wrapper/app/src/debug/java/com/crewcheck/app/CrewCheckMyCrewCareSessionFlow.java',
+  'android-wrapper/app/src/debug/java/com/crewcheck/app/CrewCheckMyCrewCareSessionTestActivity.java',
+  'android-wrapper/app/src/debug/java/com/crewcheck/app/CrewCheckIFlightSessionTestActivity.java',
+  'scripts/regression-mycrewcare-session-test.mjs',
+  'scripts/fixtures/mycrewcare-native/SessionFlowHarness.java',
+  'docs/mycrewcare-session-test.md',
+  'android-wrapper/app/src/debug/assets/page-structure-v1.js',
   'scripts/regression-mycrewcare-debug-action.mjs',
   'scripts/assert-mycrewcare-debug-release.mjs',
   'scripts/fixtures/mycrewcare-native/DebugActionHarness.java',
