@@ -124,11 +124,11 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
       const result=await current.cancel(input);
       if(result.state==='cancelled'&&result.key===input.key)jobs(scope).delete(input.key);
       else {
-        // A renewal can interrupt a read-only inspect. Do not revoke the
-        // incoming login for that stale read. An uncertain write still fences
+        // A renewal or suspension can interrupt a read-only inspect. Do not
+        // revoke the incoming login or the other stays for that stale read. An uncertain write still fences
         // the retained scope, even if the account identifier is unchanged.
         const supersededRead=activeScope!==scope && before===scope.cancelWrites.get(input.key)
-          && [...pending.values()].some(request=>request.action==='authenticate');
+          && [...pending.values()].some(request=>['authenticate','suspend'].includes(request.action));
         if(!supersededRead)await revokeScope(scope);
       }
       return result;
