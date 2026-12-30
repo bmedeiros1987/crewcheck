@@ -133,10 +133,13 @@ slot solely because the next plan omits it.
 
 Absent both methods, older apps and browsers keep the old route. A partial
 bridge, invalid state or failed operation never also schedules via the older
-route. A matching same-time retry reconciles the current revision. Only an
-explicit fingerprint conflict on an armed record advances the same-time
-revision. Partial or uncertain receipts never cause an automatic retry.
-
+route. Each tap sends one request per slot with the next revision, even when
+time and text are identical. The ledger removes the recorded job before arming,
+so this cannot duplicate it, and it restores an alarm that Android dropped after
+a force stop or refuses when notification permission is gone. A pending or
+failed record never blocks its slot. No receipt causes an automatic retry.
+While Life is paused or erased, opening the Life screen repeats any unconfirmed
+cancellation, because the other controls are hidden.
 
 ## Coordination with held #1085/#1088
 

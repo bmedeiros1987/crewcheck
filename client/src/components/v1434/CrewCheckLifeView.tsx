@@ -206,6 +206,12 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     }
   }
 
+  // While Life is paused or erased its controls are hidden, so finish here any
+  // reminder cancellation that could not be confirmed at that moment.
+  useEffect(() => {
+    if (!consent.active && lifeSession.isCurrent()) cancelDailyLifeReminders();
+  }, [consent.active]);
+
   useEffect(() => {
     const onStatus = (event: Event) => lifeSession.isCurrent() && setNativeStatus(parseNativePayload((event as CustomEvent).detail) as NativeHealthStatus);
     const onSummary = (_event: Event) => {
@@ -525,7 +531,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     setConsent(next);
     writeStored(KEYS.consent, next);
     if (cancelDailyLifeReminders()) toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
-    else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje.');
+    else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.');
   }
 
   function deleteLife() {

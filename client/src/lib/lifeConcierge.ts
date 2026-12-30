@@ -637,25 +637,17 @@ function nativeLifeReminders() {
     const previous = records[id];
     if (previous !== undefined && (!Number.isSafeInteger(previous?.revision) || previous.revision < 1 ||
         !Number.isSafeInteger(previous.at) || !['armed', 'consumed', 'cancelled', 'cancel_pending', 'arm_pending', 'failed'].includes(previous.phase))) return false;
-    const at = item?.time.getTime();
-    const payload = item ? { op: 'replace', at, title: item.title, body: item.body } : { op: 'cancel' };
-    function send(revision: number) {
-      if (!Number.isSafeInteger(revision)) return '';
-      const reply = JSON.parse(bridge.updateLifeReminder(JSON.stringify({
-        schemaVersion: 1, context: state.context, id, revision, ...payload,
-      })));
-      if (reply?.schemaVersion !== 1 || reply.module !== 'life' || reply.id !== id ||
-          reply.revision !== revision || reply.deliveryConfirmed !== false) return '';
-      if (reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled')) return 'ok';
-      return reply.ok === false && reply.status === 'revision_conflict' ? 'conflict' : '';
-    }
-    // Same epoch: let the native fingerprint distinguish a retry from a text
-    // edit. A stale revision, wrong account or uncertain receipt never retries.
-    if (item && previous?.at === at && ['armed', 'arm_pending', 'cancel_pending'].includes(previous.phase)) {
-      const status = send(previous.revision);
-      if (status !== 'conflict' || previous.phase !== 'armed') return status === 'ok';
-    }
-    return send((previous?.revision ?? 0) + 1) === 'ok';
+    // Always a new revision. The ledger cancels the recorded job before arming, so a
+    // repeated tap cannot duplicate it, and Android is asked again: the journal alone
+    // cannot know that a force stop or a revoked permission dropped the alarm.
+    const revision = (previous?.revision ?? 0) + 1;
+    if (!Number.isSafeInteger(revision)) return false;
+    const payload = item ? { op: 'replace', at: item.time.getTime(), title: item.title, body: item.body } : { op: 'cancel' };
+    const reply = JSON.parse(bridge.updateLifeReminder(JSON.stringify({
+      schemaVersion: 1, context: state.context, id, revision, ...payload,
+    })));
+    return reply?.schemaVersion === 1 && reply.module === 'life' && reply.id === id && reply.revision === revision &&
+      reply.deliveryConfirmed === false && reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled');
   }
   return { records, update };
 }

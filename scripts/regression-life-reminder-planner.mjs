@@ -21,7 +21,6 @@ const bridge = {
     const r=JSON.parse(s);
     calls.push(r);
     const status = fault || (r.op==='replace' ? 'accepted' : 'cancelled');
-    if (status==='revision_conflict') fault='';
     return JSON.stringify({ schemaVersion:1, module:'life', id:r.id, revision:r.revision,
       deliveryConfirmed:false, status, ok:['accepted','cancelled'].includes(status) });
   },
@@ -51,12 +50,13 @@ assert.equal(calls.find(r=>r.id===water).at,at);
 records[water]={revision:1, phase:'armed', at};
 records[other]={revision:8, phase:'armed', at};
 const revisions=()=>calls.filter(r=>r.id===water).map(r=>r.revision);
-assert.equal(schedule(),3);assert.deepEqual(revisions(),[1]);
-fault='revision_conflict';assert.equal(schedule(),3);assert.deepEqual(revisions(),[1,2]);
-for (const phase of ['arm_pending','cancel_pending']) {
+// Even an identical repeat asks Android again: it may have dropped the alarm. One request per tap, never a loop.
+assert.equal(schedule(),3);assert.deepEqual(revisions(),[2]);
+for (const phase of ['arm_pending','cancel_pending','failed','cancelled']) {
   records[water].phase=phase;
-  for (const status of ['uncertain','partial','revision_conflict']) {
-    fault=status; schedule(); assert.deepEqual(revisions(),[1]);
+  fault='';assert.equal(schedule(),3,phase+' does not block the slot');assert.deepEqual(revisions(),[2]);
+  for (const status of ['uncertain','partial','revision_conflict','failed']) {
+    fault=status; assert.equal(schedule(),0); assert.deepEqual(revisions(),[2]);
   }
 }
 records[water].phase='armed';fault='';
@@ -88,4 +88,4 @@ delete bridge.lifeReminderState;
 assert.equal(schedule(),0);assert.equal(legacy,0);
 delete bridge.updateLifeReminder;
 assert.ok(schedule()>0 && legacy>0,'unchanged legacy path only when neither API exists');
-console.log('PASS planner: local civil day, independent IDs, identical retry, changed text/time, selective cancellation, uncertain/rejected receipts, no native-to-legacy replay.');
+console.log('PASS planner: local civil day, independent IDs, repeat asks Android again, changed text/time, selective cancellation, uncertain/rejected receipts, no native-to-legacy replay.');
