@@ -57,7 +57,7 @@ assert.throws(()=>repairRosterDeparture(''), /anchor missing/);
 console.log('HOME continuity: narrow repair, fail-closed anchors and repeat stability PASS');
 
 // December → January, no switching the active roster, no duplicate fetch.
-const stayFixture = old + '\nfunction HotelsView({ events }: { events: ZeroLeg[] }) {\n  function openStaySurface(event: ZeroLeg, targetView: \'wakeup\' | \'concierge\') {\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
+const stayFixture = old + '\nfunction HotelsView({ events }: { events: ZeroLeg[] }) {\n  const stayDisplay = orderStayDisplay(events.filter((event) => event.kind === \'stay\' || event.hotel),stayNow);\n    const current = event ? savedFor(event) : null;\n    const current = selectedEvent ? savedFor(selectedEvent) : null;\n  function openStaySurface(event: ZeroLeg, targetView: \'wakeup\' | \'concierge\') {\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
 const stayFixed = repairStayWindow(stayFixture);
 assert.equal(repairStayWindow(stayFixed), stayFixed);
 assert.equal(repairStayWindow(stayFixture.replace('events={events} embedded/>','events={events}/>')), stayFixed);
@@ -65,6 +65,8 @@ assert.throws(() => repairStayWindow(stayFixture.replace('<HotelsView events={ev
 assert.throws(() => repairStayWindow(stayFixture + '\n<HotelsView events={events}/>'), /anchor missing/);
 if (home.includes(fence)) {
   assert.equal(repairStayWindow(home), home);
+  assert.match(home, /event.kind === 'stay' \|\| \(event.hotel && stayIdentityMatches\(event, activeEvents\)\)/);
+  assert.match(home, /selectedEvent.kind === 'stay' \|\| !stayIdentityMatches\(selectedEvent, activeEvents\)/);
   assert.match(home, /<HotelsView events=\{stayWindow.events\} activeEvents=\{events\}\/>/);
   assert.match(home, /<PresentationStayManagerView events=\{stayWindow.events\} knownStayDates=\{stayWindow.knownDates\} alarmInventory=\{events\} embedded\/>/);
 }
@@ -109,3 +111,19 @@ const legacyActive = { ...active, days: [legacy, dec] };
 assert.equal(stayRosterWindow(legacyActive,markReconciledRosterWindow(legacyActive),toEvents(legacyActive.days),toEvents(legacyActive.days)).knownDates.has('2026-12-25'),false);
 const conflict = markReconciledRosterWindow({ ...active, days:[row('27/12/2026','DIFFERENT'),january] });
 assert.equal(stayRosterWindow(active,conflict,activeEvents,toEvents(conflict.days)).knownDates.has('2026-12-27'),false,'conflicting window cannot revoke active proof');
+
+// Canonical occurrence proof cannot be replaced by raw activity equality
+// (hotel/airport evidence is intentionally omitted in rosterDayActivity).
+const date = '27/12/2026';
+const activeOther = row(date, 'X', { type: 'OTHER' });
+const displayOther = { ...activeOther, hotel: 'Hotel sintético' };
+const activeOtherRoster = { ...active, days:[activeOther] };
+const displayOtherRoster = markReconciledRosterWindow({...activeOtherRoster,days:[displayOther]});
+const asStay = (day, airport, hotel='Hotel sintético') => ({id:day.date+'|stay|X',day,kind:'stay',origin:airport,destination:airport,hotel,canonical:{startDateTime:'2026-12-27T12:00:00Z',endDateTime:'2026-12-28T12:00:00Z'}});
+const asDuty = day => ({id:day.date+'|duty|X',day,kind:'duty'});
+assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asDuty(activeOther)],[asStay(displayOther,'BSB')]).knownDates.has('2026-12-27'),false,'preferred stay cannot be removed by an active raw duty row');
+assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asStay(activeOther,'BSB')],[asStay(displayOther,'GRU')]).knownDates.has('2026-12-27'),false,'airport change prevents authority');
+assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asStay(activeOther,'BSB')],[asStay(displayOther,'BSB','Other hotel')]).knownDates.has('2026-12-27'),false,'hotel discrepancy prevents authority');
+assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asStay(activeOther,'BSB'),asStay(activeOther,'BSB')],[asStay(displayOther,'BSB'),asStay(displayOther,'BSB')]).knownDates.has('2026-12-27'),false,'duplicate occurrence is ambiguous');
+assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asDuty(activeOther)],[asDuty(displayOther)]).knownDates.has('2026-12-27'),true,'proved active removal is still detectable');
+console.log('Canonical stay inventory proof: duty/stay, airport, hotel, duplicate and genuine removal PASS');

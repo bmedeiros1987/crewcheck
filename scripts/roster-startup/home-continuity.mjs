@@ -81,6 +81,12 @@ export function repairStayWindow(source) {
   if (!source.includes(importLine)) source = importLine + '\n' + source;
   source = replaceOne(source, '<HotelsView events={events}/>', '<HotelsView events={stayWindow.events} activeEvents={events}/>');
   source = replaceOne(source, 'function HotelsView({ events }: { events: ZeroLeg[] }) {', 'function HotelsView({ events, activeEvents = events }: { events: ZeroLeg[]; activeEvents?: ZeroLeg[] }) {');
+  const hotelFilter = "  const stayDisplay = orderStayDisplay(events.filter((event) => event.kind === 'stay' || event.hotel),stayNow);";
+  source = replaceOne(source, hotelFilter, "  const stayDisplay = orderStayDisplay(events.filter((event) => event.kind === 'stay' || (event.hotel && stayIdentityMatches(event, activeEvents))),stayNow);");
+  const legacyOpen = '    const current = event ? savedFor(event) : null;';
+  source = replaceOne(source, legacyOpen, "    if ((selectedEventId && !event) || (event && !stayIdentityMatches(event, activeEvents))) { toast.info('Selecione uma programação da escala ativa.'); return; }\n" + legacyOpen);
+  const legacySave = '    const current = selectedEvent ? savedFor(selectedEvent) : null;';
+  source = replaceOne(source, legacySave, "    if ((selectedEventId && !selectedEvent) || (selectedEvent && (selectedEvent.kind === 'stay' || !stayIdentityMatches(selectedEvent, activeEvents)))) { toast.info('Reabra o pernoite na programação confirmada.'); return; }\n" + legacySave);
   const staySurface = "  function openStaySurface(event: ZeroLeg, targetView: 'wakeup' | 'concierge') {";
   source = replaceOne(source, staySurface, staySurface + "\n    if (!stayIdentityMatches(event, activeEvents)) { toast.info('Disponível quando esta programação estiver na escala ativa.'); return; }");
   const rawEditor = '<PresentationStayManagerView events={events}/>';

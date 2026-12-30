@@ -3,7 +3,8 @@ import { rosterDayKey, isReconciledRosterWindow, emptyDisplayDay, rosterDayActiv
 import { rosterDisplayIso } from './rosterDisplayDate';
 
 type StayWindowEvent = { day: RosterDay };
-type StayIdentity = { id: string; kind?: string; origin?: string; destination?: string; canonical?: { startDateTime?: string; endDateTime?: string } };
+type StayIdentity = { id: string; kind?: string; origin?: string; destination?: string; hotel?: string; canonical?: { startDateTime?: string; endDateTime?: string } };
+const stayIdentitySignature = (value: StayIdentity) => JSON.stringify([value.id, value.kind, value.origin, value.destination, value.canonical?.startDateTime, value.canonical?.endDateTime]);
 type DisplayDay = RosterDay & { continuityInferred?: boolean };
 
 function ordinal(year: number, month: number): number | null {
@@ -13,7 +14,7 @@ function ordinal(year: number, month: number): number | null {
 
 /** Read only the active and next competence from the already reconciled,
  * account-fenced display window. Retain explicit active spillover dates. */
-export function stayRosterWindow<T extends StayWindowEvent>(
+export function stayRosterWindow<T extends StayWindowEvent & StayIdentity>(
   primary: CrewRoster, display: CrewRoster, activeEvents: T[], displayEvents: T[],
 ): { events: T[]; knownDates: ReadonlySet<string> } {
   const period = ordinal(primary.year, primary.month);
@@ -43,8 +44,26 @@ export function stayRosterWindow<T extends StayWindowEvent>(
     return grouped;
   };
   const activeProof = proof(primary.days), displayProof = proof(display.days);
+  // The publication activity signature intentionally omits some display fields,
+  // including airport/hotel. A date can therefore agree as a raw activity yet
+  // produce a different canonical stay. Compare the real stay inventories too.
+  const inventory = (events: T[]) => {
+    const grouped = new Map<string, T[]>();
+    for (const event of events) {
+      const key = rosterDayKey(event.day);
+      if (key && event.kind === 'stay') grouped.set(key, [...(grouped.get(key) || []), event]);
+    }
+    return grouped;
+  };
+  const activeStays = inventory(activeEvents), displayStays = inventory(displayEvents);
+  const uniqueSignature = (events: T[]) => {
+    if (new Set(events.map(event => event.id)).size !== events.length) return null;
+    return JSON.stringify(events.map(event => JSON.stringify([stayIdentitySignature(event), event.hotel || ''])).sort());
+  };
   for (const [key, rows] of activeProof) {
-    if (JSON.stringify(rows.slice().sort()) === JSON.stringify(displayProof.get(key)?.slice().sort())) knownDates.add(key);
+    if (JSON.stringify(rows.slice().sort()) !== JSON.stringify(displayProof.get(key)?.slice().sort())) continue;
+    const a = uniqueSignature(activeStays.get(key) || []), b = uniqueSignature(displayStays.get(key) || []);
+    if (a !== null && a === b) knownDates.add(key);
   }
   return { events: [...displayEvents.filter(event => eligible(rosterDayKey(event.day))),
     ...activeEvents.filter(event => !rosterDayKey(event.day))], knownDates };
@@ -61,6 +80,5 @@ export function stayDateCovered(id: string, knownDates?: ReadonlySet<string>): b
 /** Exact unique occurrence, never a same-day/airport or different-event fallback. */
 export function stayIdentityMatches(event: StayIdentity, inventory: readonly StayIdentity[]): boolean {
   const candidates = inventory.filter(candidate => candidate.id === event.id);
-  const signature = (value: StayIdentity) => JSON.stringify([value.kind, value.origin, value.destination, value.canonical?.startDateTime, value.canonical?.endDateTime]);
-  return candidates.length === 1 && signature(candidates[0]) === signature(event);
+  return candidates.length === 1 && stayIdentitySignature(candidates[0]) === stayIdentitySignature(event);
 }
