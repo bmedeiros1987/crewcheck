@@ -33,6 +33,9 @@ on:
       - 'client/src/lib/financialPdfText.ts'
       - 'scripts/regression-private-payroll-*.mjs'
       - 'client/src/lib/aimsParser.ts'
+      - 'client/src/lib/freeDayStartEvidence.ts'
+      - 'client/src/lib/rosterPresentation.ts'
+      - 'scripts/regression-rest-published-times.mjs'
       - 'scripts/v14374/apply.mjs'
       - 'scripts/regression-aims-duty-source-browser.mjs'
       - 'scripts/regression-aims-activity-financial-chain.mjs'
@@ -83,6 +86,7 @@ on:
       - 'client/src/lib/rosterPublication*.ts'
       - 'scripts/regression-financial-changes-browser.mjs'
       - 'scripts/regression-financial-changes-home-compiled.mjs'
+      - 'scripts/regression-financial-home-consumers.mjs'
       - 'scripts/lib/roster-format-controls.cjs'
       - 'client/src/lib/financialHistoryPeriods.ts'
       - 'client/src/lib/nextFinancialPayment.ts'
@@ -99,6 +103,8 @@ on:
       - 'scripts/regression-payroll-payment-coverage.mjs'
       - 'scripts/regression-next-financial-payment.mjs'
       - 'scripts/regression-financial-payment-preview.cjs'
+      - 'scripts/regression-allowance-cycle-browser.cjs'
+      - 'scripts/regression-financial-theme-contrast-browser.mjs'
       - 'client/src/lib/financialComparisonPeriods.ts'
       - 'client/src/lib/salaryCalculationDiagnostic.ts'
       - 'client/src/lib/salaryActivityEvidence.ts'
@@ -113,7 +119,14 @@ on:
       - 'scripts/regression-salary-prerequisites-browser.cjs'
       - 'client/src/lib/databaseClient.ts'
       - 'client/src/lib/positionedPayrollExtraction.ts'
+      - 'client/src/lib/vacationReceiptExtraction.ts'
+      - 'client/src/lib/salaryKmClock.ts'
+      - 'client/src/lib/chiefGratification.ts'
+      - 'scripts/regression-chief-gratification.mjs'
+      - 'client/src/lib/airportDistancePoints.ts'
+      - 'scripts/regression-salary-km-clock.mjs'
       - 'scripts/fixtures/synthetic-tabular-payroll.mjs'
+      - 'scripts/fixtures/synthetic-vacation-receipt.mjs'
       - 'scripts/regression-payroll-tabular-pdf-browser.mjs'
       - '.github/workflows/financial-history-foundation.yml'
   workflow_dispatch:
@@ -161,6 +174,8 @@ jobs:
           node scripts/regression-private-payroll-extraction.mjs
           node scripts/regression-private-payroll-review.mjs
       - run: node scripts/regression-salary-operational-clock.mjs
+      - run: node scripts/regression-salary-km-clock.mjs
+      - run: node scripts/regression-chief-gratification.mjs
       - run: node scripts/regression-static-module-mime.mjs
       - run: node scripts/regression-operated-flight-hours.mjs
       - run: node scripts/regression-p0-623-regulatory-history-carry-in.mjs
@@ -300,6 +315,7 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-free-day-physical.mjs
+          node scripts/regression-rest-published-times.mjs
           node scripts/regression-free-day-sources-browser.mjs
           node scripts/regression-free-day-source-queue-browser.mjs
           node scripts/regression-free-day-personal-consent-browser.mjs
@@ -421,7 +437,12 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-financial-payment-preview.cjs
+          # Ubuntu 24.04 grants user namespaces to the packaged Chrome stable binary.
+          # Keep chromiumSandbox enabled; do not change the runner security policy.
+          PLAYWRIGHT_CHROMIUM_CHANNEL=chrome CREWCHECK_QA_SHA=$(git rev-parse HEAD) node scripts/regression-allowance-cycle-browser.cjs
+          node scripts/regression-financial-theme-contrast-browser.mjs
           node scripts/regression-financial-calculation-pending.mjs
+          node scripts/regression-financial-home-consumers.mjs
       - name: Save financial payment preview
         if: always()
         uses: actions/upload-artifact@v4
@@ -429,6 +450,7 @@ jobs:
           name: financial-payment-preview-synthetic
           path: |
             artifacts/financial-payment-preview/
+            artifacts/allowance-cycle-browser/
             artifacts/financial-calculation-pending/
           if-no-files-found: ignore
       - name: Save financial privacy evidence

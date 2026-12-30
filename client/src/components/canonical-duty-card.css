@@ -8,7 +8,7 @@ html[data-crew-theme="light"] .cc-canonical-duty-tools{--cc-duty-surface:#f4f9fd
 .cc-canonical-duty-heading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
 .cc-canonical-duty-heading b{font-variant-numeric:tabular-nums;color:var(--cz-accent,#167aa5)}
 .cc-canonical-duty-copy>small,.cc-canonical-duty-times small{font-size:.875em;line-height:1.4;color:var(--cz-text-muted,#536b7e)}
-.cc-canonical-duty-times{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,4.5em),1fr));gap:12px;padding-block:12px;border-block:1px solid var(--cz-border,#d5e0e9)}
+.cc-canonical-duty-times{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,6em),1fr));gap:12px;padding-block:12px;border-block:1px solid var(--cz-border,#d5e0e9)}
 .cc-canonical-duty-times>span{display:flex;flex-direction:column;gap:4px;min-width:0}
 .cc-canonical-duty-times b{font-variant-numeric:tabular-nums}
 .cc-canonical-duty-status{font-weight:600}

@@ -2,7 +2,17 @@ name: Android durable offline stay alarm
 on:
   pull_request:
     paths:
-      - 'android-wrapper/app/src/main/java/com/crewcheck/app/StayAlarm*.java'
+      # The extracted APK manifest is the security boundary; any change capable
+      # of affecting app packaging or source preparation must exercise this gate.
+      - 'android-wrapper/app/**'
+      - 'android-wrapper/*.gradle*'
+      - 'android-wrapper/gradle/**'
+      - 'android-wrapper/gradle.properties'
+      - 'scripts/android-play/release-policy.json'
+      - 'scripts/v139/**'
+      - 'scripts/**/apply.mjs'
+      - 'package.json'
+      - 'package-lock.json'
       - 'shared/stay-alarm-host-runtime.mjs'
       - 'client/src/lib/stayAlarmHost.ts'
       - 'client/src/components/v1391/PresentationStayManagerView.tsx'

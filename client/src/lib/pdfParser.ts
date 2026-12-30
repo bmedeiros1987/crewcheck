@@ -1,9 +1,10 @@
-import { associateCrewOccurrences } from './crewOccurrenceAssociation';
+import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
 import type { AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
 import { isAimsFormat, parseAimsRoster } from './aimsParser';
 import { getRosterCodeDefinition, isKnownRosterCode } from './rosterCodes';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { normalizeRosterDays } from './canonicalRoster';
+import { keepPublishedRestWindows } from './freeDayStartEvidence';
 
 let pdfjsModulePromise: Promise<any> | null = null;
 
@@ -62,6 +63,10 @@ export interface FlightLeg {
 
 export interface RosterDay {
   freeDayStartEvidence?: import('./freeDayStartEvidence').PublishedFreeDayStartEvidence;
+  /** Horários impressos ao lado de folga ou férias. Só para mostrar; nunca contam como jornada. */
+  publishedRestWindow?: import('./freeDayStartEvidence').PublishedRestWindow;
+  /** A sigla está na linha das programações do PDF, sem data nem horário próprios: não é legenda. */
+  publishedWithoutClock?: boolean;
   date: string; // DD/MM/YYYY
   dayOfWeek: string;
   dayNumber?: number;
@@ -81,6 +86,10 @@ export interface RosterDay {
   hotel: string | null;
   base: string;
   rawText?: string;
+  /** Relógio dos horários impressos, conforme a fonte declara. Ausente vale como desconhecido. */
+  clockBasis?: import('./rosterClockBasis').RosterClockBasis;
+  /** Arquivo importado de onde o dia veio. Ausente: não se sabe se outro dia veio do mesmo arquivo. */
+  clockDocument?: string;
 }
 
 export interface CrewRoster {
@@ -305,10 +314,11 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
   const rescuedDays = useStrongTransposed
     ? mergedDays
     : rescueFlightsFromFullText(mergedDays, fullText, header.month, header.year, header.base);
-  const crewRecords = parseGenericTripulationRecords(fullText, header.crewName, header.year, header.month);
+  const crewRecords = parseGenericTripulationRecords(fullText, header.crewName, header.year, header.month, rows);
   const days = applyGenericTripulationRecordsToDays(normalizeCrewRosterReportContinuationDays(rescuedDays, header.month, header.year, header.base), crewRecords, header.crewName);
 
-  return normalizeRosterDays({
+  const restoredDays = recoverLeadingReportRest(days, rows, header.base);
+  return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
     base: header.base,
@@ -316,13 +326,51 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
     airline: header.airline,
     month: header.month,
     year: header.year,
-    days,
+    days: restoredDays,
     rawText: fullText,
     totals: header.totals,
-  });
+  }));
 }
 
 
+
+/** A report starting after the first of the month can omit the date on the
+ * preceding rest row, while printing <==, the weekday, and a next-day end.
+ * Recover ONLY the immediate preceding civil date verified by the header,
+ * its weekday, and the next row's explicit date/pairing. No gap is filled. */
+function recoverLeadingReportRest(days: RosterDay[], rows: VisualRow[], base: string): RosterDay[] {
+  // A terminal legend is not a publication. Never recover a row from it.
+  const legendBoundary = rows.findIndex(row => /\bLEGEND\b/i.test(row.text));
+  const publicationRows = legendBoundary < 0 ? rows : rows.slice(0, legendBoundary);
+  const page = publicationRows.filter(row => row.page === 1 && row.text.trim());
+  const headerIndex = page.findIndex(row => /^Roster\s+Report\b/i.test(row.text.trim()));
+  if (headerIndex < 0) return days;
+  const header = /^Roster\s+Report\s+(?:Date\s+)?(\d{2})-([A-Za-z]{3})-(\d{4})\s+to\s+\d{2}-[A-Za-z]{3}-\d{4}\b/i.exec(page[headerIndex].text.trim());
+  if (!header) return days;
+  const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  const month = months.indexOf(header[2].toLowerCase());
+  if (month < 0) return days;
+  const start = new Date(Date.UTC(Number(header[3]), month, Number(header[1])));
+  if (start.getUTCMonth() !== month || start.getUTCDate() !== Number(header[1])) return days;
+  const first = page[headerIndex + 1]?.text.trim();
+  const next = page[headerIndex + 2]?.text.trim();
+  if (!first || !next) return days;
+  const rest = /^<==\s+(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(DO|DOF|DOP|DOPR|DR|OFF|DH|VC)\s+([A-Z]{3})\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\3\s+((?:[01]\d|2[0-3]):[0-5]\d)\(\+1\)(?:\s+00:00){0,2}$/i.exec(first);
+  if (!rest || rest[3].toUpperCase() !== base.toUpperCase() || rest[5] > rest[4]) return days;
+  const previous = new Date(start.getTime() - 86_400_000);
+  const week = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  if (rest[1].toLowerCase() !== week[previous.getUTCDay()].toLowerCase()) return days;
+  const explicit = dateTokenFromReportLine(next, start.getUTCFullYear());
+  if (!explicit || explicit.toLowerCase() !== `${header[1]}-${header[2]}-${header[3]}`.toLowerCase()
+      || !new RegExp(`\\b${week[start.getUTCDay()]}\\b`, 'i').test(next)) return days;
+  const day = createRosterDay(previous.getUTCDate(), previous.getUTCMonth() + 1, previous.getUTCFullYear(), base);
+  // If any actual row already claims this date, do not synthesize a second.
+  if (days.some(item => item.date === day.date)) return days;
+  const code = rest[2].toUpperCase();
+  return [{ ...day, type: code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO',
+    pairingCode: code, dutyHours: 0, flyingHours: 0, rawText: first,
+    publishedRestWindow: { start: rest[4], end: `${rest[5]}(+1)` } }, ...days];
+}
 
 function countRosterEvents(days: RosterDay[]): number {
   return (days || []).reduce((sum, day) => sum + Math.max(1, (day.legs || []).length), 0);
@@ -360,6 +408,11 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
     }
   }
 
+  // Altura em que as colunas com data imprimem a sigla da programação, por página.
+  const codeRows = new Map<number, number[]>();
+  for (const group of groups) if (DATE_TOKEN_RE.test(group.text)) codeRows.set(group.page, [...(codeRows.get(group.page) || []), ...rosterCodeHeights(group.items)]);
+  const onCodeRow = (group: { page: number; items: VisualItem[] }) => rosterCodeHeights(group.items).some(y => (codeRows.get(group.page) || []).some(row => Math.abs(row - y) <= 4));
+
   const days: RosterDay[] = [];
   let currentDate: { day: number; month: number; year: number } | null = null;
   let openFlightDuty: RosterDay | null = null;
@@ -369,6 +422,12 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
     if (!currentDate) continue;
     const parsed = parseTransposedColumnGroup(group, currentDate, base);
     if (!parsed || !isPublishedRosterContextMonth(parsed.month || defaultMonth, parsed.year || defaultYear, defaultMonth, defaultYear)) continue;
+    // Uma coluna só com sigla, sem data nem horário, é a legenda do PDF, a não ser que a sigla esteja na
+    // mesma linha das outras programações: aí é uma atividade publicada sem horário e fica no dia.
+    if (!parsed.legs?.length && !/\d/.test(group.text)) {
+      if (!onCodeRow(group)) continue;
+      parsed.publishedWithoutClock = true;
+    }
     if (parsed.type === 'VOO' && parsed.legs?.length && !dateToken && openFlightDuty) {
       mergeTransposedFlightDuty(openFlightDuty, parsed);
       continue;
@@ -378,6 +437,9 @@ function parseCrewRosterTransposedColumns(rows: VisualRow[], defaultMonth: numbe
   }
   return dedupeColumnarRosterDays(days);
 }
+
+const ROSTER_CODE_ITEM = /^(?:HSBE?|ASB|RCFI|CRM[A-Z]*|MT|CBF|EMER|DOPR?|DOF?|DR|OFF|VC|C\d{2,3}F|LA\s?\d{3,4})$/i;
+const rosterCodeHeights = (items: VisualItem[]) => items.filter(item => ROSTER_CODE_ITEM.test(item.str.trim())).map(item => item.y);
 
 function mergeTransposedFlightDuty(target: RosterDay, continuation: RosterDay): void {
   for (const leg of continuation.legs || []) {
@@ -411,6 +473,17 @@ function parseTransposedColumnGroup(group: { items: VisualItem[]; text: string }
     day.rawText = text;
     day.type = rest === 'OFF' || rest === 'VC' || rest.startsWith('DOP') ? 'DO' : rest as RosterDay['type'];
     day.pairingCode = rest;
+    day.dutyHours = 0;
+    day.flyingHours = 0;
+    return day;
+  }
+  // Ausência publicada (NS, DM e equivalentes): o dia fica na escala, sem horário de jornada.
+  const absence = items.map(item => item.str.trim().toUpperCase()).find(value => /^(?:NS[JPS]?|DM|SICK(?:_CVD)?|SICA|IJ)$/.test(value));
+  if (absence && DATE_TOKEN_RE.test(text)) {
+    const day = createRosterDay(currentDate.day, currentDate.month, currentDate.year, base);
+    day.rawText = text;
+    day.type = 'OTHER';
+    day.pairingCode = absence;
     day.dutyHours = 0;
     day.flyingHours = 0;
     return day;
@@ -686,6 +759,7 @@ type GenericTripulationRecord = {
   flightNumber: string;
   crew: CrewMember[];
   leadCcm: CrewMember | null;
+  sourceAmbiguous?: boolean;
 };
 
 function normalizeTripulationFlightKey(value: string): string {
@@ -764,7 +838,18 @@ function parseCrewMembersFromTripulationText(text: string, rosterName: string): 
   return crew;
 }
 
-function parseGenericTripulationRecords(fullText: string, rosterName: string, fallbackYear: number, fallbackMonth: number): GenericTripulationRecord[] {
+function parseGenericTripulationRecords(fullText: string, rosterName: string, fallbackYear: number, fallbackMonth: number, visualRows?: VisualRow[]): GenericTripulationRecord[] {
+  const visual = leadingCrewVisualRecords(visualRows, fallbackYear);
+  if (visual !== null) {
+    const records = visual.records.map(row => {
+      const crew = row.sourceAmbiguous ? [] : parseCrewMembersFromTripulationText(row.crewText, rosterName);
+      return { date: row.date, flightNumber: row.flightNumber, crew, leadCcm: null, sourceAmbiguous: row.sourceAmbiguous || crew.length === 0 };
+    });
+    // Keep date-first evidence on other pages, never text-fallback a page whose
+    // leading layout was handled (including a page withheld as ambiguous).
+    const legacy = unhandledCrewPageTexts(visualRows, visual.handledPages).flatMap(text => parseGenericTripulationRecords(text, rosterName, fallbackYear, fallbackMonth));
+    return [...records, ...legacy];
+  }
   const raw = String(fullText || '');
   const sectionMatch = raw.match(/(?:Tripula(?:ç|c)[oõ]es|Tripulacao|Tripula(?:ç|c)[aã]o|Crew\s+List|Crew\s+Complement|Crew\s+Members)([\s\S]*)/i);
   const sectionSource = sectionMatch ? sectionMatch[1] : raw;
@@ -2317,7 +2402,7 @@ function parseRosterText(fullText: string): CrewRoster {
   }));
   const days = parseDaysFromRows(syntheticRows, header.month, header.year, header.base);
 
-  return normalizeRosterDays({
+  return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
     base: header.base,
@@ -2328,5 +2413,5 @@ function parseRosterText(fullText: string): CrewRoster {
     days,
     rawText: fullText,
     totals: header.totals,
-  });
+  }));
 }

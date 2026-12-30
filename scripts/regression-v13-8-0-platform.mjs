@@ -77,7 +77,7 @@ assert.match(home, /Dias mais puxados da escala/);
 assert.match(home, /SalaryReliableView/);
 assert.match(home, /maps\/api\/staticmap\?size=900x520&scale=2/);
 assert.match(home, /images\.kiwi\.com\/airlines/);
-assert.match(home, /Atualizar e exportar ao card/);
+assert.match(home, /Atualizar Radar/);
 assert.match(home, /Wellhub é um benefício corporativo que conecta empresas a academias parceiras; não é uma academia/);
 assert.doesNotMatch(home, /Bruno Saraiva/);
 assert.doesNotMatch(home, /TAF tendência operacional:/);
@@ -87,20 +87,21 @@ assert.doesNotMatch(email, /CrewCheck Premium/);
 assert.match(server, /handlePlatformVisitorTelegram/);
 assert.match(rosterParser, /pdfjs-dist\/legacy\/build\/pdf\.mjs/);
 assert.match(rosterParser, /isEvalSupported:\s*false/);
-assert.match(packageJson, /"pdfjs-dist":\s*"6\.1\.200"/);
+const pinnedPdfjsVersion = JSON.parse(packageJson).dependencies['pdfjs-dist'];
+assert.match(pinnedPdfjsVersion, /^\d+\.\d+\.\d+$/, 'PDF.js must use an exact version');
 
 const [{ jsPDF }, { parsePdfOnServer }, pdfjs] = await Promise.all([
   import('jspdf'),
   import('../server/rosterParser.mjs'),
   import('pdfjs-dist/legacy/build/pdf.mjs'),
 ]);
-assert.equal(pdfjs.version, '6.1.200');
+assert.equal(pdfjs.version, pinnedPdfjsVersion, 'The PDF smoke test must use the pinned runtime version');
 const smokePdf = new jsPDF();
 smokePdf.text('CrewCheck PDF security smoke test 07/2026', 20, 20);
 const parsedPdf = await parsePdfOnServer({
   filename: 'crewcheck-security-smoke.pdf',
   dataBase64: Buffer.from(smokePdf.output('arraybuffer')).toString('base64'),
 });
-assert.equal(typeof parsedPdf, 'object');
+assert.match(parsedPdf.roster.rawText, /CrewCheck PDF security smoke test 07\/2026/);
 
 console.log('CrewCheck v13.8.0 platform regression OK');

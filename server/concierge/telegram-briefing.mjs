@@ -3,8 +3,9 @@ import { requireExistingIdentity, readBody, sendJson, parseJsonColumn } from '..
 import { readOperationalBriefingPreview } from './operational-briefing-source.mjs';
 import { briefingPresentation, briefingTriggerAt } from './briefing-preferences.mjs';
 
-// Code gate only: no environment setting enables enrollment, planning or sending.
-export const TELEGRAM_OPERATIONAL_BRIEFING_ENABLED = false;
+// Enabled by the owner on 2026-12-25. Nobody is enrolled automatically: each person opts in, in
+// Menu → Concierge Telegram, and Telegram has no per-message cost. Set false to stop every send.
+export const TELEGRAM_OPERATIONAL_BRIEFING_ENABLED = true;
 export const BRIEFING_JOB_PREFIX = 'operational-briefing:';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const emailKey = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -13,7 +14,7 @@ const eventKey = jobKey => 'briefing-event:' + hash(jobKey);
 const iso = value => new Date(value).toISOString();
 const terminal = new Set(['sent','failed','expired','uncertain','cancelled','partial','dispatching']);
 const parse = row => row ? parseJsonColumn(row.payload, null) : null;
-const deny = () => Object.assign(new Error('Briefing context unavailable'), { code: 'BRIEFING_CONTEXT_UNAVAILABLE' });
+const deny = (bindingStatus = undefined) => Object.assign(new Error('Briefing context unavailable'), { code: 'BRIEFING_CONTEXT_UNAVAILABLE', bindingStatus });
 async function transaction(db, run) {
   const c = await db.getConnection();
   try { await c.beginTransaction(); const result = await run(c); await c.commit(); return result; }
@@ -33,13 +34,52 @@ async function currentContext(c, email, owner, clock) {
   const [profiles] = await c.query('SELECT p.public_id,a.must_change_password FROM crewcheck_platform_profiles p JOIN crewcheck_platform_accounts a ON a.email=p.email WHERE p.email=? FOR UPDATE', [email]);
   if (profiles.length !== 1 || profiles[0].public_id !== owner || ![false,0,'0'].includes(profiles[0].must_change_password)) throw deny();
   const byEmail = await readState(c, `link-email:${email}`);
-  const chatId = byEmail?.chatId;
-  if (typeof chatId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(chatId)) throw deny();
+  if (!byEmail) throw deny('not_confirmed');
+  const chatId = byEmail.chatId;
+  if (typeof chatId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(chatId)) throw deny('inconsistent');
   const byChat = await readState(c, `link-chat:${chatId}`);
   const linkedAt = Date.parse(byEmail.linkedAt);
   if (emailKey(byEmail.email) !== email || emailKey(byChat?.email) !== email || byChat.chatId !== chatId ||
-    !byEmail.code || byChat.code !== byEmail.code || byChat.linkedAt !== byEmail.linkedAt || !Number.isFinite(linkedAt) || linkedAt > clock()) throw deny();
+    !byEmail.code || byChat.code !== byEmail.code || byChat.linkedAt !== byEmail.linkedAt || !Number.isFinite(linkedAt) || linkedAt > clock()) throw deny('inconsistent');
   return { email, owner, chatId, bindingRevision: hash([chatId, byEmail.linkedAt, byEmail.code]) };
+}
+const privateChatId = value => {
+  const id = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
+  return typeof id === 'string' && /^[1-9][0-9]{0,19}$/.test(id) ? id : null;
+};
+// What the signed-in person can do about a refused link. Repair only rewrites two records that already
+// agree on account and private chat; anything else needs a new /start, which proves chat possession.
+async function bindingRecovery(c, email, clock) {
+  const forward = await readState(c, `link-email:${email}`);
+  const chatId = privateChatId(forward?.chatId);
+  if (!forward || !chatId || emailKey(forward.email) !== email) return { action: 'relink' };
+  const reverse = await readState(c, `link-chat:${chatId}`);
+  if (reverse && (emailKey(reverse.email) !== email || privateChatId(reverse.chatId) !== chatId)) return { action: 'relink' };
+  if (!reverse) {
+    // A missing reverse record is ambiguous when any other account also points to this chat.
+    const [others] = await c.query("SELECT state_key FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%' AND state_key<>? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=? LIMIT 1", [`link-email:${email}`, chatId]);
+    if (others.length) return { action: 'relink' };
+  }
+  const usable = [forward, reverse].filter(x => x?.code && Number.isFinite(Date.parse(x.linkedAt)) && Date.parse(x.linkedAt) <= clock());
+  if (!usable.length) return { action: 'relink' };
+  const newest = usable.reduce((a, b) => Date.parse(b.linkedAt) > Date.parse(a.linkedAt) ? b : a);
+  return { action: 'repair', chatId, record: { ...newest, email, chatId } };
+}
+// Explicit request only. It never records consent, queues a job or sends a message.
+export async function repairTelegramBriefingBinding(db, identity, { enabled = TELEGRAM_OPERATIONAL_BRIEFING_ENABLED, clock = Date.now } = {}) {
+  if (enabled !== true) return { status: 'disabled' };
+  const who = principal(identity, clock());
+  if (!who) throw deny();
+  return transaction(db, async c => {
+    try { await currentContext(c, who.email, who.owner, clock); return { status: 'binding_verified' }; }
+    catch (error) { if (error?.bindingStatus !== 'inconsistent') throw error; }
+    const plan = await bindingRecovery(c, who.email, clock);
+    if (plan.action !== 'repair') throw deny('inconsistent');
+    await writeState(c, `link-email:${who.email}`, plan.record);
+    await writeState(c, `link-chat:${plan.chatId}`, plan.record);
+    await currentContext(c, who.email, who.owner, clock);
+    return { status: 'binding_repaired' };
+  });
 }
 function preferences(input) {
   if (!input || !['default','lead','custom'].includes(input.timing) || typeof input.timeZone !== 'string') return null;
@@ -191,14 +231,24 @@ export async function handleTelegramBriefingConsent(req, res, url, { enabled = T
         if (profiles.length !== 1 || profiles[0].public_id !== who.owner || ![false,0,'0'].includes(profiles[0].must_change_password)) throw deny();
         const saved = await readState(c, consentKey(who.email, who.owner));
         if (saved && (saved.version !== 1 || saved.email !== who.email || saved.owner !== who.owner || !Number.isSafeInteger(saved.revision))) throw deny();
-        let linked = false, active = false;
-        try { const context = await currentContext(c, who.email, who.owner, clock); linked = true; active = Boolean(validConsent(saved, context, clock())); } catch {}
+        let linked = false, active = false, telegramBindingStatus = 'unavailable', telegramBindingAction = null;
+        try {
+          const context = await currentContext(c, who.email, who.owner, clock);
+          linked = true; telegramBindingStatus = 'verified'; active = Boolean(validConsent(saved, context, clock()));
+        } catch (error) {
+          // Only bounded status labels for the authenticated account. No chat ID, link code,
+          // reverse owner or raw storage error; never grant from legacy cache or repair on GET.
+          if (error?.code === 'BRIEFING_CONTEXT_UNAVAILABLE' && ['not_confirmed','inconsistent'].includes(error.bindingStatus)) telegramBindingStatus = error.bindingStatus;
+          if (telegramBindingStatus !== 'unavailable') {
+            try { telegramBindingAction = (await bindingRecovery(c, who.email, clock)).action; } catch {}
+          }
+        }
         const preview = await readOperationalBriefingPreview({ ok: true, email: who.email, publicId: who.owner, db: c }, { now: clock, lockSource: true });
         const trigger = preview.status === 200 && saved?.preferences
           ? briefingTriggerAt({ preview: { duty: preview.body.briefing.duty }, preferences: saved.preferences }).scheduledAt : null;
         return { status: 200, body: { ...preview.body, ok: true, previewAvailable: preview.status === 200,
           consent: { enabled: active, recorded: saved?.enabled === true, revision: saved?.revision || 0, preferences: saved?.preferences || null },
-          telegramLinked: linked, scheduledAt: Number.isFinite(trigger) ? iso(trigger) : null,
+          telegramLinked: linked, telegramBindingStatus, telegramBindingAction, scheduledAt: Number.isFinite(trigger) ? iso(trigger) : null,
           deliveryConfirmed: false } };
       });
       reply(res, result.status, result.body);
@@ -208,7 +258,13 @@ export async function handleTelegramBriefingConsent(req, res, url, { enabled = T
   // No cookie-authorized cross-origin preference changes.
   if (!['https://crewcheck.online','https://www.crewcheck.online','https://crewcheck.onrender.com'].includes(req.headers?.origin) || req.headers?.['sec-fetch-site'] === 'cross-site') { reply(res, 403, { ok: false, code: 'ORIGIN_REFUSED' }); return true; }
   const identity = await identify(req, res); if (!identity) return true;
-  try { const result = await changeTelegramBriefingConsent(identity.db, identity, await read(req, 10000), { enabled, clock }); reply(res, 200, { ok: true, ...result }); }
+  try {
+    const input = await read(req, 10000);
+    const result = input?.repairBinding === true
+      ? await repairTelegramBriefingBinding(identity.db, identity, { enabled, clock })
+      : await changeTelegramBriefingConsent(identity.db, identity, input, { enabled, clock });
+    reply(res, 200, { ok: true, ...result });
+  }
   catch { reply(res, 409, { ok: false, code: 'BRIEFING_CONTEXT_CHANGED' }); }
   return true;
 }

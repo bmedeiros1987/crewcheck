@@ -48,8 +48,8 @@ expect(roster.includes('<strong>{rosterSurfaceCounts.days}</strong>'), 'KPI de d
 expect(roster.includes('<strong>{rosterSurfaceCounts.flights}</strong>'), 'KPI de voos da Escala não usa contador canônico.');
 
 expect(
-  home.includes('HourLimitBar title="Horas de trabalho no mês" used={null}') && home.includes('subtotal; acumulado integral de trabalho pendente.'),
-  'Carga/Limites deve explicar o subtotal publicado e manter horas integrais/margem mensal pendentes.',
+  home.includes('<WorkHourBars roster={bundle.roster} compliance={compliance}/>') && fs.readFileSync('client/src/lib/workHourProgress.ts', 'utf8').includes('Total parcial:'),
+  'Carga/Limites deve usar as barras de horas e dizer quando o total é parcial.',
 );
 
 expect(

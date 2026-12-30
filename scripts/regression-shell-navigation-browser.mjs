@@ -27,7 +27,7 @@ const code = ts.transpileModule(declarations.map(n => n.getText(source)).join('\
 }).outputText;
 const testDocument = { body: {} };
 let portalCalls = 0;
-const scope = { React, ...React, ...icons, HomeIcon: icons.Home, MapIcon: icons.Map,
+const scope = { React, ...React, ...icons, HomeIcon: icons.Home, TodayCalendarIcon: icons.CalendarDays, BackSymbol: icons.Home, MapIcon: icons.Map,
   document: testDocument,
   storage: { get: (_key, fallback) => fallback, set: () => {} },
   createPortal: (node, target) => { assert.equal(target, testDocument.body); portalCalls++; return node; },

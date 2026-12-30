@@ -23,12 +23,16 @@ def verify(root, package):
         root.tag != 'manifest'
         or not re.fullmatch(r'com\.crewcheck\.app\.stayaccept[0-9]{8,20}r[0-9]{1,5}', package)
         or root.get('package') != package
-        or root.get(ANDROID + 'sharedUserId') is not None
+        or any(root.get(ANDROID + attr) is not None for attr in
+               ('sharedUserId', 'sharedUserLabel', 'sharedUserMaxSdkVersion'))
     ):
         raise ValueError('Unexpected isolated fixture identity')
     if any(child.tag not in {'uses-sdk', 'uses-permission', 'application', 'uses-feature', 'supports-screens'} for child in root):
         raise ValueError('Unexpected manifest declaration')
-    permissions = [node.get(ANDROID + 'name') for node in root.findall('uses-permission')]
+    permission_nodes = root.findall('uses-permission')
+    if any(set(node.attrib) != {ANDROID + 'name'} or list(node) for node in permission_nodes):
+        raise ValueError('Unexpected conditional or nested permission declaration')
+    permissions = [node.get(ANDROID + 'name') for node in permission_nodes]
     if set(permissions) != PERMISSIONS or len(permissions) != len(PERMISSIONS):
         raise ValueError('Fixture permissions must match the exact offline allowlist')
 
@@ -37,9 +41,14 @@ def verify(root, package):
         raise ValueError('Unexpected application count')
     app = apps[0]
     if (
-        app.get(ANDROID + 'name') is not None
-        or app.get(ANDROID + 'backupAgent') is not None
+        any(app.get(ANDROID + attr) is not None for attr in
+            ('name', 'backupAgent', 'dataExtractionRules', 'process', 'taskAffinity', 'permission'))
+        or app.get(ANDROID + 'hasCode') not in {None, 'true'}
         or app.get(ANDROID + 'allowBackup') != 'false'
+        or app.get(ANDROID + 'fullBackupContent') not in {None, 'false'}
+        or any(app.get(ANDROID + attr) not in {None, 'false'} for attr in
+               ('backupInForeground', 'fullBackupOnly', 'restoreAnyVersion', 'allowTaskReparenting'))
+        or app.get(ANDROID + 'enabled') not in {None, 'true'}
         or app.get(ANDROID + 'appComponentFactory') not in {None, 'androidx.core.app.CoreComponentFactory'}
     ):
         raise ValueError('Unexpected application initializer or backup configuration')
@@ -56,14 +65,18 @@ def verify(root, package):
             len(nodes) != 1
             or nodes[0].get(ANDROID + 'name') != 'com.crewcheck.app.' + name
             or nodes[0].get(ANDROID + 'exported') != exported
-            or nodes[0].get(ANDROID + 'enabled') == 'false'
+            or nodes[0].get(ANDROID + 'enabled') not in {None, 'true'}
+            or any(nodes[0].get(ANDROID + attr) is not None for attr in
+                   ('process', 'taskAffinity', 'targetActivity', 'permission'))
+            or nodes[0].get(ANDROID + 'allowTaskReparenting') not in {None, 'false'}
         ):
             raise ValueError(f'Unexpected fixture {tag}: {name}')
         filters = list(nodes[0])
         if len(filters) != 1 or filters[0].tag != 'intent-filter':
             raise ValueError(f'Unexpected intent filters: {name}')
         actual = [(entry.tag, entry.get(ANDROID + 'name')) for entry in filters[0]]
-        if set(actual) != intents or len(actual) != len(intents):
+        if (set(actual) != intents or len(actual) != len(intents)
+            or any(set(entry.attrib) != {ANDROID + 'name'} or list(entry) for entry in filters[0])):
             raise ValueError(f'Unexpected intent actions: {name}')
 
 

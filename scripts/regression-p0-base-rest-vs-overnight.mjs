@@ -81,7 +81,17 @@ presentationHarness.cleanup();
 expect(!rosterView.includes('/PERNOITE|ESTADIA|DESCANSO_BASE_CONTINUIDADE/.test(code)'), 'Regex legado ainda mistura descanso base com pernoite.');
 
 const continuity = read('client/src/lib/rosterContinuity.ts');
-expect(continuity.includes("const type = atBase ? 'DESCANSO_BASE_CONTINUIDADE' : 'PERNOITE_CONTINUIDADE';"), 'Motor de continuidade deve continuar distinguindo base e fora de base.');
+const continuityHarness = loadClientModules({files:['client/src/lib/rosterContinuity.ts']});
+const { completeContinuityDays } = continuityHarness.load('rosterContinuity');
+const inferredType = (base, station) => {
+  const flight = (date, origin, destination, departureTime, arrivalTime) => ({ date, type: 'VOO', base, legs: [{ flightNumber: 'QA1', origin, destination, departureTime, arrivalTime }] });
+  const days = [flight('10/03/2032', 'REC', station, '16:00', '18:00'), flight('11/03/2032', station, 'REC', '12:00', '14:00')];
+  return completeContinuityDays(days, { base, month: 3, year: 2032, days }).filter(day => day.continuityInferred).map(day => day.type).join();
+};
+for (const [base, station, type] of [['BSB', 'BSB', 'DESCANSO_BASE_CONTINUIDADE'], ['BSB', 'GRU', 'PERNOITE_CONTINUIDADE'], ['SAO', 'CGH', 'DESCANSO']]) {
+  expect(inferredType(base, station) === type, `Motor de continuidade deve distinguir base ${base} de ${station}: ${type}; recebido: ${inferredType(base, station)}.`);
+}
+continuityHarness.cleanup();
 expect(continuity.includes('Não é folga publicada.'), 'Descanso de continuidade deve continuar explicitamente não sendo folga publicada.');
 
 const patch = read('scripts/v14387a/apply.mjs');

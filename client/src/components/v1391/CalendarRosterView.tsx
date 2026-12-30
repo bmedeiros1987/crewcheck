@@ -1,4 +1,5 @@
-import { rosterCardPresentation } from '@/lib/rosterPresentation';
+import { classifyBrazilCalendarDate } from '@/lib/brazilNationalHolidays';
+import { rosterCardPresentation, rosterClockLabels } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 import { rosterDisplayIso, rosterInstantIso, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { AimsRosterTable } from './AimsRosterTable';
@@ -6,6 +7,7 @@ import type { RosterZoom } from '@/lib/rosterLayoutPreference';
 
 type CalendarRosterEvent = {
   id: string;
+  restContinuation?: { sourceDate: string; start: string; end: string };
   operationalTimeZone?: string;
   kind?: string;
   title?: string;
@@ -68,7 +70,7 @@ export function CalendarRosterView({ events, periodEvents = events, filtered = f
         <h2 id="cc-calendar-roster-title">Mês operacional</h2>
         <p>{filtered ? 'Cartões da categoria selecionada; datas preservadas.' : 'Todas as programações do dia.'}</p>
       </div>
-      <span>{periodEvents.length} {periodEvents.length === 1 ? 'programação' : 'programações'}</span>
+      <span>{periodEvents.filter(event => !event.restContinuation).length} {periodEvents.filter(event => !event.restContinuation).length === 1 ? 'programação' : 'programações'}</span>
     </header>
     <div className="cc-calendar-roster-scroll" tabIndex={0} aria-label="Calendário da escala; deslize horizontalmente para ver a semana completa">
       <table>
@@ -79,18 +81,20 @@ export function CalendarRosterView({ events, periodEvents = events, filtered = f
             {week.map((date) => {
               const iso = isoFromDate(date);
               const dayEvents = byDate.get(iso) || [];
-              const fullDayCount = periodEvents.filter(event => isoOf(event) === iso).length;
+              const fullDayCount = periodEvents.filter(event => isoOf(event) === iso && !event.restContinuation).length;
               const inside = iso.startsWith(`${month}-`);
-              return <td key={iso} data-roster-iso={iso} data-outside-month={inside ? 'false' : 'true'} data-today={iso === todayIso ? 'true' : 'false'}>
+              const calendarDate = classifyBrazilCalendarDate(iso);
+              const calendarLabel = [calendarDate.sunday ? 'domingo' : '', calendarDate.nationalHoliday || ''].filter(Boolean).join(', ');
+              return <td key={iso} data-roster-iso={iso} data-calendar-special={calendarDate.special ? 'true' : 'false'} data-outside-month={inside ? 'false' : 'true'} data-today={iso === todayIso ? 'true' : 'false'}>
                 <div className="cc-calendar-day">
-                  <header><button type="button" disabled={!inside} aria-label={`Abrir dia ${iso.split('-').reverse().join('/')}, ${fullDayCount} programações`} onClick={() => onSelectDay?.(iso)}><time dateTime={iso}>{date.getDate()}</time></button>{fullDayCount > 0 && <span>{fullDayCount}</span>}</header>
+                  <header><button type="button" disabled={!inside} aria-label={`Abrir dia ${iso.split('-').reverse().join('/')}, ${fullDayCount} programações${calendarLabel ? `, ${calendarLabel}` : ''}`} aria-pressed={iso === selectedDay} aria-current={iso === todayIso ? 'date' : undefined} onClick={() => onSelectDay?.(iso)}><time dateTime={iso} title={calendarLabel || undefined}>{date.getDate()}</time></button>{fullDayCount > 0 && <span>{fullDayCount}</span>}</header>
                   <div>
                     {dayEvents.map((event, index) => { const card = rosterCardPresentation(event, iso); return <article key={`${event.id}:${periodEvents.indexOf(event)}:${index}`} className="cc-roster-token" data-roster-mode={card.mode} data-roster-event-id={event.id}>
                       <button type="button" aria-label={`Abrir ${card.title} em ${iso}`} onClick={() => onSelectDay?.(iso)}><strong className="cc-roster-card-heading"><RosterActivityIcon mode={card.mode}/>{card.title}</strong></button>
                       {card.context && <span>{card.context}</span>}
                       {card.presentation && <small>Apresentação {card.presentation}</small>}
-                      <small className="cc-roster-clock-bound">Início{card.startDate && ` · ${card.startDate}`}: {card.start}</small>
-                      <small className="cc-roster-clock-bound">Fim{card.endDate && ` · ${card.endDate}`}: {card.end}</small>
+                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][0]}{card.startDate && ` · ${card.startDate}`}: {card.start}</small>
+                      <small className="cc-roster-clock-bound">{rosterClockLabels[card.mode][1]}{card.endDate && ` · ${card.endDate}`}: {card.end}</small>
                       {card.datesUnconfirmed && <small>Virada de dia indicada; datas a confirmar</small>}
                       {card.hotel && <small>Hotel · {card.hotel}</small>}
                     </article>; })}
