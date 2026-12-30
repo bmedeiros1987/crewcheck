@@ -24,3 +24,23 @@ html body #root .cz-app[data-version] .cc-alert-center .cc-alert-actions button:
 .cc-alert-explain{display:grid;gap:8px;margin:12px 0}
 .cc-alert-explain dt{font-size:.85em;color:var(--cc-text-muted)}
 .cc-alert-explain dd{margin:0;line-height:1.5}
+
+/* Inbox-style reading is deliberately independent from regulatory review. */
+.cc-alert-mail-controls{border:1px solid var(--cc-border);border-radius:16px;padding:12px;display:grid;gap:10px;min-width:0;background:var(--cc-surface)}
+.cc-alert-mail-summary{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.cc-alert-mail-summary span{font-size:.8em;color:var(--cc-text-muted)}
+.cc-alert-mail-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.cc-alert-mail-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;min-width:44px;max-width:100%;padding:8px 10px;background:var(--cc-surface);color:var(--cc-text);border:1px solid var(--cc-border);border-radius:12px;font:inherit;white-space:normal;overflow-wrap:anywhere;cursor:pointer;text-align:start}
+.cc-alert-mail-actions button svg{flex:none}
+.cc-alert-mail-actions button:disabled{opacity:.65;cursor:default}
+.cc-alert-mail-actions button:focus-visible,.cc-alert-select input:focus-visible{outline:3px solid var(--cc-accent);outline-offset:3px}
+.cc-alert-mail-count{font-variant-numeric:tabular-nums;color:var(--cc-text)}
+.cc-alert-select{display:inline-flex;gap:7px;align-items:center;min-height:44px;max-width:100%;cursor:pointer}
+.cc-alert-select input{min-width:22px;width:22px;height:22px;flex:none;accent-color:var(--cc-accent);cursor:pointer}
+.cc-alert-read-state{font-size:.8em;color:var(--cc-text-muted)}
+.cc-alert-read-state[data-read='false']{font-weight:750;color:var(--cc-text)}
+.cc-alert-card[data-alert-read='false'],.cc-alert-pending-read[data-alert-read='false']{border-inline-start:4px solid var(--cc-accent)}
+.cc-alert-card[data-alert-bulk-selected='true'],.cc-alert-pending-read[data-alert-bulk-selected='true']{outline:2px solid var(--cc-accent);outline-offset:1px}
+.cc-alert-pending-read{border:1px solid var(--cc-border);border-radius:12px;padding:8px 12px;margin-bottom:8px;min-width:0;overflow-wrap:anywhere}
+.cc-alert-card>header>.cc-alert-select{flex-basis:100%;min-height:44px}
+@media(min-width:540px){.cc-alert-card>header>.cc-alert-select{flex-basis:auto}}

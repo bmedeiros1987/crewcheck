@@ -9,6 +9,7 @@ on:
       - 'scripts/ci/test-browser-mirror-coverage.py'
       - 'client/src/components/alerts/**'
       - 'client/src/lib/alertDateRanges.ts'
+      - 'client/src/lib/alertReadStore.ts'
       - 'client/src/lib/alertExperienceText.ts'
       - 'client/src/lib/i18n.ts'
       - 'client/src/lib/nightAlertEvidence.ts'
@@ -27,6 +28,8 @@ on:
       - 'client/src/lib/alertPhoneNotice.ts'
       - 'scripts/regression-night-monitor*.mjs'
       - 'scripts/fixtures/alerts-language-app.tsx'
+      - 'scripts/fixtures/alerts-read-app.tsx'
+      - 'scripts/regression-alerts-read-browser.mjs'
       - 'scripts/regression-alerts-language-*'
       - 'scripts/v139/apply.mjs'
       - '.github/workflows/alerts-language-dates.yml'
@@ -93,6 +96,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/alerts-browser/package.json
         run: node scripts/regression-alerts-language-dates-browser.mjs
+      - name: Inbox reading (never regulatory review), real AlertCenter
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/alerts-browser/package.json
+        run: node scripts/regression-alerts-read-browser.mjs
       - name: Night duties panel at 320 and 390 px, light and dark
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/alerts-browser/package.json
@@ -108,6 +115,7 @@ jobs:
           name: alerts-language-dates-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             artifacts/alerts-language-dates
+            artifacts/alerts-read
             artifacts/alerts-language-integrated
             artifacts/night-monitor
           if-no-files-found: warn
