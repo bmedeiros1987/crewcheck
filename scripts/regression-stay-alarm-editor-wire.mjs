@@ -55,7 +55,7 @@ const first = stayAlarmIdentity('A', 'first'), second = stayAlarmIdentity('A', '
 const confirm = 'Confirmar tentativa de notificação neste aparelho';
 const cancel = 'Cancelar despertador deste pernoite';
 
-async function open(t, { host = true, holdCancel = false, missingAck = false, disk, firstInput } = {}) {
+async function open(t, { host = true, holdCancel = false, holdInspect = false, missingAck = false, disk, firstInput } = {}) {
   // Inert origin metadata for the real editor's origin check. No page or subresource is loaded.
   const dom = new JSDOM('<main></main>', { url: 'https://crewcheck.online/', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, calls = [], unexpected = [], errors = [];
@@ -74,11 +74,12 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
     return next;
   }
   const port = new w.EventTarget();
-  let releaseCancel;
+  let releaseCancel, releaseInspect;
   port.postMessage = raw => {
     const body = JSON.parse(raw);
     calls.push(body.payload ? JSON.parse(body.payload) : { action: body.action });
     const isCancel = calls.at(-1).action === 'cancel';
+    const holdThis = holdInspect && calls.at(-1).action === 'inspect' && calls.some(c => c.action === 'replace') && !releaseInspect;
     exchange(body).then(reply => {
       const send = () => port.dispatchEvent(new w.MessageEvent('message', { data: JSON.stringify(reply) }));
       if (isCancel && missingAck) {
@@ -87,6 +88,7 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
         reply.payload = JSON.stringify(value);
       }
       if (isCancel && holdCancel) releaseCancel = send;
+      else if (holdThis) releaseInspect = send;
       else send();
     }).catch(e => errors.push(e.message));
   };
@@ -177,6 +179,12 @@ async function open(t, { host = true, holdCancel = false, missingAck = false, di
       child.stdin.end();
       assert.deepEqual(await stopped,[0,null]);
       return result.callbacks.sort((a,b)=>a.alarm-b.alarm);
+    },
+    async pauseInspection() {
+      button(cancel).closest('details').open = true;
+      button(cancel).click();
+      await until(() => releaseInspect, 'inspection never reached Java');
+      return releaseInspect;
     },
     async pauseCancellation() {
       button(cancel).closest('details').open = true;
@@ -272,7 +280,25 @@ test('late cancellation receipt after a switch to B cannot change B preferences 
   assert.equal(h.w.ready(), true);
   assert.equal(h.w.localStorage.getItem('crewcheck_stay_editor_v2:B'), null);
   assert.equal(h.w.messages.includes('Cancelamento confirmado.'), false);
+  assert.equal(h.w.messages.some(m => /Cancele de novo/.test(m)), false, 'B must not learn about A');
   assert.equal(h.calls.at(-1).action, 'authenticate');
+});
+test('same account signing in again mid-cancellation is told to cancel again and is never shown as cancelled', async t => {
+  const h = await open(t, { holdInspect: true });
+  await h.program();
+  const release = await h.pauseInspection();
+  h.w.dispatchEvent(new h.w.Event('crewcheck:auth-changed'));
+  await h.until(() => h.w.ready() && h.calls.filter(c => c.action === 'authenticate').length === 2, 'same account not authenticated again');
+  release();
+  await h.until(() => h.w.messages.some(m => /Cancele de novo/.test(m)), 'the dropped cancellation gave no feedback');
+  assert.equal(h.w.messages.includes('Cancelamento confirmado.'), false);
+  assert.notEqual(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
+  assert.equal(h.calls.some(c => ['cancel', 'revoke'].includes(c.action)), false);
+  assert.equal((await h.probe()).states[first], 'scheduled');
+  await h.select('first');
+  assert.equal(await h.click(cancel), 'Cancelamento confirmado.');
+  assert.equal(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
+  assert.equal((await h.probe({ due: 'first' })).attempts, 0);
 });
 test('switching stays while cancelling preserves the new selection and its latest saved data', async t => {
   const h = await open(t, { holdCancel: true });
