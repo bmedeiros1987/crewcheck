@@ -19,7 +19,7 @@ try {
   const selected = rows => rows.filter(x => x.selected).map(identity);
   const find = (rows, item) => rows.find(x => identity(x) === identity(item));
 
-  // The plan keeps schedule fields only. No raw text, passenger details or reservation codes.
+  // Only planning fields. No raw text, passenger details or reservation codes.
   assert.deepEqual(check({ ...base, flight:' la-1234 ', origin:' bsb ', destination:'jpa',
     passenger:'test', pnr:'XYZ', body:'untrusted', selected:true, full:true }), base);
   assert.equal(shortDate(date), '10/02/2030');
@@ -30,6 +30,9 @@ try {
     { origin:'BR' }, { destination:'BSB' }, { destination:'<X>' }, { date:'2030-02-29' },
     { date:'2030-13-01' }, { date:'10/02/2030' }, { departure:'24:00' }, { departure:'09:60' },
     { departure:'' }, { arrival:'9:30' }, { gate:'<img>' }, { gate:'1234567' },
+    { seats:-1 }, { seats:1000 }, { seats:3.5 }, { seats:'7' }, { seats:null }, { seats:NaN },
+    { seatsReadAt:Date.now() }, { seats:1, seatsReadAt:0 }, { seats:0, seatsReadAt:Infinity },
+    { seats:1, seatsReadAt:Number.MAX_SAFE_INTEGER }, { seats:1, seatsReadAt:'2030-02-10' },
   ]) assert.equal(check({ ...base, ...bad }), null, JSON.stringify(bad));
 
   const rows = merge([], [tomorrow, later, other, via, base], 'search');
@@ -108,6 +111,37 @@ try {
   for (const invalid of ['', 'local', null]) assert.throws(() => loadOptions(storage, invalid));
   assert.deepEqual(reads, [storageKey(second), storageKey(owner)]);
   const read = value => loadOptions({ getItem: () => JSON.stringify(value) }, owner);
+  // A zero count excludes an automatic suggestion without marking the flight full or selecting another.
+  const before = Date.now();
+  const snapshots = merge([], [base, { ...next, seats:0 }, { ...later, seats:6 }], 'search');
+  const captured = find(snapshots, next);
+  assert(captured.seatsReadAt >= before && captured.seatsReadAt <= Date.now());
+  assert.equal(captured.seatsReadAt, find(snapshots, later).seatsReadAt);
+  assert.equal(captured.full, false);
+  assert.deepEqual(selected(snapshots), []);
+  assert.equal(alternative(snapshots, base, now).flight, later.flight);
+  assert.equal(alternative(snapshots.slice(0,2), base, now), null);
+  assert.equal(JSON.stringify(read(snapshots)), JSON.stringify(snapshots));
+  assert.throws(() => read([{ ...captured, seatsReadAt:undefined }]));
+  assert.throws(() => read([{ ...captured, seats:undefined }]));
+
+  // A later import without a count or a gate-only edit must not make a count appear newer.
+  const oldTime = before - 3600000;
+  const original = merge([], [{ ...base, seats:5, seatsReadAt:oldTime }], 'search');
+  const confirmed = merge(original, [base], 'mine');
+  assert.deepEqual(confirmed, [{ ...original[0], source:'mine' }]);
+  const edit = fields => merge(confirmed, [{ ...confirmed[0], ...fields }], 'mine', confirmed[0]);
+  assert.equal(edit({gate:'C7'})[0].seatsReadAt, oldTime);
+  assert.equal(edit({seats:0})[0].seats, 0);
+  assert(edit({seats:0})[0].seatsReadAt >= before);
+  const refreshed = merge(confirmed, [{ ...base, seats:5 }], 'search');
+  assert(refreshed[0].seatsReadAt >= before);
+  assert.equal(refreshed[0].source, 'mine');
+  for (const edited of [edit({seats:undefined, seatsReadAt:undefined}), edit({flight:'LA5555'}), edit({departure:'09:55'})]) {
+    assert(!('seats' in edited[0]) && !('seatsReadAt' in edited[0]));
+    assert.equal(JSON.stringify(read(edited)), JSON.stringify(edited));
+  }
+  assert.equal(confirmed[0].seatsReadAt, oldTime);
   const one = find(plan, later);
   assert.deepEqual(read([{ ...one, pnr:'test', email:'test', token:'ignored' }]), [one]);
   for (const corrupt of [
@@ -123,4 +157,4 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
-console.log('PASS Passe Livre plan: validation, per-route choices, alternatives, origin clocks, edits, limits, account isolation and no fetch');
+console.log('PASS Passe Livre plan: validation, seat snapshots, per-route choices, alternatives, origin clocks, edits, limits, account isolation and no fetch');

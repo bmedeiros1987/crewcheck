@@ -5,6 +5,8 @@ export type Source = 'search' | 'mine';
 export type Draft = {
   flight: string; origin: string; destination: string;
   date: string; departure: string; arrival: string; gate: string;
+  // An imported count, with the device time it was recorded. Never live inventory.
+  seats?: number; seatsReadAt?: number;
 };
 export type Option = Draft & { source: Source; selected: boolean; full: boolean };
 export const blank = (): Draft => ({ flight: '', origin: '', destination: '', date: '', departure: '', arrival: '', gate: '' });
@@ -27,7 +29,18 @@ export function check(raw: Draft): Draft | null {
     || !/^20\d\d-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date))
     || new Date(date).toISOString().slice(0,10) !== date || !time.test(departure)
     || (arrival && !time.test(arrival)) || (gate && !/^[A-Z0-9-]{1,6}$/.test(gate))) return null;
-  return { flight, origin, destination, date, departure, arrival, gate };
+  const { seats, seatsReadAt } = raw;
+  const draft: Draft = { flight, origin, destination, date, departure, arrival, gate };
+  if (seats !== undefined) {
+    if (!Number.isInteger(seats) || seats < 0 || seats > 999) return null;
+    draft.seats = seats;
+  }
+  if (seatsReadAt !== undefined) {
+    if (seats === undefined || !Number.isSafeInteger(seatsReadAt) || seatsReadAt <= 0
+        || !Number.isFinite(new Date(seatsReadAt).getTime())) return null;
+    draft.seatsReadAt = seatsReadAt;
+  }
+  return draft;
 }
 
 // Compare only wall clocks at the same airport, never the device clock.
@@ -43,7 +56,7 @@ export function localMinute(origin: string, now = Date.now()) {
 export function alternative(items: Option[], after: Option, now = Date.now()) {
   const local = localMinute(after.origin, now);
   if (!local) return null;
-  return items.filter(x => !x.full && group(x) === group(after) && x.departure > after.departure
+  return items.filter(x => !x.full && x.seats !== 0 && group(x) === group(after) && x.departure > after.departure
     && x.date+'T'+x.departure > local).sort(byTime)[0] || null;
 }
 
@@ -51,9 +64,10 @@ export function merge(items: Option[], drafts: Draft[], source: Source, editing?
   if (editing && drafts.length !== 1) throw Error('Edite um voo por vez.');
   const result = items.filter(f => !editing || identity(f) !== identity(editing));
   const seen = new Set<string>();
+  const readAt = Date.now();
   for (const raw of drafts) {
     const d = check(raw);
-    if (!d) throw Error('Confira o número do voo, os aeroportos, a data e os horários.');
+    if (!d) throw Error('Confira o voo, os aeroportos, a data, os horários e a quantidade de assentos.');
     const id = identity(d);
     if (seen.has(id)) throw Error('O mesmo voo aparece duas vezes. Retire a linha repetida.');
     seen.add(id);
@@ -61,6 +75,18 @@ export function merge(items: Option[], drafts: Draft[], source: Source, editing?
     if (editing && index >= 0) throw Error('Este voo já está salvo.');
     const old = editing || result[index];
     const same = old && identity(old) === id;
+    if (editing && !same && d.seats === editing.seats) {
+      // An edit to the flight key must not transfer its count to a different flight.
+      delete d.seats;
+      delete d.seatsReadAt;
+    } else if (editing && d.seats !== undefined) {
+      d.seatsReadAt = d.seats === editing.seats ? editing.seatsReadAt : readAt;
+    } else if (!editing && d.seats === undefined && old?.seats !== undefined) {
+      // A confirmation may omit availability. Keep the original age of the snapshot.
+      d.seats = old.seats;
+      d.seatsReadAt = old.seatsReadAt;
+    }
+    if (d.seats !== undefined) d.seatsReadAt ??= readAt;
     const row: Option = {
       ...d, source: old?.source === 'mine' ? 'mine' : source,
       gate: editing ? d.gate : old?.gate || d.gate,
@@ -96,7 +122,8 @@ export function loadOptions(storage: Pick<Storage,'getItem'>, owner:string): Opt
   const ids = new Set(), selected = new Set();
   return data.map(raw => {
     const f = check(raw);
-    if (!f || !['mine','search'].includes(raw.source) || typeof raw.selected !== 'boolean'
+    if (!f || (f.seats !== undefined && f.seatsReadAt === undefined)
+      || !['mine','search'].includes(raw.source) || typeof raw.selected !== 'boolean'
       || typeof raw.full !== 'boolean' || (raw.selected && (raw.full || selected.has(group(f))))
       || ids.has(identity(f))) throw Error('Opção inválida.');
     ids.add(identity(f));

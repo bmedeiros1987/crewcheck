@@ -5,6 +5,30 @@ const row = (flight, origin = '', destination = '', date = '', departure = '', a
   ({ flight, origin, destination, date, departure, arrival });
 const day = '2030-02-10';
 
+// Mobile results repeat the header's airport pair. The number comes AFTER the
+// clocks, durations are not arrival times and the connection switch is not a leg.
+const header = '12:06 · LTE 84%\nGRU → REC · 10/02/2030    Alterar busca\n2 voos   Voos com conexão';
+const first = '06:10 GRU ----- REC 09:20\nVoo direto · 3h 10m\nLA1212';
+const second = '13:25 GRU ----- REC 16:30\nVoo direto · 3h 05m\nLA3434';
+const direct = [row('LA1212','GRU','REC',day,'06:10','09:20'), row('LA3434','GRU','REC',day,'13:25','16:30')];
+assert.deepEqual(parse([header,first+' L 21 assentos','Ver detalhes > Selecionar voo',second+' 0 assentos'].join('\n')),
+  { rows:[{...direct[0],seats:21},{...direct[1],seats:0}], skipped:0 });
+assert.deepEqual(parse([header,first+' Consultando',second+' Consultando'].join('\n')), {rows:direct,skipped:0});
+assert.deepEqual(parse([
+  '12:06','LTE 84%', 'GRU > REC - 10/02/2030', 'Alterar busca', '2voos', 'Vv', 'Voos com conexão',
+  '13:25 GRU', 'o', 'REC 16:30','LA3434','L 1 assento', 'Ver detalhes', 'Selecionado','✓ IDA · LA3434','Prosseguir'
+].join('\n')), { rows:[{...direct[1],seats:1}], skipped:0, suggested:true });
+assert.deepEqual(parse(header+'\n'+second+'\nIDA · LA3434 Prosseguir').rows, [direct[1]]);
+assert.deepEqual(parse('12:07\nLTE 81%\nConfirmação do voo\nSomente ida\n10/02/2030\nGRU\nREC\n13:25\n16:30\nVoo direto\nVoo LA3434\nInformações importantes\nCompareça às 12:15.'),
+  {rows:[direct[1]],skipped:0,suggested:true});
+assert.deepEqual(parse('Meus Voos\nAtivos 0 Cancelados 12 Histórico 8\nVocê não tem voos ativos.').rows, []);
+assert.deepEqual(parse('A emissão foi realizada com sucesso!').rows, []);
+assert.deepEqual(parse(header+'\n'+second.replace('REC','JPA')).rows, []);
+assert.deepEqual(parse(header+'\n'+second.replace('Voo direto','1 conexão')).rows, []);
+assert.deepEqual(parse(header+'\n'+second+' 1000 assentos').rows, [direct[1]]);
+assert.deepEqual(parse(header+'\n'+second+' 12 assentos 5 assentos').rows, [direct[1]]);
+assert.deepEqual(parse(header+'\n'+second+' cancelado').rows, []);
+
 assert.deepEqual(parse(`
   Passe Livre • Nova Reserva
   Brasília (BSB) → João Pessoa (JPA)
@@ -65,4 +89,4 @@ assert.equal(parse(many).rows.length, 20);
 assert.equal(parse(many).skipped, 2);
 for (const bad of [undefined, null, {}, 555, '', '   ', 'A'.repeat(20_000)]) assert.deepEqual(parse(bad).rows, []);
 assert.deepEqual(parse('LA1234 ' + 'A'.repeat(20_000)), {rows: [], skipped: 1});
-console.log('PASS Passe Livre import: two layouts, shared headers, partial fields, privacy, connection rejection and bounds');
+console.log('PASS Passe Livre import: mobile results, sparse OCR, seat counts, selection, confirmation, shared headers, privacy and bounds');

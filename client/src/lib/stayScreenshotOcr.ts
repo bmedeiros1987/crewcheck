@@ -13,7 +13,7 @@ export class StayOcrError extends Error {
   constructor(public readonly code: StayOcrErrorCode) { super(code); this.name = 'StayOcrError'; }
 }
 export type StayScreenshotResult = { text: string; confidence: number };
-export type StayOcrOptions = { signal: AbortSignal; onProgress?: (progress: number) => void };
+export type StayOcrOptions = { signal: AbortSignal; onProgress?: (progress: number) => void; sparse?: boolean };
 function fail(code: StayOcrErrorCode): never { throw new StayOcrError(code); }
 const checkAbort = (signal: AbortSignal) => { if (signal.aborted) fail('cancelled'); };
 const abortable = <T>(promise: Promise<T>, signal: AbortSignal, disposeLate?: (value: T) => void): Promise<T> => new Promise((resolve, reject) => {
@@ -123,7 +123,7 @@ async function decodedPng(file: File, signal: AbortSignal): Promise<Uint8Array> 
  * Timeout/abort terminate the native worker immediately, including initialization.
  * Only public engine/model assets can be fetched; OCR output is never logged.
  */
-export async function recognizeStayScreenshot(file: File, { signal, onProgress }: StayOcrOptions): Promise<StayScreenshotResult> {
+export async function recognizeStayScreenshot(file: File, { signal, onProgress, sparse }: StayOcrOptions): Promise<StayScreenshotResult> {
   checkAbort(signal);
   if (typeof Worker !== 'function' || typeof WebAssembly !== 'object') fail('unavailable');
   const lifetime = new AbortController();
@@ -166,7 +166,8 @@ export async function recognizeStayScreenshot(file: File, { signal, onProgress }
     await job('load', { options: { lstmOnly: true, corePath: base.href, logging: false } });
     await job('loadLanguage', { langs: ['eng', 'por'], options: { langPath: base.href, cacheMethod: 'none', gzip: true, lstmOnly: true } });
     await job('initialize', { langs: ['eng', 'por'], oem: 1, config: { load_system_dawg: '0', load_freq_dawg: '0' } });
-    await job('setParameters', { params: { tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' } });
+    // Scattered labels on flight cards need sparse text. Keep the stay importer on a single block.
+    await job('setParameters', { params: { tessedit_pageseg_mode: sparse ? '11' : '6', preserve_interword_spaces: '1' } });
     const result = await job('recognize', { image: png, options: {}, output: { text: true } });
     checkAbort(lifetime.signal);
     if (typeof result?.text !== 'string' || result.text.length > 20_000) fail('unavailable');

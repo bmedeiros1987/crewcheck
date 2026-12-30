@@ -41,6 +41,14 @@
 .cc-passe .pl-tools { margin-left: auto; gap: 0; }
 .cc-passe .pl-tools button { padding: 0; min-width: 44px; border: 0; }
 .cc-passe .pl-pick { font-size: .9rem; font-weight: 750; }
+.cc-passe .pl-seats strong { color: var(--crew-text, inherit); font-variant-numeric: tabular-nums; }
+.cc-passe button.pl-choice[aria-pressed=true] { border-color: var(--emphasis); box-shadow: inset 3px 0 var(--emphasis); }
+.cc-passe .pl-preview { display: grid; gap: 4px; }
+.cc-passe .pl-preview .pl-route { margin-top: 0; }
+.cc-passe .pl-actions button.pl-icon-action { flex: 0 0 44px; padding: 0; }
+.cc-passe .pl-actions button.pl-choice { flex: 1 1 130px; padding-inline: 5px; }
+.cc-passe .pl-fields:not([hidden]) { display: contents; }
+.cc-passe .pl-fields[hidden] { display: none; }
 .cc-passe fieldset { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: end; }
 .cc-passe legend { font-size: .9rem; font-weight: 700; padding: 0 6px; }
 .cc-passe label { font-size: .875rem; display: grid; gap: 5px; }
