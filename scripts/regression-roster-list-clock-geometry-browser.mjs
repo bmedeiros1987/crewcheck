@@ -32,7 +32,7 @@ const cases=[
 const draw=async(page,row)=>{await row.scrollIntoViewIfNeeded();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
 
 try {
- for(const width of [320,390,430,768])for(const theme of ['light','dark'])for(const scale of [1,1.5,2]){
+ for(const width of [320,390,430,431,600,601,768])for(const theme of ['light','dark'])for(const scale of [1,1.5,2]){
   const context=await browser.newContext({viewport:{width,height:900},timezoneId:'America/Sao_Paulo',serviceWorkers:'block'});
   let blocked=0;const errors=[];
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():(blocked++,route.abort()));
@@ -120,6 +120,7 @@ try {
    assert.ok(measured.routeLines<=2,'route must not collapse into a narrow vertical column: '+why);
    assert.ok(measured.clockLines<=2&&measured.endpointLines.length===2+item.markers&&measured.endpointLines.every(x=>x.lines===1),'clock endpoints/markers stay intact: '+why);
    if(width<=600&&scale>=1.5)assert.ok(measured.clock.top>=measured.title.bottom-.5,'large mobile reading puts clock below title: '+why);
+   if(width<=430&&item.markers>0)assert.ok(measured.clock.top>=measured.title.bottom-.5,'long next-day clocks do not squeeze the title at narrow phone widths: '+why);
    assert.ok(measured.rect.height<=measured.lineHeight*7+20,'compact row must not grow into a vertical stack: '+why);
   }
   const critical=list.locator('[data-roster-event-id="list-both-next"] button');await draw(page,critical);
