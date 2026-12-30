@@ -33,8 +33,11 @@ on:
       - 'client/src/lib/ownerPerDiemReview.ts'
       - 'client/src/lib/financialStatementLearning.ts'
       - 'client/src/lib/financialForecastDrafts.ts'
+      - 'client/src/lib/deletedAccountRecords.ts'
+      - 'client/src/lib/expectedAccount.ts'
       - 'scripts/regression-financial-forecast-drafts.cjs'
       - 'scripts/regression-financial-forecast-guided-browser.cjs'
+      - 'scripts/regression-forecast-account-deletion-browser.cjs'
       - 'client/src/lib/personalAllowanceReference.ts'
       - 'scripts/regression-personal-allowance-*.mjs'
       - 'scripts/regression-owner-per-diem-review.mjs'
@@ -61,6 +64,16 @@ on:
       - 'client/src/lib/actIndexation.ts'
       - 'client/src/lib/personalFixedPay.ts'
       - 'scripts/regression-chief-forecast-browser.cjs'
+      - 'client/src/lib/chiefGratification.ts'
+      - 'client/src/components/roster/DutyRoleToggle.tsx'
+      - 'client/src/components/roster/duty-role-toggle.css'
+      - 'scripts/regression-duty-role*'
+      - 'scripts/regression-crew-function*'
+      - 'scripts/regression-roster-crew-evidence.mjs'
+      - 'client/src/lib/crewProfile.ts'
+      - 'client/src/lib/cabinFunction.ts'
+      - 'client/src/components/preferences/CabinFunctionSetting.tsx'
+      - 'client/src/components/preferences/cabin-function-setting.css'
       - 'client/src/lib/absenceImpact.ts'
       - 'scripts/regression-absence-impact*'
       - 'scripts/regression-salary-tariff-pending-browser.mjs'
@@ -159,6 +172,12 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/finance-known-ui" --ignore-scripts --no-audit --no-fund playwright@1.55.0
           node "$RUNNER_TEMP/finance-known-ui/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Forecast draft deletion with synthetic sessions in sandboxed Chromium
+        timeout-minutes: 4
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/finance-known-ui/package.json
+          PLAYWRIGHT_CHROMIUM_CHANNEL: chrome
+        run: node scripts/regression-forecast-account-deletion-browser.cjs
       - name: Compiled application with synthetic accounts and all APIs intercepted
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/finance-known-ui/package.json
@@ -172,6 +191,11 @@ jobs:
           node scripts/regression-roster-daily-allowance-browser.mjs
           node scripts/regression-salary-tariff-pending-browser.mjs
           node scripts/regression-chief-forecast-browser.cjs
+          node scripts/regression-duty-role-toggle.mjs
+          node scripts/regression-duty-role-browser.cjs
+          node scripts/regression-crew-function-fleet.mjs
+          node scripts/regression-roster-crew-evidence.mjs
+          node scripts/regression-crew-function-browser.cjs
           node scripts/regression-absence-impact.mjs
           node scripts/regression-absence-impact-browser.cjs
           node scripts/regression-allowance-closed-duty-browser.cjs

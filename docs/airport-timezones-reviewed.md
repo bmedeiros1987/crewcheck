@@ -32,3 +32,20 @@ The 43 additional IATA origins in `reviewedRadarAirportTimeZones` close the know
 - [Public LA8084 schedule](https://www.flightradar24.com/data/flights/LA8084) supplies a GRU→LHR overnight itinerary for the synthetic roster. The test supplies 23:55 departure / 11:25 arrival on the BRT roster, corresponding to 02:55Z / 14:25Z next day. The lookup uses the departure date in GRU, never the UTC/LHR date. The observed status, gate, registration and equipment fields used in the test are fixture values, not a live check.
 
 The tests exercise every added origin through the canonical roster and Radar caller; explicit midnight/DST windows include OPS, FEN, LHR, MIA, MEX, CUN, ASU and AKL. This is a reviewed list, not worldwide coverage. No new runtime lookup, polling, credentials or quota.
+
+### BPS (27 Dec 2026)
+
+Radar-only: BPS / SBPS, Porto Seguro, Bahia. [Airport operator](https://www.portoseguro-aero.com.br/caracteristicas-do-aeroporto/), [DECEA ROTAER](https://aisweb.decea.mil.br/index.cfm?codigo=SBPS&i=aerodromos), [IANA zone1970.tab](https://raw.githubusercontent.com/eggert/tz/main/zone1970.tab) map BR-BA to America/Bahia. Use the IANA location, not a fixed offset or personal base.
+
+## Printed roster clock (2026-12-28)
+
+`client/src/lib/rosterClockBasis.ts` reads these zones for one question only: whether a printed roster clock is the same instant in Brasília time and in airport time. When the source does not declare its clock and the two readings differ, the duty total is withheld; it is never replaced by a guess. The converted airport-time chronology runs only for days marked `airport-local`, and no reader sets that mark today. This does not declare an operation domestic or international and changes no payroll, base, rest or legal rule. A station without a reviewed zone, a repeated or missing daylight-saving hour, and an ambiguous day change are unknown: they prove no duration, margin, rest, reminder or notice. Two ends in the same other zone prove the duration, never the instants. Two months without a declared clock are treated as different sources.
+
+### Domestic stations for the printed clock only (2026-12-28)
+
+`reviewedRosterClockTimeZones` adds 46 Brazilian stations the parsers already accept. Only `rosterClockBasis.ts` reads it: Radar coverage, Watch, stays, payroll and base choices do not change.
+
+- Airport identity, ICAO and state: [OurAirports](https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv), cross-checked with [mwgg/Airports](https://raw.githubusercontent.com/mwgg/Airports/master/airports.json). A station entered only when both agree on IATA, ICAO and zone.
+- Zone: [IANA zone.tab](https://raw.githubusercontent.com/eggert/tz/main/zone.tab) by state, only for states that lie in one zone.
+- These are public datasets, not official registers: the DECEA and ANAC sites were not reachable during this review.
+- Left out: ATM, CKS (Para has two zones), PIN, TBT, TFF (Amazonas has two zones), DOU, JPR, ROO, FEC, GPB (the two datasets disagree on the ICAO code) and BAU (not found). They stay unknown.

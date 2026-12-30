@@ -12,3 +12,4 @@ android-wrapper/lifecompanion/libs/*.aar
 
 # Pinned public OCR assets generated and hash-verified at build time.
 /client/public/ocr/
+__pycache__/

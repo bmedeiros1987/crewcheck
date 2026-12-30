@@ -1,6 +1,7 @@
 import { carePresentationForScheduleActivity, classifyScheduleActivity, isJourneyRestScheduleActivity, type ScheduleActivityLike } from './scheduleActivityClassification';
 import { getRosterCodeDefinition } from './rosterCodes';
 import { airportCity } from './airports';
+import { publishedRestWindowInRow, publishedRestWindowOf } from './freeDayStartEvidence';
 import { rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from './rosterDisplayDate';
 
 /** Read-only presentation. Never replaces the canonical activity classifier. */
@@ -9,6 +10,8 @@ export type RosterFilter = 'all' | RosterMode;
 type PresentationDay = NonNullable<ScheduleActivityLike['day']> & Record<string, any> & { date?: string };
 export type RosterPresentationEvent = Omit<ScheduleActivityLike, 'day' | 'canonical'> & {
   id?: string; operationalTimeZone?: string; date?: Date | string;
+  /** View-only continuation of a published rest window; never a second duty or day off. */
+  restContinuation?: { sourceDate: string; start: string; end: string };
   origin?: string; destination?: string; hotel?: string; workMode?: string; subtitle?: string;
   day?: PresentationDay | null; leg?: Record<string, any>; canonical?: Omit<NonNullable<ScheduleActivityLike['canonical']>, 'publishedDay'> & Record<string, any> & { date?: string; publishedDay?: PresentationDay | null; startDateTime?: string; endDateTime?: string };
 };
@@ -46,7 +49,7 @@ function formalCode(event: RosterPresentationEvent) {
 }
 export function rosterProgramMode(event: RosterPresentationEvent): RosterMode {
   const category = classifyScheduleActivity(event);
-  if (isJourneyRestScheduleActivity(event)) return 'journey-rest';
+  if (isJourneyRestScheduleActivity(event)) return event.canonical?.awayFromBase === true ? 'stay' : 'journey-rest';
   if (category === 'FOLGA') return 'rest';
   if (category === 'REPOUSO') return 'journey-rest';
   if (category === 'PERNOITE') return 'stay';
@@ -114,6 +117,46 @@ function clockBoundary(value: unknown, clock: string, displayedDay: string, zone
 function eventDisplayIso(event: RosterPresentationEvent) {
   return rosterDisplayIso({ ...event, day: event.day || undefined, canonical: event.canonical ? { ...event.canonical, publishedDay: event.canonical.publishedDay || undefined } : undefined });
 }
+/** Only an explicit next-day end may occupy an otherwise empty civil date.
+ * This is a visual reference to the existing publication, never a new RosterDay.
+ * A real published activity on the next date takes precedence. */
+type RosterRestContinuationRow = {
+  id: string; date: string; kind: 'rest'; title: string; origin?: string; destination?: string;
+  day: { date: string; type: string; pairingCode: string; base?: string };
+  canonical: { kind: 'rest'; date: string; publishedDay: RosterRestContinuationRow['day'] };
+  restContinuation: NonNullable<RosterPresentationEvent['restContinuation']>;
+};
+export function addPublishedRestContinuations<T extends RosterPresentationEvent>(events: readonly T[]): Array<T | RosterRestContinuationRow> {
+  const claims = new Set(events.map(eventDisplayIso).filter(Boolean));
+  const candidates = new Map<string, RosterRestContinuationRow[]>();
+  for (const event of events) {
+    if (event.restContinuation || rosterProgramMode(event) !== 'rest' || !event.id) continue;
+    const day = event.canonical?.publishedDay || event.day;
+    const from = eventDisplayIso(event);
+    if (!day || !from || day.legs?.length || event.leg || day.continuityInferred) continue;
+    const code = normalized(day.pairingCode || day.type);
+    const window = publishedRestWindowOf(day.publishedRestWindow, code);
+    if (!window?.end || !/^\d{2}:\d{2}\(\+1\)$/.test(window.end)) continue;
+    const end = window.end.slice(0, 5);
+    if (end > window.start) continue;
+    const date = new Date(Date.parse(from + 'T12:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+    if (claims.has(date)) continue;
+    const publishedDay = { date: date.split('-').reverse().join('/'), type: String(day.type || 'DO'), pairingCode: code, base: typeof day.base === 'string' ? day.base : undefined };
+    const marker: RosterRestContinuationRow = {
+      id: event.id + ':rest-continuation:' + date, date, kind: 'rest', day: publishedDay,
+      origin: event.origin, destination: event.destination, title: code,
+      restContinuation: { sourceDate: from, start: window.start, end },
+      canonical: { kind: 'rest', date, publishedDay },
+    };
+    const list = candidates.get(date) || [];
+    // Do not choose between contradictory windows on the same date.
+    if (!list.some(item => JSON.stringify(item.restContinuation) === JSON.stringify(marker.restContinuation)
+        && item.day?.pairingCode === code)) list.push(marker);
+    candidates.set(date, list);
+  }
+  return [...events, ...[...candidates.values()].filter(items => items.length === 1).map(items => items[0])];
+}
+
 export function rosterCardPresentation(event: RosterPresentationEvent, displayedDay = eventDisplayIso(event) || '') {
   const category = classifyScheduleActivity(event), mode = rosterProgramMode(event);
   const nonOperational = ['rest', 'stay', 'journey-rest'].includes(mode), atBase = isBaseRest(event);
@@ -122,7 +165,8 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   const location = meaningful(event.destination || event.origin || published.base || day.base);
   const city = airportCity(location, '');
   const code = rosterPublishedCode(event);
-  const title = mode === 'rest' ? care?.label || 'Folga'
+  const restTitle = normalized(published.pairingCode || day.pairingCode) === 'DH' ? 'Folga Final de Ano' : care?.label || 'Folga';
+  const title = event.restContinuation ? `Continuação · ${restTitle}` : mode === 'rest' ? care?.label || restTitle
     : mode === 'journey-rest' ? atBase ? 'Descanso na base' : isJourneyRestScheduleActivity(event) ? 'Descanso entre jornadas' : 'Descanso'
     : mode === 'stay' ? `Pernoite${city ? ` · ${city}` : ''}`
     : mode === 'operating' || mode === 'extra' ? event.flightNumber || 'Voo' : code;
@@ -155,8 +199,12 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
     if (['estimated', 'absent', 'unknown'].includes(published.dutyReportSource || day.dutyReportSource)) start = '—';
     if (['estimated', 'absent', 'unknown'].includes(published.dutyDebriefSource || day.dutyDebriefSource)) end = '—';
   }
-  const restWindow = mode === 'rest' ? published.publishedRestWindow || day.publishedRestWindow : null;
-  if (restWindow) { start = sourceClock(restWindow.start); end = restWindow.end ? sourceClock(restWindow.end) : '—'; }
+  const restWindow = mode === 'rest' ? published.publishedRestWindow || day.publishedRestWindow
+    || publishedRestWindowInRow(published.rawText || day.rawText, published.pairingCode || day.pairingCode || published.type || day.type) : null;
+  // The day suffix is printed evidence, so it becomes the date label instead of being checked against the all-day bounds.
+  const restDays = Number(/\(\+(\d)\)$/.exec(restWindow?.end || '')?.[1] || 0);
+  if (restWindow) { start = sourceClock(restWindow.start); end = restWindow.end ? sourceClock(restWindow.end.replace(/\(\+\d\)$/, '')) : '—'; }
+  if (event.restContinuation) { start = event.restContinuation.start; end = event.restContinuation.end; }
   if (isJourneyRestScheduleActivity(event)) {
     const proven = Number.isFinite(event.canonical?.restMinutes) && event.canonical!.restMinutes > 0;
     start = proven ? instantClock(event.canonical?.startDateTime, zone) || '—' : '—';
@@ -164,15 +212,17 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   }
   const startBoundary = clockBoundary(event.canonical?.startDateTime, start, displayedDay, zone);
   const endBoundary = clockBoundary(event.canonical?.endDateTime, end, displayedDay, zone);
-  const startDate = startBoundary.label, endDate = endBoundary.label;
+  const startDate = event.restContinuation ? event.restContinuation.sourceDate.split('-').reverse().join('/') : startBoundary.label, endDate = restDays ? restDays === 1 ? 'dia seguinte' : `${restDays} dias depois` : endBoundary.label;
   const startDay = rosterInstantIso(event.canonical?.startDateTime || '', zone), endDay = rosterInstantIso(event.canonical?.endDateTime || '', zone);
   const datesUnconfirmed = startBoundary.unconfirmed || endBoundary.unconfirmed || Boolean((event.canonical?.isNextDay || published.isNextDay || day.isNextDay) && (!startDay || !endDay));
   const presentation = !nonOperational && (flight || Boolean(clockParts(start))) && event.canonical?.showPresentation !== false && event.presentation !== 'Conexão/Solo' && clockParts(String(event.presentation || ''))
     && !sameSourceClock(sourceClock(event.presentation), start) ? sourceClock(event.presentation) : '';
   const context = nonOperational ? location : event.origin && event.destination && event.origin !== event.destination ? `${event.origin} → ${event.destination}` : meaningful(event.origin || event.destination);
   const hotel = mode === 'stay' ? meaningful(event.hotel || published.hotel || day.hotel) : '';
-  const note = atBase ? 'Intervalo inferido entre jornadas na base. Não é folga publicada.'
+  const note = event.restContinuation ? 'Continuação da mesma folga publicada, não uma nova folga.' : atBase ? 'Intervalo inferido entre jornadas na base. Não é folga publicada.'
+    : mode === 'stay' && isJourneyRestScheduleActivity(event) ? 'Pernoite inferido entre jornadas fora da base. Não confirma hotel nem descanso regulamentar.'
     : isJourneyRestScheduleActivity(event) ? 'Intervalo entre jornadas, não operacional. Não certifica descanso regulamentar.'
+    : mode === 'journey-rest' && (published.continuityInferred || day.continuityInferred) ? 'Intervalo inferido entre jornadas. A escala não diz se este aeroporto é a base.'
     : mode === 'stay' && (published.continuityInferred || day.continuityInferred) ? 'Pernoite inferido por continuidade entre jornadas.'
     : mode === 'rest' ? 'Dia preservado conforme a escala publicada.' : '';
   // Only an exact same-day summary generated by Home can repeat the visible clocks.
@@ -208,10 +258,13 @@ function stableData(value: any): any {
 }
 /** Exact in-memory semantic signature; never persisted or sent. */
 export function rosterSourceSignature(events: readonly RosterPresentationEvent[]) { return JSON.stringify(stableData(events)); }
+/** Same change detection for memo keys inside one component. Native serialization only: the sorted signature is too slow to run on every render. */
+export function rosterMemoSignature(events: readonly RosterPresentationEvent[]) { return JSON.stringify(events); }
 export function rosterOccurrenceCounts(events: readonly RosterPresentationEvent[]) {
   const counts = Object.fromEntries(rosterModes.map(mode => [mode, 0])) as Record<RosterMode, number>;
   const seen = new Set<string>(); let total = 0;
   for (const event of events) {
+    if (event.restContinuation) continue;
     const mode = rosterProgramMode(event);
     const canonicalId = typeof event.canonical?.id === 'string' ? event.canonical.id.trim() : '';
     const proof = canonicalId ? JSON.stringify([canonicalId, stableData(event.canonical), mode]) : null;

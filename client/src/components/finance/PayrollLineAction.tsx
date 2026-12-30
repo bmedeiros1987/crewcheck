@@ -1,6 +1,7 @@
 import {useId,useState,type FormEvent} from 'react';
 import {Star} from 'lucide-react';
 import {CHIEF_MONTHS_SETTING,parseChiefMonths,withChiefMonth} from '@/lib/chiefGratification';
+import {isCabinChief} from '@/lib/cabinFunction';
 import {readFinancialSetting,writeFinancialSetting} from '@/lib/financialSettingStore';
 import {BASE_PAY_SETTING,FIXED_ADDITIONS_SETTING,parseReais} from '@/lib/personalFixedPay';
 import type {PaymentLineAction} from '@/lib/nextFinancialPayment';
@@ -29,7 +30,7 @@ function AmountForm({kind}:{kind:keyof typeof FIELDS}){
 function ChiefMonth({month,markable,openFlights}:{month:string;markable:boolean;openFlights:()=>void}){
  const [failed,setFailed]=useState(false),raw=readFinancialSetting(CHIEF_MONTHS_SETTING),chosen=parseChiefMonths(raw).includes(month);
  return <div className="cc-payroll-line-action cc-chief-bar">
-  {markable&&<button type="button" className="cc-chief-toggle" aria-pressed={chosen} onClick={()=>setFailed(!writeFinancialSetting(CHIEF_MONTHS_SETTING,withChiefMonth(raw,month,!chosen)))}><Star size={16} aria-hidden="true"/> Sou chefe em {month.slice(5)}/{month.slice(0,4)}</button>}
+  {markable&&!isCabinChief()&&<button type="button" className="cc-chief-toggle" aria-pressed={chosen} onClick={()=>setFailed(!writeFinancialSetting(CHIEF_MONTHS_SETTING,withChiefMonth(raw,month,!chosen)))}><Star size={16} aria-hidden="true"/> Sou chefe em {month.slice(5)}/{month.slice(0,4)}</button>}
   <button type="button" className="cc-chief-toggle" onClick={openFlights}>Escolher voo a voo</button>
   {failed&&<small role="alert">Não foi possível salvar nesta conta.</small>}
  </div>;

@@ -13,7 +13,7 @@ export function watchGateNote(info: NextFlightGateInfo): string {
   const at = (label: string, epochMs: number) => clockAt(epochMs) ? `${label} ${clockAt(epochMs)}` : '';
   if (info.gateSource === 'manual') return fit(['Informado por você', at('às', info.updatedAtEpochMs)].filter(Boolean).join(' · '), 64);
   if (info.gateSource === 'radar') return fit(['Fonte operacional', at('recebido', info.radarUpdatedAtEpochMs)].filter(Boolean).join(' · '), 64);
-  if (info.gateSource === 'reported') return fit([`Informado por ${info.reportedProvider || 'fonte operacional'}`, 'a confirmar', at('recebido', info.radarUpdatedAtEpochMs)].filter(Boolean).join(' · '), 64);
+  if (info.gateSource === 'reported') return fit([`Informado por ${info.reportedProvider || 'fonte operacional'}`, 'a confirmar', info.reportedCached === true ? 'cache' : '', at('recebido', info.radarUpdatedAtEpochMs)].filter(Boolean).join(' · '), 64);
   return '';
 }
 

@@ -14,8 +14,10 @@ on:
       - 'client/src/lib/regulationAutomaticScenario.ts'
       - 'scripts/regression-home-duty-summary.mjs'
       - 'scripts/regression-duty-delay.mjs'
+      - 'scripts/regression-radar-departure-evidence.mjs'
       - 'scripts/regression-duty-delay-browser.mjs'
       - 'client/src/lib/dutyDelay.ts'
+      - 'client/src/lib/dutyDelaySources.ts'
       - 'client/src/lib/useDutyMarginPulse.ts'
       - 'client/src/lib/useDutyInputs.ts'
       - 'client/src/components/regulation/RegulationAutomaticView.tsx'
@@ -39,6 +41,9 @@ on:
       - 'client/src/pages/Home.tsx'
       - 'client/src/lib/authClient.ts'
       - 'shared/gate-query-day.mjs'
+      - 'shared/radar-field-evidence.mjs'
+      - 'server/cirium-flex-radar.mjs'
+      - 'server/radar-sequential.mjs'
       - 'scripts/fixtures/owned-radar-http.mjs'
       - 'server.mjs'
       - 'server/radar-attempt-diagnostics.mjs'
@@ -71,6 +76,7 @@ jobs:
           node scripts/regression-release-not-duration.mjs
           node scripts/regression-home-duty-summary.mjs
           node scripts/regression-duty-delay.mjs
+          node scripts/regression-radar-departure-evidence.mjs
       - run: SOURCE_VERSION=$(git rev-parse HEAD) npm run build
       - run: npm run check
       - name: Compare prepared contract and preserve formal authority
@@ -82,6 +88,7 @@ jobs:
           node scripts/regression-release-not-duration.mjs
           node scripts/regression-home-duty-summary.mjs
           node scripts/regression-duty-delay.mjs
+          node scripts/regression-radar-departure-evidence.mjs
           node scripts/regression-owned-radar-supervisor.cjs
           node scripts/regression-home-history-session.mjs
           node scripts/regression-saved-roster-retry-session.mjs

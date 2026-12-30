@@ -40,11 +40,19 @@ try {
       contents: `export { saveRosterAnalysis, openRosterDisplayWindow } from ${lib('databaseClient.ts')};
         export { homeOperationalRoster } from ${lib('homeOperationalRoster.ts')};
         export { buildCanonicalRosterEvents } from ${lib('canonicalRoster.ts')};
-        export { selectNextFlight } from ${lib('nextFlightGate.ts')};`,
+        export { selectNextFlight } from ${lib('nextFlightGate.ts')};
+        export { parseCrewRosterReportRows } from ${lib('pdfParser.ts')};
+        export { addPublishedRestContinuations, rosterCardPresentation, rosterOccurrenceCounts } from ${lib('rosterPresentation.ts')};`,
       resolveDir: root,
     },
     bundle: true, platform: 'node', format: 'esm', outfile: path.join(outDir, 'actual.mjs'), logLevel: 'silent',
     define: { 'import.meta.env': '{}' },
+    plugins: [{ name: 'roster-fixture-entry', setup(build) {
+      build.onResolve({filter: /pdf\.worker\.min\.mjs\?url$/}, () => ({path:'worker', namespace:'fixture-worker'}));
+      build.onLoad({filter: /.*/, namespace:'fixture-worker'}, () => ({contents: "export default ''"}));
+      build.onLoad({filter: /\/pdfParser\.ts$/}, args => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport { parseCrewRosterReportRows };', loader: 'ts' }));
+    }}],
+
     alias: { '@': path.join(root, 'client/src'), '@shared': path.join(root, 'shared') },
   });
 
@@ -114,6 +122,65 @@ try {
   clock += 60_000;
   assert.equal((await screens(january)).home, 'FEB200', 'sem data de importação confiável, vale o mês da data');
 
+  // The next report can start on day 4 and print a date-less <== rest for
+  // the previous day; the date is only recoverable with agreeing anchors.
+  const reportRows = (rest, next = '<== Tue LA9001/040133/ 13:30 LA9001 OP BSB 14:25 FLN 16:40 00:00 00:00 321') => {
+    const lines = ['Roster Report 04-Jan-2033 to 31-Jan-2033 SYNTHETIC OWNER | 900001 | JJCC320 BSB CCM',
+      rest, next, 'JJCC320-P',
+      ...Array.from({length: 8}, (_, i) => `${String(i+7).padStart(2,'0')}-Jan-2033 DO BSB 07:45 BSB 07:44(+1) 00:00 00:00`), 'LEGEND', 'DO Day off'];
+    return lines.map((text, i) => ({ page: 1, key: 760-i*20, text, items: [{str:text, x:80, y:760-i*20, page:1, width:20}]}));
+  };
+  const report = (rest, next) => {
+    const rows = reportRows(rest, next);
+    return app.parseCrewRosterReportRows(rows, rows.map(r=>r.text).join('\n'));
+  };
+  const januaryReport = report('<== Mon DO BSB 11:15 BSB 11:14(+1) 00:00 00:00');
+  const january3 = januaryReport.days.filter(day=>day.date==='03/01/2033');
+  assert.equal(january3.length, 1, 'leading published rest must not disappear');
+  assert.equal(january3[0].pairingCode, 'DO');
+  assert.deepEqual(january3[0].publishedRestWindow, {start:'11:15',end:'11:14(+1)'});
+  assert(!report('<== Mon DH GRU 11:15 GRU 11:14(+1) 00:00 00:00').days.some(day=>day.date==='03/01/2033'), 'a foreign station cannot become the base by inference');
+  assert(!report('<== Sun DO BSB 11:15 BSB 11:14(+1) 00:00 00:00').days.some(day=>day.date==='03/01/2033'), 'weekday mismatch is not proof');
+  assert(!report('<== Mon DO BSB 11:15 BSB 11:14(+1) 00:00 00:00','<== Tue LA9001/050133/ 13:30 LA9001 OP BSB 14:25 FLN 16:40 00:00 00:00 321').days.some(day=>day.date==='03/01/2033'), 'pairing mismatch is not proof');
+
+  // The window is not the active PDF: a newer report beginning on day 6 must
+  // not cause normalize/buildCanonicalRosterEvents to discard confirmed days
+  // from the previous publication (even before its three-day grace).
+  reset();
+  const december = {...publication(12,[code('31/12/2032','DO'),code('01/01/2033','DH'),code('02/01/2033','DO'),code('03/01/2033','DO'),flight('04/01/2033','LA9004')]),year:2032};
+  const newJanuary = {...publication(1,[flight('04/01/2033','LA9005'),code('06/01/2033','DO')]),rawText:'Roster Report 06-Jan-2033 to 31-Jan-2033'};
+  await importPdf(december); await importPdf(newJanuary);
+  const windowRoster = await app.openRosterDisplayWindow(newJanuary);
+  const canonical = app.buildCanonicalRosterEvents(windowRoster);
+  for (const iso of ['2032-12-31','2033-01-01','2033-01-02','2033-01-03']) assert(canonical.some(e=>e.date===iso || e.publishedDay.date===iso.split('-').reverse().join('/')), 'keep independently published date '+iso);
+  assert.equal(canonical.filter(e=>e.kind==='flight'&&e.publishedDay.date==='04/01/2033').map(e=>e.flightNumber).join(','),'LA9005','new import owns conflicting whole date');
+  assert(!app.buildCanonicalRosterEvents(newJanuary).some(e=>e.publishedDay.date==='01/01/2033'),'single-publication path is unchanged');
+  assert(!app.buildCanonicalRosterEvents(JSON.parse(JSON.stringify(windowRoster))).some(e=>e.publishedDay.date==='01/01/2033'),'serialized data cannot claim the trusted window marker');
+  // AIMS can print only the end of a rest on the next date. That is a visible
+  // continuation, NOT a second day counted, and cannot contradict a new row.
+  const restDay = {...code('01/01/2033','DO'),pairingCode:'DH',publishedRestWindow:{start:'11:48',end:'11:47(+1)'}};
+  const sourceEvent = {id:'published-rest',kind:'rest',day:restDay,canonical:{kind:'rest',date:'2033-01-01',publishedDay:restDay},origin:'BSB',destination:'BSB'};
+  const extended = app.addPublishedRestContinuations([sourceEvent]);
+  assert.equal(extended.length,2);
+  const continuation = extended[1];
+  assert.equal(continuation.canonical.date,'2033-01-02');
+  assert.equal(continuation.restContinuation.end,'11:47');
+  const shown = app.rosterCardPresentation(continuation);
+  assert.match(shown.title,/Continuação/);
+  assert.equal(shown.start,'11:48'); assert.equal(shown.end,'11:47'); assert.equal(shown.startDate,'01/01/2033');
+  assert.equal(app.rosterOccurrenceCounts(extended).total,1,'not a second day off');
+  assert.equal(app.addPublishedRestContinuations(extended).length,2,'no duplicate on re-render');
+  const nextDay = {id:'new-real-duty',kind:'flight',day:flight('02/01/2033','LA9123'),canonical:{kind:'flight',date:'2033-01-02',publishedDay:flight('02/01/2033','LA9123')}};
+  assert.equal(app.addPublishedRestContinuations([sourceEvent,nextDay]).length,2,'a new publication on the same date wins');
+  const unknownEnd = {...sourceEvent,day:{...restDay,publishedRestWindow:{start:'11:48',end:null}},canonical:{kind:'rest',date:'2033-01-01',publishedDay:{...restDay,publishedRestWindow:{start:'11:48',end:null}}}};
+  assert.equal(app.addPublishedRestContinuations([unknownEnd]).length,1,'no end evidence: no fabricated continuation');
+  reset();
+  const earlier = {...december,days:[restDay]};
+  const changed = {...newJanuary,days:[{...restDay,publishedRestWindow:{start:'12:15',end:'12:14(+1)'}}]};
+  await importPdf(earlier); await importPdf(changed);
+  const newerWindow = await app.openRosterDisplayWindow(changed);
+  assert.deepEqual(newerWindow.days.filter(d=>d.date==='01/01/2033').map(d=>d.publishedRestWindow), [{start:'12:15',end:'12:14(+1)'}],'changed rest time is kept from the latest import');
+  assert.equal(app.addPublishedRestContinuations([sourceEvent,{...sourceEvent,id:'conflict',canonical:{...sourceEvent.canonical,publishedDay:{...restDay,publishedRestWindow:{start:'11:49',end:'11:46(+1)'}}}}]).length,2,'conflicting windows: no guess');
   console.log('PASS last imported roster wins on HOME and calendar: both orders, reimport, vacation, account/crew isolation, undated snapshot');
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });

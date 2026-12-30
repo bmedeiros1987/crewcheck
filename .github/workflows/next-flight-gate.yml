@@ -7,7 +7,19 @@ on:
       - 'scripts/ci/test-browser-mirror-coverage.py'
       - 'server.mjs'
       - 'server/radar-attempt-diagnostics.mjs'
+      - 'server/radar-quota.mjs'
+      - 'server/oag-radar.mjs'
+      - 'server/oag-airlabs-sequence.mjs'
+      - 'server/oag-radar-route.mjs'
+      - 'scripts/regression-oag-radar-wiring.mjs'
+      - 'scripts/regression-oag-airlabs-sequence.mjs'
+      - 'scripts/regression-oag-reserve-key.mjs'
+      - 'scripts/regression-radar-quota.mjs'
       - 'scripts/regression-radar-attempt-diagnostics.mjs'
+      - 'scripts/regression-admin-radar-diagnostics.mjs'
+      - 'scripts/regression-radar-prepared-http.mjs'
+      - 'scripts/v1424/apply.mjs'
+      - 'client/src/lib/radarAdminDiagnostics.ts'
       - 'scripts/regression-radar-provider-cooldown.mjs'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckWatchPublisher.java'
       - 'server/gate-source-update.mjs'
@@ -79,11 +91,23 @@ jobs:
       - name: Simulated contract in three timezones (no network, no credentials)
         run: |
           TZ=UTC node scripts/regression-radar-provider-cooldown.mjs
+          node scripts/regression-admin-radar-diagnostics.mjs
           TZ=UTC node scripts/regression-radar-attempt-diagnostics.mjs
           TZ=America/Sao_Paulo node scripts/regression-radar-provider-cooldown.mjs
           TZ=America/Sao_Paulo node scripts/regression-radar-attempt-diagnostics.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-provider-cooldown.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-attempt-diagnostics.mjs
+          TZ=UTC node scripts/regression-oag-airlabs-sequence.mjs
+          TZ=UTC node scripts/regression-oag-radar-wiring.mjs
+          TZ=America/Sao_Paulo node scripts/regression-oag-airlabs-sequence.mjs
+          TZ=America/Sao_Paulo node scripts/regression-oag-radar-wiring.mjs
+          TZ=Pacific/Auckland node scripts/regression-oag-airlabs-sequence.mjs
+          TZ=Pacific/Auckland node scripts/regression-oag-radar-wiring.mjs
+          TZ=UTC node scripts/regression-oag-reserve-key.mjs
+          TZ=America/Sao_Paulo node scripts/regression-oag-reserve-key.mjs
+          TZ=Pacific/Auckland node scripts/regression-oag-reserve-key.mjs
+          TZ=UTC node scripts/regression-radar-quota.mjs
+          TZ=Pacific/Auckland node scripts/regression-radar-quota.mjs
           TZ=UTC node scripts/regression-radar-provider-provenance.mjs
           TZ=America/Sao_Paulo node scripts/regression-radar-provider-provenance.mjs
           TZ=Pacific/Auckland node scripts/regression-radar-provider-provenance.mjs
@@ -129,6 +153,8 @@ jobs:
       - name: Verify actual prepared Radar handoff, civil date and safe notices
         run: |
           node scripts/v139/apply.mjs
+          node scripts/p1-concierge-journey/compile.mjs
+          node scripts/regression-radar-prepared-http.mjs
           TZ=UTC node scripts/regression-radar-provider-cooldown.mjs
           TZ=UTC node scripts/regression-radar-attempt-diagnostics.mjs
           TZ=America/Sao_Paulo node scripts/regression-radar-provider-cooldown.mjs

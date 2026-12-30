@@ -7,7 +7,11 @@ The web version is independent of Android store version codes. Increment all app
 before each new upload; codes are unique across phone and Wear because they share a package.
 Known floors are a conservative snapshot, not a substitute for live Play validation.
 The shared-package floor 144163 records the read-only Play Console inventory on 26 December 2026 (83 bundles, highest listed code 144163): Wear 144163 is active in internal testing, mobile 144162 is approved but not published, and mobile 144159 belongs to an existing open-test draft. Mobile internal 144158 remains active with an unnamed draft. Production 140319 remains live.
-This is an observed lower bound, not a reservation; recheck the complete package inventory and every affected track before submission.
+A read-only operator recheck on 30 December 2026 at 13:59 BRT confirmed production 140319,
+mobile internal 144158, old approved mobile 144162, and highest observed Wear code 144163.
+Do not publish the old approved 144162 or overwrite existing drafts.
+This remains an observed lower bound, not a reservation; recheck the complete package
+inventory and every affected track immediately before any upload or submission.
 Historical candidate 144157 and the uncertain 144156 draft remain historical evidence;
 this preparation does not resolve or replace any existing draft.
 
@@ -24,7 +28,7 @@ retain their existing shared application ID and signing key for Data Layer compa
 ## Provisional build-only preparation
 
 Mobile 144166 and Wear 144167 are distinct provisional build codes above that observed
-shared-package floor. The intervening 144164/144165 codes are intentionally skipped to avoid confusing earlier local QA artifacts with this build. Neither code is reserved in Play. Watch face 144112
+shared-package floor. The intervening 144164/144165 codes are intentionally skipped to avoid confusing earlier local QA artifacts with this build. Neither code is confirmed free or reserved in Play. Watch face 144112
 and its package policy are unchanged; its current Play maximum has not been verified.
 No Watch Face upload or new code is selected by this change.
 

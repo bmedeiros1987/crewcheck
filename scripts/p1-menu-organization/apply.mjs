@@ -36,7 +36,7 @@ if(!source.includes("from '@/lib/menuUsagePreference'")) {
     setView(item.view as ZeroView);close();requestAnimationFrame(()=>window.dispatchEvent(new Event('crewcheck:menu-setting-focus')));
   };
   const jump = (v: ZeroView)`);
- replace('        <p className="cc-menu-status"', `        <MenuPersonalization catalog={allMenuItems.map(([id,label])=>({id,label}))} onChange={()=>setMenuFavorites(readMenuFavorites(localStorage,accountId,MENU_5S_ALLOWED_IDS))}/>
+ replace('        <p className="cc-menu-status"', `        <MenuPersonalization catalog={allMenuItems.map(([id,label])=>({id,label}))} onChange={()=>setMenuFavorites(readMenuFavorites(localStorage,accountId,MENU_5S_ALLOWED_IDS))} onLayoutSaved={()=>jump('cockpit')}/>
         {nestedResults.length > 0 && <section className="cc-menu-nested-results" aria-label="Configurações encontradas"><h3>Dentro dos menus</h3>{nestedResults.map(item=><button type="button" key={item.id} data-sharing-target={item.view === 'community' ? 'true' : undefined} onClick={()=>jumpNested(item)}><Settings aria-hidden="true"/><span><strong>{item.label}</strong><small>{item.path}</small></span><ChevronRight aria-hidden="true"/></button>)}</section>}
         <p className="cc-menu-status"`);
  replace('<span className="cc-menu-favorite-glyph" aria-hidden="true">★</span>', `<span className="cc-menu-favorite-glyph" aria-hidden="true">{menuFavorites.includes(v) ? '★' : '☆'}</span>`);
@@ -48,7 +48,7 @@ if(!source.includes("from '@/lib/menuUsagePreference'")) {
     const favorites = suggestedMenuShortcuts(window.localStorage, accountId, allowedIds.filter(id => id !== 'cockpit'));
     if (suggested.includes('cockpit') && favorites.length < suggested.length) favorites.push(...['regulation','concierge','weather','salary','perdiem'].filter(id => !favorites.includes(id)).slice(0, 1));`);
  // Home request opens the existing editor inside Menu, no parallel preference storage.
- replace("    const open = () => setDrawer(true);", "    const open = (event?: Event) => { setDrawer(true); if ((event as CustomEvent)?.detail?.personalize) requestAnimationFrame(() => { const editor=document.getElementById('cc-menu-personalization') as HTMLDetailsElement | null; if(editor){ editor.open=true; editor.scrollIntoView({block:'start'}); editor.querySelector<HTMLElement>('summary')?.focus(); } }); };");
+ replace("    const open = () => setDrawer(true);", "    const open = (event?: Event) => { setDrawer(true); if ((event as CustomEvent)?.detail?.personalize) { let frames=0; const reveal=() => { const editor=document.getElementById('cc-menu-personalization') as HTMLDetailsElement | null; if(!editor){ if(frames++<60) requestAnimationFrame(reveal); return; } editor.open=true; editor.scrollIntoView({block:'start'}); editor.querySelector<HTMLElement>('summary')?.focus(); }; requestAnimationFrame(reveal); } };");
  // Explicit nested destinations are presentation anchors around existing controls.
  const labels = {'theme':'Modo claro premium','pulse':'CrewCheck Pulse','wakeup-phone':'Telefone do despertador','virtual-base':'Base virtual','telegram':'Notificações via Telegram'};
  for(const [id,label] of Object.entries(labels)) {
@@ -59,7 +59,7 @@ if(!source.includes("from '@/lib/menuUsagePreference'")) {
  }
  replace('<section className="cc-location-settings">','<section id="cc-setting-location" tabIndex={-1} className="cc-location-settings">');
  replace('function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; actions: QuickActions }) {', `function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; actions: QuickActions }) {
-  useEffect(() => { const focusSetting=()=>{ const context=consumePendingNavigationContext('settings'); if(context?.sourceView !== 'menu-search' || !['theme','location','pulse','wakeup-phone','virtual-base','telegram'].includes(context.programId || '')) return; requestAnimationFrame(() => { const target=document.getElementById('cc-setting-'+context.programId); target?.scrollIntoView({block:'center'}); target?.focus({preventScroll:true}); }); };focusSetting();window.addEventListener('crewcheck:menu-setting-focus',focusSetting);return()=>window.removeEventListener('crewcheck:menu-setting-focus',focusSetting); }, []);`);
+  useEffect(() => { const focusSetting=()=>{ const context=consumePendingNavigationContext('settings'); if(context?.sourceView !== 'menu-search' || !['cabin-function','theme','location','pulse','wakeup-phone','virtual-base','telegram'].includes(context.programId || '')) return; requestAnimationFrame(() => { const target=document.getElementById('cc-setting-'+context.programId); target?.scrollIntoView({block:'center'}); target?.focus({preventScroll:true}); }); };focusSetting();window.addEventListener('crewcheck:menu-setting-focus',focusSetting);return()=>window.removeEventListener('crewcheck:menu-setting-focus',focusSetting); }, []);`);
 }
 fs.writeFileSync(path,source);
 console.log('[menu-organization] account-local usage, shared preferences, nested setting destinations');

@@ -4,14 +4,17 @@ import { consolidateComplianceAlerts } from './complianceAlertConsolidation';
 import { buildComplianceChecks, type ComplianceCheck } from './complianceChecks';
 import { countMissingEmbeddedFormalDoIntervals as embeddedDaysOff } from './embeddedFormalDaysOff';
 import { minimumRestMinutes } from '../../../shared/minimumRest.mjs';
-import { hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
-import { buildNightMonitor, type NightMonitor } from './nightMonitor';
+import { civilClock, civilDate, hoursAndMinutes, monthWeekendOff, monthWorkMinutes, provenWork, singleDaysOffAboveLimit, weeksAboveLimit } from './crewWorkLimits';
+import { reviewDayOffStarts, type DayOffStartReview } from './dayOffStart';
+import { buildNightMonitor, looksLikeExtraReturn, type NightDutyLimit, type NightMonitor } from './nightMonitor';
 import { pendingFlightRoleDates, FLIGHT_ROLE_PENDING_MESSAGE } from './flightRoleEvidence';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
 import { getActRulesForProfile, getLegalProfile, type CrewRoleSelection, type LegalProfileSummary } from './actRules';
 import { getRosterCodeDefinition } from './rosterCodes';
-import { buildCanonicalRosterEvents } from './canonicalRoster';
+import { buildCanonicalRosterEvents, type CanonicalRosterEvent } from './canonicalRoster';
 import { measureCanonicalDuty } from './canonicalDutyMeasurement';
+import { daysOffPendingNote, daysOffText, monthDaysOffCoverage, type DayOffKind } from './monthDaysOff';
+import { dayClockProven, printedGapProven, withRosterClockBasis } from './rosterClockBasis';
 import {
   // Importado sob alias de propósito: no estado preparado, o passo v14.3.95
   // injeta dentro de `analyzeCompliance` um `const competenceKey` que é uma
@@ -72,6 +75,14 @@ export interface Metrics {
   totalDutyHours: number | null;
   maxDutyHoursMonth: number;
   totalDaysOff: number;
+  /** Parte de `totalDaysOff` lida na escala anterior: dias do começo do mês que a escala ativa não traz. */
+  daysOffFromPreviousRoster?: number;
+  /** Parte de `totalDaysOff` que é DH (folga de fim de ano), sem prova de que conta para o mínimo da ACT. */
+  daysOffYearEnd?: number;
+  /** Dias do mês sem registro em nenhuma das escalas lidas: com eles, `totalDaysOff` é parcial. */
+  daysOffMissingDates?: string[];
+  /** Dias em que as leituras da escala anterior discordam; ficam fora de `totalDaysOff`. */
+  daysOffConflictingDates?: string[];
   minDaysOffRequired: number;
   totalStandby: number;
   maxStandbyMonth: number;
@@ -164,6 +175,26 @@ export function analyzeNightMonitor(roster: CrewRoster): NightMonitor & { legalR
   const events = buildCanonicalRosterEvents(roster);
   const sequence = publishedNightJourneySequence(events, isActiveDuty, nightOps.resetAfterFreeHours, hasMadrugadaDuty);
   return { ...buildNightMonitor(sequence, events, nightOps, roster.base), legalReference: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}` };
+}
+
+/**
+ * Passar da meia-noite nesta jornada seria uma madrugada acima do limite? Reconta a escala, com os mesmos
+ * critérios do painel, como se a jornada chegasse a 00:00 do dia seguinte à apresentação.
+ */
+export function nightLimitForJourney(events: readonly CanonicalRosterEvent[], journeyId: string, nextMidnight: number, profile?: LegalProfileSummary | null): NightDutyLimit | null {
+  const flights = events.filter(event => event.journeyId === journeyId && event.kind === 'flight');
+  const last = flights.reduce<CanonicalRosterEvent | null>((latest, event) => !latest || Date.parse(event.endDateTime) > Date.parse(latest.endDateTime) ? event : latest, null);
+  if (!last || !Number.isFinite(Date.parse(last.endDateTime))) return null;
+  const { nightOps } = getActRulesForProfile(profile || { role: 'cabin' } as LegalProfileSummary);
+  const reach = new Date(Math.max(Date.parse(last.endDateTime), nextMidnight + 60_000)).toISOString();
+  const base = last.publishedDay.base;
+  const supposed = events.map(event => event === last ? { ...event, endDateTime: reach } : event);
+  const monitor = buildNightMonitor(publishedNightJourneySequence(supposed, isActiveDuty, nightOps.resetAfterFreeHours, hasMadrugadaDuty), supposed, nightOps, base);
+  const position = (nights: { journeyId: string }[]) => nights.findIndex(night => night.journeyId === journeyId) + 1;
+  const inRow = Math.max(0, ...monitor.runs.map(position)), inWindow = Math.max(0, ...monitor.windows.map(window => position(window.nights)));
+  const allowedExtra = inRow === nightOps.maxConsecutive + 1 && looksLikeExtraReturn(flights, base);
+  const streak = inRow > nightOps.maxConsecutive && !allowedExtra ? inRow : null, window = inWindow > nightOps.maxIn168h ? inWindow : null;
+  return streak || window ? { streak, window, operating: flights.some(event => String(event.leg?.workType || '').toUpperCase() !== 'PS') } : null;
 }
 
 export interface GymRecommendation {
@@ -539,6 +570,13 @@ export function getCanonicalWorkHoursTotal(roster: CrewRoster): number | null {
   for (const event of groups.values()) {
     const group = events.filter(candidate => candidate.journeyId === event.journeyId && candidate.kind === event.kind);
     const measurement = measureCanonicalDuty(events, event.id);
+    // Proven duration with unproven instants: it counts only when no reading of the clock can leave the month.
+    if (measurement?.state === 'available' && !(measurement.start && measurement.end)
+      && group.every(candidate => Date.parse(candidate.startDateTime) >= monthStart + 24 * 60 * 60_000 && Date.parse(candidate.endDateTime) < monthEnd - 24 * 60 * 60_000)) {
+      touched = true;
+      minutes += measurement.minutes!;
+      continue;
+    }
     if (measurement?.state !== 'available' || !measurement.start || !measurement.end) {
       // Missing boundaries can reach an adjacent competence; never silently
       // omit them because only the flight timestamps fall outside the month.
@@ -579,6 +617,11 @@ function isFormalDayOff(day: RosterDay): boolean {
   // Considera como folga formal qualquer código mapeado na base de siglas como DAY_OFF.
   // Isso inclui DOP/DOPR (período oposto), VC (férias) e demais folgas publicadas.
   return ['DO', 'DOF', 'DR'].includes(type) || definition?.category === 'DAY_OFF' || ['DOP', 'DOPR', 'VC', 'FOLGA'].includes(code);
+}
+
+function dayOffKind(day: RosterDay): DayOffKind {
+  if (!isFormalDayOff(day)) return null;
+  return getPrimaryRosterCode(day) === 'DH' ? 'year-end' : 'off';
 }
 
 function isRestExtension(day: RosterDay): boolean {
@@ -683,6 +726,8 @@ function getRestBetween(prev: RosterDay, next: RosterDay): number | null {
 /** Exact minutes: one decimal of an hour would turn 11h58 into 12h and hide a short rest. */
 function getRestMinutesBetween(prev: RosterDay, next: RosterDay): number | null {
   if (!prev.dutyDebrief || !next.dutyReport) return null;
+  // Relógios de fontes diferentes, ou sem fuso comprovado, não podem ser subtraídos.
+  if (!printedGapProven(prev, next)) return null;
 
   const prevDate = parseDate(prev.date);
   const nextDate = parseDate(next.date);
@@ -1127,6 +1172,27 @@ type TimingConfidence = {
   evidence: string;
 };
 
+const MAX_RELEASE_AFTER_ARRIVAL_MINUTES = 120;
+
+/**
+ * Jornada longa que começa e termina no mesmo dia, comprovada pelos horários publicados: uma só jornada,
+ * etapas ligadas e liberação logo após o último pouso. Fora disso, a duração alta ainda pode ser coluna trocada.
+ */
+function isProvenSameDayDuty(day: RosterDay): boolean {
+  const breakdown = getRegulatoryDutyBreakdown(day);
+  if (day.type !== 'VOO' || breakdown.mode !== 'canonico_publicado' || breakdown.dutyMinutes === null) return false;
+  const flights = buildCanonicalRosterEvents({ days: [day], year: Number(day.date.split('/')[2]), month: Number(day.date.split('/')[1]), base: day.base } as CrewRoster)
+    .filter(event => event.kind === 'flight');
+  // Todas as etapas publicadas precisam estar na jornada medida; nenhuma pode ter sido descartada ou separada.
+  if (flights.length !== day.legs.length || new Set(flights.map(event => event.journeyId)).size !== 1) return false;
+  const measured = measureCanonicalDuty(flights, flights[0].id);
+  const release = (Date.parse(measured?.end || '') - Date.parse(flights[flights.length - 1].endDateTime)) / 60_000;
+  if (!(release >= 0 && release <= MAX_RELEASE_AFTER_ARRIVAL_MINUTES)) return false;
+  // Mesmos sinais de blocos colados que o motor já usa para uma ou duas etapas.
+  const hours = breakdown.dutyMinutes / 60, airHours = getAirTravelHours(day);
+  return !(day.legs.length <= 2 && hours > 14 && airHours <= 7) && !(hours > 13 && airHours <= 8 && /\.\.\.|CONTINUA/i.test(String(day.rawText || '')));
+}
+
 function getDayTimingConfidence(day: RosterDay): TimingConfidence {
   const notes: string[] = [];
   const active = isActiveDuty(day);
@@ -1158,7 +1224,7 @@ function getDayTimingConfidence(day: RosterDay): TimingConfidence {
     if (report === null || debrief === null) notes.push('horário de apresentação ou corte inválido');
     if (dutyHours <= 0) notes.push('jornada calculada zerada/negativa para atividade operacional');
     if (dutyHours > 18) notes.push(`jornada calculada muito alta (${dutyHours.toFixed(1)}h), possível inversão de coluna/horário`);
-    if (dutyHours > 12 && !day.isNextDay && debrief !== null && report !== null && debrief > report && !/\(\+1\)/.test(raw)) {
+    if (dutyHours > 12 && !day.isNextDay && debrief !== null && report !== null && debrief > report && !/\(\+1\)/.test(raw) && !isProvenSameDayDuty(day)) {
       notes.push('jornada longa sem marcação clara de virada (+1); revisar leitura das colunas');
     }
   }
@@ -1424,6 +1490,8 @@ export function getPublishedDutyLimitReference(day: RosterDay, profile?: LegalPr
 
 export function getPublishedDutyLimitSummary(day: RosterDay, profile?: LegalProfileSummary | null): PublishedDutyLimitSummary | null {
   if (!day || day.type !== 'VOO') return null;
+  // A linha da Tabela B.1 depende da hora de início: sem relógio comprovado não há limite a afirmar.
+  if (!dayClockProven(day, 'start')) return null;
   const startTime = getFirstOperationalStart(day).time;
   const sectors = Math.max(1, day.legs?.length || 1);
   const limit = applyMostRestrictiveDutyLimit(getRbac117B1SimpleDutyLimit(startTime, sectors), profile);
@@ -1887,6 +1955,32 @@ function addWorkLimitAlerts(alerts: ComplianceAlert[], roster: CrewRoster, sorte
   });
 }
 
+/** Dias publicados em sequência até a véspera do dia 1º: sem eles, o começo do mês não está coberto. */
+function publishedDaysBefore(days: readonly RosterDay[], year: number, month: number): number {
+  const published = new Set(days.filter(day => !isEmptyCalendarDay(day)).map(day => day.date));
+  let count = 0;
+  while (published.has(formatDate(new Date(year, month - 1, -count)))) count++;
+  return count;
+}
+
+/** Folga que começa antes do fim da jornada ou do repouso, pelos horários impressos na mesma escala. */
+function addDayOffStartAlerts(alerts: ComplianceAlert[], review: DayOffStartReview, legalReference: string): void {
+  for (const { date, start, last, standby, restMinutes, insideMinutes, earlyMinutes } of review.early) {
+    const restEnd = last.end + restMinutes * 60_000, when = (instant: number) => `${civilDate(instant).slice(0, 5)} às ${civilClock(instant)}`;
+    const fact = insideMinutes
+      ? `A folga começa em ${when(start)}, mas ${standby ? 'o sobreaviso' : 'a jornada'} vai até ${when(last.end)}: ${hoursAndMinutes(insideMinutes)} dentro da folga.`
+      : `A folga começa em ${when(start)}, ${hoursAndMinutes(earlyMinutes)} antes do fim do repouso de ${hoursAndMinutes(restMinutes)}, em ${when(restEnd)}.`;
+    const title = insideMinutes ? `${standby ? 'Sobreaviso' : 'Jornada'} termina dentro da folga` : 'Folga começa antes do fim do repouso';
+    pushAlert(alerts, {
+      severity: 'warning', code: 'DAY_OFF_START', confidence: 'alta', classification: 'atencao',
+      title, description: fact, date,
+      details: 'Pela ACT, a folga começa sempre depois do repouso. O início pode ser adiado em até 4 horas; acima disso, a ACT prevê indenização, com exceções.',
+      legalReference,
+      explain: { headline: title, fact, programming: `${last.label ? `${last.label}, até ` : 'Jornada até '}${when(last.end)}`, rule: legalReference },
+    });
+  }
+}
+
 export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {
   let alerts: ComplianceAlert[] = [];
   const legalProfile = getLegalProfile(roster, roleSelection);
@@ -1903,6 +1997,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     maxNightOps168h: actRules.nightOps.maxIn168h,
     maxConsecutiveNightOps: actRules.nightOps.maxConsecutive,
   };
+  roster = withRosterClockBasis(roster);
   const sortedDays = sortDays(roster.days);
 
   if (legalProfile.confidence === 'baixa') {
@@ -2099,7 +2194,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
       const breakdown = getRegulatoryDutyBreakdown(day);
       const startForLimit = getFirstOperationalStart(day).time;
       const sectorsForLimit = Math.max(1, day.legs?.length || 1);
-      const b1Limit = applyMostRestrictiveDutyLimit(getRbac117B1SimpleDutyLimit(startForLimit, sectorsForLimit), legalProfile);
+      // A linha da tabela depende da hora de início, que precisa estar comprovada.
+      const b1Limit = dayClockProven(day, 'start') ? applyMostRestrictiveDutyLimit(getRbac117B1SimpleDutyLimit(startForLimit, sectorsForLimit), legalProfile) : null;
       // v11.1.91: regra padrão passa a usar a Tabela B.1 do RBAC 117 para tripulação mínima/simples.
       // Isso evita o erro de usar 16h como régua genérica; 16h só aparece com evidência de composta/revezamento/GRF/interrompida.
       if (breakdown.dutyMinutes !== null && b1Limit) {
@@ -2329,24 +2425,61 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   // jornada por programação, repouso real, reserva/sobreaviso com acionamento e
   // madrugada, evitando travar a confiança com totais mensais contaminados.
 
-  if (metrics.totalDaysOff < limits.minDaysOffFallback) {
+  // A escala ativa pode começar depois do dia 1º: as folgas desses dias vêm da escala anterior da mesma pessoa.
+  const daysOffCoverage = monthDaysOffCoverage(roster, regulatoryHistory, dayOffKind, isEmptyCalendarDay);
+  metrics.totalDaysOff += daysOffCoverage.carried.length;
+  metrics.daysOff += daysOffCoverage.carried.length;
+  metrics.restDays += daysOffCoverage.carried.length;
+  metrics.daysOffFromPreviousRoster = daysOffCoverage.carried.length;
+  metrics.daysOffMissingDates = daysOffCoverage.missing;
+  metrics.daysOffConflictingDates = daysOffCoverage.conflicting;
+  // A escala salva pode trazer a mesma folga em mais de uma linha; cada data vale uma. A folga embutida numa
+  // linha de voo não passa por aqui: ela é somada à parte e já sai sem repetição.
+  const activeMonthKey = `${roster.year}-${String(roster.month).padStart(2, '0')}`;
+  const activeDaysOff = sortedDays.filter(day => complianceDayMonthKey(day) === activeMonthKey && isFormalDayOff(day));
+  const repeatedDaysOff = activeDaysOff.length - new Set(activeDaysOff.map(day => day.date)).size;
+  metrics.totalDaysOff -= repeatedDaysOff;
+  metrics.daysOff -= repeatedDaysOff;
+  metrics.restDays -= repeatedDaysOff;
+  metrics.daysOffYearEnd = daysOffCoverage.carriedYearEnd.length
+    + new Set(activeDaysOff.filter(day => dayOffKind(day) === 'year-end').map(day => day.date)).size;
+  // Regular só com folgas comprovadas para a ACT (a DH não está). Falta de folga só quando nem a DH e os dias
+  // pendentes, todos de folga, chegariam ao mínimo. No meio-termo a contagem fica a confirmar.
+  const provenDaysOff = metrics.totalDaysOff - metrics.daysOffYearEnd;
+  const pendingDates = [...daysOffCoverage.missing, ...daysOffCoverage.conflicting];
+  const mostDaysOffPossible = metrics.totalDaysOff + pendingDates.length;
+  const daysOffFound = `${daysOffText(metrics.totalDaysOff, metrics.daysOffYearEnd)} folga(s) identificada(s)`;
+
+  if (mostDaysOffPossible < limits.minDaysOffFallback) {
     pushAlert(alerts, {
       severity: 'error',
       title: 'Quantidade mensal de folgas abaixo do patamar mínimo',
-      description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal: ${limits.minDaysOffRequired}; piso de exceção usado como crítico: ${limits.minDaysOffFallback}.`,
+      description: `${daysOffFound}. Parâmetro principal: ${limits.minDaysOffRequired}; piso de exceção usado como crítico: ${limits.minDaysOffFallback}.`,
       legalReference: actRules.daysOff.minimumLegalReference,
     });
-  } else if (metrics.totalDaysOff < limits.minDaysOffRequired) {
+  } else if (mostDaysOffPossible < limits.minDaysOffRequired) {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Quantidade mensal de folgas abaixo do parâmetro principal',
-      description: `${metrics.totalDaysOff} folga(s) identificada(s). Parâmetro principal usado pelo sistema: ${limits.minDaysOffRequired}.`,
+      description: `${daysOffFound}. Parâmetro principal usado pelo sistema: ${limits.minDaysOffRequired}.`,
       details: 'Pode haver redução para 9 em hipótese específica; confirmar ACT, enquadramento e proporcionalidade.',
+      legalReference: actRules.daysOff.minimumLegalReference,
+    });
+  } else if (provenDaysOff < limits.minDaysOffRequired) {
+    pushAlert(alerts, {
+      severity: 'warning',
+      code: 'DAYS_OFF_DATA_GAP',
+      title: pendingDates.length ? 'Contagem de folgas do mês incompleta' : 'Folgas do mês a confirmar',
+      description: `${daysOffFound}. ${daysOffPendingNote(metrics)}`,
+      details: 'Pendência de dados: não é irregularidade confirmada. Dia sem registro claro não é contado como folga nem como trabalho.',
+      confidence: 'media',
+      classification: 'dados_insuficientes',
+      actionable: false,
       legalReference: actRules.daysOff.minimumLegalReference,
     });
   }
 
-  if (metrics.totalDaysOff === 9) {
+  if (metrics.totalDaysOff === 9 && !metrics.daysOffYearEnd && !pendingDates.length) {
     pushAlert(alerts, {
       severity: 'warning',
       title: 'Escala publicada com 9 folgas — verificar adesão e indenização ACT',
@@ -2357,6 +2490,8 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
   }
 
   addWorkLimitAlerts(alerts, roster, sortedDays, actRules);
+  const dayOffStarts = reviewDayOffStarts(sortedDays, provenWork(buildCanonicalRosterEvents(roster)), Number(roster.year), Number(roster.month));
+  addDayOffStartAlerts(alerts, dayOffStarts, actRules.dayOffStart.legalReference);
 
   if (metrics.totalStandby > limits.maxStandbyMonth) {
     pushAlert(alerts, {
@@ -2477,7 +2612,7 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
 
   alerts = consolidateComplianceAlerts(alerts, {
     year: Number(roster.year), month: Number(roster.month), days: sortedDays,
-    daysOff: metrics.totalDaysOff, daysOffRequired: limits.minDaysOffRequired, daysOffFallback: limits.minDaysOffFallback,
+    daysOff: metrics.totalDaysOff, daysOffYearEnd: metrics.daysOffYearEnd, daysOffRequired: limits.minDaysOffRequired, daysOffFallback: limits.minDaysOffFallback,
     standbyCount: metrics.totalStandby, standbyLimit: limits.maxStandbyMonth,
   });
 
@@ -2489,9 +2624,9 @@ export function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSel
     metrics: { ...metrics, maxFlightHoursRolling28Days: rollingRolePending ? null : metrics.maxFlightHoursRolling28Days,
       maxFlightHoursRolling365Days: annualRolePending ? null : metrics.maxFlightHoursRolling365Days,
       flightHoursRolling365Complete: !annualRolePending && metrics.flightHoursRolling365Complete },
-    publishedDays: new Set(activeMonthDays.map(day => day.date)).size,
+    publishedDays: new Set(activeMonthDays.map(day => day.date)).size, previousDays: publishedDaysBefore(sortedDays, Number(roster.year), Number(roster.month)),
     flightDuties: activeMonthDays.filter(day => day.type === 'VOO').length,
-    standbys: availabilityCoverage(sortedDays.filter(isStandby)), reserves: availabilityCoverage(sortedDays.filter(isReserve)),
+    standbys: availabilityCoverage(sortedDays.filter(isStandby)), reserves: availabilityCoverage(sortedDays.filter(isReserve)), dayOffStarts,
   });
 
   const loadAnalysis = analyzeDayLoads(roster);

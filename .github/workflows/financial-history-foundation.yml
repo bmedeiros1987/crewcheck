@@ -86,6 +86,7 @@ on:
       - 'client/src/lib/rosterPublication*.ts'
       - 'scripts/regression-financial-changes-browser.mjs'
       - 'scripts/regression-financial-changes-home-compiled.mjs'
+      - 'scripts/regression-financial-home-consumers.mjs'
       - 'scripts/lib/roster-format-controls.cjs'
       - 'client/src/lib/financialHistoryPeriods.ts'
       - 'client/src/lib/nextFinancialPayment.ts'
@@ -102,6 +103,8 @@ on:
       - 'scripts/regression-payroll-payment-coverage.mjs'
       - 'scripts/regression-next-financial-payment.mjs'
       - 'scripts/regression-financial-payment-preview.cjs'
+      - 'scripts/regression-allowance-cycle-browser.cjs'
+      - 'scripts/regression-financial-theme-contrast-browser.mjs'
       - 'client/src/lib/financialComparisonPeriods.ts'
       - 'client/src/lib/salaryCalculationDiagnostic.ts'
       - 'client/src/lib/salaryActivityEvidence.ts'
@@ -434,7 +437,12 @@ jobs:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/financial-ui/package.json
         run: |
           node scripts/regression-financial-payment-preview.cjs
+          # Ubuntu 24.04 grants user namespaces to the packaged Chrome stable binary.
+          # Keep chromiumSandbox enabled; do not change the runner security policy.
+          PLAYWRIGHT_CHROMIUM_CHANNEL=chrome CREWCHECK_QA_SHA=$(git rev-parse HEAD) node scripts/regression-allowance-cycle-browser.cjs
+          node scripts/regression-financial-theme-contrast-browser.mjs
           node scripts/regression-financial-calculation-pending.mjs
+          node scripts/regression-financial-home-consumers.mjs
       - name: Save financial payment preview
         if: always()
         uses: actions/upload-artifact@v4
@@ -442,6 +450,7 @@ jobs:
           name: financial-payment-preview-synthetic
           path: |
             artifacts/financial-payment-preview/
+            artifacts/allowance-cycle-browser/
             artifacts/financial-calculation-pending/
           if-no-files-found: ignore
       - name: Save financial privacy evidence

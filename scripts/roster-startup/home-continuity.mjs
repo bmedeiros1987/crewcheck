@@ -30,7 +30,7 @@ export function repairHomeContinuity(source) {
   source = source.replaceAll(wrappers, wrappers + ' displayEvents={displayEvents} conflictDates={conflictDates}');
   const preview = '<HomeRosterPreview events={events} legalProfile={compliance?.legalProfile} onNavigate={setView}/>';
   if (source.split(preview).length !== 2) throw new Error('HOME authority: preview consumer missing');
-  return source.replace(preview, '<HomeRosterPreview events={displayEvents} operationalEvents={events} conflictDates={conflictDates} legalProfile={compliance?.legalProfile} onNavigate={setView}/>');
+  return source.replace(preview, '<HomeRosterPreview events={displayEvents} operationalEvents={events} conflictDates={conflictDates} legalProfile={compliance?.legalProfile} flightRoleOf={homeFlightRole} onNavigate={setView}/>');
 }
 
 function replaceOne(source, before, after) {

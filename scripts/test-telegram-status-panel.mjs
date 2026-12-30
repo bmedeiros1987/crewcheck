@@ -68,8 +68,9 @@ test('private status opens, refresh edits that same message, and a changed owner
   }, () => t);
   const message = { chat:{id:100,type:'private'}, from:{id:100}, text:'/status' };
   assert.equal(await menu.text({...message, chat:{id:100,type:'group'}}), false);
-  assert.equal(await menu.text({...message, text:'/menu'}), false, 'legacy menu stays with the existing router');
   assert.equal(sent.length, 0);
+  assert.equal(await menu.text({...message, text:'/menu'}), true, 'private menu now opens the status summary');
+  assert.match(sent.at(-1).text, /CrewCierge · Status[\s\S]*Escala indisponível/);
   snapshot.record = sample();
   assert.equal(await menu.text(message), true);
   const panel = sent.at(-1);
@@ -143,6 +144,7 @@ test('reset in a guided question opens help; expired menus can recover by comman
     message:{chat,text:panel.text,message_id:panel.message_id}}});
   await menu.text(msg('/status'));
   await press(sent.at(-1),'🚪 Portão','portao');
+  await press(sent.at(-1),'🔎 Digitar outro voo','gate_manual');
   const question = sent.at(-1);
   assert.match(question.text,/Digite o voo/);
   const scopeBefore = reads;

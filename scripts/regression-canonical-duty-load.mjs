@@ -19,7 +19,7 @@ await build({ entryPoints: [path.join(dir, 'entry.tsx')], bundle: true, jsx: 'au
 const { workHourProgress, analyzeCompliance, html } = createRequire(import.meta.url)(outfile);
 
 const pad = value => String(value).padStart(2, '0');
-const base = day => ({ date: `${pad(day)}/03/2032`, dayNumber: day, month: 3, year: 2032, dayOfWeek: '', legs: [], dutyReport: null, dutyDebrief: null, rawText: '', pairingCode: '' });
+const base = day => ({ date: `${pad(day)}/03/2032`, dayNumber: day, month: 3, year: 2032, dayOfWeek: '', base: 'GRU', legs: [], dutyReport: null, dutyDebrief: null, rawText: '', pairingCode: '' });
 const off = day => ({ ...base(day), type: 'DO', pairingCode: 'DO' });
 const duty = (day, report, debrief, type = 'CRM') => ({ ...base(day), type, pairingCode: type, dutyReport: report, dutyDebrief: debrief, dutyReportSource: 'published', dutyDebriefSource: 'published' });
 const roster = plan => ({ crewName: 'SINTETICO', rank: 'CC', base: 'GRU', month: 3, year: 2032, days: Array.from({ length: 31 }, (_, i) => plan[i + 1] || off(i + 1)) });

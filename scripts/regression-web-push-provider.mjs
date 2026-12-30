@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { DatabaseSync } from 'node:sqlite';
+import { gateCandidateEnvelope } from '../server/web-push/gateCandidate.mjs';
+import { outboxKey } from '../server/web-push/outbox.mjs';
 import { bidsCampaignPending, planBidsAlert, bidsAlertContextKey, DEFAULT_BIDS_ALERT_PREFERENCES } from '../server/v139/bidsAlertPolicy.mjs';
 import { selectedNotificationChannels } from '../shared/notificationChannelPreferences.mjs';
 import { pushConfiguration } from '../server/web-push/config.mjs';
@@ -48,3 +51,56 @@ const queued=Array.from({length:25},(_,index)=>({state_key:'job_'+index,payload:
 const dueDb={query:async(sql,[cutoff])=>{assert.match(sql,/scheduledAt.*<=\?/);assert.match(sql,/ORDER BY.*scheduledAt.*ASC,state_key ASC LIMIT 20/);return[queued.filter(row=>row.payload.scheduledAt<=cutoff).sort((a,b)=>a.payload.scheduledAt.localeCompare(b.payload.scheduledAt)||a.state_key.localeCompare(b.state_key)).slice(0,20)];}};
 const due1=await selectDuePushJobs(dueDb,now);assert.equal(due1.length,20);assert(due1.every(row=>row.state_key.startsWith('due_')));for(const row of due1)queued.splice(queued.indexOf(row),1);assert.equal((await selectDuePushJobs(dueDb,now)).length,1,'future jobs cannot starve remaining due job');
 console.log('PASS bounded fair selection: 51 installations rotate through batches of 50; future jobs excluded and 21 due jobs drain in deadline order within limit 20.');
+
+// Execute the production selection SQL over a synthetic shared queue. SQLite
+// returns unquoted JSON strings already. Locks and transport are doubles, not
+// evidence of InnoDB concurrency or provider delivery.
+{
+  const queue = new DatabaseSync(':memory:');
+  queue.function('JSON_UNQUOTE', value => value);
+  queue.exec('CREATE TABLE crewcheck_telegram_state(state_key TEXT PRIMARY KEY, payload TEXT)');
+  const put = queue.prepare('INSERT INTO crewcheck_telegram_state VALUES (?, ?)');
+  const get = queue.prepare('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?');
+  const installationId = 'fixture_shared_installation', revision = 1;
+  const installationKey = 'crewcheck-push-installation:' + 'c'.repeat(64);
+  put.run(installationKey, JSON.stringify({ownerId, email, installationId, revision, active:true}));
+  const due = (envelope, when) => {
+    const key = outboxKey(envelope);
+    put.run(key, JSON.stringify({ownerId, email, installationKey, envelope, status:'queued', scheduledAt:new Date(when).toISOString()}));
+    return key;
+  };
+  const status = key => JSON.parse(get.get(key).payload).status;
+  const gateKeys = Array.from({length:21}, (_,index) => due(gateCandidateEnvelope({
+    ownerId, installation:{installationId,revision}, consent:{revision:2}, authority:{epoch:'fixture_epoch_A'},
+    rosterRevision:'fixture_roster', occurrence:['QA'+index,'GRU','REC','2026-11-11T11:00:00.000Z'],
+    gate:'15', observedAt:now-5000, expiresAt:now+60000,
+  }), now-1000));
+  const bidsKey = due({schema:'crewcheck-notice-v1',ownerId,installationId,consentRevision:revision,
+    eventKey:bidsAlertContextKey(ownerId,campaign),expiresAt:campaign.closesAt,route:'/app'}, now);
+  const stored = {
+    query: async (sql, args) => [queue.prepare(sql).all(...args)],
+    getConnection: async () => ({
+      beginTransaction() {}, commit() {}, rollback() {}, release() {},
+      async query(sql, args) {
+        if (sql.startsWith('SELECT public_id')) return [[{public_id:ownerId}]];
+        if (sql.startsWith('SELECT payload')) return [[get.get(...args)]];
+        assert.ok(sql.startsWith('UPDATE crewcheck_telegram_state SET payload='));
+        return [queue.prepare('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?').run(...args)];
+      },
+    }),
+  };
+  let attempts = 0;
+  try {
+    const tick = () => runCrewCheckPushQueue(stored, {
+      clock:()=>now, configuration:()=>({enabled:true,configured:true}),
+      getCampaign:()=>null, send:async()=>{attempts++;throw Error('transport forbidden');},
+    });
+    const result = await tick();
+    assert.equal(gateKeys.filter(key => status(key) !== 'queued').length, 0, 'BIDS cannot cancel a pending gate change');
+    assert.equal(result.selected, 1, 'gate changes cannot occupy the BIDS batch');
+    assert.equal(status(bidsKey), 'cancelled', 'a BIDS job with no current campaign still revalidates');
+    assert.equal((await tick()).selected, 0);
+    assert.equal(attempts, 0);
+  } finally { queue.close(); }
+  console.log('PASS mixed outbox: BIDS revalidates its due job, preserves 21 gate changes across two ticks, zero transports.');
+}

@@ -53,7 +53,8 @@ async function go(view) {
     await page.getByRole('button', { name: 'Personalizar início', exact: true }).click();
     await page.getByRole('radio', { name: /Personalizada/ }).click();
     await page.getByRole('button', { name: 'Salvar', exact: true }).click();
-    await page.locator('.cz-menu-close').click();
+    // Saving the start layout closes the Menu by itself.
+    await page.locator('.cz-menu-overlay').waitFor({ state: 'detached' });
     await smartLabel().waitFor();
   } else await departureLabel().waitFor();
 }

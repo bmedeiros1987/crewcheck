@@ -91,11 +91,17 @@ on:
       - 'scripts/v14344/**'
       - 'scripts/v14394/**'
       - 'scripts/regression-menu-responsive-browser.mjs'
+      - 'scripts/regression-concierge-premium-browser.mjs'
+      - 'client/src/components/concierge/ConciergeFlightDashboard.tsx'
+      - 'client/src/components/concierge/concierge-flight-dashboard.css'
+      - 'shared/concierge-flight-query.*'
       - 'scripts/regression-menu-5s.mjs'
       - 'scripts/regression-menu-role-favorites.mjs'
       - 'scripts/regression-menu-favorites-interaction.mjs'
+      - 'scripts/regression-home-layout-save-app.cjs'
       - 'scripts/regression-shell-navigation-browser.mjs'
       - 'scripts/regression-bottom-nav-uniform-browser.mjs'
+      - 'scripts/qa/footer-geometry.mjs'
       - 'scripts/regression-web-desktop-shell.mjs'
       - 'scripts/ci/prefer-ubuntu-archive.py'
       - 'scripts/ci/test-prefer-ubuntu-archive.py'
@@ -190,6 +196,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
         run: node scripts/regression-menu-responsive-browser.mjs
+      - name: Verify CrewCierge premium dashboard in isolated browser
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/regression-concierge-premium-browser.mjs
       - name: Exercise favorites, account isolation and keyboard interaction
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
@@ -198,6 +208,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
         run: node scripts/regression-favorite-editor-app.cjs
+      - name: Verify saving the start layout closes the Menu on FlightDeck
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/regression-home-layout-save-app.cjs
       - name: Render canonical footer and content clearance in Chromium and WebKit
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
@@ -206,6 +220,10 @@ jobs:
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
         run: node scripts/regression-bottom-nav-uniform-browser.mjs
+      - name: Exercise footer geometry through actual app navigation and keyboard
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
+        run: node scripts/qa/footer-geometry.mjs
       - name: Exercise reading preference and overlay scroll recovery with synthetic accounts
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/menu-browser/package.json
@@ -285,6 +303,7 @@ jobs:
             artifacts/menu-responsive
             artifacts/menu-interaction
             artifacts/favorite-editor-app
+            artifacts/home-layout-save
             artifacts/ui-reading-overlays
             artifacts/fixed-headers
             artifacts/roster-legend
@@ -297,6 +316,7 @@ jobs:
             artifacts/pulse-content-space
             artifacts/menu-density
             artifacts/brand-footer
+            artifacts/footer-geometry
             artifacts/publication-import-flow
             artifacts/share-discovery
           if-no-files-found: warn

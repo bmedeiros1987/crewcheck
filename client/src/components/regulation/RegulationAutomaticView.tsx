@@ -4,7 +4,8 @@ import {explicitInstant} from '@shared/regulationTemporalScenario.mjs';
 import {captureAuthSession} from '@/lib/authClient';
 import {regulationAutomaticContext,type AutomaticRegulationForm} from '@/lib/regulationAutomaticScenario';
 import {useRegulationOperationalArrival,type RegulationOperationalArrivalInput} from '@/lib/useRegulationOperationalArrival';
-import {defaultComposition,delayReason,dutyScenario,gatedDutyAssessment} from '@/lib/rosterDutySummary';
+import {delayExpired} from '@/lib/dutyDelay';
+import {defaultComposition,delayReason,dutyScenario,gatedDutyAssessment,unverifiedDelayReason} from '@/lib/rosterDutySummary';
 import {useDutyInputs} from '@/lib/useDutyInputs';
 import type {CanonicalRosterEvent} from '@/lib/canonicalRoster';
 import type {RosterDay} from '@/lib/pdfParser';
@@ -26,11 +27,13 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
  const inputs=useDutyInputs(),start=dutyScenario(context,program?.journeyId||'',inputs.choices,inputs.delays);
  const form={...start.form,...(current&&draft.key===signature?draft.overrides:{})};
  const {assessment:baseAssessment,toConfirm}=gatedDutyAssessment(context,form,current?compliance?.legalProfile:null);
- const startDelay=!Object.hasOwn(current&&draft.key===signature?draft.overrides:{},'delay'),delayNote=startDelay?delayReason({delayMinutes:Number(form.delay)||0,delayEvidence:start.delayEvidence,legs:start.legs}):'';
+ const startDelay=!Object.hasOwn(current&&draft.key===signature?draft.overrides:{},'delay'),delayNote=startDelay?[delayReason({delayMinutes:Number(form.delay)||0,delayEvidence:start.delayEvidence,legs:start.legs}),unverifiedDelayReason(start)].filter(Boolean).join(' '):'';
  const [forecastMode,setForecastMode]=useState('automatic');
  const finalProgram=context.journey.at(-1),lastActivity=form.workTypes.at(-1)==='OP'?'operating':form.workTypes.at(-1)==='PS'?'positioning':'unknown';
  const {read:operationalRead,projection:operationalProjection}=useRegulationOperationalArrival({input:operationalArrival,sourceAllowed:current&&form.workTypes.every((type,i)=>type===context.form.workTypes[i]),finalProgram,lastActivity,form});
  const useOperational=forecastMode==='automatic'&&Boolean(operationalProjection);
+ // As on the home card: a margin resting on an expired reading is provisional.
+ const delayLate=startDelay&&!useOperational&&(delayExpired(start.delayEvidence)||Boolean(start.unverifiedDelay));
  const operationalEnd=useOperational?operationalProjection.scenario.dutyEnd:null;
  // The shared admitted reader validates finite instants and emits ISO strings
  // for engineStopAt/dutyEndAt before this hook can expose a projection.
@@ -70,7 +73,7 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
    <div className="cc-reg-chips" aria-label="Hipóteses do cenário"><span title="Equipamentos reconhecidos somente nesta jornada">{assessment.aircraft.group==='NB'?'NB':assessment.aircraft.group==='WB'?'WB':assessment.aircraft.group==='mixed'?'Misto':'Equipamento ?'}</span><span title={composition}>{form.composition==='augmented'?'Composta':form.composition==='relief'?'Revezamento':form.composition==='simple'?'Simples*':'Composição ?'}</span><span title={clockSource}>{form.offset==='-03:00'?'BRT*':'UTC'+form.offset}</span><span title="Aclimatado é padrão ajustável do cenário, sem confirmação operacional">{form.acclimatization==='acclimatized'?'Aclimatado*':'Aclimatação ?'}</span></div>
    <small className="cc-reg-hypothesis"><Info size={14} aria-hidden="true"/> * Hipóteses ajustáveis</small>
    {assessment.projectedDutyEnd&&<div className="cc-reg-forecast"><span><PlaneLanding size={16} aria-hidden="true"/> Encerramento previsto</span><b>{localClock(assessment.projectedDutyEnd,form.offset)}</b><small>{useOperational?`${operationalRead.kind==='actual'?'Real':'Estimado'} · ${operationalRead.provider} · obs. ${localClock(operationalRead.observedAt,form.offset)}`:start.delayEvidence&&startDelay?'Escala + atraso deduzido do status do voo':'Escala + atraso manual'}</small></div>}
-   {displayedMargin!==null&&<p className="cc-reg-margin" data-over={displayedMargin<0||undefined}><span>{displayedMargin<0?'Além do limite':'Folga até o limite'}</span> <b>{displayedMargin>=0?'+':''}{displayedMargin} min</b>{crewProvisional&&<em>Provisório</em>}</p>}
+   {displayedMargin!==null&&<p className="cc-reg-margin" data-over={displayedMargin<0||undefined}><span>{displayedMargin<0?'Além do limite':'Folga até o limite'}</span> <b>{displayedMargin>=0?'+':''}{displayedMargin} min</b>{(crewProvisional||delayLate)&&<em>{delayLate?'Provisório · conferir atraso':'Provisório'}</em>}</p>}
    {assessment.reference&&assessment.normalDutyEnd&&<small className="cc-reg-basis">Limite de {limitLabel} · apresentação {assessment.reference.startTime} · {assessment.reference.sectors} {assessment.reference.sectors===1?'etapa':'etapas'}{crewProvisional?' · tripulação a confirmar':''}</small>}
    {(assessment.missing.length>0||!assessment.normalDutyEnd)&&<p role="status">{assessment.missing[0]||(toConfirm.length?`Falta confirmar: ${toConfirm.join(', ')}`:assessment.conditions[0])||'Dados do cenário a completar'}.</p>}
    {form.workTypes.includes('PS')&&<p role="status">PS conta nas etapas desta comparação; suas horas não são voo operado. Operador e regime não comprovados.</p>}
@@ -81,7 +84,7 @@ export default function RegulationAutomaticView({scheduleDay,program,compliance,
   {editing&&<section ref={details} className="cc-reg-scenario-details" aria-label="Dados do cenário"><h2>Dados do cenário</h2>
    <p>Ajustes valem apenas para este cenário. Dados importados e valores padrão permanecem distinguíveis; nada é gravado na escala.</p>
    <div className="cc-reg-scenario-inputs">
-    <label>Apresentação<input aria-label="Apresentação da jornada" type="datetime-local" value={form.presentation} onChange={e=>update({presentation:e.target.value})}/><small>{assessment.evidence.presentation==='published'?'Publicada na jornada selecionada':'Informada para o cenário; origem publicada não comprovada'}</small></label>
+    <label>Apresentação<input aria-label="Apresentação da jornada" type="datetime-local" value={form.presentation} onChange={e=>update({presentation:e.target.value})}/><small>{assessment.evidence.presentation==='published'?'Publicada na jornada selecionada':assessment.evidence.presentation==='imported_unverified'?'Lida na importação; confira se é a da escala oficial':'Informada para o cenário; origem publicada não comprovada'}</small></label>
     <label>Fuso<input aria-label="Deslocamento UTC" value={form.offset} onChange={e=>update({offset:e.target.value})}/><small>BRT é convenção do importador, não confirmação documental nem hora aclimatada.</small></label>
     <label>Composição<select aria-label="Composição da tripulação" value={form.composition} onPointerDown={e=>{if(e.button===0)update({composition:form.composition});}} onKeyDown={e=>{if(['Enter',' ','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))update({composition:form.composition});}} onChange={e=>update({composition:e.target.value})}><option value="">Não comprovada</option><option value="simple">Simples</option><option value="augmented">Composta</option><option value="relief">Revezamento</option></select><small>Etapas OP em NB: padrão ajustável. Com PS, escolha a composição apenas para comparação B.1; não comprova o regime aplicável.</small></label>
     <label>Aclimatação<select aria-label="Condição de aclimatação" value={form.acclimatization} onChange={e=>update({acclimatization:e.target.value})}><option value="acclimatized">Aclimatado · cenário padrão</option><option value="not_acclimatized">Não aclimatado</option><option value="unknown">Indeterminado</option></select></label>

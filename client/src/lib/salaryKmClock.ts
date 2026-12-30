@@ -1,5 +1,12 @@
 import { rosterStrictInstant } from './rosterDisplayDate';
 
+const kmClocks = new Map<string, Intl.DateTimeFormat>();
+function kmClock(timeZone: string): Intl.DateTimeFormat {
+  let clock = kmClocks.get(timeZone);
+  if (!clock) kmClocks.set(timeZone, clock = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }));
+  return clock;
+}
+
 /**
  * Share of a leg paid at the premium KM tariff.
  *
@@ -13,7 +20,7 @@ export function premiumKmFraction(start: Date | string, end: Date | string, oper
   if (!from || !until || until < from || !operationalTimeZone) return null;
   if (until.getTime() === from.getTime()) return 0;
   let clock: Intl.DateTimeFormat;
-  try { clock = new Intl.DateTimeFormat('en-CA', { timeZone: operationalTimeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }); }
+  try { clock = kmClock(operationalTimeZone); }
   catch { return null; }
   const special = new Map<string, boolean | null>();
   let cursor = from.getTime(), premium = 0;

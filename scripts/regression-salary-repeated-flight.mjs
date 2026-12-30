@@ -15,7 +15,7 @@ const modules = new Set([
   'financialMonthlySettings', 'financialReserveCredits', 'financialRules', 'financialSettingStore',
   'financialStatementLearning', 'monthlySalaryInputs', 'notificationPreferences', 'rosterComparison',
   'rosterDisplayDate', 'salaryActivityEvidence', 'salaryDisplayBasis', 'salaryDsrConsumer', 'salaryKmClock', 'airportDistancePoints', 'chiefGratification',
-  'personalFixedPay',
+  'personalFixedPay', 'cabinFunction',
 ]);
 const names = new Set([
   'AIRPORT_MAP_POINTS', 'storage', 'pad2', 'safe', 'dateChip', 'airportPoint', 'routeDistanceKm',
@@ -234,6 +234,12 @@ settings.crewcheck_act_chief_legs = JSON.stringify({[profile.result.rows[0].chie
 const exception = estimate();
 assert.deepEqual(exception.marks, [false,true,false,false], 'the unmarked flight stays out');
 near(exception.result.chief, 40 + exception.result.rows[1].production * .1);
+// CCM in the profile needs no month: same amounts, and the exception above still wins.
+delete settings.crewcheck_act_chief_months; settings.crewcheck_act_cabin_function = 'ccm';
+near(estimate().result.chief, exception.result.chief);
+delete settings.crewcheck_act_chief_legs; near(estimate().result.chief, profile.result.chief);
+settings.crewcheck_act_cabin_function = 'cms'; assert.equal(estimate().result.chief, plain.result.chief);
+delete settings.crewcheck_act_cabin_function; settings.crewcheck_act_chief_months = '["2026-01"]';
 console.log('PASS chief profile pre-marks regular flights and keeps exceptions');
 
 // Instruction: the switch alone pays nothing; marked legs pay one share per duty and move nothing else.

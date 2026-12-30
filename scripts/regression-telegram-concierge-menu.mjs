@@ -39,7 +39,7 @@ assert(sent.some(item => item.extra.reply_markup.remove_keyboard === true), 'fir
 const removals = sent.filter(item => item.extra.reply_markup.remove_keyboard === true).length;
 await home();
 assert.equal(sent.filter(item => item.extra.reply_markup.remove_keyboard === true).length, removals, 'migration is not repeated for each menu');
-assert.deepEqual(output.extra.reply_markup.inline_keyboard.flat().map(button => button.text), ['📊 Status', '📅 Programação', '🏨 Pernoite', '🚗 Saída', '🧾 Diárias', '➕ Mais', '🚨 Emergência']);
+assert.deepEqual(output.extra.reply_markup.inline_keyboard.flat().map(button => button.text), ['📊 Status','🚪 Portão','📅 Programação','📡 Radar','⏭️ Próxima','🚗 Saída','🏨 Pernoite','🌤️ Meteorologia','📖 Regulamentação','🧾 Diárias','💰 Financeiro','🌿 Bem-estar','🗓️ Rotina','🔄 Atualizar','➕ Mais','🚨 Emergência']);
 for (const button of output.extra.reply_markup.inline_keyboard.flat()) {
   assert(Buffer.byteLength(button.callback_data) <= 64);
   assert(!button.callback_data.includes(account));
@@ -145,10 +145,16 @@ async function askRadar() {
   await menu.callback(query(dataFor(root, '📅 Programação')));
   await menu.callback(query(dataFor(sent.at(-1), '📡 Radar')));
 }
-for (const priority of ['🚨 Emergência', 'SOS', 'Ajuda', '↩️ Voltar', '🏠 Início', '⚙️ Configurações', '/emergencia', '/hoje']) {
+for (const priority of ['🚨 Emergência', 'SOS', 'Ajuda', '↩️ Voltar', '⚙️ Configurações', '/emergencia', '/hoje']) {
   await askRadar();
   assert.equal(await menu.text(message(priority)), false, `${priority} reaches its existing handler`);
   assert.equal(await menu.text(message('LA1234')), false, `${priority} clears the pending question`);
+}
+for (const command of ['/menu','🏠 Início']) {
+  await askRadar();
+  assert.equal(await menu.text(message(command)), true, `${command} opens the private status menu`);
+  assert.match(sent.at(-1).text,/CrewCierge · Status/);
+  assert.equal(await menu.text(message('LA1234')), false, 'the previous question is retired');
 }
 await askRadar();
 assert.equal(await menu.interrupt(message('🚨 Emergência')), true, 'webhook early auxiliary route releases the same owner flow');

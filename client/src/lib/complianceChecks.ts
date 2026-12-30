@@ -1,6 +1,8 @@
 import type { ActRuleSet } from './actRules';
 import type { ComplianceAlert, Metrics } from './complianceEngine';
 import { civilMidnight, hoursAndMinutes, monthWorkMinutes, type provenWork } from './crewWorkLimits';
+import type { DayOffStartReview } from './dayOffStart';
+import { daysOffPendingNote, daysOffText } from './monthDaysOff';
 import type { NightMonitor } from './nightMonitor';
 
 /** above: a limit was passed. near: close to it. partial: no excess found, but part could not be read. none: nothing of this kind in the roster. */
@@ -38,9 +40,12 @@ export type ComplianceCheckInput = {
   month: number;
   /** Dates of the active month with a published row. */
   publishedDays: number;
+  /** Consecutive days published right before the first of the month. */
+  previousDays: number;
   flightDuties: number;
   standbys: { total: number; unproven: number };
   reserves: { total: number; unproven: number };
+  dayOffStarts: DayOffStartReview;
 };
 
 const DAY = 86_400_000;
@@ -78,6 +83,13 @@ export function buildComplianceChecks(input: ComplianceCheckInput): ComplianceCh
   const covered = metrics.flightHoursRolling365CoveredDays;
   const unread = (count: number) => count > 0 && `${plural(count, 'programação', 'programações')} sem horário publicado.`;
   const { standby, reserve, nightOps, workHours, daysOff, groundBetweenLegs: ground } = rules;
+  // A DH só deixa a contagem em aberto quando o mínimo depende dela.
+  const daysOffOpen = Boolean(metrics.daysOffMissingDates?.length || metrics.daysOffConflictingDates?.length
+    || metrics.totalDaysOff - (metrics.daysOffYearEnd || 0) < daysOff.mainParameter);
+  // Only a night work close to the start of the month can join nights of a month this roster does not show.
+  const [firstNight] = nights.journeys.flatMap(journey => journey.nights).filter(date => date.endsWith(`/${String(month).padStart(2, '0')}/${year}`)).map(date => Number(date.slice(0, 2))).sort((a, b) => a - b);
+  const nightNotes = (daysBack: number) => nights.journeys.length > 0 ? [missingNote,
+    firstNight <= daysBack && input.previousDays < daysBack && 'Faltam os últimos dias do mês anterior para conferir as primeiras madrugadas.'] : [];
   const availability = input.standbys.total + input.reserves.total;
 
   return [
@@ -102,17 +114,20 @@ export function buildComplianceChecks(input: ComplianceCheckInput): ComplianceCh
 
     row({ key: 'nights-streak', group: 'Madrugadas', title: 'Madrugadas seguidas', value: String(nights.streak.length), limit: String(nightOps.maxConsecutive), rule: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}`,
       // Same result as the night panel and its alert.
-      exceeded: nights.streakLevel === 'over', notes: [nights.streakLevel === 'extra' && 'A terceira parece ser extra no retorno à base, que é permitida. Confira.', metrics.maxConsecutiveNightsPending && 'Falta horário para fechar a sequência.', nights.untimed > 0 && unread(nights.untimed)] }),
+      exceeded: nights.streakLevel === 'over', notes: [...nightNotes(nightOps.maxConsecutive), nights.streakLevel === 'extra' && 'A terceira parece ser extra no retorno à base, que é permitida. Confira.', metrics.maxConsecutiveNightsPending && 'Falta horário para fechar a sequência.', nights.untimed > 0 && unread(nights.untimed)] }),
     row({ key: 'nights-168', group: 'Madrugadas', title: 'Madrugadas em 168 horas', value: String(metrics.maxNightOps168hCount), limit: String(nightOps.maxIn168h), rule: `Lei 13.475/2017, art. 42; ${nightOps.legalReference}`,
       // One alert may state both night rules, so this one is read from its own count.
-      exceeded: metrics.maxNightOps168hCount > nightOps.maxIn168h, notes: [nights.untimed + nights.unplaced.length > 0 && unread(nights.untimed + nights.unplaced.length)] }),
+      exceeded: metrics.maxNightOps168hCount > nightOps.maxIn168h, notes: [...nightNotes(7), nights.untimed + nights.unplaced.length > 0 && unread(nights.untimed + nights.unplaced.length)] }),
 
     row({ key: 'standby-count', group: 'Sobreaviso e reserva', title: 'Sobreavisos no mês', value: String(metrics.totalStandby), limit: String(standby.monthlyLimit), rule: standby.legalReference, over: /^Sobreavisos acima do limite mensal/, notes: [missingNote] }),
     row({ key: 'standby-hours', group: 'Sobreaviso e reserva', title: 'Duração de cada sobreaviso', limit: `${standby.minHours}h a ${standby.maxHours}h`, rule: standby.legalReference, over: /Sobreaviso acima de 12 horas/, near: /Sobreaviso abaixo de 3 horas/, applies: input.standbys.total > 0, notes: [unread(input.standbys.unproven)] }),
     row({ key: 'reserve-hours', group: 'Sobreaviso e reserva', title: 'Duração de cada reserva', limit: `${reserve.minHours}h a ${reserve.maxHours}h`, rule: reserve.legalReference, over: /Reserva acima do limite/, near: /Reserva abaixo de 3 horas/, applies: input.reserves.total > 0, notes: [unread(input.reserves.unproven)] }),
 
-    row({ key: 'days-off', group: 'Folgas', title: 'Folgas no mês', value: String(metrics.totalDaysOff), limit: `mínimo de ${daysOff.mainParameter}`, rule: daysOff.minimumLegalReference, over: /^Quantidade mensal de folgas/, notes: [missingNote] }),
+    row({ key: 'days-off', group: 'Folgas', title: 'Folgas no mês', value: `${daysOffText(metrics.totalDaysOff, metrics.daysOffYearEnd)}${metrics.daysOffFromPreviousRoster ? ` (${metrics.daysOffFromPreviousRoster} da escala anterior)` : ''}`, limit: `mínimo de ${daysOff.mainParameter}`, rule: daysOff.minimumLegalReference, over: /^Quantidade mensal de folgas/,
+      notes: [daysOffOpen && daysOffPendingNote(metrics)] }),
     row({ key: 'weekend', group: 'Folgas', title: 'Sábado e domingo seguidos de folga', limit: `mínimo de ${rules.weekendOff.perMonth} por mês`, rule: rules.weekendOff.legalReference, over: /^Poucas folgas com sábado e domingo/, notes: [metrics.weekendPairs === 0 && missingNote] }),
+    row({ key: 'day-off-start', group: 'Folgas', title: 'Início da folga depois do repouso', limit: 'depois de 12h, 16h ou 24h de repouso, conforme a jornada', rule: rules.dayOffStart.legalReference, over: /^DAY_OFF_START$/,
+      applies: input.dayOffStarts.checked > 0, notes: [input.dayOffStarts.unread > 0 && `${plural(input.dayOffStarts.unread, 'folga', 'folgas')} sem horário ou dia anterior para conferir.`] }),
     row({ key: 'single-off', group: 'Folgas', title: 'Monofolgas em 30 dias', limit: `${rules.singleDayOff.per30Days}, ou ${rules.singleDayOff.opposedPeriodMonth} no mês com folga do período oposto`, rule: rules.singleDayOff.legalReference, over: /^SINGLE_DAY_OFF_LIMIT$/, notes: [missingNote] }),
     row({ key: 'days-in-a-row', group: 'Folgas', title: 'Tempo seguido sem folga', limit: '6 períodos de 24h (144h)', rule: 'Lei 13.475/2017, art. 50, § 1º', over: /Mais de 6 (?:atividades|períodos)/, notes: [missingNote] }),
   ];

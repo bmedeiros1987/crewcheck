@@ -9,7 +9,7 @@ type SalaryLine=PaymentLine & {amountMinor:number|null};
 type SalaryProjection=Omit<ReturnType<typeof consumeSalaryDsr>,'inventoryComplete'> & {inventoryComplete:boolean};
 export type PayrollSalary = {
   dsr?:SalaryProjection;
-  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean;instructionEstimated?:boolean;baseFromAct?:boolean};
+  configured:boolean; config:{baseConfigured:boolean;fixedAdditionsConfigured?:boolean;additionsLabel?:string;basePay:number;fixedAdditions:number;requiresManualFunction:boolean;source:string;baseLabel?:string;chiefEstimated?:boolean;instructionEstimated?:boolean;baseFromAct?:boolean};
   production:number; reserve:number; standby:number; chief:number; instructorPay:number;
   rows:Array<{iso:string;flight:string;route:string;total:number;timeKnown:boolean;distanceKnown:boolean;source:string;chiefEligible?:boolean;chiefKey?:string;chiefMarkable?:boolean;instructing?:boolean}>;
   reserveAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};standbyAssessment:{pendingCount:number;knownCount?:number;knownAmount?:number};
@@ -70,7 +70,7 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
  if(!d?.current||!d.isCurrent()||d.inventoryComplete!==true||c?.state!=='complete'||c.dsr?.state!=='complete'||c.competence!==month||!c.ownerId||!Number.isSafeInteger(c.grossMinor)||c.grossMinor<0)return null;
  const keys=['base','fixedAdditions','production','reserve','standby','chief','instructor'];
  if(d.components.length!==keys.length||keys.some(key=>{const matches=d.components.filter(item=>item.key===key);return matches.length!==1||!componentSourceValid(matches[0],c.ownerId,month)||!componentAmountValid(matches[0]);}))return null;
- const labels:Record<string,string>={base:'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrução'};
+ const labels:Record<string,string>={base:'Salário-base',fixedAdditions:s?.config.additionsLabel||'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrução'};
  const lines:SalaryLine[]=keys.map(key=>d.components.find(item=>item.key===key)!).map(item=>({iso:month,label:labels[item.key],currency:'BRL',value:Number(item.amountMinor)/100,amountMinor:item.amountMinor,source:item.sourceId}));
  if(!Number.isSafeInteger(c.dsr.amountMinor)||c.dsr.amountMinor<0)return null;
  lines.push({iso:month,label:'DSR',currency:'BRL',value:c.dsr.amountMinor/100,amountMinor:c.dsr.amountMinor,source:'Composição canônica da competência'});
@@ -83,7 +83,7 @@ function canonicalProjection(s:PayrollSalary|undefined,month:string){
  * from row.total or turn an empty category into zero. Detail by flight remains
  * in the existing statement; payment composition follows canonical rubrics. */
 function observedProjection(s:PayrollSalary|undefined,month:string,missingDays:number){
- const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrução'};
+ const d=s?.dsr,c=d?.composition,labels:Record<string,string>={base:s?.config.baseLabel||'Salário-base',fixedAdditions:s?.config.additionsLabel||'Adicionais fixos informados',production:'Produção',reserve:'Reserva',standby:'Sobreaviso',chief:'Chefe',instructor:'Instrução'};
  if(!s||!d)return null;
  const current=d.current&&d.isCurrent()&&Boolean(c?.ownerId)&&c?.competence===month;
  const lines:SalaryLine[]=Object.keys(labels).map(key=>{const parts=d.observedParts.filter(part=>part.key===key),sources=d.components.filter(part=>part.key===key);const amount=parts.length===1?parts[0].amountMinor:null;
@@ -99,7 +99,7 @@ function fixedProjection(s:PayrollSalary|undefined,month:string){
  if(parts.some(matches=>matches.length!==1||!componentSourceValid(matches[0],c.ownerId,month)||!componentAmountValid(matches[0])))return null;
  // Contradictory observations never silently replace certified components.
  if(parts.some(([part])=>{const observed=d.observedParts.filter(item=>item.key===part.key);return observed.length!==1||observed[0].amountMinor!==null&&observed[0].amountMinor!==part.amountMinor;}))return null;
- return {owner:c.ownerId,lines:parts.map(([part],index)=>({iso:month,label:index===0?s!.config.baseLabel||'Salário-base':'Adicionais fixos informados',currency:'BRL',value:Number(part.amountMinor)/100,amountMinor:part.amountMinor,source:part.sourceId}))};
+ return {owner:c.ownerId,lines:parts.map(([part],index)=>({iso:month,label:index===0?s!.config.baseLabel||'Salário-base':s!.config.additionsLabel||'Adicionais fixos informados',currency:'BRL',value:Number(part.amountMinor)/100,amountMinor:part.amountMinor,source:part.sourceId}))};
 }
 
 function knownCanonicalTotals(lines:readonly PaymentLine[]){
@@ -140,7 +140,7 @@ function fixedLines(month:string,pay:PersonalFixedPay|null|undefined,defaultLabe
  };
  const base=line(pay?.baseLabel||defaultLabel,pay?.baseConfigured===true,pay?.basePay,baseMissing,pay?.baseLabel?undefined:{kind:'base',suggested:pay?.baseFromAct===true});
  if(pay?.baseFromAct&&base.value!==null)Object.assign(base,{partial:true,pendingReason:actBaseNote(month)});
- return [base,line('Adicionais fixos informados',pay?.fixedAdditionsConfigured===true,pay?.fixedAdditions,additionsMissing,{kind:'additions'})];
+ return [base,line(pay?.additionsLabel||'Adicionais fixos informados',pay?.fixedAdditionsConfigured===true,pay?.fixedAdditions,additionsMissing,{kind:'additions'})];
 }
 /** `personalFixed` is the account's own fixed pay for a month with no roster yet. */
 export function composePayrollPayment(cycle:Cycle,snapshots:PayrollSnapshot[],personalFixed?:PersonalFixedPay|null):PayrollCandidate {

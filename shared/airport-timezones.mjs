@@ -34,6 +34,7 @@ export const reviewedRadarAirportTimeZones = Object.freeze({
   ASU: Object.freeze({ zone: 'America/Asuncion', icao: 'SGAS', region: 'PY-11' }),
   BCN: Object.freeze({ zone: 'Europe/Madrid', icao: 'LEBL', region: 'ES-CT' }),
   BOG: Object.freeze({ zone: 'America/Bogota', icao: 'SKBO', region: 'CO-DC' }),
+  BPS: Object.freeze({ zone: 'America/Bahia', icao: 'SBPS', region: 'BR-BA' }),
   BRU: Object.freeze({ zone: 'Europe/Brussels', icao: 'EBBR', region: 'BE-VBR' }),
   BVB: Object.freeze({ zone: 'America/Boa_Vista', icao: 'SBBV', region: 'BR-RR' }),
   CDG: Object.freeze({ zone: 'Europe/Paris', icao: 'LFPG', region: 'FR-IDF' }),
@@ -75,4 +76,62 @@ export const reviewedRadarAirportTimeZones = Object.freeze({
 export function radarAirportTimeZone(airport) {
   const code = String(airport || '').trim().toUpperCase();
   return reviewedRadarAirportTimeZones[code]?.zone || airportTimeZone(code);
+}
+
+// Domestic stations read only to tell whether a printed roster clock is ambiguous
+// (rosterClockBasis.ts). Radar, Watch, stays and base choices never read this map.
+// Each state below lies in a single IANA zone; Amazonas and Para do not, so their
+// remaining stations stay out. Sources: docs/airport-timezones-reviewed.md.
+export const reviewedRosterClockTimeZones = Object.freeze({
+  AAX: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBAX', region: 'BR-MG' }),
+  AFL: Object.freeze({ zone: 'America/Cuiaba', icao: 'SBAT', region: 'BR-MT' }),
+  AQA: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBAQ', region: 'BR-SP' }),
+  ARU: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBAU', region: 'BR-SP' }),
+  BRA: Object.freeze({ zone: 'America/Bahia', icao: 'SNBR', region: 'BR-BA' }),
+  BVH: Object.freeze({ zone: 'America/Porto_Velho', icao: 'SBVH', region: 'BR-RO' }),
+  CAC: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBCA', region: 'BR-PR' }),
+  CAW: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBCP', region: 'BR-RJ' }),
+  CFB: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBCB', region: 'BR-RJ' }),
+  CLV: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBCN', region: 'BR-GO' }),
+  CMG: Object.freeze({ zone: 'America/Campo_Grande', icao: 'SBCR', region: 'BR-MS' }),
+  ERM: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SSER', region: 'BR-RS' }),
+  GEL: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBNM', region: 'BR-RS' }),
+  GVR: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBGV', region: 'BR-MG' }),
+  IMP: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBIZ', region: 'BR-MA' }),
+  IOS: Object.freeze({ zone: 'America/Bahia', icao: 'SBIL', region: 'BR-BA' }),
+  IPN: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBIP', region: 'BR-MG' }),
+  IZA: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBZM', region: 'BR-MG' }),
+  JDO: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBJU', region: 'BR-CE' }),
+  JIA: Object.freeze({ zone: 'America/Cuiaba', icao: 'SWJN', region: 'BR-MT' }),
+  JJD: Object.freeze({ zone: 'America/Fortaleza', icao: 'SBJE', region: 'BR-CE' }),
+  JJG: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBJA', region: 'BR-SC' }),
+  JOI: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBJV', region: 'BR-SC' }),
+  JTC: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBAE', region: 'BR-SP' }),
+  LAZ: Object.freeze({ zone: 'America/Bahia', icao: 'SBLP', region: 'BR-BA' }),
+  LDB: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBLO', region: 'BR-PR' }),
+  LEC: Object.freeze({ zone: 'America/Bahia', icao: 'SBLE', region: 'BR-BA' }),
+  MEA: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBME', region: 'BR-RJ' }),
+  MGF: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBMG', region: 'BR-PR' }),
+  MOC: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBMK', region: 'BR-MG' }),
+  NVT: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBNF', region: 'BR-SC' }),
+  OAL: Object.freeze({ zone: 'America/Porto_Velho', icao: 'SSKW', region: 'BR-RO' }),
+  PET: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBPK', region: 'BR-RS' }),
+  PFB: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBPF', region: 'BR-RS' }),
+  PNZ: Object.freeze({ zone: 'America/Recife', icao: 'SBPL', region: 'BR-PE' }),
+  PPB: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBDN', region: 'BR-SP' }),
+  RIA: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBSM', region: 'BR-RS' }),
+  RVD: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SWLC', region: 'BR-GO' }),
+  SJK: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBSJ', region: 'BR-SP' }),
+  SJP: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBSR', region: 'BR-SP' }),
+  UBA: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBUR', region: 'BR-MG' }),
+  UDI: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBUL', region: 'BR-MG' }),
+  URG: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBUG', region: 'BR-RS' }),
+  VAG: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBVG', region: 'BR-MG' }),
+  VDC: Object.freeze({ zone: 'America/Bahia', icao: 'SBVC', region: 'BR-BA' }),
+  XAP: Object.freeze({ zone: 'America/Sao_Paulo', icao: 'SBCH', region: 'BR-SC' }),
+});
+
+export function rosterClockTimeZone(airport) {
+  const code = String(airport || '').trim().toUpperCase();
+  return radarAirportTimeZone(code) || reviewedRosterClockTimeZones[code]?.zone || '';
 }

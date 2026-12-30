@@ -51,7 +51,7 @@ const STATES = {
   invalid: { error: true, journal: () => '{corrupt' },
 };
 
-function seed({ owner, other, language, journalRaw, manual, throwOnJournal, international, unknownRank }) {
+function seed({ owner, other, language, journalRaw, manual, throwOnJournal, england, unknownRank }) {
   const NativeDate = Date, instant = Date.parse('2026-10-18T15:00:00Z');
   globalThis.Date = class extends NativeDate { constructor(...args) { super(...(args.length ? args : [instant])); } static now() { return instant; } };
   if (throwOnJournal) {
@@ -69,10 +69,10 @@ function seed({ owner, other, language, journalRaw, manual, throwOnJournal, inte
   const leg = (flightNumber, origin, destination, departureTime, arrivalTime) => ({ flightNumber, origin, destination, departureTime, arrivalTime, workType: 'OP', duration: 120, aircraftType: 'SYN' });
   days[19] = { ...days[19], type: 'FLIGHT', pairingCode: 'SYN-DOM', dutyReport: '08:00', dutyDebrief: '17:00', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [leg('SYN1001', 'GRU', 'BSB', '10:00', '12:00'), leg('SYN1002', 'BSB', 'GRU', '14:00', '16:00')], dutyHours: 9, flyingHours: 4 };
   // A positive foreign reference requires the published outbound, overnight and return.
-  if (international) {
-    days[21] = { ...days[21], type: 'FLIGHT', pairingCode: 'SYN-OUT', dutyReport: '09:00', dutyDebrief: '18:30', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [leg('SYNOUT', 'GRU', 'JFK', '10:00', '18:00')] };
-    days.push({ date: '22/10/2026', type: 'PERNOITE', pairingCode: 'SYN-STAY', base: 'JFK', dutyReport: '20:00', dutyDebrief: '08:00', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [] });
-    days[22] = { ...days[22], type: 'FLIGHT', pairingCode: 'SYN-INT', base: 'JFK', dutyReport: '11:00', dutyDebrief: '21:30', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [leg('SYNUSD', 'JFK', 'GRU', '13:00', '21:00')], dutyHours: 10.5, flyingHours: 8 };
+  if (england) {
+    days[21] = { ...days[21], type: 'FLIGHT', pairingCode: 'SYN-OUT', dutyReport: '09:00', dutyDebrief: '18:30', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [leg('SYNOUT', 'GRU', 'LHR', '10:00', '18:00')] };
+    days.push({ date: '22/10/2026', type: 'PERNOITE', pairingCode: 'SYN-STAY', base: 'LHR', dutyReport: '20:00', dutyDebrief: '08:00', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [] });
+    days[22] = { ...days[22], type: 'FLIGHT', pairingCode: 'SYN-INT', base: 'LHR', dutyReport: '11:00', dutyDebrief: '21:30', dutyReportSource: 'published', dutyDebriefSource: 'published', legs: [leg('SYNGBP', 'LHR', 'GRU', '13:00', '21:00')], dutyHours: 10.5, flyingHours: 8 };
   }
   const roster = { crewName: 'SYNTHETIC ACT', crewId: 'SYNTHETIC', base: 'GRU', rank: unknownRank ? '' : 'CC', airline: 'LA', month: 10, year: 2026, days, rawText: 'SYNTHETIC — NO REAL ROSTER' };
   for (const id of [owner, other]) {
@@ -188,10 +188,10 @@ try {
       results.push({ name: 'storageError', language });
       await context.close();
     }
-    // ACT minimum reference on the Statement screen (confirmed declaration + synthetic JFK day):
+    // ACT minimum reference on the Statement screen (confirmed declaration + synthetic London day):
     // labels, dates and currency in the selected language, same amounts; collapsed and expanded.
     {
-      const { context, page } = await openApp(language, { journalRaw: STATES.confirmed.journal(OWNER_A), international: true });
+      const { context, page } = await openApp(language, { journalRaw: STATES.confirmed.journal(OWNER_A), england: true });
       // Visible navigation in the selected language (static translator: Extrato -> Statement); same handler.
       const statementLabel = language === 'en' ? 'Statement' : 'Extrato';
       assert.equal(await page.getByRole('button', { name: language === 'en' ? 'Extrato' : 'Statement', exact: true }).count(), 0, `${language}: no navigation label in the other language`);
@@ -207,11 +207,11 @@ try {
       const text = await textOf(minimum);
       const own = await minimum.evaluate(node => [...node.querySelectorAll('*')].filter(n => !n.children.length && !n.closest('[lang="pt-BR"]')).map(n => n.textContent.trim()).filter(Boolean).join(' | '));
       if (language === 'en') {
-        assert.match(text, /\d{1,2} Oct 2026 · (Lunch|Dinner|Supper|Breakfast) · US\$\d+\.\d{2}/, `minimum/en: date, label and currency in English (${text.slice(0, 300)})`);
+        assert.match(text, /\d{1,2} Oct 2026 · printed floor for the full meal £\d+\.\d{2}/, `minimum/en: date, label and currency in English (${text.slice(0, 300)})`);
         assert.doesNotMatch(own, PORTUGUESE, `minimum/en: interface English (${own.slice(0, 300)})`);
         assert.doesNotMatch(own, /Almoço|Jantar|Ceia|Café/, 'minimum/en: no Portuguese meal label');
       } else {
-        assert.match(text, /\d{2}\/10\/2026 · (Almoço|Jantar|Ceia|Café) · US\$\s?\d+,\d{2}/, `minimum/pt: Portuguese row (${text.slice(0, 300)})`);
+        assert.match(text, /\d{2}\/10\/2026 · .*£\s?\d+,\d{2}/, `minimum/pt: Portuguese row (${text.slice(0, 300)})`);
         assert.doesNotMatch(own, ENGLISH_UI, 'minimum/pt: no English interface');
       }
       await minimum.screenshot({ path: path.join(out, `minimum-${language}-expanded.png`) });

@@ -1,5 +1,56 @@
 [
  {
+  "id": "2026-12-27-retrospectiva-mensal",
+  "date": "27/12/2026",
+  "title": "Retrospectiva também por mês",
+  "items": [
+   "Em Menu, Retrospectiva, escolha Ano ou Mês. Em dezembro e janeiro ela abre no ano; no resto do tempo, no mês.",
+   "Novos cartões: hotéis, quartos e academias, licenças e faltas, e o que mudou da escala publicada para a executada.",
+   "Quartos, licenças, faltas e dinheiro ficam só na sua tela: não vão no Telegram, no e-mail nem no PDF."
+  ],
+  "technical": [
+   "Academias: cada check-in fica guardado por conta neste aparelho. Escala publicada: guardada por até 13 meses por conta neste aparelho."
+  ]
+ },
+ {
+  "id": "2026-12-27-retrospectiva",
+  "date": "27/12/2026",
+  "title": "Retrospectiva do ano",
+  "items": [
+   "Seu ano em cartões: onde mais pernoitou, cidades mais visitadas, voos mais frequentes, mapa e recordes. Abra em Menu, Retrospectiva do ano.",
+   "Receba o resumo no seu Telegram ou e-mail, ou baixe em PDF.",
+   "Para completar os meses que faltam, adicione as escalas antigas em Histórico."
+  ],
+  "technical": [
+   "Só leitura: junta o histórico da conta e o arquivo de escalas antigas, com uma escala por mês (archivedRosterByMonth)."
+  ]
+ },
+ {
+  "id": "2026-12-27-telas-limpas",
+  "date": "27/12/2026",
+  "title": "Cartão da jornada e Menu mais limpos",
+  "items": [
+   "As observações do cálculo agora ficam em Como foi calculado, dentro do cartão da jornada.",
+   "No Menu, Relatórios de Bordo e CreWallet aparecem com o nome da tela que abrem. A conformidade que ficava em Relatórios está em Carga de trabalho."
+  ],
+  "technical": [
+   "A tela Relatórios continua abrindo por link; saiu só do índice do Menu."
+  ]
+ },
+ {
+  "id": "2026-12-27-chefe-na-jornada",
+  "date": "27/12/2026",
+  "title": "Função no perfil e chefe em um toque",
+  "items": [
+   "Em Configurações, diga se você é CCM ou CMS. Para CCM, todos os voos já contam como chefe na previsão do salário.",
+   "No FlightDeck, logo abaixo dos horários da jornada, CMS marca quando foi chefe e CCM marca quando não foi. Dá para escolher só um dos voos.",
+   "Na busca do Menu, chefe também leva até lá."
+  ],
+  "technical": [
+   "DutyRoleToggle grava as mesmas respostas do Extrato; flightRole é a regra única para o cartão e para calculateSalary."
+  ]
+ },
+ {
   "id": "2026-12-25-chefe-mes",
   "date": "25/12/2026",
   "title": "Voou como chefe no mês? Marque tudo de uma vez",
