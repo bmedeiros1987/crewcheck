@@ -57,7 +57,7 @@ assert.throws(()=>repairRosterDeparture(''), /anchor missing/);
 console.log('HOME continuity: narrow repair, fail-closed anchors and repeat stability PASS');
 
 // December → January, no switching the active roster, no duplicate fetch.
-const stayFixture = old + '\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
+const stayFixture = old + '\nfunction HotelsView({ events }: { events: ZeroLeg[] }) {\n  function openStaySurface(event: ZeroLeg, targetView: \'wakeup\' | \'concierge\') {\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
 const stayFixed = repairStayWindow(stayFixture);
 assert.equal(repairStayWindow(stayFixed), stayFixed);
 assert.equal(repairStayWindow(stayFixture.replace('events={events} embedded/>','events={events}/>')), stayFixed);
@@ -65,8 +65,8 @@ assert.throws(() => repairStayWindow(stayFixture.replace('<HotelsView events={ev
 assert.throws(() => repairStayWindow(stayFixture + '\n<HotelsView events={events}/>'), /anchor missing/);
 if (home.includes(fence)) {
   assert.equal(repairStayWindow(home), home);
-  assert.match(home, /<HotelsView events=\{stayWindow.events\}\/>/);
-  assert.match(home, /<PresentationStayManagerView events=\{stayWindow.events\} knownStayDates=\{stayWindow.knownDates\} embedded\/>/);
+  assert.match(home, /<HotelsView events=\{stayWindow.events\} activeEvents=\{events\}\/>/);
+  assert.match(home, /<PresentationStayManagerView events=\{stayWindow.events\} knownStayDates=\{stayWindow.knownDates\} alarmInventory=\{events\} embedded\/>/);
 }
 const compiled = await build({
   stdin: { contents: "export * from './client/src/lib/stayRosterWindow.ts'; export { markReconciledRosterWindow, resolveRosterDays } from './client/src/lib/rosterImportOrder.ts';", resolveDir: process.cwd() },
@@ -91,12 +91,21 @@ const activeEvents = toEvents(active.days), displayEvents = toEvents(display.day
 const result = stayRosterWindow(active, display, activeEvents, displayEvents);
 assert.deepEqual(result.events.map(e => e.day.pairingCode), ['DEC','NEW','JAN_NO_CLOCK','']);
 assert.equal(result.events[2], displayEvents.find(e => e.day === january), 'clockless stay remains the exact event');
-assert.equal(stayDateCovered('10/01/2027|stay|A', result.knownDates), true);
+assert.equal(stayDateCovered('10/01/2027|stay|A', result.knownDates), false, 'future history cannot authorize alarms');
+assert.equal(stayDateCovered('27/12/2026|stay|A', result.knownDates), true);
+assert.equal(stayDateCovered('01/01/2027|stay|A', result.knownDates), false, 'spillover may be superseded');
 assert.equal(stayDateCovered('11/01/2027|stay|A', result.knownDates), false, 'spacer is not a removal');
 assert.equal(stayDateCovered('01/02/2027|stay|A', result.knownDates), false);
 const fallback = stayRosterWindow(active, active, activeEvents, displayEvents);
 assert.equal(fallback.events, activeEvents);
 assert.equal(stayDateCovered('10/01/2027|stay|A', fallback.knownDates), false, 'pending history never proves cancellation');
+assert.equal(stayDateCovered('27/12/2026|stay|A', fallback.knownDates), false, 'pending window never revokes');
 assert.deepEqual(active.days, [dec, spill]);
 assert.equal(stayDateCovered('legacy-id'), true);
 console.log('Hotel January window: rollover, latest publication, clockless date, bounded history and missing-date guard PASS');
+
+const legacy = row('25/12/2026', '', { type: 'OTHER', rawText: 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.' });
+const legacyActive = { ...active, days: [legacy, dec] };
+assert.equal(stayRosterWindow(legacyActive,markReconciledRosterWindow(legacyActive),toEvents(legacyActive.days),toEvents(legacyActive.days)).knownDates.has('2026-12-25'),false);
+const conflict = markReconciledRosterWindow({ ...active, days:[row('27/12/2026','DIFFERENT'),january] });
+assert.equal(stayRosterWindow(active,conflict,activeEvents,toEvents(conflict.days)).knownDates.has('2026-12-27'),false,'conflicting window cannot revoke active proof');

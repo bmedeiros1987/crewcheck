@@ -1,8 +1,9 @@
 import type { CrewRoster, RosterDay } from './pdfParser';
-import { rosterDayKey, isReconciledRosterWindow } from './rosterImportOrder';
+import { rosterDayKey, isReconciledRosterWindow, emptyDisplayDay, rosterDayActivity } from './rosterImportOrder';
 import { rosterDisplayIso } from './rosterDisplayDate';
 
 type StayWindowEvent = { day: RosterDay };
+type StayIdentity = { id: string; kind?: string; origin?: string; destination?: string; canonical?: { startDateTime?: string; endDateTime?: string } };
 type DisplayDay = RosterDay & { continuityInferred?: boolean };
 
 function ordinal(year: number, month: number): number | null {
@@ -25,13 +26,26 @@ export function stayRosterWindow<T extends StayWindowEvent>(
   };
   // An unproven/failed window must not supply history or claim absence.
   const reconciled = period !== null && isReconciledRosterWindow(display);
-  const rows = reconciled ? display.days : primary.days;
+  // Display reconciliation can be partial (failed history body or local fallback).
+  // Only the active publication can supply alarm authority, never the historical
+  // winner. Wait until its nominal date also agrees with the display window.
   const knownDates = new Set<string>();
-  for (const day of rows as DisplayDay[]) {
-    const key = rosterDayKey(day);
-    if (eligible(key) && !day.continuityPlaceholder && !day.continuityInferred) knownDates.add(key);
-  }
   if (!reconciled) return { events: activeEvents, knownDates };
+  const proof = (days: DisplayDay[]) => {
+    const grouped = new Map<string, string[]>();
+    for (const day of days) {
+      const key = rosterDayKey(day);
+      if (!key || day.continuityPlaceholder || day.continuityInferred || emptyDisplayDay(day)) continue;
+      const [year, month] = key.split('-').map(Number);
+      if (ordinal(year, month) !== period) continue;
+      grouped.set(key, [...(grouped.get(key) || []), rosterDayActivity(day)]);
+    }
+    return grouped;
+  };
+  const activeProof = proof(primary.days), displayProof = proof(display.days);
+  for (const [key, rows] of activeProof) {
+    if (JSON.stringify(rows.slice().sort()) === JSON.stringify(displayProof.get(key)?.slice().sort())) knownDates.add(key);
+  }
   return { events: [...displayEvents.filter(event => eligible(rosterDayKey(event.day))),
     ...activeEvents.filter(event => !rosterDayKey(event.day))], knownDates };
 }
@@ -42,4 +56,11 @@ export function stayDateCovered(id: string, knownDates?: ReadonlySet<string>): b
   if (!knownDates) return true; // preserve standalone editor contract
   const key = rosterDisplayIso({ day: { date: id.split('|')[0] } });
   return key !== null && knownDates.has(key);
+}
+
+/** Exact unique occurrence, never a same-day/airport or different-event fallback. */
+export function stayIdentityMatches(event: StayIdentity, inventory: readonly StayIdentity[]): boolean {
+  const candidates = inventory.filter(candidate => candidate.id === event.id);
+  const signature = (value: StayIdentity) => JSON.stringify([value.kind, value.origin, value.destination, value.canonical?.startDateTime, value.canonical?.endDateTime]);
+  return candidates.length === 1 && signature(candidates[0]) === signature(event);
 }

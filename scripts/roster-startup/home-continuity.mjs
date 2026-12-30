@@ -77,11 +77,14 @@ export function repairStayWindow(source) {
   const anchor = '  const rosterEvents = useMemo(() => buildLegs(rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster), [rosterWindow, bundle.roster]);';
   const memo = anchor + '\n  const stayWindow = useMemo(() => stayRosterWindow(bundle.roster, rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster, events, rosterEvents), [bundle.roster, rosterWindow, events, rosterEvents]);';
   source = replaceOne(source, anchor, memo);
-  const importLine = "import { stayRosterWindow } from '@/lib/stayRosterWindow';";
+  const importLine = "import { stayRosterWindow, stayIdentityMatches } from '@/lib/stayRosterWindow';";
   if (!source.includes(importLine)) source = importLine + '\n' + source;
-  source = replaceOne(source, '<HotelsView events={events}/>', '<HotelsView events={stayWindow.events}/>');
+  source = replaceOne(source, '<HotelsView events={events}/>', '<HotelsView events={stayWindow.events} activeEvents={events}/>');
+  source = replaceOne(source, 'function HotelsView({ events }: { events: ZeroLeg[] }) {', 'function HotelsView({ events, activeEvents = events }: { events: ZeroLeg[]; activeEvents?: ZeroLeg[] }) {');
+  const staySurface = "  function openStaySurface(event: ZeroLeg, targetView: 'wakeup' | 'concierge') {";
+  source = replaceOne(source, staySurface, staySurface + "\n    if (!stayIdentityMatches(event, activeEvents)) { toast.info('Disponível quando esta programação estiver na escala ativa.'); return; }");
   const rawEditor = '<PresentationStayManagerView events={events}/>';
   const embeddedEditor = '<PresentationStayManagerView events={events} embedded/>';
   if (source.includes(rawEditor) && source.includes(embeddedEditor)) throw new Error('HOME destination anchor duplicated: stay editor');
-  return replaceOne(source, source.includes(rawEditor) ? rawEditor : embeddedEditor, '<PresentationStayManagerView events={stayWindow.events} knownStayDates={stayWindow.knownDates} embedded/>');
+  return replaceOne(source, source.includes(rawEditor) ? rawEditor : embeddedEditor, '<PresentationStayManagerView events={stayWindow.events} knownStayDates={stayWindow.knownDates} alarmInventory={events} embedded/>');
 }
