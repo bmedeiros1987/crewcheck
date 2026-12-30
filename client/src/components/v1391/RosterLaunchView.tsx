@@ -6,6 +6,7 @@ import { RosterActivityIcon, RosterLegend, useRosterCategoryFilter } from './Ros
 import { useFinancialPrivacy, FinancialPrivacyToggle } from '@/components/finance/FinancialPrivacy';
 import { rosterDisplayCompare, rosterDisplaySortInstant, rosterDisplayIso, rosterInstantIso, rosterLabelDate, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { RosterProgramDetailScreen } from './RosterProgramDetailScreen';
 import { summarizeForecastRows, summarizeNativeForecastRows } from '@/lib/financialForecastPeriods';
 import { rosterDayAllowanceSummary } from '@/lib/rosterDayAllowanceSummary';
 import { peekPendingNavigationContext } from '@/lib/navigationContext';
@@ -226,8 +227,10 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const years = Array.from(new Set(months.map((month) => month.slice(0, 4))));
   const selectedYear = selectedMonth.slice(0, 4);
   const [selectedDay, setSelectedDay] = useState('');
-  // List is the quick read: one compact row per activity, optional details on tap. Actions and money stay in Cards.
-  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set());
+  // Keep the compact list mounted; selected details live only in the current
+  // account/publication and are never persisted with the roster preferences.
+  const [selectedDetail, setSelectedDetail] = useState<{ key: string; scopeKey: symbol; opener: HTMLElement; host: HTMLElement; scrollY: number } | null>(null);
+  useEffect(() => { setSelectedDetail(null); }, [categoryFilter.scopeKey, layout, zoom, selectedMonth, selectedDay, categoryFilter.filter]);
   const listed = layout === 'list';
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const [focusedEventId,setFocusedEventId] = useState<string>();
@@ -353,8 +356,10 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const visibleGroups = timelineGroups
     .map(group => ({ ...group, allEvents: group.events, events: filterRosterEvents(group.events, categoryFilter.filter).filter(inLayout) }))
     .filter(group => group.events.length > 0);
-  function toggleRow(key: string) {
-    setOpenRows(current => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next; });
+  function openDetail(key: string, opener: HTMLElement) {
+    const host = opener.closest<HTMLElement>('.cc-roster-premium-v1397');
+    if (!categoryFilter.isCurrentScope() || !host) return;
+    setSelectedDetail({ key, host, scopeKey: categoryFilter.scopeKey, opener, scrollY: window.scrollY });
   }
   function selectDay(iso: string) {
     setSelectedDay(iso);
@@ -470,7 +475,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
               const ground = Number(event.canonical?.groundBeforeMinutes || 0);
               const eventPerDiems = perDiemForEvent(event);
               const rest = restAfter.get(event), restCard = rest && rosterCardPresentation(rest, group.iso), restHours = rest ? duration(rest) : null;
-              const rowKey = `${group.iso}:${event.id}`, rowOpen = openRows.has(rowKey);
+              const rowKey = `${group.iso}:${event.id}:${allOrdered.indexOf(event)}:${eventIndex}`;
+              const rowOpen = listed && selectedDetail?.key === rowKey && selectedDetail.scopeKey === categoryFilter.scopeKey && categoryFilter.isCurrentScope();
               const earning = event.restContinuation ? undefined : salaryByEvent.get(event.id);
               const pendingTariff = scopedFinance?.salary?.config?.pendingTariff;
               const awaitingDecemberTariff = pendingTariff?.reason === 'awaiting_december_2026_inpc'
@@ -479,37 +485,36 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 && ((earning.dayKm > 0 && !Number.isFinite(earning.dayRateApplied))
                   || (earning.nightKm > 0 && !Number.isFinite(earning.nightRateApplied)));
 
-              return <article key={`${event.id}:${allOrdered.indexOf(event)}:${eventIndex}`} className="cc-roster-program-v1397 cc-roster-event-v1394 cc-roster-token" data-roster-mode={mode} data-mode={mode} data-work-mode={mode} data-event-kind={event.kind || ''} data-roster-event-id={event.id} aria-label={(mode === 'operating' || mode === 'extra') ? `${card.title} · ${card.context || 'Rota não informada'} · ${formatDate(rosterLabelDate(event))}` : undefined}>
-                {listed && <RosterListRow card={card} label={meta.shortLabel} untimed={mode === 'rest' && rosterDisplaySortInstant(event) === null} open={rowOpen} onToggle={() => toggleRow(rowKey)}/>}
-                {(!listed || rowOpen) && <>
-                {listed ? <p className="cc-roster-list-kind">{carePresentation?.label || meta.label}{hours !== null && hours > 0 && ` · ${readableHours(hours)}`}{card.detail && ['operating', 'extra'].includes(mode) && ` · ${card.detail}`}{restCard && <span className="cc-roster-list-rest">Descanso depois da jornada · {restHours ? `${readableHours(restHours)} · ${restCard.start} → ${restCard.end}${restCard.endDate && ` (${restCard.endDate})`}` : 'duração a confirmar'}<small>{restCard.note}</small></span>}</p> : <header className="cc-roster-program-head-v1397">
+              const detail = (!listed || rowOpen) ? <>
+                <header className="cc-roster-program-head-v1397">
                   <span className="cc-roster-program-icon-v1397"><RosterActivityIcon mode={mode}/></span>
                   <div>{(mode === 'operating' || mode === 'extra')
-                    ? <><h3>{card.context || 'Rota não informada'}</h3><small>{card.title} · {meta.label}{rosterDisplayIso(event) !== group.iso && ` · ${formatDate(rosterLabelDate(event))}`}</small></>
+                    ? <><h3>{card.context || 'Rota não informada'}</h3><small>{card.title} · {meta.label}{(rowOpen || rosterDisplayIso(event) !== group.iso) && ` · ${formatDate(rosterLabelDate(event))}`}</small></>
                     : <><small>{carePresentation?.label || meta.label} · {formatDate(rosterLabelDate(event))}</small><h3>{card.title}</h3></>}</div>
                   {hours !== null && hours > 0 && <span className="cc-roster-duration-v1397"><Clock/><b>{readableHours(hours)}</b></span>}
-                </header>}
-                {!listed && mode === 'rest' && rosterDisplaySortInstant(event) === null && <p>Data publicada; ordem no dia não confirmada.</p>}
-                {!listed && (mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397">
+                </header>
+                {mode === 'rest' && rosterDisplaySortInstant(event) === null && <p>Data publicada; ordem no dia não confirmada.</p>}
+                {(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397">
                   {card.presentation && <span><small>Apresentação</small><b>{card.presentation}</b></span>}
                   <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
                   <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
                   {card.detail && <span className="wide"><small>Detalhes da etapa</small><b>{card.detail}</b></span>}
                 </div>}
 
-                {!listed && !(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397 cc-roster-program-time-grid-v1397" aria-label="Horários publicados da programação">
+                {!(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397 cc-roster-program-time-grid-v1397" aria-label="Horários publicados da programação">
                   <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
                   <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
                 </div>}
 
+                {rowOpen && restCard && <p className="cc-roster-summary-v1397">Descanso depois da jornada · {restHours ? `${readableHours(restHours)} · ${restCard.start} → ${restCard.end}${restCard.endDate && ` (${restCard.endDate})`}` : 'duração a confirmar'}<small>{restCard.note}</small></p>}
                 {card.nonOperational && <p className="cc-roster-summary-v1397">{card.note}{card.context && ` · ${card.context}`}{card.hotel && ` · Hotel: ${card.hotel}`}</p>}
-                {!listed && card.datesUnconfirmed && <p>Virada de dia indicada; datas a confirmar.</p>}
-                {['reserve', 'standby', 'training', 'duty'].includes(mode) && (!listed || event.subtitle) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}
+                {card.datesUnconfirmed && <p>Virada de dia indicada; datas a confirmar.</p>}
+                {['reserve', 'standby', 'training', 'duty'].includes(mode) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}
 
                 {['operating','extra'].includes(mode) && <FlightCrewDetails leg={event.leg}/> }
                 {!card.codeIsTitle && <details className="cc-roster-source-code"><summary>Dados da fonte</summary><small className="cc-roster-published-code">Código da fonte: {card.code}</small></details>}
 
-                {!listed && (eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
+                {(eventPerDiems.length > 0 || earning) && <section className="cc-roster-event-finance-v1397">
                   {eventPerDiems.length > 0 && <div className="cc-roster-meals-v1397">
                     <small><WalletCards/> Diárias desta programação</small>
                     <div>{eventPerDiems.map((row, index) => <span key={`${row.iso}-${row.label}-${index}`}>{mealIcon(row.label)}<b>{row.label}{allowanceRowMark(row) && ' · ' + allowanceRowMark(row)}</b><em>{currencyMoney(row.value, row.currency)}</em></span>)}</div>
@@ -528,12 +533,21 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                   {card.hotel && <span><Hotel/> {card.hotel}</span>}
                 </div>
 
-                {!listed && <div className="cc-roster-actions-v1397">
+                <div className="cc-roster-actions-v1397">
                   {mode === 'stay' && <button type="button" onClick={() => setView('presentation')}><Building2/> Hotel e apresentação</button>}
                   {(mode === 'operating' || mode === 'extra') && <button type="button" onClick={() => setView('departure')}><MapPin/> Saída Inteligente</button>}
                   {(eventPerDiems.length > 0 || earning) && <button type="button" onClick={() => setView(earning ? 'salary' : 'perdiem')}><Banknote/> Ver memória de cálculo</button>}
-                </div>}
-                </>}
+                </div>
+              </> : null;
+              return <article key={`${event.id}:${allOrdered.indexOf(event)}:${eventIndex}`} className="cc-roster-program-v1397 cc-roster-event-v1394 cc-roster-token" data-roster-mode={mode} data-mode={mode} data-work-mode={mode} data-event-kind={event.kind || ''} data-roster-event-id={event.id} aria-label={(mode === 'operating' || mode === 'extra') ? `${card.title} · ${card.context || 'Rota não informada'} · ${formatDate(rosterLabelDate(event))}` : undefined}>
+                {listed ? <>
+                  <RosterListRow card={card} label={meta.shortLabel} untimed={mode === 'rest' && rosterDisplaySortInstant(event) === null} open={Boolean(rowOpen)} onToggle={opener => openDetail(rowKey, opener)}/>
+                  {rowOpen && selectedDetail && <RosterProgramDetailScreen host={selectedDetail.host} title={['operating', 'extra'].includes(mode) ? 'Detalhes do voo' : 'Detalhes da programação'} opener={selectedDetail.opener} scrollY={selectedDetail.scrollY} isScopeCurrent={categoryFilter.isCurrentScope} onDismiss={() => setSelectedDetail(null)}>
+                    <article className="cc-roster-program-v1397 cc-roster-event-v1394 cc-roster-token" data-roster-mode={mode} data-mode={mode} data-work-mode={mode} data-event-kind={event.kind || ''} data-roster-detail-id={event.id}>
+                      {detail}
+                    </article>
+                  </RosterProgramDetailScreen>}
+                </> : detail}
               </article>;
             })}
           </div>
