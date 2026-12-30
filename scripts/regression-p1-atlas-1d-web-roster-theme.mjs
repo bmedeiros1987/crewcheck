@@ -12,8 +12,8 @@ const chain = read('scripts/v139/apply.mjs');
 
 assert.match(roster, /rosterCardPresentation\(event, group.iso\)/, 'Escala deve usar a projeção compartilhada sem alterar a fonte');
 assert.match(roster, /aria-label="Horários publicados da programação"/, 'grade de horários deve ter nome acessível');
-assert.match(roster, /<small>Início[\s\S]*?\{card.start\}/, 'início explícito vem da projeção de fonte');
-assert.match(roster, /<small>Fim[\s\S]*?\{card.end\}/, 'fim explícito vem da projeção de fonte');
+assert.match(roster, /<small>\{rosterClockLabels\[mode\]\[0\]\}[\s\S]*?\{card.start\}/, 'início explícito vem da projeção de fonte');
+assert.match(roster, /<small>\{rosterClockLabels\[mode\]\[1\]\}[\s\S]*?\{card.end\}/, 'fim explícito vem da projeção de fonte');
 const { loadClientModules } = await import('./lib/ts-module-harness.mjs');
 const projectionHarness = loadClientModules({files:['client/src/lib/rosterPresentation.ts']});
 const {rosterCardPresentation} = projectionHarness.load('rosterPresentation');

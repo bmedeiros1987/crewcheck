@@ -11,7 +11,7 @@ function seed({unknown,unknownAddition,futureForeign,unprovedForeign,language}){
  const days=Array.from({length:31},(_,i)=>({date:String(i+1).padStart(2,'0')+'/10/2026',dayOfWeek:'SYN',type:'DO',pairingCode:'DO',dutyReport:null,dutyDebrief:null,legs:[],dutyHours:0,flyingHours:0,isNextDay:false,hotel:null,base:'BSB',rawText:'SYNTHETIC QA ONLY'}));
  const leg=(flightNumber,origin,destination,departureTime,arrivalTime)=>({flightNumber,origin,destination,departureTime,arrivalTime,workType:'OP',duration:120,aircraftType:'SYN'});
  days[19]={...days[19],type:'FLIGHT',pairingCode:'SYN',dutyReport:'08:00',dutyDebrief:'17:00',legs:[leg('SYN1001','BSB','GRU','10:00','12:00'),leg('SYN1002','GRU','BSB','14:00','16:00')],dutyHours:9,flyingHours:4};
- if(unknown)days[13]={...days[13],type:'FLIGHT',pairingCode:'SYN',dutyReport:'08:00',dutyDebrief:'19:00',legs:[leg('SYNCPV1','BSB','CPV','10:00','12:00'),leg('SYNCPV2','CPV','BSB','13:00','15:00'),leg('SYNOPS','BSB','OPS','16:00','18:00')],dutyHours:11,flyingHours:6};
+ if(unknown)days[13]={...days[13],type:'FLIGHT',pairingCode:'SYN',dutyReport:'08:00',dutyDebrief:'19:00',legs:[leg('SYNCPV1','BSB','QQC','10:00','12:00'),leg('SYNCPV2','QQC','BSB','13:00','15:00'),leg('SYNOPS','BSB','QQO','16:00','18:00')],dutyHours:11,flyingHours:6};
  if(futureForeign||unprovedForeign){
   days[21]={...days[21],type:'FLIGHT',pairingCode:'SYN-OUT',dutyReport:'09:00',dutyDebrief:'18:30',dutyReportSource:'published',dutyDebriefSource:'published',legs:[leg('SYNOUT','BSB','JFK','10:00','18:00')]};
   if(futureForeign)days.push({date:'22/10/2026',type:'PERNOITE',pairingCode:'SYN-STAY',base:'JFK',dutyReport:'20:00',dutyDebrief:'08:00',dutyReportSource:'published',dutyDebriefSource:'published',legs:[]});

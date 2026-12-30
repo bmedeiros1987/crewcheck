@@ -66,7 +66,7 @@ let browser;try{
   if(zone==='UTC')await page.screenshot({path:'/tmp/SYNTHETIC-regulation-PS-simple-comparison-390.png',fullPage:true});
   await page.getByLabel('Equipamento da etapa 1',{exact:true}).fill('B789');
   assert.equal(await page.getByLabel('Composição da tripulação',{exact:true}).inputValue(),'simple','explicit scenario selection remains an edit, never applicability proof');
-  assert.equal(await result.locator('.cc-reg-deadlines strong').first().innerText(),'-','PS final leg has no operated engine-stop deadline');
+  assert.equal(await result.locator('.cc-reg-deadlines strong').first().innerText(),'Não se aplica','PS final leg has no operated engine-stop deadline');
   await page.evaluate(()=>window.renderAircraft('A320','OP'));
   await page.waitForFunction(()=>document.querySelector('[aria-label="Atividade da etapa 1"]').value==='OP');
   assert.equal(await page.getByLabel('Composição da tripulação',{exact:true}).inputValue(),'simple','OP-only NB behavior preserved');

@@ -19,6 +19,7 @@ on:
       - 'scripts/p0-580-*/**'
       - 'scripts/regression-p0-canonical-midnight-presentation.mjs'
       - 'scripts/regression-v14-4-11-roster-integrity-guard.mjs'
+      - 'scripts/regression-aims-last-day-row.mjs'
       - 'scripts/android-play/release-policy.json'
       - '.github/workflows/roster-integrity-guard.yml'
   workflow_dispatch:
@@ -43,6 +44,9 @@ jobs:
 
       - name: Roster Integrity Guard
         run: node scripts/regression-v14-4-11-roster-integrity-guard.mjs
+
+      - name: AIMS last day keeps only its own column
+        run: node scripts/regression-aims-last-day-row.mjs
 
       - name: Midnight APZ continuity
         run: node scripts/regression-p0-canonical-midnight-presentation.mjs

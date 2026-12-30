@@ -48,9 +48,9 @@ def main(argv=None):
     repo = os.environ['GITHUB_REPOSITORY']
     sha = os.environ['GITHUB_SHA']
     wait_deadline = time.time() + 12 * 60
-    # This gate is triggered by completion of Android signed store bundles itself.
-    # It is downstream evidence, not independent CI, so waiting on it here would
-    # deadlock publication. Keep the exclusion explicit and narrow.
+    # This gate only re-checks the evidence of Android signed store bundles by hand.
+    # It is not independent CI, and older commits may still carry its former
+    # workflow_run results. Keep the exclusion explicit and narrow.
     dependent_ci_workflow_names = {'CrewCheck Priority 0 Release Gate'}
     while True:
         runs = []
