@@ -44,3 +44,10 @@ html body #root .cz-app[data-version] .cc-alert-center .cc-alert-actions button:
 .cc-alert-pending-read{border:1px solid var(--cc-border);border-radius:12px;padding:8px 12px;margin-bottom:8px;min-width:0;overflow-wrap:anywhere}
 .cc-alert-card>header>.cc-alert-select{flex-basis:100%;min-height:44px}
 @media(min-width:540px){.cc-alert-card>header>.cc-alert-select{flex-basis:auto}}
+
+/* Override broad premium action-button sizing only inside this compact inbox toolbar. */
+html body #root .cz-app[data-version] .cc-alert-center .cc-alert-mail-actions button{width:auto!important;min-width:44px!important;min-height:44px!important;height:auto!important;padding:8px 10px!important;flex:0 1 auto!important;white-space:normal!important}
+html body #root .cz-app[data-version] .cc-alert-center .cc-alert-mail-actions button[data-inbox-icon-only='true']{width:44px!important;min-width:44px!important;padding:8px!important;flex:0 0 44px!important}
+html body #root .cz-app[data-version] .cc-alert-center .cc-alert-mail-actions{display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:8px!important;min-width:0!important}
+html body #root .cz-app[data-version] .cc-alert-center .cc-alert-mail-actions button:not([data-inbox-icon-only]){display:inline-flex!important;max-width:calc(100% - 52px)!important;flex:1 1 0!important;min-width:44px!important}
+html body #root .cz-app[data-version] .cc-alert-center .cc-alert-mail-actions button span{min-width:0;overflow-wrap:anywhere}

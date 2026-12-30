@@ -1,6 +1,6 @@
 import { isGroundLimitAlert, isGroundAlertIgnored, ignoreGroundAlert, restoreGroundAlerts, pendingLegacyGroundAlerts, applyLegacyGroundAlerts, GROUND_DISPOSITION_EVENT } from '../../lib/groundAlertDispositions';
 import { useEffect, useRef, useState } from 'react';
-import { CheckSquare, MailOpen, X } from 'lucide-react';
+import { CheckSquare, Square, MinusSquare, MailOpen, X } from 'lucide-react';
 import { ALERT_READ_EVENT, alertReadKey, captureAlertReadScope, readAlertReads, saveAlertReads } from '../../lib/alertReadStore';
 import { alertAccount, alertIsReviewed, complianceAlertIdentity, readAlertReviews, saveAlertReview } from '../../lib/alertReviewStore';
 import { getSavedLanguage } from '../../lib/i18n';
@@ -105,11 +105,11 @@ export function AlertCenter({ alerts, roster, onImport, onChoose, pendingAnalysi
     {readScope && selectableKeys.size > 0 && <div className="cc-alert-mail-controls" role="group" aria-label={copy.selectAlert}>
       <div className="cc-alert-mail-summary"><strong aria-live="polite">{unreadKeys.length} {copy.unreadCount}</strong><span>{copy.readNote}</span></div>
       <div className="cc-alert-mail-actions">
-        <button type="button" onClick={selectAll} aria-label={allSelected ? copy.clearSelection : copy.selectAll} title={allSelected ? copy.clearSelection : copy.selectAll} aria-pressed={allSelected}><CheckSquare aria-hidden="true" size={20}/><span>{allSelected ? copy.clearSelection : copy.selectAll}</span></button>
+        <button type="button" data-inbox-icon-only="true" onClick={selectAll} aria-label={allSelected ? copy.clearSelection : copy.selectAll} title={allSelected ? copy.clearSelection : copy.selectAll} aria-pressed={allSelected}>{allSelected ? <CheckSquare aria-hidden="true" size={20}/> : chosen.size ? <MinusSquare aria-hidden="true" size={20}/> : <Square aria-hidden="true" size={20}/>}</button>
         {chosen.size > 0 ? <>
           <span className="cc-alert-mail-count" aria-live="polite">{chosen.size} {copy.selectedCount}</span>
           <button type="button" onClick={() => markReads(selectableUnread)} disabled={!selectableUnread.length}><MailOpen size={20} aria-hidden="true"/><span>{copy.markRead}</span></button>
-          {!allSelected && <button type="button" aria-label={copy.clearSelection} title={copy.clearSelection} onClick={clearSelection}><X size={20} aria-hidden="true"/></button>}
+          {!allSelected && <button type="button" data-inbox-icon-only="true" aria-label={copy.clearSelection} title={copy.clearSelection} onClick={clearSelection}><X size={20} aria-hidden="true"/></button>}
         </> : <button type="button" onClick={() => markReads(unreadKeys)} disabled={!unreadKeys.length}><MailOpen size={20} aria-hidden="true"/><span>{copy.markAllRead}</span></button>}
       </div>
     </div>}
