@@ -32,11 +32,12 @@ try{
  for(const role of ['cabin','pilot']){
   confirm('synthetic-shared',role,'2025-12-01');
   result=run('2026-01-05');assert.equal(result.rows[0].value,109.44);assert.match(result.rows[0].rateVersion,new RegExp(':'+role+'$'));assert.equal(result.monthly,109.44);assert.equal(result.rows[0].rateSource,'admin_enterprise_reference');
-  result=run('2026-01-05','GRU','04:10','12:00');assert.equal(result.rows.find(r=>r.label==='Café').value,27.36);assert.equal(result.rows.find(r=>r.label==='Táxi').value,27.36);assert.match(result.rows.find(r=>r.label==='Táxi').source,/não consta.*ACT/);
+  const beforeBreakfast=run('2026-01-05','GRU','04:10','12:00');assert.equal(beforeBreakfast.rows.some(r=>r.label==='Café'),role==='pilot','LATAM cabin reserve starts before breakfast; pilot keeps previous rule');
+  result=run('2026-01-05','GRU','05:10','12:00');assert.equal(result.rows.find(r=>r.label==='Café').value,27.36);assert.equal(result.rows.find(r=>r.label==='Táxi').value,27.36);assert.match(result.rows.find(r=>r.label==='Táxi').source,/não consta.*ACT/);
   const december=run('2025-12-31');assert.equal(december.rows.length,0);assert.equal(december.referenceRows[0].value,109.43);assert.equal(december.monthly,null);assert.equal(december.nativeSummary.complete,false);
   const future=run('2026-12-01');assert.equal(future.rows.length,1);assert.equal(future.rows[0].value,114.79);assert.equal(future.monthly,114.79);
   const {allowanceRowMark}=m.load('latamAllowanceCatalog');assert.equal(allowanceRowMark(future.rows[0]),'','R$ 114,79 was seen in the 2026-12-23 statement');assert.equal(result.rows.some(allowanceRowMark),false);
-  const dawn=run('2026-12-01','GRU','04:10','12:00').rows;assert.equal(allowanceRowMark(dawn.find(r=>r.label==='Café')),'estimativa');const taxi=dawn.find(r=>r.label==='Táxi');assert.equal(taxi.value,27.36,'taxi does not follow the breakfast value');assert.equal(allowanceRowMark(taxi),'reajuste não confirmado');
+  const dawn=run('2026-12-01','GRU','05:10','12:00').rows;assert.equal(allowanceRowMark(dawn.find(r=>r.label==='Café')),'estimativa');const taxi=dawn.find(r=>r.label==='Táxi');assert.equal(taxi.value,27.36,'taxi does not follow the breakfast value');assert.equal(allowanceRowMark(taxi),'reajuste não confirmado');
   const expired=run('2027-12-01');assert.equal(expired.rows.length,0);assert.equal(expired.monthly,null);
   const jan=run('2026-01-05','JFK'),dec=run('2026-12-05','JFK');assert.equal(jan.rows[0].value,28.7);assert.equal(dec.rows[0].value,31.7);assert.equal(jan.rows[0].currency,'USD');assert.equal(allowanceRowMark(jan.rows[0]),'mínimo do ACT');assert.equal(jan.referenceRows.length,0);assert.equal(jan.monthly,null,'no BRL total without a quote');assert.deepEqual({...jan.nativeSummary.totalsByCurrency},{USD:28.7});
   assert.equal(run('2026-01-05','CDG').rows[0].value,25);assert.equal(run('2026-12-05','CDG').rows[0].value,27);

@@ -176,7 +176,7 @@ import PersonalAllowanceReference from '@/components/finance/PersonalAllowanceRe
 import FinancialActApplicability, { AllowanceMinimumReference } from '@/components/finance/FinancialActApplicability';
 import { readFinancialActApplicability, type FinancialActSnapshot } from '@/lib/financialActApplicability';
 import { financialPresetScope } from '@/lib/payrollProjectionPeriods';
-import { latamSupperReference, resolveLatamCabinAllowanceJourney, resolveAllowanceOccurrenceGeography, resolveSharedAllowanceSlot, summarizeMinimumAllowanceRows, type FinancialActPendingCause, type OwnedAllowanceValue } from '@/lib/sharedAllowanceResolution';
+import { latamCabinBreakfastStartOnly, latamSupperReference, resolveLatamCabinAllowanceJourney, resolveAllowanceOccurrenceGeography, resolveSharedAllowanceSlot, summarizeMinimumAllowanceRows, type FinancialActPendingCause, type OwnedAllowanceValue } from '@/lib/sharedAllowanceResolution';
 import { allowanceRowMark, type AllowanceSlot } from '@/lib/latamAllowanceCatalog';
 import FinancialStatementReconciliation from '@/components/finance/FinancialStatementReconciliation';
 import CanonicalForecastCapture from '@/components/finance/CanonicalForecastCapture';
@@ -4487,6 +4487,17 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       return allowanceIntervalState(reserveStart, reserveEnd) === 'available'
         && start >= reserveStart && start <= reserveEnd;
     });
+    // The LATAM cabin criterion is a published presentation starting a
+    // programming duty at base (not presence, a return or a connection).
+    // A reserve activation continues the same programming duty. A day starting
+    // outside base is assumed to have hotel breakfast; no hotel toggle required.
+    const breakfastStartOnly = breakfastBasePresence.length > 0 && latamCabinBreakfastStartOnly({ roster, date: rosterOperationalIso(start), context: applicability, classify: resolvePerDiemRule });
+    if (breakfastStartOnly) {
+      breakfastBasePresence.length = 0;
+      if (atContractualBase(representative.origin) && !activatedFromReserve && (
+        activityKind === 'reserve' || (activityKind === 'flight' && representative.canonical?.showPresentation === true && representative.canonical.journeyBoundary !== null)
+      )) breakfastBasePresence.push({ start, end: start, eventId: representative.id });
+    }
     if (taxi && !activatedFromReserve) {
       const identity = financialJourneyGroupKey(representative);
       if (identity === 'event:missing-id') {
@@ -4525,7 +4536,7 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
         const candidateEnd = eventEndDateTime(candidate).getTime() + (index === dutyFlights.length - 1 ? 30 * 60_000 : 0);
         return candidateStart <= windowEnd.getTime() && candidateEnd >= windowStart.getTime();
       }) || (occurrence.slot === 'breakfast' && dutyFlights.at(-1)?.destination?.toUpperCase() === String(roster.base || '').toUpperCase() ? dutyFlights.at(-1)! : representative);
-      add(occurrenceEvent, occurrence.iso, occurrence.slot, labels[occurrence.slot], `${source} · ${occurrence.window}${occurrence.slot === 'breakfast' ? ' · Critério operacional informado pelo usuário: presença na base na janela do café; sem homologação ACT' : ''}`, start, end);
+      add(occurrenceEvent, occurrence.iso, occurrence.slot, labels[occurrence.slot], `${source} · ${occurrence.window}${occurrence.slot === 'breakfast' ? (breakfastStartOnly ? ' · Critério operacional informado pelo usuário: início da programação na base na janela do café; sem homologação ACT' : ' · Critério operacional informado pelo usuário: presença na base na janela do café; sem homologação ACT') : ''}`, start, end);
     }
   }
   const taxiDays = new Set<string>();

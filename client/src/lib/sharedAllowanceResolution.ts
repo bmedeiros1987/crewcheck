@@ -206,6 +206,24 @@ export function resolveLatamCabinAllowanceJourney<T extends { rateKey: string | 
   return pending('pernoite internacional não comprovado; mudança de dia, hotel ou intervalo inferido não bastam.');
 }
 
+/** User-reported LATAM cabin forecast criterion, not an ACT entitlement.
+ * Only the existing, current cabin financial scope with a national base adopts
+ * the stricter breakfast rule; other profiles and foreign references are unchanged. */
+export function latamCabinBreakfastStartOnly(args: {
+  roster: { airline?: string; rank?: string; base?: string }; date: string; context: FinancialActSnapshot;
+  classify: (origin: string, destination: string, overrides: any) => { rateKey: string | null };
+}): boolean {
+  const { roster, context, date } = args;
+  if (!validAllowanceDay(date) || !['LA','TAM','LATAM'].includes(String(roster.airline || '').trim().toUpperCase())) return false;
+  const base = String(roster.base || '').trim().toUpperCase();
+  if (!base || args.classify(base, base, {}).rateKey !== 'domestic') return false;
+  const scope = financialPresetScope(roster, context);
+  if (scope?.role !== 'cabin' || !scope.allowsFixedMonth(date.slice(0,7))) return false;
+  if (scope.basis === 'system_default') return scope.allowsMonth(date.slice(0,7));
+  const selection = context.history ? financialActAt(context.history,date) : null;
+  return selection?.state === 'applicable' && selection.event.role === 'cabin' && context.isCurrent();
+}
+
 /** Observed company statement + user confirmation, not a universal duty rule.
  * Only the documented Tuesday-flight/Wednesday-supper boundary is reassigned.
  * A Wednesday departure with Tuesday APZ remains Wednesday. No persistence,
