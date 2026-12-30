@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'android-wrapper/**'
+      - 'package*.json'
       - 'scripts/android-play/**'
       - 'scripts/v139/apply.mjs'
       - '.github/workflows/android.yml'

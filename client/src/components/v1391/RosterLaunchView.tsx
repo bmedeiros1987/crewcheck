@@ -219,6 +219,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const categoryFilter = useRosterCategoryFilter(events);
   const allOrdered = useMemo<RosterEvent[]>(() => addPublishedRestContinuations(events.filter((event) => !event.placeholder && !event.id?.includes('placeholder')))
     .sort(rosterDisplayCompare), [events, categoryFilter.signature]);
+  const operationalEvents = useMemo(() => allOrdered.filter(event => !event.restContinuation), [allOrdered]);
   const months = useMemo(() => Array.from(new Set(allOrdered.map(monthOf).filter(Boolean))).sort(), [allOrdered]);
   const currentMonth = isoFromDate(new Date()).slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(() => months.includes(currentMonth) ? currentMonth : months[0] || currentMonth);
@@ -361,12 +362,12 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   }
   const salaryRows = scopedFinance?.salary?.rows || [];
   const perDiemRows = scopedFinance?.perdiem?.rows || [];
-  const selectedEventIds = new Set(ordered.map((event) => event.id));
+  const selectedEventIds = new Set(ordered.filter(event => !event.restContinuation).map((event) => event.id));
   const selectedSalaryRows = salaryRows.filter((row) => selectedEventIds.has(row.id));
   const selectedPerDiemRows = perDiemRows.filter((row) => String(row.iso || '').startsWith(`${selectedMonth}-`));
   const salaryByEvent = new Map(selectedSalaryRows.map((row) => [row.id, row]));
-  const firstEventByDay = new Map(groups.map((group) => [group.iso, group.events[0]?.id]));
-  const perDiemForEvent = (event: RosterEvent) => selectedPerDiemRows.filter((row) => row.eventId === event.id || (!row.eventId && row.iso === isoOf(event) && firstEventByDay.get(row.iso) === event.id));
+  const firstEventByDay = new Map(groups.map((group) => [group.iso, group.events.find(event => !event.restContinuation)?.id]));
+  const perDiemForEvent = (event: RosterEvent) => event.restContinuation ? [] : selectedPerDiemRows.filter((row) => row.eventId === event.id || (!row.eventId && row.iso === isoOf(event) && firstEventByDay.get(row.iso) === event.id));
   const uniqueDays = groups.length;
   const flights = ordered.filter((event) => ['operating', 'extra'].includes(workMode(event))).length;
   const stays = ordered.filter((event) => workMode(event) === 'stay').length;
@@ -430,18 +431,18 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     {unconfirmed.length > 0 && <section className="cc-roster-unconfirmed" aria-label="Programações com data não confirmada">
       <h2>Data não confirmada</h2>
       <p>{unconfirmed.length} programações não puderam ser posicionadas no mês ou dia. Os dados e detalhes permanecem disponíveis abaixo; confirme a data na fonte.</p>
-      <AimsRosterTable operationalEvents={allOrdered} events={filterRosterEvents(unconfirmed, categoryFilter.filter)} filtered={categoryFilter.filter !== 'all'} showHistory={false} focusEventId={focusedEventId} dayView title="Programações com data não confirmada"/>
+      <AimsRosterTable operationalEvents={operationalEvents} events={filterRosterEvents(unconfirmed, categoryFilter.filter)} filtered={categoryFilter.filter !== 'all'} showHistory={false} focusEventId={focusedEventId} dayView title="Programações com data não confirmada"/>
     </section>}
 
     {(layout === 'aims' || layout === 'document')
-      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={allOrdered} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
+      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
       : layout === 'calendar' && ordered.length
-        ? <CalendarRosterView operationalEvents={allOrdered} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== 'all'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>
+        ? <CalendarRosterView operationalEvents={operationalEvents} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== 'all'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>
         : <section className="cc-roster-days-v1397" data-roster-layout={layout}>
       {visibleGroups.map((group, groupIndex) => {
         // Headers follow the allowance's civil date; event details retain journey ownership.
         const groupPerDiems = selectedPerDiemRows.filter(row => row.iso === group.iso);
-        const groupEarnings = group.allEvents.map((event) => salaryByEvent.get(event.id)).filter(Boolean) as FlightEarningItem[];
+        const groupEarnings = group.allEvents.filter(event => !event.restContinuation).map((event) => salaryByEvent.get(event.id)).filter(Boolean) as FlightEarningItem[];
         const groupPerDiemTotal = rosterDayAllowanceSummary(group.iso, groupPerDiems, scopedFinance?.perdiem?.unclassifiedItems, scopedFinance?.perdiem?.nativeSummary?.complete).convertedTotalBRL;
         const groupPendingCurrencies = Array.from(new Set(groupPerDiems.filter(row => row.convertedBRL === null).map(row => row.currency)));
         const groupProduction = salaryRowsTotal(groupEarnings);
@@ -455,7 +456,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         return <section className="cc-roster-day-v1397" key={`${group.iso}:${groupIndex}`} data-roster-iso={group.iso}>
           {listed ? <><h2 className="cc-roster-list-day">{longDate.format(group.date!)}</h2>{alertDays?.[group.iso] && <p className="cc-roster-list-alert"><TriangleAlert aria-hidden="true"/>{alertDays[group.iso]}</p>}</> : <header className="cc-roster-day-header-v1397">
             <time dateTime={group.iso}><b>{group.iso.slice(8).padStart(2, '0')}</b><span>{shortMonth.format(group.date!)}</span></time>
-            <div><small>{longWeekday.format(group.date!)}</small><h2>{group.events.length} {group.events.length === 1 ? 'programação' : 'programações'}</h2></div>
+            <div><small>{longWeekday.format(group.date!)}</small><h2>{group.events.filter(event => !event.restContinuation).length || 'Continuação'} {group.events.filter(event => !event.restContinuation).length === 1 ? 'programação' : group.events.some(event => !event.restContinuation) ? 'programações' : ''}</h2></div>
 
           </header>}
 
@@ -470,7 +471,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
               const eventPerDiems = perDiemForEvent(event);
               const rest = restAfter.get(event), restCard = rest && rosterCardPresentation(rest, group.iso), restHours = rest ? duration(rest) : null;
               const rowKey = `${group.iso}:${event.id}`, rowOpen = openRows.has(rowKey);
-              const earning = salaryByEvent.get(event.id);
+              const earning = event.restContinuation ? undefined : salaryByEvent.get(event.id);
               const pendingTariff = scopedFinance?.salary?.config?.pendingTariff;
               const awaitingDecemberTariff = pendingTariff?.reason === 'awaiting_december_2026_inpc'
                 && pendingTariff.productionMonth === selectedMonth && selectedMonth === '2026-11'
@@ -550,7 +551,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     {layout !== 'calendar' && layout !== 'document' && civilOnlyEvents.length > 0 && <section className="cc-roster-unconfirmed" aria-label="Programações sem instante confirmado">
       <h2>Data publicada, horário a confirmar</h2>
       <p>Estas programações têm data confirmada, mas não têm um instante confirmado para posicioná-las na sequência das jornadas. Estão listadas por data publicada.</p>
-      <AimsRosterTable operationalEvents={allOrdered} events={civilOnlyEvents} showHistory={false} focusEventId={focusedEventId} dayView={zoom === 'day'} title="Programações sem instante confirmado"/>
+      <AimsRosterTable operationalEvents={operationalEvents} events={civilOnlyEvents} showHistory={false} focusEventId={focusedEventId} dayView={zoom === 'day'} title="Programações sem instante confirmado"/>
     </section>}
 
     {/* The eye (values only) sits beside the month summary instead of taking a row of its own. */}

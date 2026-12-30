@@ -339,7 +339,10 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
  * Recover ONLY the immediate preceding civil date verified by the header,
  * its weekday, and the next row's explicit date/pairing. No gap is filled. */
 function recoverLeadingReportRest(days: RosterDay[], rows: VisualRow[], base: string): RosterDay[] {
-  const page = rows.filter(row => row.page === 1 && row.text.trim());
+  // A terminal legend is not a publication. Never recover a row from it.
+  const legendBoundary = rows.findIndex(row => /\bLEGEND\b/i.test(row.text));
+  const publicationRows = legendBoundary < 0 ? rows : rows.slice(0, legendBoundary);
+  const page = publicationRows.filter(row => row.page === 1 && row.text.trim());
   const headerIndex = page.findIndex(row => /^Roster\s+Report\b/i.test(row.text.trim()));
   if (headerIndex < 0) return days;
   const header = /^Roster\s+Report\s+(?:Date\s+)?(\d{2})-([A-Za-z]{3})-(\d{4})\s+to\s+\d{2}-[A-Za-z]{3}-\d{4}\b/i.exec(page[headerIndex].text.trim());
@@ -353,7 +356,7 @@ function recoverLeadingReportRest(days: RosterDay[], rows: VisualRow[], base: st
   const next = page[headerIndex + 2]?.text.trim();
   if (!first || !next) return days;
   const rest = /^<==\s+(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(DO|DOF|DOP|DOPR|DR|OFF|DH|VC)\s+([A-Z]{3})\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\3\s+((?:[01]\d|2[0-3]):[0-5]\d)\(\+1\)(?:\s+00:00){0,2}$/i.exec(first);
-  if (!rest || rest[5] > rest[4]) return days;
+  if (!rest || rest[3].toUpperCase() !== base.toUpperCase() || rest[5] > rest[4]) return days;
   const previous = new Date(start.getTime() - 86_400_000);
   const week = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   if (rest[1].toLowerCase() !== week[previous.getUTCDay()].toLowerCase()) return days;

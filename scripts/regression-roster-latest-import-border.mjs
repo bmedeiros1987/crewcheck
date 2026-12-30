@@ -139,6 +139,7 @@ try {
   assert.equal(january3.length, 1, 'leading published rest must not disappear');
   assert.equal(january3[0].pairingCode, 'DO');
   assert.deepEqual(january3[0].publishedRestWindow, {start:'11:15',end:'11:14(+1)'});
+  assert(!report('<== Mon DH GRU 11:15 GRU 11:14(+1) 00:00 00:00').days.some(day=>day.date==='03/01/2033'), 'a foreign station cannot become the base by inference');
   assert(!report('<== Sun DO BSB 11:15 BSB 11:14(+1) 00:00 00:00').days.some(day=>day.date==='03/01/2033'), 'weekday mismatch is not proof');
   assert(!report('<== Mon DO BSB 11:15 BSB 11:14(+1) 00:00 00:00','<== Tue LA9001/050133/ 13:30 LA9001 OP BSB 14:25 FLN 16:40 00:00 00:00 321').days.some(day=>day.date==='03/01/2033'), 'pairing mismatch is not proof');
 
