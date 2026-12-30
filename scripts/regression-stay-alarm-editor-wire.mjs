@@ -42,7 +42,10 @@ const entry = `
   for (const type of ['info','success','error']) toast[type] = text => window.messages.push(text);
   window.ready = () => preparedStayAlarmAdapter()?.ready();
   const events = window.roster.map(row => ({ ...row, date: new Date(row.canonical.startDateTime) }));
-  const mount = () => createRoot(document.querySelector('main')).render(<PresentationStayManagerView events={events} initialStayId="first" embedded/>);
+  let root;
+  const mount = () => { root = createRoot(document.querySelector('main')); root.render(<PresentationStayManagerView events={events} initialStayId="first" embedded/>); };
+  window.remountEditor = mount;
+  window.unmountEditor = () => root.unmount();
   if (window.deferEditor) window.mountEditor = mount;
   else mount();
 `;
@@ -54,6 +57,7 @@ const script = new Script(built.outputFiles[0].text);
 const first = stayAlarmIdentity('A', 'first'), second = stayAlarmIdentity('A', 'second');
 const confirm = 'Confirmar tentativa de notificação neste aparelho';
 const cancel = 'Cancelar despertador deste pernoite';
+const unconfirmed = /Cancelamento não confirmado.*todos os despertadores.*cancele de novo/;
 
 async function open(t, { host = true, holdCancel = false, holdInspect = false, missingAck = false, disk, firstInput } = {}) {
   // Inert origin metadata for the real editor's origin check. No page or subresource is loaded.
@@ -280,7 +284,7 @@ test('late cancellation receipt after a switch to B cannot change B preferences 
   assert.equal(h.w.ready(), true);
   assert.equal(h.w.localStorage.getItem('crewcheck_stay_editor_v2:B'), null);
   assert.equal(h.w.messages.includes('Cancelamento confirmado.'), false);
-  assert.equal(h.w.messages.some(m => /Cancele de novo/.test(m)), false, 'B must not learn about A');
+  assert.equal(h.w.messages.some(m => unconfirmed.test(m)), false, 'B must not learn about A');
   assert.equal(h.calls.at(-1).action, 'authenticate');
 });
 test('same account signing in again mid-cancellation is told to cancel again and is never shown as cancelled', async t => {
@@ -290,7 +294,7 @@ test('same account signing in again mid-cancellation is told to cancel again and
   h.w.dispatchEvent(new h.w.Event('crewcheck:auth-changed'));
   await h.until(() => h.w.ready() && h.calls.filter(c => c.action === 'authenticate').length === 2, 'same account not authenticated again');
   release();
-  await h.until(() => h.w.messages.some(m => /Cancele de novo/.test(m)), 'the dropped cancellation gave no feedback');
+  await h.until(() => h.w.messages.some(m => unconfirmed.test(m)), 'the dropped cancellation gave no feedback');
   assert.equal(h.w.messages.includes('Cancelamento confirmado.'), false);
   assert.notEqual(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
   assert.equal(h.calls.some(c => ['cancel', 'revoke'].includes(c.action)), false);
@@ -299,6 +303,54 @@ test('same account signing in again mid-cancellation is told to cancel again and
   assert.equal(await h.click(cancel), 'Cancelamento confirmado.');
   assert.equal(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
   assert.equal((await h.probe({ due: 'first' })).attempts, 0);
+});
+test('same account signing in after the cancellation was sent is told to check every alarm', async t => {
+  const h = await open(t, { holdCancel: true });
+  await h.select('second');
+  await h.program();
+  await h.select('first');
+  await h.program();
+  const release = await h.pauseCancellation();
+  h.w.dispatchEvent(new h.w.Event('crewcheck:auth-changed'));
+  await h.until(() => h.w.messages.some(m => unconfirmed.test(m)), 'missing warning about the other alarms');
+  release();
+  // The uncertain write fences the whole scope: the other stay stops too.
+  assert.deepEqual((await h.probe()).states, { [first]: 'cancelled', [second]: 'blocked' });
+  assert.equal(h.w.messages.some(m => /Cancelamento confirmado|Nenhum alarme foi alterado|sessão foi renovada/.test(m)), false);
+  assert.notEqual(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
+});
+test('a cancellation confirmed after leaving the editor is saved and still shown on return', async t => {
+  const h = await open(t, { holdCancel: true });
+  await h.program();
+  const release = await h.pauseCancellation();
+  h.w.unmountEditor();
+  release();
+  await h.until(() => h.w.messages.includes('Cancelamento confirmado.'), 'confirmed cancellation was lost');
+  assert.equal(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
+  h.w.remountEditor();
+  await h.until(() => h.w.document.body.textContent.includes('Despertar calculado'), 'editor did not return');
+  await wait(30);
+  assert.equal(Boolean(h.button(confirm)), false, 'a cancelled stay must not offer programming');
+});
+test('an unconfirmed cancellation after leaving the editor does not claim a renewed session', async t => {
+  const h = await open(t, { holdCancel: true, missingAck: true });
+  await h.program();
+  const release = await h.pauseCancellation();
+  h.w.unmountEditor();
+  release();
+  await h.until(() => h.w.messages.some(m => unconfirmed.test(m)), 'missing unconfirmed notice');
+  assert.equal(h.w.messages.some(m => /renovada|Cancelamento confirmado/.test(m)), false);
+  assert.notEqual(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'cancelled');
+});
+test('suspension during the read-only inspection keeps every scheduled stay', async t => {
+  const h = await open(t, { holdInspect: true });
+  await h.program();
+  const release = await h.pauseInspection();
+  h.w.dispatchEvent(new h.w.Event('pagehide'));
+  release();
+  await h.until(() => h.w.messages.some(m => /não confirmado/.test(m)), 'missing unconfirmed notice');
+  assert.equal(h.calls.some(c => ['cancel', 'revoke'].includes(c.action)), false);
+  assert.equal((await h.probe({ due: 'first' })).attempts, 1);
 });
 test('switching stays while cancelling preserves the new selection and its latest saved data', async t => {
   const h = await open(t, { holdCancel: true });
@@ -338,7 +390,7 @@ test('suspension requires explicit revalidation before cancelling exactly one st
   h.w.dispatchEvent(new h.w.Event('pagehide'));
   const revalidate = 'Validar sessão deste aparelho';
   await h.until(() => h.button(revalidate), 'revalidation unavailable');
-  assert.match(await h.click(cancel), /Valide a sessão/);
+  assert.match(await h.click(cancel), /Valide a sessão.*pedido não foi enviado/);
   assert.deepEqual((await h.probe()).states, { [first]: 'scheduled', [second]: 'scheduled' });
   assert.equal(h.calls.at(-1).action, 'suspend');
   assert.equal(readStayEditor(h.w.localStorage, 'A').stays.first.alarmState, 'not-programmed');

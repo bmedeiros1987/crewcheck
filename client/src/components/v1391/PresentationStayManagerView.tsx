@@ -400,15 +400,23 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
       // targeted receipt first, before notifying other views of this preference.
       const host = nativeHost.current, nativeSession = host?.session?.();
       if (host && !host.ready()) {
-        toast.info('Valide a sessão deste aparelho antes de cancelar. Nenhum alarme foi alterado.');
+        toast.info('Valide a sessão deste aparelho antes de cancelar. Este pedido não foi enviado.');
         return;
       }
       const result = host ? await alarmController.current.cancel({ accountId, eventId: selected.id }) : null;
       if (session !== editSession.current || !editorSessionCurrent()) {
-        // Signing in again drops a waiting command. The same account must ask
-        // again; another account must not learn about this one.
-        if (host && result?.state !== 'cancelled' && stayEditorAccount() === accountId)
-          toast.info('A sessão foi renovada antes da confirmação. Cancele de novo o despertador deste pernoite.');
+        // Another account must not learn about this one.
+        if (!host || stayEditorAccount() !== accountId) return;
+        if (result?.state === 'cancelled' && editorSessionCurrent() && host.session?.() === nativeSession) {
+          // Leaving the editor does not undo a receipt from this same session.
+          confirmed = true;
+          persistConfirmedStayCancellation(selected.id, record, accountId);
+          toast.info('Cancelamento confirmado.');
+          return;
+        }
+        // A new login or leaving the screen may have dropped the command, or
+        // fenced the whole scope if it was already sent. Claim neither.
+        toast.info('Cancelamento não confirmado. Confira todos os despertadores deste aparelho e, se precisar, cancele de novo.');
         return;
       }
       if (host && result?.state !== 'cancelled') {
@@ -433,7 +441,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
       setAlarmCancelled(true);
       toast.info(confirmed ? 'Cancelamento confirmado.' : 'Preferência cancelada. O cancelamento de alarmes antigos no aparelho não pode ser confirmado por esta integração.');
     } catch (error) {
-      if (session === editSession.current && editorSessionCurrent()) {
+      if ((confirmed || session === editSession.current) && editorSessionCurrent()) {
         if (confirmed && previousId.current === selected?.id) setAlarmCancelled(true);
         toast.error(confirmed ? 'Alarme cancelado no aparelho. Não foi possível salvar a preferência.' : error instanceof Error ? error.message : 'Cancelamento não confirmado.');
       }
