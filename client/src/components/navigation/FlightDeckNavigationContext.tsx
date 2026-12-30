@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BackSymbol } from './HeaderSymbols';
 import {
   clearPendingNavigationContext,
   peekPendingNavigationContext,
@@ -51,7 +52,7 @@ export default function FlightDeckNavigationContext({ targetView }: { targetView
 
   return <section className="cc-flight-context-return cc-readable-surface" aria-label="Contexto do voo aberto pelo FlightDeck">
     <button type="button" onClick={returnToFlightDeck}>
-      <span aria-hidden="true">←</span>
+      <BackSymbol to="cockpit"/>
       {context.returnLabel || 'Voltar ao FlightDeck'}
     </button>
     <div>
@@ -70,7 +71,7 @@ export function FlightDeckContextUnavailable({ targetView }: { targetView: Fligh
 
   return <section className="cc-flight-context-return cc-readable-surface" aria-label="Contexto do voo indisponível">
     <button type="button" onClick={returnToFlightDeck}>
-      <span aria-hidden="true">←</span>
+      <BackSymbol to="cockpit"/>
       {context.returnLabel || 'Voltar ao FlightDeck'}
     </button>
     <div>

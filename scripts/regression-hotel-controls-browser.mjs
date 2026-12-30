@@ -43,6 +43,7 @@ const entry = `
 import React, {useState,useEffect,useMemo} from 'react';
 import PresentationStayManagerView from '@/components/v1391/PresentationStayManagerView';
 import {alertText} from '@/lib/alertExperienceText';
+import {BackSymbol,TodayCalendarIcon} from '@/components/navigation/HeaderSymbols';
 import {isFinancialSetting,readFinancialSetting,writeFinancialSetting} from '@/lib/financialSettingStore';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {getToken} from '@/lib/authClient';

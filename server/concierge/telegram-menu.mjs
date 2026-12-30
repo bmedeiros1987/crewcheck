@@ -1,18 +1,24 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { replyToRestQuestion, restFaq } from './rest-questions.mjs';
+import { conciergeFlightChoices, publicFlightSearchUrl, parseManualFlightQuery, matchManualFlightQuery } from '../../shared/concierge-flight-query.mjs';
 
 const pages = {
-  home: [['📅 Programação', 'programacao'], ['🏨 Pernoite', 'hoteis'], ['🚗 Transporte', 'transporte'], ['💰 Financeiro', 'financeiro'], ['🧾 Diárias', 'diarias'], ['📖 Regulamentação', 'regulamentacao'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia'], ['🔄 Atualizar', 'refresh']],
-  programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  transporte: [['🚗 Saída', 'saida'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  regulamentacao: [['📋 Revisar escala', 'conformidade'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
-  more: [['🌤️ Meteorologia', 'weather'], ['🌿 Bem-estar', 'wellness'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
+  // Two-column Telegram dashboard: operational choices first, settings last.
+  home: [['📊 Status', 'status'], ['🚪 Portão', 'portao'], ['📅 Programação', 'programacao'], ['📡 Radar', 'radar'], ['⏭️ Próxima', 'proximo'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['🌤️ Meteorologia', 'weather'], ['📖 Regulamentação', 'regulamentacao'], ['🧾 Diárias', 'diarias'], ['💰 Financeiro', 'financeiro'], ['🌿 Bem-estar', 'wellness'], ['🗓️ Rotina', 'rotina'], ['🔄 Atualizar', 'refresh'], ['➕ Mais', 'more'], ['🚨 Emergência', 'emergencia']],
+  portao: [['🔎 Digitar outro voo', 'gate_manual'], ['✈️ Voos da escala', 'portao'], ['🏠 Início', 'home']],
+  status: [['📅 Escala', 'escala'], ['🚪 Portão', 'portao'], ['🚗 Saída', 'saida'], ['🏨 Pernoite', 'hoteis'], ['📖 Regulamentação', 'conformidade'], ['🗓️ Rotina', 'rotina'], ['🌤️ Meteorologia', 'weather'], ['➕ Mais', 'home'], ['🔄 Atualizar', 'status_refresh'], ['♻️ Reiniciar', 'reset']],
+  programacao: [['📅 Hoje', 'hoje'], ['📆 Amanhã', 'amanha'], ['⏭️ Próxima', 'proximo'], ['✈️ Escala', 'escala'], ['📡 Radar', 'radar'], ['🚪 Portão', 'portao'], ['🏠 Início', 'home']],
+  transporte: [['🚗 Saída', 'saida'], ['🏠 Início', 'home']],
+  regulamentacao: [['📋 Revisar escala', 'conformidade'], ['💬 Dúvidas de repouso', 'rest_faq'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
+  more: [['🌤️ Meteorologia', 'weather'], ['🌿 Bem-estar', 'wellness'], ['📖 Regulamentação', 'regulamentacao'], ['💰 Financeiro', 'financeiro'], ['🔄 Atualizar', 'refresh'], ['🏠 Início', 'home']],
   weather: [['🌤️ METAR', 'metar'], ['🌤️ TAF', 'taf'], ['📻 ATIS', 'atis'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
   wellness: [['🏥 Hospitais', 'hospitais'], ['💊 Farmácias', 'farmacias'], ['🏋️ Academias', 'academias'], ['🗓️ Rotina', 'rotina'], ['↩️ Voltar', 'more'], ['🏠 Início', 'home']],
-  hoteis: [['🕘 Histórico', 'historico_pernoites'], ['📝 Hotel no app', 'informar_hotel'], ['🛏️ Quarto no app', 'adicionar_quarto'], ['↩️ Voltar', 'home'], ['🏠 Início', 'home']],
+  hoteis: [['🕘 Histórico', 'historico_pernoites'], ['📝 Hotel no app', 'informar_hotel'], ['🛏️ Quarto no app', 'adicionar_quarto'], ['🏠 Início', 'home']],
   duty: [['📖 Fundamento', 'duty_basis'], ['↩️ Voltar', 'regulamentacao'], ['🏠 Início', 'home']],
   duty_details: [['↩️ Voltar', 'duty_summary'], ['🏠 Início', 'home']],
 };
 const pageText = {
+  portao: 'Portões · escolha um voo da escala de hoje ou digite outro voo.',
   programacao: 'Programação · escolha uma consulta da escala disponível nesta conversa.',
   hoteis: 'Pernoite · consulte os hotéis salvos no Histórico. Para selecionar uma estadia ou informar hotel e quarto, abra Hotéis no app. O link abre a versão web.',
   transporte: 'Transporte · consulte a saída para a próxima apresentação.',
@@ -20,14 +26,16 @@ const pageText = {
   more: 'Mais · escolha uma consulta.', weather: 'Meteorologia · escolha o relatório.', wellness: 'Bem-estar · escolha uma consulta.',
 };
 const commands = new Set(['hoje', 'escala', 'amanha', 'proximo', 'saida', 'hospitais', 'farmacias', 'academias', 'rotina', 'informar_hotel', 'adicionar_quarto', 'historico_pernoites', 'configuracoes']);
-const parameters = { radar: 'Digite o voo, por exemplo LA1234.', portao: 'Digite o voo, por exemplo LA1234.', metar: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', taf: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', atis: 'Digite o código ICAO do aeroporto, por exemplo SBGR.' };
+const parameters = { radar: 'Digite o voo, por exemplo LA1234.', gate_manual: 'Digite o voo, por exemplo LA1234. Se quiser, inclua origem e data: LA1234 JPA 27/12 (inclua o ano para consultar pela escala).', metar: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', taf: 'Digite o código ICAO do aeroporto, por exemplo SBGR.', atis: 'Digite o código ICAO do aeroporto, por exemplo SBGR.' };
+const recoverableActions = new Set(['status', 'status_refresh', 'refresh', 'reset', 'conformidade', 'diarias', 'financeiro', 'finance_details', 'financeiro_details']);
+const recoverable = action => typeof action === 'string' && (Object.hasOwn(pages, action) || recoverableActions.has(action) || commands.has(action) || (Object.hasOwn(parameters, action) && action !== 'gate_manual'));
 const TTL = 15 * 60_000;
 const MAX = 2000;
 const foldMenuText = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/^[^\p{L}/]+/u, '').trim().toUpperCase();
 // Public text aliases belong to the existing routers, independently of labels.
 // Renaming a button must not turn a supported navigation intent into a flight
 // or airport parameter while a guided question is active.
-const navigationAliases = ['MENU', 'AJUDA', 'HELP', 'INICIO', 'VOLTAR AO MENU', 'CONFIGURACOES', 'MINHA ESCALA', 'HOTEIS', 'MEU PERNOITE'];
+const navigationAliases = ['MENU', 'STATUS', 'REINICIAR', 'AJUDA', 'HELP', 'INICIO', 'VOLTAR AO MENU', 'CONFIGURACOES', 'MINHA ESCALA', 'HOTEIS', 'MEU PERNOITE'];
 const navigationNames = new Set([...Object.values(pages).flat().map(([label]) => foldMenuText(label)), ...navigationAliases]);
 const priorityNavigation = value => /^\/|\bEMERGENCIA\b|^SOS\b/.test(foldMenuText(value)) || navigationNames.has(foldMenuText(value));
 export const hotelsUrl = 'https://crewcheck.online/?view=hotels';
@@ -48,7 +56,7 @@ export function menuTemplate(page = 'home') {
     const general = page.startsWith('financeiro'), detail = page.endsWith('_details');
     return { inline_keyboard: [[{ text: '💰 Ver Diárias no app', url: financeUrl }],
       ...(!detail ? [[{ text: '🔎 Detalhes', callback_data: `cc_nav:entry:${general ? 'financeiro_details' : 'finance_details'}` }]] : []),
-      [{ text: '↩️ Voltar', callback_data: `cc_nav:entry:${detail ? general ? 'financeiro' : 'diarias' : 'home'}` }, { text: '🏠 Início', callback_data: 'cc_nav:entry:home' }]] };
+      [{ text: '↩️ Voltar', callback_data: `cc_nav:entry:${detail ? general ? 'financeiro' : 'diarias' : general ? 'more' : 'home'}` }, { text: '🏠 Início', callback_data: 'cc_nav:entry:home' }]] };
   }
   const items = pages[page] || pages.home;
   const rows = [];
@@ -61,6 +69,165 @@ export function menuGreeting(name = '') {
   const first = safe.split(/\s+/)[0];
   const greeting = first && /\p{L}/u.test(first) && !/@|\d{4}/.test(first) ? `Olá, ${first}!` : 'Olá!';
   return `${greeting} Sou o CrewCierge, assistente do CrewCheck.\n\nEscolha uma opção abaixo. Você também pode escrever sua pergunta ou enviar a escala em PDF.`;
+}
+
+const safeStatusValue = (value, pattern) => {
+  const valueText = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return pattern.test(valueText) ? valueText : '';
+};
+const iata = /^[A-Z]{3}$/;
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const publishedStatusClock = (day, field) => day?.[`${field}Source`] === 'published' ? safeStatusValue(day[field], clockTime) : '';
+const flightNumber = /^[A-Z0-9]{2,3}\d{2,5}$/;
+const statusZone = 'America/Sao_Paulo';
+const statusDay = new Intl.DateTimeFormat('sv-SE', { timeZone: statusZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+const statusDateTitle = new Intl.DateTimeFormat('pt-BR', { timeZone: statusZone, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat('pt-BR', { timeZone: statusZone, day: '2-digit', month: '2-digit', year: 'numeric' });
+const vacationCodes = new Set(['VC', 'FERIAS']);
+const offCodes = new Set(['DO', 'DOF', 'DOP', 'DOPR', 'DR', 'FR', 'FOLGA']);
+const codesOf = day => [day?.pairingCode, day?.type].map(foldMenuText);
+const restKind = day => {
+  if (!day || day.legs?.length) return null;
+  const codes = codesOf(day);
+  return codes.some(x => vacationCodes.has(x)) ? 'vacation' : codes.some(x => offCodes.has(x)) ? 'off' : null;
+};
+const restDate = day => {
+  const s = typeof day?.date === 'string' ? day.date.trim() : '';
+  const v = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
+  const iso = v ? [v[3], v[2], v[1]].join('-') : /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  const midday = new Date(iso + 'T12:00:00Z');
+  if (!iso || !Number.isFinite(midday.getTime()) || midday.toISOString().slice(0,10) !== iso) return '';
+  return iso;
+};
+function nextStatusFromRest(records, now, restThrough) {
+  const candidate = records.find(row => {
+    if (!(row?.start instanceof Date) || !Number.isFinite(+row.start) || row.start <= now || statusDay.format(row.start) <= restThrough) return false;
+    return !restKind(row.day) && !codesOf(row.day).includes('OFF');
+  });
+  if (!candidate) return { stage: 'unconfirmed' };
+  const report = publishedStatusClock(candidate.day, 'dutyReport');
+  // Missing, estimated or derived report times must not start a countdown.
+  if (!report || report !== candidate.startTime || restDate(candidate.day) !== statusDay.format(candidate.start)) return { stage: 'unconfirmed' };
+  const hours = (+candidate.start - +now) / 3_600_000;
+  if (hours > 24) return { stage: 'later' };
+  const leg = candidate.legs?.[0], routeOrigin = safeStatusValue(leg?.origin || candidate.day?.base, iata);
+  const routeDestination = safeStatusValue(leg?.destination, iata);
+  const number = safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber);
+  const availability = ['HSB','HSBE','ASB'].includes(candidate.code);
+  const home = ['HSB','HSBE'].includes(candidate.code);
+  const label = home ? 'Sobreaviso em casa' : candidate.code === 'ASB' ? 'Reserva' : number && routeOrigin && routeDestination
+    ? [number, routeOrigin + ' → ' + routeDestination].join(' · ') : [number || 'Atividade na escala', routeOrigin].filter(Boolean).join(' · ');
+  return {
+    stage: hours <= 3 ? 'near' : 'preview',
+    day: statusDateTitle.format(candidate.start), time: report, label, availability, home,
+    gate: hours <= 3 ? safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/) : '',
+  };
+}
+function restStatus(roster, records, now, current) {
+  if (!Array.isArray(roster.days) || !Number.isFinite(+now)) return null;
+  if (current?.start <= now && current?.end >= now && !restKind(current.day)
+    && ![current.code, ...codesOf(current.day)].includes('OFF')) return null;
+  const today = statusDay.format(now);
+  const rows = new Map();
+  for (const row of roster.days.slice(0, 370)) {
+    const key = restDate(row);
+    if (!key) continue;
+    const kind = restKind(row);
+    if (!rows.has(key)) rows.set(key, kind);
+    else if (rows.get(key) !== kind) rows.set(key, null);
+  }
+  const kind = rows.get(today);
+  if (!kind) return null;
+  let through = today;
+  for (let cursor = new Date(today + 'T12:00:00Z');;) {
+    cursor = new Date(+cursor + 86_400_000);
+    const key = cursor.toISOString().slice(0, 10);
+    if (rows.get(key) !== kind) break;
+    through = key;
+  }
+  return {
+    kind: 'rest', today: kind === 'vacation' ? 'Férias' : 'Folga',
+    through: through !== today || kind === 'vacation' ? dayLabel.format(new Date(through + 'T12:00:00Z')) : '',
+    next: nextStatusFromRest(records, now, through),
+  };
+}
+
+export function telegramStatusFromRoster(profile, snapshot, now, { accessMatches, selectProgram, listPrograms }) {
+  if (!snapshot?.roster || !accessMatches(profile, snapshot)) return null;
+  const record = selectProgram(snapshot.roster, now);
+  const rest = restStatus(snapshot.roster, listPrograms?.(snapshot.roster) || [], now, record);
+  if (rest) return rest;
+  if (!record) return { kind: 'empty' };
+  // Never infer report time from departure time. An in-progress pairing may
+  // contain a finished first leg, so do not present that leg as the next flight.
+  const active = record.start <= now;
+  const leg = !active ? record.legs?.[0] : null;
+  const code = safeStatusValue(record.code, /^[A-Z0-9]{2,8}$/);
+  const label = code === 'ASB' ? 'Reserva' : code === 'HSB' || code === 'HSBE' ? 'Sobreaviso em casa'
+    : active ? 'Em programação' : 'Próxima programação';
+  return {
+    kind: 'record', label,
+    showDutyReview: active && Array.isArray(record.legs) && record.legs.length > 0,
+    flight: safeStatusValue(typeof leg?.flightNumber === 'string' ? leg.flightNumber.replace(/\s+/g, '') : '', flightNumber),
+    origin: safeStatusValue(leg?.origin, iata),
+    destination: safeStatusValue(leg?.destination, iata),
+    // Roster hints are not provider observations and must never claim live status.
+    gate: safeStatusValue(leg?.gate, /^(?:[A-Z]{0,2}\d{1,3}[A-Z]?)$/),
+    terminal: safeStatusValue(leg?.terminal, /^(?:[A-Z]|(?:T(?:ERMINAL)?[ -]?)?\d{1,2}[A-Z]?)$/),
+    departure: safeStatusValue(leg?.departureTime, clockTime),
+    report: code === 'HSB' || code === 'HSBE' ? '' : publishedStatusClock(record.day, 'dutyReport'),
+    start: publishedStatusClock(record.day, 'dutyReport'), end: publishedStatusClock(record.day, 'dutyDebrief'),
+    date: record.start instanceof Date && Number.isFinite(record.start.getTime())
+      ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' }).format(record.start) : '',
+  };
+}
+export function telegramGateChoices(profile, snapshot, now, { accessMatches, canonicalEvents }) {
+  if (!snapshot?.roster || !accessMatches(profile, snapshot)) return [];
+  return conciergeFlightChoices(snapshot.roster, canonicalEvents(snapshot.roster), +now);
+}
+export { publicFlightSearchUrl };
+function gateMenuMarkup(choices = []) {
+  const rows = choices.map((choice,i) => [{text: '✈️ '+choice.flight+' · '+choice.origin+'→'+choice.destination,
+    callback_data:'cc_nav:entry:gate_'+i}]);
+  return {inline_keyboard:[...rows, ...menuTemplate('portao').inline_keyboard]};
+}
+export function formatTelegramStatus(data) {
+  const heading = '📊 CrewCierge · Status';
+  if (!data) return heading + '\nEscala indisponível nesta conversa.';
+  if (data.kind === 'rest') {
+    const lines = [heading, `Hoje: ${data.today} na escala${data.through ? ` · até ${data.through}` : ''}`];
+    const next = data.next;
+    if (next.stage === 'unconfirmed') lines.push('', 'Próxima programação: ainda não confirmada na escala disponível.');
+    else if (next.stage !== 'later') {
+      lines.push('', `Próxima programação: ${next.day} · ${next.time} (Brasília)`, next.label);
+      if (next.stage === 'near' && !next.home) {
+        if (next.gate) lines.push(`Portão na escala: ${next.gate} · Pode mudar`);
+        lines.push('Saída e pick-up: consulte pelos botões.');
+      }
+    }
+    return lines.join('\n');
+  }
+  if (data.kind === 'empty') return heading + '\nNenhuma programação encontrada na escala disponível. Isso não confirma folga.';
+  const lines = [heading, [data.label, data.date].filter(Boolean).join(' · ')];
+  if (data.flight && data.origin && data.destination) lines.push(`✈️ ${data.flight} · ${data.origin} → ${data.destination}`);
+  if (data.report) lines.push(`🕒 Apresentação: ${data.report}${data.departure ? ` · Partida na escala: ${data.departure}` : ''}`);
+  else if (data.departure) lines.push(`🕒 Partida na escala: ${data.departure}`);
+  else if (data.label === 'Sobreaviso em casa' && data.start && data.end) lines.push(`🕒 ${data.start}–${data.end}`);
+  if (data.label === 'Sobreaviso em casa') {
+    lines.push('🚗 Saída Inteligente: não se aplica ao sobreaviso em casa.');
+  } else if (data.label === 'Em programação') {
+    if (data.showDutyReview) {
+      if (data.end) lines.push(`Fim na escala: ${data.end}`);
+      lines.push('⏱️ Limite de jornada: não verificado. Veja Regulamentação.');
+    } else lines.push('🚪 Portão e pick-up: consulte pelos botões.');
+  } else {
+    if (data.flight && data.origin && data.destination) lines.push(data.gate
+      ? `🚪 Portão na escala: ${data.gate}${data.terminal ? ` · Terminal ${data.terminal.replace(/^T(?:ERMINAL)?[ -]?(?=\d)/, '')}` : ''} · Pode mudar`
+      : '🚪 Portão: consulte o Radar pelo botão Portão.');
+    lines.push('🚗 Saída Inteligente: consulte pelo botão Saída.');
+    lines.push('🏨 Pick-up: consulte pelo botão Pernoite.');
+  }
+  return lines.join('\n');
 }
 
 // All state is bounded, ephemeral and transport-scoped. Restart invalidates old
@@ -125,6 +292,16 @@ export function createTelegramMenu(deps, now = Date.now) {
       if (owner(confirmed) !== expectedFactsOwner) return null;
     }
     if (!navigation) return extra;
+    // Status on the home menu is private, and must match the saved copy at delivery.
+    if (navigationContext?.homeProof) {
+      const latest = await homePanel(profile);
+      const expected = navigationContext.homeProof;
+      if (!latest || latest.revision !== expected.revision || latest.text !== expected.text) return null;
+    }
+    if (navigationContext?.gateProof) {
+      const latest = await gatePanel(profile);
+      if (!latest || latest.revision !== navigationContext.gateProof.revision) return null;
+    }
     if (promptContext && !currentPrompt(chat, promptContext)) return null;
     prune(tickets);
     const token = randomBytes(12).toString('hex');
@@ -182,7 +359,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     await clearPrompt(profile, previous);
     if (!currentPrompt(chat, prompt)) return;
     const delivered = await deps.send(profile.chatId, text, { [promptGuard]: prompt,
-      reply_markup: { inline_keyboard: [[{ text: '✖️ Cancelar', callback_data: 'cc_nav:entry:cancel' }]] } });
+      reply_markup: { inline_keyboard: [[{ text: '✖️ Cancelar', callback_data: 'cc_nav:entry:cancel' }, { text: '♻️ Reiniciar', callback_data: 'cc_nav:entry:reset' }]] } });
     const result = delivered?.data?.result;
     prompt.id = messageId(result?.message_id);
     prompt.date = Number.isSafeInteger(result?.date) && result.date > 0 ? result.date : null;
@@ -195,9 +372,9 @@ export function createTelegramMenu(deps, now = Date.now) {
       if (await stillOwner(profile)) await send(chat, 'Não consegui abrir a pergunta agora. Escolha a consulta novamente.');
     }
   }
-  async function navigation(profile, query, ticket, text, page) {
-    const context = { owner: owner(profile), text, messageId: null, token: null };
-    const extra = { [navigationGuard]: context, reply_markup: menuTemplate(page) };
+  async function navigation(profile, query, ticket, text, page, homeProof = null, gateProof = null) {
+    const context = { owner: owner(profile), text, messageId: null, token: null, homeProof, gateProof };
+    const extra = { [navigationGuard]: context, reply_markup: gateProof ? gateMenuMarkup(gateProof.choices) : menuTemplate(page) };
     const previous = ticket.navigation;
     if (deps.edit && messageId(query.message?.message_id) && previous?.messageId === messageId(query.message?.message_id)
       && previous?.text === query.message?.text && await stillOwner(profile)) {
@@ -214,6 +391,97 @@ export function createTelegramMenu(deps, now = Date.now) {
     if (!await stillOwner(profile)) return;
     const result = await deps.send(profile.chatId, text, extra);
     context.messageId = result?.ok === true ? messageId(result.data?.result?.message_id) : null;
+    if (!context.messageId) tickets.delete(context.token);
+  }
+  async function statusText(profile) {
+    const snapshot = await deps.snapshot(profile);
+    if (!await stillOwner(profile)) return null;
+    return formatTelegramStatus(deps.status?.(profile, snapshot, new Date(now())));
+  }
+  async function homePanel(profile) {
+    // The existing status producer is the only source. No sync, import or paid query.
+    let snapshot = null;
+    try { snapshot = await deps.snapshot(profile); } catch {}
+    const current = await identity({ chat: { id: profile.chatId, type: 'private' }, from: { id: profile.chatId } });
+    if (!current || owner(current) !== owner(profile) || String(current.chatId) !== String(profile.chatId)) return null;
+    // A legacy or foreign cached body without the verified owner is not authority
+    // for a private home summary. The normal menu is still navigable.
+    const owned = snapshot && typeof snapshot.email === 'string'
+      && snapshot.email.trim().toLowerCase() === profile.email.trim().toLowerCase()
+      && (!snapshot.chatId || String(snapshot.chatId) === String(profile.chatId));
+    let data = null, revision = 'unavailable';
+    if (owned) {
+      try {
+        data = deps.status?.(profile, snapshot, new Date(now())) || null;
+        revision = createHash('sha256').update(JSON.stringify([
+          snapshot.updatedAt ?? null, snapshot.accountPublication ?? null, snapshot.roster ?? null,
+        ])).digest('hex');
+      } catch { data = null; revision = 'unavailable'; }
+    }
+    const text = formatTelegramStatus(data) + (data ? '\nFonte: escala disponível no Concierge.' : '') + '\n\nUse os botões para consultar detalhes.';
+    return { text, revision };
+  }
+  async function openHome(profile) {
+    const panel = await homePanel(profile);
+    if (!panel) return;
+    const context = { owner: owner(profile), text: panel.text, messageId: null, token: null, homeProof: panel };
+    const delivered = await deps.send(profile.chatId, panel.text, { [navigationGuard]: context, reply_markup: menuTemplate('home') });
+    if (delivered?.ok === true) context.messageId = messageId(delivered.data?.result?.message_id);
+    if (!context.messageId) tickets.delete(context.token);
+  }
+  async function gatePanel(profile) {
+    let snapshot = null;
+    try { snapshot = await deps.snapshot(profile); } catch {}
+    if (!await stillOwner(profile)) return null;
+    const owned = snapshot && typeof snapshot.email === 'string'
+      && snapshot.email.trim().toLowerCase() === profile.email.trim().toLowerCase()
+      && (!snapshot.chatId || String(snapshot.chatId) === String(profile.chatId));
+    let choices = [];
+    try { if (owned) choices = deps.gateChoices?.(profile, snapshot, new Date(now())) || []; } catch {}
+    const revision = createHash('sha256').update(JSON.stringify([owned ? snapshot.updatedAt ?? null : null, owned ? snapshot.accountPublication ?? null : null, owned ? snapshot.roster ?? null : null, choices])).digest('hex');
+    const text = ['🚪 CrewCierge · Portões','VOOS DA ESCALA · HOJE',
+      choices.length ? 'Escolha um voo para consultar. Os dados da escala podem mudar.' : 'Nenhum voo de hoje com ocorrência confirmada na cópia disponível.',
+      ...choices.map(x=>x.flight+' · '+x.origin+' → '+x.destination+(x.gate?' · Portão na escala '+x.gate:'')),
+      '', 'Outro voo? Digite o número e, se souber, a origem e a data. Fora da escala, a consulta pública é uma alternativa sem consumir a franquia.'].join('\n');
+    return { text, choices, revision, snapshot:owned ? snapshot : null };
+  }
+  async function openGate(profile, query = null, ticket = null) {
+    const panel = await gatePanel(profile);
+    if (!panel) return;
+    const {snapshot, ...proof} = panel;
+    if (query) return navigation(profile, query, ticket, panel.text, 'portao', null, proof);
+    const context = {owner:owner(profile), text:panel.text, messageId:null, token:null, gateProof:proof};
+    const result = await deps.send(profile.chatId, panel.text, {[navigationGuard]:context, reply_markup:gateMenuMarkup(panel.choices)});
+    context.messageId = result?.ok===true ? messageId(result.data?.result?.message_id) : null;
+    if (!context.messageId) tickets.delete(context.token);
+  }
+  async function lookupGate(profile, flight, expected = null) {
+    const panel = await gatePanel(profile);
+    if (!panel) return;
+    if (expected && expected.revision !== panel.revision) return openGate(profile);
+    const query = parseManualFlightQuery(flight);
+    if (!query) return;
+    const choice = matchManualFlightQuery(query, panel.choices);
+    if (choice && panel.snapshot) {
+      const reply = await deps.reply('/portao ' + [choice.flight,query.origin,query.dateText].filter(Boolean).join(' '), profile, panel.snapshot);
+      if (await stillOwner(profile)) await send(profile.chatId, reply, 'portao', profile);
+      return;
+    }
+    const url = query.url;
+    if (!await stillOwner(profile)) return;
+    const hint = query.dateText && !query.departureDate ? ' Informe o ano para identificar a data completa.' : (!query.origin || !query.dateText) ? ' Se souber, informe a origem e a data completa.' : '';
+    await deps.send(profile.chatId, '🔎 '+query.label+' · Consulta pública\nPortão não confirmado aqui. Não há uma ocorrência única confirmada para consultar no Radar da sua escala hoje.'+hint+' Confira com a companhia ou aeroporto.', {
+      [navigationGuard]:{owner:owner(profile)}, reply_markup:{inline_keyboard:[
+        [{text:'🌐 Consultar voo',url}], ...menuTemplate('portao').inline_keyboard,
+      ]},
+    });
+  }
+  async function openStatus(profile) {
+    const text = await statusText(profile);
+    if (!text) return;
+    const context = { owner: owner(profile), text, messageId: null, token: null };
+    const delivered = await deps.send(profile.chatId, text, { [navigationGuard]: context, reply_markup: menuTemplate('status') });
+    if (delivered?.ok === true) context.messageId = messageId(delivered.data?.result?.message_id);
     if (!context.messageId) tickets.delete(context.token);
   }
   async function showFacts(profile, detail = false, expected = null, page = 0) {
@@ -260,9 +528,22 @@ export function createTelegramMenu(deps, now = Date.now) {
     if (!profile) { await deps.answer(query.id, 'Este menu não está disponível nesta conversa.'); return true; }
     prune(tickets); prune(flows);
     const [, version, token, action] = String(query.data).split(':');
-    const ticket = tickets.get(token);
+    // Tickets live in memory, are single-use and expire after TTL or a restart.
+    // A visible button without a ticket is still a request from the verified
+    // owner of this private chat: recover it when the action is a read-only
+    // navigation or query, so old menus keep working. Cancel, emergency, fact
+    // pagination and guided questions stay bound to their original ticket.
+    const ticket = tickets.get(token) || (version === 'v1' && /^[0-9a-f]{24}$/.test(token || '') && recoverable(action)
+      ? { at: now(), chat: String(profile.chatId), owner: owner(profile), actions: new Set([action]),
+        factRevision: null, factPage: 0, navigation: null, prompt: null, recovered: true } : null);
     if (version !== 'v1' || !ticket || ticket.chat !== String(profile.chatId) || ticket.owner !== owner(profile) || !ticket.actions.has(action)) {
-      await deps.answer(query.id, 'Este menu expirou. Escreva Ajuda para abrir um novo menu.');
+      await deps.answer(query.id, 'Este menu expirou. Use Menu → Reiniciar consulta ou escreva /reiniciar.');
+      return true;
+    }
+    // A recovered old button never interrupts a pending guided question; only
+    // Reiniciar, the escape hatch, may replace it.
+    if (ticket.recovered && action !== 'reset' && flows.get(String(profile.chatId))?.prompt?.active) {
+      await deps.answer(query.id, 'Responda à pergunta atual ou toque em Cancelar.');
       return true;
     }
     if (ticket.prompt && currentPrompt(String(profile.chatId), ticket.prompt) && ticket.prompt.id === null) {
@@ -277,7 +558,7 @@ export function createTelegramMenu(deps, now = Date.now) {
     }
     const key = `${profile.chatId}:${messageId(query.message?.message_id) || token}`;
     if (busy.has(key)) { await deps.answer(query.id, 'Aguarde a navegação terminar e tente novamente.'); return true; }
-    tickets.delete(token); // Claim before any asynchronous transport or producer.
+    if (!ticket.recovered) tickets.delete(token); // Claim before any asynchronous transport or producer.
     busy.add(key);
     const chat = String(profile.chatId);
     const retired = takeFlow(chat, flows.get(chat));
@@ -285,19 +566,42 @@ export function createTelegramMenu(deps, now = Date.now) {
       await deps.answer(query.id, '');
       await clearPrompt(profile, retired);
       if (!await stillOwner(profile)) return true;
+      if (action === 'reset') {
+        await navigation(profile, query, ticket, `Consulta reiniciada.\n\n${menuGreeting()}`, 'home');
+        return true;
+      }
       if (ticket.prompt) {
         await navigation(profile, query, ticket, 'Consulta cancelada.', 'home');
         return true;
       }
-      if (pages[action]) {
-        await navigation(profile, query, ticket, action === 'home' ? menuGreeting() : pageText[action] || 'Escolha uma opção:', action);
+      if (action === 'status' || action === 'status_refresh') {
+        const panel = await statusText(profile);
+        if (panel) await navigation(profile, query, ticket, panel, 'status');
         return true;
       }
-      if (action === 'refresh') {
-        // Reread only the existing conversation snapshot. This does not sync the
-        // browser, import a roster or start a provider/reminder/financial job.
-        await deps.snapshot(profile);
-        if (await stillOwner(profile)) await navigation(profile, query, ticket, `Menu atualizado.\n\n${menuGreeting()}`, 'home');
+      if (action === 'portao') {
+        await openGate(profile, query, ticket);
+        return true;
+      }
+      if (/^gate_\d+$/.test(action)) {
+        const proof = ticket.navigation?.gateProof;
+        const selected = proof?.choices?.[Number(action.slice(5))];
+        if (!selected) return true;
+        await lookupGate(profile, selected.flight, proof);
+        return true;
+      }
+      if (action === 'home' || action === 'refresh') {
+        if (String(profile.chatId) !== String(query.message?.chat?.id)) return true;
+        const panel = await homePanel(profile);
+        if (panel) await navigation(profile, query, ticket, (action === 'refresh' ? 'Menu atualizado.\n\n' : '') + panel.text, 'home', panel);
+        return true;
+      }
+      if (pages[action]) {
+        await navigation(profile, query, ticket, pageText[action] || 'Escolha uma opção:', action);
+        return true;
+      }
+      if (action === 'rest_faq') {
+        await navigation(profile, query, ticket, restFaq, 'regulamentacao');
         return true;
       }
       if (['diarias', 'financeiro', 'finance_details', 'financeiro_details'].includes(action)) {
@@ -324,6 +628,46 @@ export function createTelegramMenu(deps, now = Date.now) {
   async function text(message = {}) {
     const chat = String(message.chat?.id || '');
     const factText = String(message.text || '').trim();
+    if (/^(?:\/reiniciar(?:@\w+)?|reiniciar)$/i.test(factText)) {
+      const profile = await identity(message);
+      if (!profile) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      if (await stillOwner(profile)) await send(profile.chatId, 'Consulta reiniciada.\n\n' + menuGreeting(), 'home', profile);
+      return true;
+    }
+    if (/^(?:\/?(?:menu|in[ií]cio)(?:@\w+)?|voltar ao menu)$/i.test(factText.replace(/^🏠\s*/u, ''))) {
+      const profile = await identity(message);
+      if (!profile || String(profile.chatId) !== chat) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      await openHome(profile);
+      return true;
+    }
+    if (/^(?:\/status(?:@\w+)?|status)$/i.test(factText)) {
+      const profile = await identity(message);
+      if (!profile) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      await openStatus(profile);
+      return true;
+    }
+    const gateRequest = /^(?:\/port[aã]o(?:@\w+)?|port[aã]o)(?:\s+(.+))?$/i.exec(factText.replace(/^🚪\s*/u,''));
+    if (gateRequest) {
+      const profile = await identity(message);
+      if (!profile) return false;
+      await clearPrompt(profile, takeFlow(chat, flows.get(chat)));
+      if (gateRequest[1] && parseManualFlightQuery(gateRequest[1])) await lookupGate(profile, gateRequest[1]);
+      else if (gateRequest[1]) await send(profile.chatId, parameters.gate_manual, 'portao', profile);
+      else await openGate(profile);
+      return true;
+    }
+    const restAnswer = replyToRestQuestion(factText);
+    if (restAnswer) {
+      const profile = await identity(message);
+      if (!profile) return true;
+      const retired = takeFlow(chat, flows.get(chat));
+      await clearPrompt(profile, retired);
+      if (await stillOwner(profile)) await send(chat, restAnswer, 'regulamentacao', profile);
+      return true;
+    }
     if (deps.facts && (/^\/conformidade(?:@\w+)?(?:\s|$)/i.test(factText)
       || (!factText.startsWith('/') && /\b(?:rbac|act|irregularidade|conformidade)\b|^revisar escala$/i.test(factText)))) {
       const profile = await identity(message);
@@ -366,7 +710,7 @@ export function createTelegramMenu(deps, now = Date.now) {
       return true;
     }
     if (!followsPrompt) return true;
-    const valid = ['radar', 'portao'].includes(flow.action) ? /^(LA|JJ|G3|AD|AZU|LAN|TAM)\s?\d{2,5}$/.test(value) : /^[A-Z]{4}$/.test(value);
+    const valid = flow.action === 'gate_manual' ? Boolean(parseManualFlightQuery(value)) : flow.action === 'radar' ? /^(LA|JJ|G3|AD|AZU|LAN|TAM)\s?\d{2,5}$/.test(value) : /^[A-Z]{4}$/.test(value);
     if (!valid) {
       const retired = retirePrompt(prompt);
       await ask(profile, flow, `${parameters[flow.action]}\nPara sair, escreva Cancelar.`, retired);
@@ -375,7 +719,8 @@ export function createTelegramMenu(deps, now = Date.now) {
     const retired = takeFlow(chat, flow); // Duplicate input cannot claim this prompt twice.
     await clearPrompt(profile, retired);
     if (!await stillOwner(profile)) return true;
-    await execute(flow.action, profile, value);
+    if (flow.action === 'gate_manual') await lookupGate(profile, value);
+    else await execute(flow.action, profile, value);
     return true;
   }
   async function interrupt(message = {}) {

@@ -66,11 +66,12 @@ ${helperAnchor}`;
           start: formatDateTimeForIcal(day.date, verificationStart, verificationNextDay ? 1 : 0),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(verificationStart, 15), verificationNextDay ? 1 : 0),
           summary: 'Verificar escala oficial',
-          description: buildScaleVerificationDescription(roster, day),
+          description: buildScaleVerificationDescription(roster, day) + clockNote(endProven),
           location: 'Escala oficial · canal da empresa',
           categories: 'CrewCheck,RosterVerification,Safety',
           transparency: 'TRANSPARENT',
-          alarms: cfg.includeReminders ? [15, 0] : [],
+          tentative: !endProven,
+          alarms: reminders([15, 0], endProven),
           color: '#ef4444',
         });
       }
@@ -92,11 +93,12 @@ ${helperAnchor}`;
           start: formatDateTimeForIcal(day.date, day.dutyDebrief, endNextDay ? 1 : 0),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(day.dutyDebrief, 15), endNextDay ? 1 : 0),
           summary: 'Verificar escala oficial',
-          description: buildScaleVerificationDescription(roster, day),
+          description: buildScaleVerificationDescription(roster, day) + clockNote(endProven),
           location: 'Escala oficial · canal da empresa',
           categories: 'CrewCheck,RosterVerification,Safety',
           transparency: 'TRANSPARENT',
-          alarms: cfg.includeReminders ? [15, 0] : [],
+          tentative: !endProven,
+          alarms: reminders([15, 0], endProven),
           color: '#ef4444',
         });
       }

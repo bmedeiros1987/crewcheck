@@ -4,6 +4,27 @@ const CREWCHECK_UPDATE_ENTRY='__CREWCHECK_UPDATE_ENTRY__';
 const CREWCHECK_UPDATE_ASSETS=[];
 const CREWCHECK_UPDATE_HTML_HASH='__CREWCHECK_UPDATE_HTML_HASH__';
 async function matchesBuildHtml(response){if(!response)return false;const bytes=await response.clone().arrayBuffer();const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(value=>value.toString(16).padStart(2,'0')).join('');return hash===CREWCHECK_UPDATE_HTML_HASH;}
+// A waiting cache can outlive a rollback. Use a public, network-only GET in
+// the worker, so neither the old controller nor a signed-in page supplies it.
+async function servedPublication(deadline) {
+  try {
+    const root = new URL('/', self.location.origin);
+    const local = root.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(root.hostname);
+    if (root.protocol !== 'https:' && !local) return null;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    const response = await fetch(root.href, {
+      cache: 'no-store', credentials: 'omit', mode: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer',
+      // Do not rely on the browser adding a wire-level directive for shared caches.
+      headers: { 'Cache-Control': 'no-cache, no-store' },
+      ...(typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? {signal: AbortSignal.timeout(remaining)} : {}),
+    });
+    if (response.url !== root.href || response.redirected || response.status !== 200 || hasPrivateCachePolicy(response)
+        || !/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type') || '')
+        || !(await matchesBuildHtml(response))) return null;
+    return Date.now() < deadline;
+  } catch { return null; }
+}
 const UPDATE_READY_KEY='/__crewcheck_update_ready__';
 const CACHE_NAME = 'crewcheck-v14.3-offline-shell';
 const RUNTIME_CACHE = 'crewcheck-v14.3-offline-runtime';
@@ -191,12 +212,31 @@ self.addEventListener('message', (event) => {
   if(type==='CREWCHECK_UPDATE_INFO'||type==='CREWCHECK_ACTIVATE_UPDATE')event.waitUntil((async()=>{
     let own=false;try{own=event.source?.type==='window'&&new URL(event.source.url).origin===self.location.origin;}catch{}
     if(!own)return;
-    const cache=await caches.open(CACHE_NAME),response=await cache.match(UPDATE_READY_KEY),ready=response?await response.json().catch(()=>null):null;
-    const valid=/^[a-f0-9]{20}$/.test(CREWCHECK_UPDATE_BUILD_ID)&&ready?.buildId===CREWCHECK_UPDATE_BUILD_ID&&Array.isArray(ready.urls)&&(await matchesBuildHtml(await cache.match('/index.html')))&&(await Promise.all(ready.urls.map(url=>cache.match(url)))).every(Boolean);
-    if(type==='CREWCHECK_UPDATE_INFO'){event.ports[0]?.postMessage({ready:valid,buildId:CREWCHECK_UPDATE_BUILD_ID});return;}
-    const accepted=valid&&event.data.buildId===CREWCHECK_UPDATE_BUILD_ID;
-    event.ports[0]?.postMessage({accepted,buildId:CREWCHECK_UPDATE_BUILD_ID});
-    if(accepted)await self.skipWaiting();
+    const deadline = Date.now() + 4000; // finish before the page's 5 s acknowledgement timeout
+    const buildId = CREWCHECK_UPDATE_BUILD_ID;
+    const activating = type === 'CREWCHECK_ACTIVATE_UPDATE';
+    const eligible = () => !activating || (event.data.buildId === buildId
+      && ['top-level','auxiliary'].includes(event.source.frameType)
+      && self.serviceWorker && self.registration.waiting === self.serviceWorker);
+    let publication = null;
+    try {
+      if (eligible() && /^[a-f0-9]{20}$/.test(buildId)) {
+        const cache = await caches.open(CACHE_NAME);
+        const manifest = await (await cache.match(UPDATE_READY_KEY))?.json();
+        if (manifest?.buildId === buildId && Array.isArray(manifest.urls)
+            && await matchesBuildHtml(await cache.match('/index.html'))
+            && (await Promise.all(manifest.urls.map(url => cache.match(url)))).every(Boolean)) {
+          publication = await servedPublication(deadline);
+        }
+      }
+    } catch { /* An incomplete cache cannot prove availability. */ }
+    const served = Boolean(publication && eligible() && Date.now() < deadline);
+    if (!activating) {
+      event.ports[0]?.postMessage({ready:served, served, buildId});
+      return;
+    }
+    event.ports[0]?.postMessage({accepted:served, served, buildId});
+    if (served) await self.skipWaiting();
   })());
   if (type === 'CLEAR_CREWCHECK_CACHE') {
     event.waitUntil(

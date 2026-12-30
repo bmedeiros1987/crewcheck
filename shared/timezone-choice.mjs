@@ -1,8 +1,13 @@
 // Presentation/preference only: never mutate an event, GPS sample or operational clock.
+// Building an Intl formatter is slow on phones and the zone list has hundreds of entries.
+const knownZones = new Set();
+const offsetFormatters = new Map();
 export function validTimeZone(zone) {
   if (typeof zone !== "string" || !zone) return false;
+  if (knownZones.has(zone)) return true;
   try {
     new Intl.DateTimeFormat("pt-BR", { timeZone: zone }).format(0);
+    knownZones.add(zone);
     return true;
   } catch {
     return false;
@@ -20,6 +25,7 @@ export function timeZoneChoices(current = "") {
   let zones = [];
   try {
     zones = Intl.supportedValuesOf?.("timeZone") || [];
+    zones.forEach((zone) => knownZones.add(zone));
   } catch {}
   return [
     ...new Set([
@@ -97,5 +103,6 @@ export function resolveTimeZoneChoice(
 /** Offset at the event instant, never at today's date or in the device zone. */
 export function timeZoneOffsetLabel(zone, instant) {
   if (!validTimeZone(zone) || typeof instant !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(instant) || !Number.isFinite(Date.parse(instant))) return '';
-  try { return new Intl.DateTimeFormat('pt-BR', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(new Date(instant)).find(part => part.type === 'timeZoneName')?.value.replace('GMT', 'UTC') || ''; } catch { return ''; }
+  try { if (!offsetFormatters.has(zone)) offsetFormatters.set(zone, new Intl.DateTimeFormat('pt-BR', { timeZone: zone, timeZoneName: 'longOffset' }));
+    return offsetFormatters.get(zone).formatToParts(new Date(instant)).find(part => part.type === 'timeZoneName')?.value.replace('GMT', 'UTC') || ''; } catch { return ''; }
 }

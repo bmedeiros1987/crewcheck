@@ -22,7 +22,10 @@ function harness(list,detail){
   getLocalRosterSummaries:()=>{localReads.push('local');return summaries;},
   newestDisplaySummaryByCompetence:items=>items.map(summary=>({summary,ordinal:summary.month})),
   openSavedRoster:async id=>{requests.push(id);return detail(id);},
-  mergeRosterDisplayAdjacent:(a,b)=>({...a,days:[...a.days,...b.days]})});
+  displayImportInstant:()=>null,primaryDisplayPublication:roster=>({roster,importedAt:null}),
+  resolveRosterDays:items=>({days:items.flatMap(item=>item.roster.days),undated:items.map(()=>[])}),
+  markReconciledRosterWindow:roster=>{assert(current,'stale session cannot attest a reconciled window');return {...roster,testWindow:true};},
+  dedupeAdjacentRosterDays:(_kept,rows)=>rows});
  vm.runInContext(code,context);
  return {run:()=>exports.openRosterDisplayWindow(primary),change:()=>{current=false;},requests,localReads};
 }
@@ -42,6 +45,6 @@ for(const outcome of ['success','failure']){
 }
 {
  const h=harness(()=>summaries,id=>({roster:roster(Number(id.split('-').at(-1)))}));
- const result=await h.run();assert.equal(result.month,11);assert.equal(result.days.length,3);assert.deepEqual(h.requests,['synthetic-9','synthetic-10']);
+ const result=await h.run();assert.equal(result.month,11);assert.equal(result.days.length,3);assert.equal(result.testWindow,true);assert.deepEqual(h.requests,['synthetic-9','synthetic-10']);
 }
 console.log('PASS real historical-window/candidate functions: late list, late successful/failed detail, failed list, no follow-up/fallback query, normal history preserved');
