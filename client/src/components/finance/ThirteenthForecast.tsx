@@ -4,12 +4,14 @@ import {financialRateOwner,financialRateSession} from '@/lib/financialStatementL
 import {thirteenthForecast,type ThirteenthEvidence} from '../../../../shared/financialThirteenthForecast.mjs';
 import {useFinancialPrivacy} from './FinancialPrivacy';
 import './vacation-forecast.css';
+import ThirteenthQuickEstimate from './ThirteenthQuickEstimate';
+import type {PayrollSnapshot} from '@/lib/payrollPaymentComposition';
 import ForecastDraftControls from './ForecastDraftControls';
 import {useFinancialScreen} from './FinancialScreen';
 import {validFinancialDay} from '@/lib/financialHistoryPeriods';
 
 const empty=()=>({year:'',start:'',end:'',avos:'',amount:'',basis:'full_year_equivalent' as ThirteenthEvidence['basis'],source:'',reviewed:false,complete:false,offsetsComplete:false,applicable:false,tax:'',loan:'',advance:''});
-export default function ThirteenthForecast(){
+export default function ThirteenthForecast({snapshots=[]}:{snapshots?:readonly PayrollSnapshot[]}){
  const owner=financialRateOwner(),session=financialRateSession(),privacy=useFinancialPrivacy();
  const {range}=useFinancialScreen();
  const selectedYear=range?.valid&&validFinancialDay(range.start)&&validFinancialDay(range.end)&&range.start<=range.end&&range.start.slice(0,4)===range.end.slice(0,4)?range.start.slice(0,4):null;
@@ -29,11 +31,11 @@ export default function ThirteenthForecast(){
  const values={year:draft.year,start:draft.start,end:draft.end,avos:draft.avos,amount:draft.amount,basis:draft.basis,source:draft.source,tax:draft.tax,loan:draft.loan,advance:draft.advance};
  const nextStep=result.reason==='year_period_or_revision_missing'?'Defina o ano e o período da média.':result.reason==='applicability_unconfirmed'?'Confirme o enquadramento deste cenário.':result.reason==='remuneration_or_avos_unconfirmed'?'Confira avos, remuneração e fonte.':result.reason==='earnings_inventory'?'Confira a composição da remuneração.':result.reason==='negative_balance_review'?'Revise os adiantamentos e retenções.':'Confira descontos e adiantamentos; ausência não é zero.';
  return <details className="cz-finance-table" data-thirteenth-forecast><summary>13º salário · previsão</summary>
- <p>Previsão separada do salário e férias.</p>
  {!owner?<p>Entre na sua conta para simular.</p>:<>
- <section aria-live="polite"><p>Ano do 13º: {draft.year||'a definir'}</p><p><strong>{result.grossMinor===null?'Subtotal conhecido do 13º':'13º bruto estimado'}: {money(result.knownSubtotalMinor)}</strong></p><p>Saldo estimado após retenções e adiantamento: {money(result.netMinor)}</p>{!privacy.hidden&&result.cashState==='negative_review'&&<p role="status">Saldo negativo: revise os valores e a conciliação dos adiantamentos.</p>}<p>Fechamento · prazo legal: {result.finalDeadlineDate||'Pendente de ano e enquadramento'}. Depósito não confirmado.</p>{result.netMinor===null&&<small data-forecast-next-step>{nextStep}</small>}</section>
+ <ThirteenthQuickEstimate key={session} snapshots={snapshots} year={Number(selectedYear)||new Date().getFullYear()}/>
+ {(!snapshots.length||Object.entries(draft).some(([key,value])=>key!=='basis'&&Boolean(value)))&&<section aria-live="polite"><p>Ano do 13º: {draft.year||'a definir'}</p><p><strong>{result.grossMinor===null?'Subtotal conhecido do 13º':'13º bruto estimado'}: {money(result.knownSubtotalMinor)}</strong></p><p>Saldo estimado após retenções e adiantamento: {money(result.netMinor)}</p>{!privacy.hidden&&result.cashState==='negative_review'&&<p role="status">Saldo negativo: revise os valores e a conciliação dos adiantamentos.</p>}<p>Fechamento · prazo legal: {result.finalDeadlineDate||'Pendente de ano e enquadramento'}. Depósito não confirmado.</p>{result.netMinor===null&&<small data-forecast-next-step>{nextStep}</small>}</section>}
  <ForecastDraftControls kind="thirteenth" session={session} guard={state.guard} draftRevision={state.revision} values={values} onRestore={values=>change({...values as Partial<ReturnType<typeof empty>>,reviewed:false,complete:false,offsetsComplete:false,applicable:false})}/>
- <details data-thirteenth-setup><summary>Configurar simulação</summary>
+ <details data-thirteenth-setup><summary>Cálculo detalhado com holerite</summary>
  <fieldset><legend>Ano e apuração</legend>{field('Ano do 13º','year','number')}{selectedYear&&<button type="button" onClick={()=>change({year:selectedYear,applicable:false})} aria-label={`Usar ano da competência selecionada: ${selectedYear}`}>Usar {selectedYear}</button>}{field('Início da apuração da média','start','date')}{field('Fim da apuração da média','end','date')}{field('Avos conferidos no ano · 0 a 12','avos','number')}
  <label><input type="checkbox" checked={draft.applicable} onChange={e=>change({applicable:e.target.checked})}/> Cenário anual com vínculo ativo e legislação aplicável; não é rescisão</label></fieldset>
  <details><summary>Valores e revisão do 13º</summary>

@@ -147,8 +147,13 @@ const fixture = { 10: pdf(10, { 30: 'LA8130', 31: 'LA4774' }), 11: pdf(11, { 1: 
         const article=p.locator('.cz-radar-screen > article').first();
         assert.match(await article.locator(':scope > div').first().innerText(),/LA4774/,'ORACLE_DOM_FLIGHT');
         assert.equal(await article.locator(':scope > h2').innerText(),'BSB → AJU','ORACLE_DOM_ROUTE');
-        assert.equal(await article.locator('[data-radar-gate-value]').innerText(),'Não confirmado','ORACLE_DOM_GATE');
-        assert.equal(await article.getByText(/Portão informado: 18 · a confirmar/).count(),1,'ORACLE_DOM_REPORTED_GATE');
+        assert.equal(await article.locator('[data-radar-gate-value]').innerText(),'18','ORACLE_DOM_GATE');
+        const gateInfoButton=article.getByRole('button',{name:'Informações sobre o portão',exact:true});
+        const gateNote=article.getByText(/Informado por Fonte própria, sem confirmação operacional\. O portão pode mudar/);
+        assert.equal(await gateNote.count(),0,'ORACLE_DOM_REPORT_COLLAPSED');
+        await gateInfoButton.click();
+        assert.equal(await gateInfoButton.getAttribute('aria-expanded'),'true','ORACLE_DOM_DISCLOSURE');
+        assert(await gateNote.isVisible(),'ORACLE_DOM_REPORTED_GATE');
         await p.getByText('Detalhes do voo e da consulta',{exact:true}).click();
         assert(await p.getByText('Escala 31/10/2026 (BRT) · Origem 31/10/2026 (America/Sao_Paulo)',{exact:true}).isVisible(),'ORACLE_DOM_DATE');
         assert(await p.getByText('Status: Não confirmado · sem confirmação operacional',{exact:true}).isVisible(),'ORACLE_DOM_STATUS');

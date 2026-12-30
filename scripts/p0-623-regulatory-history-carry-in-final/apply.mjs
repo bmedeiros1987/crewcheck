@@ -25,7 +25,7 @@ if (!compliance.includes(marker)) {
   if (!compliance.includes(signature)) throw new Error(`[${marker}] assinatura analyzeCompliance não localizada`);
   compliance = compliance.replace(
     signature,
-    `// ${marker}: regulatory history may feed ONLY the rolling flight-hours evidence.\n// It must never inflate active-competence duty, days off, ground time or other KPIs.\nexport function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {`,
+    `// ${marker}: regulatory history feeds the rolling flight-hours evidence and,\n// through monthDaysOffCoverage, the days off dated in the active month before its first published day.\n// It must never inflate active-competence duty, ground time or other KPIs.\nexport function analyzeCompliance(roster: CrewRoster, roleSelection: CrewRoleSelection = 'auto', regulatoryHistory: CrewRoster[] = []): ComplianceResult {`,
   );
 
   const observationAnchor = `  const flightHoursObservations: FlightHoursObservation[] = [];`;
@@ -63,7 +63,7 @@ if (!database.includes(marker)) {
 // collapse a network/auth failure into local fallback. Completeness is a legal-data
 // provenance statement, so unavailable account history stays fail-closed.
 export type RegulatoryHistorySource = 'account' | 'network_error' | 'unauthenticated' | 'identity_unverified';
-export const REGULATORY_HISTORY_SNAPSHOT_VERSION = '1';
+export const REGULATORY_HISTORY_SNAPSHOT_VERSION = '2';
 
 export type RegulatoryHistoryRecompute = {
   compliance: ComplianceResult;

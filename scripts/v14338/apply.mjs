@@ -104,12 +104,17 @@ update('client/src/lib/databaseClient.ts', (source) => {
     `export async function saveRosterAnalysis(payload: SaveRosterPayload): Promise<SavedRosterSummary> {
   const localSummary = persistRosterHistoryLocally(payload);
   if (!hasCrewCheckAuthToken()) return localSummary;
+  // Marked before the request, so an app closed halfway still knows the upload is unconfirmed.
+  const pendingKey = pendingAccountRosterKey();
+  const pendingRoster = { crew: crewIdentityToken(payload.roster), year: Number(payload.roster.year), month: Number(payload.roster.month), savedAt: localSummary.createdAt };
+  if (pendingRoster.crew) markPendingAccountRoster(pendingRoster, pendingKey);
   const onlinePayload = trimHeavyRosterBackupPayload(payload);
   try {
     const result = await jsonFetch<{ ok: boolean; roster: SavedRosterSummary }>('/api/rosters', {
       method: 'POST',
       body: JSON.stringify(onlinePayload),
     });
+    if (result?.ok) clearPendingAccountRoster(pendingRoster, pendingKey);
     return result.roster || localSummary;
   } catch {
     return localSummary;
@@ -117,6 +122,7 @@ update('client/src/lib/databaseClient.ts', (source) => {
 }`,
     'salvamento local antes da nuvem',
   );
+  next = replaceRequired(next, 'import { clearPendingAccountRoster, pendingAccountRosterKey,', 'import { clearPendingAccountRoster, markPendingAccountRoster, pendingAccountRosterKey,', 'marca de envio pendente');
   return next;
 });
 
@@ -137,15 +143,11 @@ update('client/src/pages/Home.tsx', (source) => {
 
   next = replaceRequired(
     next,
-    `      syncRosterWithTelegramConcierge(roster, file.name).catch(() => undefined);
-      syncPlatformRoster(roster, newCompliance, file.name).catch(() => toast.message('Escala salva neste dispositivo; a sincronização com o banco será tentada novamente.'));`,
-    `      syncRosterWithTelegramConcierge(roster, file.name).catch(() => undefined);
-      Promise.allSettled([
+    `      syncPlatformRoster(roster, newCompliance, file.name).catch(() => toast.message('Escala salva neste dispositivo; a sincronização com o banco será tentada novamente.'));`,
+    `      Promise.allSettled([
         saveRosterAnalysis({ roster, compliance: newCompliance, gym: newGym, sourceFileName: file.name } as any),
         syncPlatformRoster(roster, newCompliance, file.name),
-      ]).then((results) => {
-        if (results.every((result) => result.status === 'rejected')) toast.message('Escala preservada neste dispositivo; a sincronização com o banco será tentada novamente.');
-      });`,
+      ]).then(() => { announcePendingAccountRosters(); });`,
     'histórico automático em toda importação',
   );
   return next;

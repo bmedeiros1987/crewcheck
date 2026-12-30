@@ -3,6 +3,7 @@ import { Bell, CalendarCheck2, CalendarDays, Clock, Download, ExternalLink, Grad
 import { toast } from 'sonner';
 import { PBS_OFFICIAL_WINDOWS, officialPbsWindow } from '@/data/pbsWindows';
 import { downloadBlob, notifyLocal, v139Api } from './api';
+import { tablePdf } from '@/lib/simplePdf';
 import { V139Header } from './Shell';
 import { authFetch, getToken } from '@/lib/authClient';
 import {BidsNotificationSummary,openNotificationSettings} from '../notifications/NotificationCenter';
@@ -188,6 +189,17 @@ export default function BidsWindowsView() {
     }
   }
 
+  async function exportPdf() {
+    const epoch = identityEpoch.current;
+    try {
+      const rows = windows.map((item) => [item.title, item.targetMonth, formatDate(item.opensAt), formatDate(item.closesAt)]);
+      const blob = await tablePdf('Janelas de BIDS', 'Janelas salvas na sua conta. Confirme datas e horários no comunicado oficial.', ['Janela', 'Mês', 'Abertura', 'Encerramento'], rows);
+      if (identityEpoch.current === epoch) downloadBlob(blob, 'CrewCheck_BIDS.pdf');
+    } catch {
+      if (identityEpoch.current === epoch) toast.error('Não consegui gerar o PDF agora.');
+    }
+  }
+
   async function exportCalendar() {
     const epoch = identityEpoch.current;
     try {
@@ -195,7 +207,6 @@ export default function BidsWindowsView() {
       const blob = await response.blob();
       if (identityEpoch.current !== epoch) return;
       downloadBlob(blob, 'crewcheck-bids.ics');
-      toast.success('Calendário de BIDS gerado.');
     } catch (error) {
       if (identityEpoch.current === epoch) toast.error(error instanceof Error ? error.message : 'Não consegui gerar o calendário.');
     }
@@ -246,6 +257,7 @@ export default function BidsWindowsView() {
       <div className="cc139-actions">
         <button disabled title="Confirme competência, horários e fuso antes de cadastrar"><CalendarCheck2/> Referência informativa · preenchimento manual</button>
         <button className="primary" onClick={save} disabled={busy}><Save/> {busy ? 'Salvando…' : 'Salvar janela'}</button>
+        <button onClick={exportPdf} disabled={!windows.length}><Download/> Exportar PDF</button>
         <button onClick={exportCalendar}><Download/> Exportar calendário</button>
       </div>
     </section>

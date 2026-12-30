@@ -5,7 +5,9 @@ import type { CrewRoster } from './pdfParser';
 import { AIMS_REDACTED_REST_ONLY, hasPublishedAimsRestCoverage } from './aimsFlightSourceCoverage';
 import {spBankDay} from '../../../shared/spBankCalendar2026.mjs';
 
-export type PaymentLine = { iso: string; label: string; currency: string; value: number | null; source: string; partial?:boolean;pendingReason?:string;expectedPaymentDate?:string;expectedPaymentTimezone?:string };
+/** Something only the crew member can answer, offered on its own line. */
+export type PaymentLineAction = {kind:'base'|'additions';suggested?:boolean} | {kind:'chief';month:string;markable:boolean;askBase?:boolean} | {kind:'instruction';askBase?:boolean};
+export type PaymentLine = { iso: string; label: string; currency: string; value: number | null; source: string; partial?:boolean;pendingReason?:string;valueLabel?:string;action?:PaymentLineAction;expectedPaymentDate?:string;expectedPaymentTimezone?:string };
 export type NextPayment = {
   kind: 'allowance' | 'payroll'; range: FinancialRange | null; timing: string;
   currencyTiming?: Record<string,string>; expectedPaymentDates?:Record<string,string>; upcomingLines?:PaymentLine[]; source: string; lines: PaymentLine[]; totals: Record<string, number> | null;
@@ -46,12 +48,17 @@ function datedAllowanceLines(rows:AllowanceRow[],pending:Array<{iso:string;pendi
   const item=cycles.get(start)!;return {...row,expectedPaymentDate:item.date||undefined,expectedPaymentTimezone:item.date?'America/Sao_Paulo':undefined,partial:item.partial||row.partial===true};
  });
 }
-export function nextAllowancePayment(rows: AllowanceRow[], pending: Array<{iso:string;airport:string;reason?:string;pendingKind?:string;sourceIssueId?:string}>, covered: string[], now = new Date(), coveredDays?: string[], rosters: readonly CrewRoster[] = []): NextPayment {
+export function nextAllowanceReference(now: Date) {
   const today = rosterOperationalIso(now), periods = observedAllowancePeriods(now, 'roster_brt');
   // The previous closed week is still the next reference on Wednesday/Thursday.
   // Never substitute the accumulating or selected month for that week's rows.
   const cycle = (observedBrlPaymentDate(rosterOperationalIso(periods.previous.payment))||rosterOperationalIso(periods.previous.payment)) >= today ? periods.previous : periods.accumulation;
   const range: FinancialRange = {start:rosterOperationalIso(cycle.start),end:rosterOperationalIso(cycle.end),kind:'custom',valid:true};
+  return {cycle,range};
+}
+
+export function nextAllowancePayment(rows: AllowanceRow[], pending: Array<{iso:string;airport:string;reason?:string;pendingKind?:string;sourceIssueId?:string}>, covered: string[], now = new Date(), coveredDays?: string[], rosters: readonly CrewRoster[] = []): NextPayment {
+  const {cycle,range} = nextAllowanceReference(now);
   const lines = rowsInObservedCycle(rows, cycle), unknown = allowancePendingInRange(pending,range);
   const missing = financialMonths(range).filter(month=>!covered.includes(month));
   const {missingDays:absentDays} = financialDayCoverage(allowanceSourceRange(range),coveredDays);
@@ -101,6 +108,6 @@ export function nextPayrollPayment(candidates: PayrollCandidate[], now = new Dat
   const total=next.lines.reduce((sum,line)=>sum+(line.value??NaN),0);
   if(!Number.isFinite(total)&&!issues.length)issues.push('Não foi possível totalizar a composição deste ciclo.');
   const timing=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(next.creditMonth+'-01T12:00:00Z'));
-  const origin=next.cycleBasis==='system_default'?'Perfil padrão LATAM/comissários; configuração de cálculo, sem confirmação individual de vínculo':next.cycleBasis==='owner_declaration'?'Perfil financeiro LATAM/comissários declarado nesta conta':'Ciclo empresarial revisado nesta conta';
+  const origin=next.cycleBasis==='system_default'?'Perfil padrão LATAM; configuração de cálculo, sem confirmação individual de vínculo':next.cycleBasis==='owner_declaration'?'Perfil financeiro LATAM declarado nesta conta':'Ciclo empresarial revisado nesta conta';
   return {kind:'payroll',range:next.range,timing:`Crédito esperado em ${timing}`,source:`${origin}: variáveis de ${next.operationalMonth}, fixos da folha ${next.fixedMonth}. Ciclo de variáveis ACT e orientação empresarial para fixos; dia exato e liquidação não confirmados.`,lines:next.lines,totals:issues.length?null:{BRL:total},calculationTotals:Object.prototype.hasOwnProperty.call(next,'calculationTotals')?next.calculationTotals:knownPaymentTotals(next.lines),calculationPartial:issues.length>0,issues,caption:'Folha · bruto estimado, antes dos descontos'};
 }

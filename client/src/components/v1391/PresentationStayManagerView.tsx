@@ -418,7 +418,13 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
         return;
       }
       const result = host ? await alarmController.current.cancel({ accountId, eventId: selected.id }) : null;
-      if (session !== editSession.current || !editorSessionCurrent()) return;
+      if (session !== editSession.current || !editorSessionCurrent()) {
+        // Signing in again drops a waiting command. The same account must ask
+        // again; another account must not learn about this one.
+        if (host && result?.state !== 'cancelled' && stayEditorAccount() === accountId)
+          toast.info('A sessão foi renovada antes da confirmação. Cancele de novo o despertador deste pernoite.');
+        return;
+      }
       if (host && result?.state !== 'cancelled') {
         // The host owns quarantine for an uncertain operation. A second revoke
         // from a preference save could invalidate a newer authentication.

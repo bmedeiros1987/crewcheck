@@ -22,7 +22,7 @@ export function StartupProgress({ stage }: { stage: StartupStage }) {
   }, []);
   const current = stage === 'session' ? 1 : 2;
   const labels = [copy.loaded, copy.session, copy.profile];
-  return <div className="cc-startup-progress" data-i18n-skip="true">
+  return <div className="cc-startup-progress" data-i18n-skip="true" data-delayed={slow || offline}>
     <p role="status" aria-live="polite" aria-atomic="true">{labels[current]}</p>
     <div role="progressbar" aria-label={copy.opening} aria-valuetext={copy.step.replace('{step}', String(current + 1)).replace('{label}', labels[current])} className="cc-startup-track"><span /></div>
     <ol aria-label={copy.steps}>

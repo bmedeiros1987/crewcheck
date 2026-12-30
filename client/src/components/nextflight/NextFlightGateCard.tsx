@@ -23,7 +23,7 @@ function flightDate(info: NextFlightGateInfo): string {
 export function gateSourceLabel(info: NextFlightGateInfo): string {
   if (info.gateSource === 'manual') return `${info.manual?.sourceReview?.action === 'accept' ? 'Aceito' : 'Informado'} por ${info.manual?.author || 'você'} em ${sourceGateUpdateLabel(info.manual?.setAtEpochMs || 0)}`;
   if (info.gateSource === 'radar') return `Fonte operacional · resposta recebida ${clock(info.radarUpdatedAtEpochMs) || 'sem horário'}`;
-  if (info.gateSource === 'reported') return `Informado por ${info.reportedProvider} · recebido ${clock(info.radarUpdatedAtEpochMs) || 'sem horário'} · sem hora de observação; confirme no painel do aeroporto`;
+  if (info.gateSource === 'reported') return `Informado por ${info.reportedProvider}${info.reportedCached === true ? ' · cache' : ''} · recebido ${clock(info.radarUpdatedAtEpochMs) || 'sem horário'} · sem hora de observação; confirme no painel do aeroporto`;
   if (info.gateSource === 'roster') return 'Escala publicada';
   return 'Portão automático ainda não confirmado';
 }

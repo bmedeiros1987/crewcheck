@@ -21,6 +21,9 @@ try {
  for(const subtitle of [repeatedFlight.subtitle+' · Horário a confirmar','Texto livre da operação','Apres. 09:30 · 10:00 → 11:00 · Brasília → São Paulo'])assert.equal(card({...repeatedFlight,subtitle}).detail,subtitle,'free text, warning or conflicting presentation remains verbatim');
  for(const canonical of [{...repeatedFlight.canonical,isNextDay:true},{...repeatedFlight.canonical,showPresentation:false},{...repeatedFlight.canonical,endDateTime:''},{...repeatedFlight.canonical,endDateTime:'2032-10-20T14:00:00Z'}])assert.equal(card({...repeatedFlight,canonical}).detail,repeatedFlight.subtitle,'rollover, connection and incomplete evidence are never simplified');
  assert.equal(card({...repeatedFlight,presentation:''}).detail,repeatedFlight.subtitle);
+ const connection={...repeatedFlight,presentation:'Conexão/Solo',canonical:{...repeatedFlight.canonical,showPresentation:false,groundBeforeMinutes:70},subtitle:'Conexão/Solo 70 min · 10:00 → 11:00 · Brasília → São Paulo'};
+ assert.equal(card(connection).detail,'Conexão/Solo 70 min · Brasília → São Paulo','a connection keeps its minutes and drops only the repeated clocks');
+ for(const changed of [{subtitle:connection.subtitle+' · Horário a confirmar'},{canonical:{...connection.canonical,groundBeforeMinutes:45}},{canonical:{...connection.canonical,isNextDay:true}},{arrival:'11:05'}])assert.equal(card({...connection,...changed}).detail,changed.subtitle||connection.subtitle,'any divergence keeps the connection text verbatim');
  for(const values of [{arrival:'Horário a confirmar',subtitle:'Apres. 09:00 · 10:00 → Horário a confirmar · Brasília → São Paulo'},{departure:'10:05',subtitle:'Apres. 09:00 · 10:05 → 11:00 · Brasília → São Paulo'},{canonical:{...repeatedFlight.canonical,endDateTime:'2032-10-19T14:30:00Z'}}]){const pending={...repeatedFlight,...values};assert.equal(card(pending).detail,pending.subtitle,'invalid or inconsistent source clocks stay verbatim');}
  assert.equal(signature([repeatedFlight]),repeatedBefore,'condensing presentation never mutates published data');
 
@@ -46,6 +49,11 @@ try {
  assert.equal(card({...base,canonical:{...base.canonical,startDateTime:'unknown',endDateTime:'unknown',isNextDay:true}}).datesUnconfirmed,true);
  assert.equal(card({...base,canonical:{...base.canonical,date:'2032-12-31',endDateTime:'2033-01-01T07:10:00Z'}},'2032-12-31').endDate,'dia seguinte');
  assert.equal(card({...base,canonical:{...base.canonical,endDateTime:'2032-10-22T07:10:00Z'}}).endDate,'22 de outubro de 2032');
+ const away={...journey,origin:'GRU',destination:'GRU',canonical:{...journey.canonical,restMinutes:820,awayFromBase:true}};
+ assert.equal(mode(away),'stay');assert.equal(card(away).title,'Pernoite · São Paulo','an overnight interval away from base is not called rest');assert.equal(card(away).hotel,'','no hotel is claimed');assert.match(card(away).note,/Não confirma hotel nem descanso regulamentar/);
+ assert.equal(card(away).start,card({...away,canonical:{...away.canonical,awayFromBase:undefined}}).start,'same clocks under either label');assert.equal(card(journey).title,'Descanso entre jornadas');
+ const cityBase=make('city','DESCANSO',{kind:'stay',origin:'CGH',destination:'CGH',canonical:{id:'city',kind:'stay',date:'2032-10-19',publishedDay:{type:'DESCANSO',continuityInferred:true,continuityAtBase:false}}});
+ assert.equal(mode(cityBase),'journey-rest');assert.equal(card(cityBase).title,'Descanso','a night at CGH with base SAO is neither overnight nor rest at base');assert.match(card(cityBase).note,/não diz se este aeroporto é a base/);
  const c=count(source);assert.equal(c.total,10);assert.equal(c.counts['journey-rest'],2);assert.equal(c.counts.extra,1);
  assert.equal(count([...source,{...base}]).total,10,'identical proven canonical occurrence counts once');
  assert.equal(count([...source,{...base,canonical:{...base.canonical,endDateTime:'2032-10-21T07:10:00Z'}}]).total,11,'same-ID conflicting occurrence survives');

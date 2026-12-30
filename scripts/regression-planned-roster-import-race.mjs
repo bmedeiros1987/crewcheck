@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 import * as startupShared from '../shared/rosterStartup.mjs';
 import {loadClientModules} from './lib/ts-module-harness.mjs';
+const clockModules=loadClientModules({files:['client/src/lib/rosterClockBasis.ts'],prefix:'synthetic-import-clock-'}),{withImportedDocument}=clockModules.load('rosterClockBasis');clockModules.cleanup();
 const values=new Map();globalThis.localStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};
 globalThis.sessionStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};globalThis.window=new EventTarget();window.setTimeout=setTimeout;
 const modules=loadClientModules({files:['client/src/lib/plannedRosterStore.ts'],prefix:'synthetic-import-race-'});
@@ -21,7 +22,7 @@ try{
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return{promise,resolve};};
  const scope=vm.createContext({...store,...auth,...comparison,console,Date,Intl,window,localStorage,sessionStorage,Event,CustomEvent,setTimeout,
   bundle:captured,publicationOwner:()=>auth.financialRateOwner(),currentPublicationReview:()=>null,...startupScope.exports,
-  parsePDFResilient:()=>new Promise(r=>parseResolve=r),confirmRosterImport:()=>({ok:true,hasFuture:true}),
+  parsePDFResilient:()=>new Promise(r=>parseResolve=r),withImportedDocument,confirmRosterImport:()=>({ok:true,hasFuture:true}),
   setBusy:()=>{},toast:new Proxy({}, {get:()=>()=>{}}),saveRoster:()=>{writes.push('roster');return{};},
   storage:{set:()=>writes.push('storage')},setBundle:()=>writes.push('bundle'),recordPublication:async()=>{writes.push('publication');return true;},
   buildCanonicalRosterEvents:()=>[],normalizeRosterDays:x=>x,recomputeComplianceWithRegulatoryHistory:async()=>({compliance:{}}),getGymRecommendations:()=>[],
@@ -46,5 +47,12 @@ try{
  scope.confirmRosterImport=()=>({ok:true,hasFuture:true});values.clear();writes=[];session('SYN-A');
  const first=start(),firstResolve=parseResolve;const second=start(),secondResolve=parseResolve;secondResolve({roster:incoming,source:'local'});await second;
  assert.ok(writes.includes('roster'),'latest import commits');const afterSecond=[...writes];firstResolve({roster:{...incoming,rawText:'SYNTHETIC OLDER IMPORT'},source:'local'});await first;assert.deepEqual(writes,afterSecond,'older concurrent import cannot write');assert.equal(store.loadOwnedPlannedRoster().source,'SYNTHETIC PRIVATE A');
+ // Primeira importação do mês = publicada; a seguinte é a executada e não troca a publicada.
+ values.clear();session('SYN-A');const now=auth.financialRateSession(),november={...roster,month:11,days:[{...roster.days[0],date:'10/11/2032'}]};
+ writes=[];const firstRun=start();parseResolve({roster:november,source:'local'});await firstRun;assert.ok(writes.includes('roster'));
+ assert.equal(store.loadOwnedPlannedRoster().source,'SYNTHETIC.pdf');assert.equal(store.loadOwnedPlannedRoster().period.month,11);const published=store.loadOwnedPlannedRoster().fingerprint;
+ const executed=start();parseResolve({roster:{...november,days:[{...november.days[0],dutyReport:'06:10'}]},source:'local'});await executed;assert.equal(store.loadOwnedPlannedRoster().fingerprint,published,'executed roster never replaces the published one');
+ // Sincronizar outro mês da conta não o declara como publicado.
+ assert.equal(scope.subject.preservePlannedRosterBeforeImport(captured,{...roster,month:12},now).period.month,11);
  console.log('PASS actual Home/store import races: missing/stale expected session, parsing account/logout/token/roundtrip, confirmation when async, concurrent import; no cross-account private reference or stale notifications');
 }finally{modules.cleanup();}
