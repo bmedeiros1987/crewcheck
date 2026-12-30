@@ -26,8 +26,8 @@ The integration never enumerates the tray to infer tasks. It never derives
 Life ownership from text, proximity in time, a matching hash or the channel.
 There is no all-module cancellation, silent migration or automatic replay on
 upgrade. A legacy job and a new Life slot may both fire even after the user
-turns the new slots off. Until the account first uses the selective scheduler,
-switching reminders off says that earlier ones may still arrive that day.
+turns the new slots off. Up to and including the day an account first uses the
+selective scheduler, switching off, pausing and erasing say that earlier ones may still arrive that day.
 Existing generic cancellation on logout remains separate.
 
 The unchanged #1420 generic receiver accepts deadlines encoded with either

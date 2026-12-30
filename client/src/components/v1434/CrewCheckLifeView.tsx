@@ -1,6 +1,6 @@
 import LifeConciergePanel from '@/components/v14313/LifeConciergePanel';
 import {companionLink,linkCompanion,unlinkCompanion} from '@/lib/lifeCompanionLink';
-import {cancelDailyLifeReminders,clearLifeConciergeData,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,saveLifeGoals} from '@/lib/lifeConcierge';
+import {cancelDailyLifeReminders,clearLifeConciergeData,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,olderLifeRemindersPossible,saveLifeGoals} from '@/lib/lifeConcierge';
 import {readLifeAccountJson,writeLifeAccountJson,removeLifeAccountValue} from '@/lib/lifeAccountStorage';
 import {withLifeAccountBoundary} from '@/components/life/LifeAccountBoundary';
 import {captureAuthSession} from '@/lib/authClient';
@@ -527,10 +527,13 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
 
   function pauseLife() {
     if (!lifeSession.isCurrent()) return;
+    const olderMayArrive = olderLifeRemindersPossible();
     const next = { ...consent, active: false };
     setConsent(next);
     writeStored(KEYS.consent, next);
-    if (cancelDailyLifeReminders()) toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
+    const cancelled = cancelDailyLifeReminders();
+    if (cancelled && olderMayArrive) toast.info('CrewCheck Life pausado. Lembretes programados antes ainda podem chegar hoje.');
+    else if (cancelled) toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
     else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.');
   }
 
@@ -541,6 +544,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     postAndroid('revokePermissions');
     if (!lifeSession.isCurrent()) return;
     const removed = Object.values(KEYS).map(key=>removeLifeAccountValue(key)).every(Boolean);
+    const olderMayArrive = olderLifeRemindersPossible();
     const routineRemoved = clearLifeConciergeData();
     unlinkCompanion();
     setCompanionLinkState(companionLink());
@@ -550,7 +554,8 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     setNativeSummary({});
     setNativeStatus({});
     setConsentChecked(false);
-    if (removed && routineRemoved) toast.success('Dados locais desta conta apagados.');
+    if (removed && routineRemoved && olderMayArrive) toast.info('Dados locais desta conta apagados. Lembretes programados antes ainda podem chegar hoje.');
+    else if (removed && routineRemoved) toast.success('Dados locais desta conta apagados.');
     else toast.error('Não foi possível confirmar toda a remoção local. Tente novamente.');
   }
 

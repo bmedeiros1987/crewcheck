@@ -614,12 +614,14 @@ function periodReminderTime(period: Exclude<LifePeriod, 'auto'>): string {
 type DailyReminder = { kind: 'hydration' | 'movement' | 'study'; title: string; body: string; time: Date };
 type ReminderRecord = { revision: number; phase: string; at: number };
 
+function localDay(d: Date): string {
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+}
+
 // The planner offers one daily slot per kind. The clock and text are editable
 // payload, never slot identity. Use the target's local day, not UTC or sort order.
 function dailyReminderId(item: DailyReminder): string {
-  const d = item.time;
-  const day = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
-  return `${item.kind}:${day}:daily`;
+  return `${item.kind}:${localDay(item.time)}:daily`;
 }
 
 function nativeLifeReminders() {
@@ -653,24 +655,33 @@ function nativeLifeReminders() {
   return { records, update };
 }
 
-/** The generic Android scheduler may hold reminders that cannot be told apart, so never promise they are gone. */
+// Per account: may a selective job exist, and since which local day is that bridge in use.
+type NativeReminderMark = { pending: boolean; since: string };
+function nativeReminderMark(): NativeReminderMark | null {
+  return readLifeAccountJson<NativeReminderMark | null>(KEYS.nativeReminders, null);
+}
+
+/** Reminders from the generic Android scheduler cannot be told apart or cancelled. Ask before saving, pausing or erasing. */
 export function olderLifeRemindersPossible(): boolean {
-  // The mark is absent until this account first schedules through the selective bridge.
-  return typeof (window as any).AndroidCrewCheckNative?.scheduleNotification === 'function' &&
-    readLifeAccountJson<boolean | null>(KEYS.nativeReminders, null) === null;
+  if (typeof (window as any).AndroidCrewCheckNative?.scheduleNotification !== 'function' ||
+      !getLifeAdaptivePreferences().remindersEnabled) return false;
+  // They only ever covered their own day, so a later day than the first selective use has none left.
+  const since = nativeReminderMark()?.since;
+  return !since || since === localDay(new Date());
 }
 
 export function cancelDailyLifeReminders(): boolean {
   let life: ReturnType<typeof nativeLifeReminders>;
   // An unreadable native state is only a failure if this account may have a job there.
-  try { life = nativeLifeReminders(); } catch { return !readLifeAccountJson(KEYS.nativeReminders, false); }
+  try { life = nativeLifeReminders(); } catch { return !nativeReminderMark()?.pending; }
   if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
   let ok = true;
   for (const [id, record] of Object.entries(life.records)) {
     if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
     try { if (!life.update(id)) ok = false; } catch { ok = false; }
   }
-  if (ok && readLifeAccountJson(KEYS.nativeReminders, false)) writeLifeAccountJson(KEYS.nativeReminders, false);
+  const mark = nativeReminderMark();
+  if (ok && mark?.pending) writeLifeAccountJson(KEYS.nativeReminders, { ...mark, pending: false });
   return ok;
 }
 
@@ -696,7 +707,7 @@ export function scheduleLifeRemindersForToday(): number {
     planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
   // Remembered before arming, so even an interrupted request is known to need a cancel.
-  if (life && planned.length) writeLifeAccountJson(KEYS.nativeReminders, true);
+  if (life && planned.length) writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) });
   let count = 0;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime()).slice(0, 3).forEach((item) => {
     if (item.time.getTime() <= now.getTime() + 60_000) return;
@@ -716,8 +727,9 @@ export function clearLifeConciergeData(): boolean {
   if (!storageAvailable()) return false;
   // Clearing resets the reminder preference to off, so today's jobs must go too.
   const cancelled = cancelDailyLifeReminders();
+  const mark = nativeReminderMark();
   const removed = clearLifeAccountStorage();
-  if (!cancelled) writeLifeAccountJson(KEYS.nativeReminders, true); // Retried when Life is opened.
+  if (!cancelled) writeLifeAccountJson(KEYS.nativeReminders, { since: '', ...mark, pending: true }); // Retried when Life is opened.
   window.dispatchEvent(new CustomEvent('crewcheck:life-adaptive-update', { detail: { cleared: true } }));
   return removed && cancelled;
 }

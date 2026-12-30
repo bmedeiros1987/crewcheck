@@ -162,7 +162,7 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
 
   function savePreferences() {
     if (!lifeSession.isCurrent()) return;
-    const olderMayArrive = getLifeAdaptivePreferences().remindersEnabled && olderLifeRemindersPossible();
+    const olderMayArrive = olderLifeRemindersPossible();
     const saved = saveLifeAdaptivePreferences(preferences);
     setPreferences(saved);
     setContext(getLifeRoutineContext());

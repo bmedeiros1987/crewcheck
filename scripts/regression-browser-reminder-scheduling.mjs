@@ -87,9 +87,9 @@ check('stale account never saves or cancels reminders', () => {
 });
 
 const pauseSource = sourceFunction('client/src/components/v1434/CrewCheckLifeView.tsx', 'pauseLife');
-for (const [cancelled, kind] of [[true, 'success'], [false, 'warning']]) check(`pausing Life cancels reminders, confirmed=${cancelled}`, () => {
+for (const [cancelled, older, kind] of [[true, false, 'success'], [true, true, 'info'], [false, true, 'warning']]) check(`pausing Life cancels reminders, confirmed=${cancelled}, older=${older}`, () => {
   const s = setup(); let calls = 0;
-  Object.assign(s.context, { consent: { active: true }, KEYS: { consent: 'consent' }, setConsent() {}, writeStored() {}, cancelDailyLifeReminders: () => { calls++; return cancelled; } });
+  Object.assign(s.context, { consent: { active: true }, olderLifeRemindersPossible: () => older, KEYS: { consent: 'consent' }, setConsent() {}, writeStored() {}, cancelDailyLifeReminders: () => { calls++; return cancelled; } });
   vm.runInContext(pauseSource, s.context); s.context.pauseLife();
   assert.equal(calls, 1); assert.deepEqual(s.messages.map(m => m.kind), [kind]);
 });
