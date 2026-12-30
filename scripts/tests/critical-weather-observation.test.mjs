@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import vm from 'node:vm';
+import { chatHeldByAnotherAccount } from '../../server/telegram-chat-owner.mjs';
 import { weatherMonitorSettings } from '../../server/weather/monitor-readiness.mjs';
 import { evaluateCriticalWeatherDelivery, WEATHER_OBSERVATION_MAX_AGE_MS } from '../../server/weather/critical-observation.mjs';
 
@@ -122,12 +123,12 @@ for (const [name, overrides, reason] of [
 ]) test(`${name} fails closed`, () => assert.equal(evaluate(report(GUSTS, overrides)).reason, reason));
 test('malformed assessment fails closed', () => assert.equal(evaluate(report(), {}, { change: { severity: NaN } }).reason, 'invalid_assessment'));
 
-function cycleHarness({ snapshot, candidates, observation, sendOK = true, initialState = {} } = {}) {
+function cycleHarness({ snapshot, candidates, observation, sendOK = true, initialState = {}, chatOwner = null } = {}) {
   const sent = [], writes = [], memory = new Map();
   let state = initialState, fetches = 0;
   const states = new Map();
   const context = {
-    Map, Date, evaluateCriticalWeatherDelivery, formatWeatherNoticeDetails,
+    Map, Date, chatHeldByAnotherAccount, evaluateCriticalWeatherDelivery, formatWeatherNoticeDetails,
     criticalWeatherMonitorSettings: () => weatherMonitorSettings({}),
     criticalWeatherCanaryBlocked: () => false,
     telegramRostersRead: () => ({ snapshots: { test: snapshot ?? { key: 'synthetic', chatId: 'synthetic-chat', roster: {}, preferences: { weatherCriticalAlerts: true } } } }),
@@ -135,7 +136,7 @@ function cycleHarness({ snapshot, candidates, observation, sendOK = true, initia
     conciergeWeatherCandidates: () => candidates ?? [{ station: 'SBGR', role: 'origem', key: 'synthetic-leg', flight: 'TEST1', route: 'GRU → NAT' }],
     fetchAviationWeatherReport: async () => { fetches++; return observation ?? report(); },
     weatherAlertStateKey: (_snapshot, candidate) => candidate.key || 'synthetic-state',
-    conciergeDbGet: async key => states.get(key) || initialState,
+    conciergeDbGet: async key => key.startsWith('link-chat:') ? chatOwner : states.get(key) || initialState,
     conciergeDbPut: async (key, value) => { states.set(key, value); state = value; writes.push(value); },
     criticalWeatherMonitorMemory: memory,
     criticalWeatherChange: assess,
@@ -151,6 +152,12 @@ test('real monitor integration: first relevant observation sends once then dedup
   assert.equal((await h.run()).alerts, 0);
   assert.equal(h.sent.length, 1);
   assert.equal(h.state.pendingDelivery, false);
+});
+test('real monitor integration: a chat now linked to another account gets no notice of the previous one', async () => {
+  const snapshot = { key: 'old@example.invalid', email: 'old@example.invalid', chatId: '9000012345', roster: {}, preferences: { weatherCriticalAlerts: true } };
+  const moved = cycleHarness({ snapshot, chatOwner: { email: 'new@example.invalid', chatId: '9000012345' } });
+  assert.equal((await moved.run()).alerts, 0); assert.equal(moved.sent.length, 0); assert.equal(moved.fetches, 0);
+  for (const chatOwner of [null, { email: 'OLD@example.invalid' }]) assert.equal((await cycleHarness({ snapshot, chatOwner }).run()).alerts, 1);
 });
 test('real monitor integration: failed delivery stays pending for existing retry', async () => {
   const h = cycleHarness({ sendOK: false });

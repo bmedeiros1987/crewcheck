@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { dbPool, env, parseJsonColumn, secureCompare, sendJson } from './common.mjs';
 import { sendTelegram } from './delivery.mjs';
+import { telegramChatMovedAway } from '../telegram-chat-owner.mjs';
 
 export async function bidTelegramLink(db, email) {
   const [rows] = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [`link-email:${email}`]);
   const link = parseJsonColumn(rows[0]?.payload, null);
-  return link?.chatId && link.email === email ? link : null;
+  return link?.chatId && link.email === email && !await telegramChatMovedAway(db, email, link.chatId) ? link : null;
 }
 const binding = link => JSON.stringify([link?.chatId, link?.linkedAt, link?.code]);
 

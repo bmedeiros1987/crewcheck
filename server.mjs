@@ -29,6 +29,7 @@ import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
 import { handleV139Route, handleV139Telegram } from './server/v139/index.mjs';
+import { chatHeldByAnotherAccount, releaseLocalTelegramChat, releaseTelegramChatFromOtherAccounts } from './server/telegram-chat-owner.mjs';
 import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } from './server/v1396/infobip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -3257,6 +3258,7 @@ async function telegramLinkedRecordForEmail(email = '') {
   if (data.linked?.[key]) return data.linked[key];
   const persisted = await conciergeDbGet(`link-email:${key}`);
   if (!persisted?.chatId) return null;
+  if (chatHeldByAnotherAccount(key, persisted.chatId, await conciergeDbGet(`link-chat:${persisted.chatId}`))) return null;
   data.linked[key] = persisted;
   telegramLinksWrite(data);
   return persisted;
@@ -3340,6 +3342,15 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
     return true;
   }
   const email = String(pending.email || '').trim().toLowerCase();
+  // The chat moves to this account: no notice of the previous one may keep arriving here.
+  try { await releaseTelegramChatFromOtherAccounts(await conciergeDbPool(), chatId, email); }
+  catch {
+    await sendTelegramMessage(chatId, 'Não foi possível concluir o vínculo agora. Nada foi alterado. Tente de novo em instantes.');
+    return true;
+  }
+  const rosters = telegramRostersRead();
+  releaseLocalTelegramChat(data.linked, rosters.snapshots, chatId, email);
+  telegramRostersWrite(rosters);
   data.linked[email] = {
     email,
     name: pending.name || '',
@@ -3900,6 +3911,7 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
     if (canary && !selection) { summary.skipped += 1; continue; }
     const snapshot = canary ? selection.snapshot : candidateSnapshot;
     if (!snapshot?.chatId || !snapshot?.roster || snapshot?.preferences?.weatherCriticalAlerts === false) { summary.skipped += 1; continue; }
+    if (!canary && chatHeldByAnotherAccount(snapshot.email || snapshot.key, snapshot.chatId, await conciergeDbGet(`link-chat:${snapshot.chatId}`))) { summary.skipped += 1; continue; }
     const candidates = conciergeWeatherCandidates(snapshot, now);
     if (!candidates.length) continue;
     summary.monitored += 1;

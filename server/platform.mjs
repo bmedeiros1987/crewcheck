@@ -15,6 +15,7 @@ import { mysqlAdapter } from './mysql-platform-adapter.mjs';
 import { amilDocumentaryReferences, AMIL_DOCUMENTARY_NOTICE } from '../shared/amil-documentary-reference.mjs';
 import { amilPlanFamily, amilConfirmedProviders, amilUnknownMessage, AMIL_GUIDE_URL } from '../shared/amil-coverage.mjs';
 import { notificationStateDeletionStatements } from './v139/notificationStateDeletion.mjs';
+import { chatHeldByAnotherAccount } from './telegram-chat-owner.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { diagnoseCirium, diagnoseCiriumFlight } from './cirium-diagnostic.mjs';
@@ -1925,7 +1926,9 @@ async function notifyOwnerEmergency(db, visitor, body = {}) {
   const owner = await db.query('SELECT display_name FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [visitor.owner_email]);
   const ownerName = owner.rows[0]?.display_name || 'Tripulante';
   const telegramState = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=$1 LIMIT 1', [`link-email:${visitor.owner_email}`]).catch(() => ({ rows: [] }));
-  const telegramChatId = telegramState.rows[0]?.payload?.chatId || '';
+  const linkedChatId = telegramState.rows[0]?.payload?.chatId || '';
+  const chatHolder = linkedChatId ? await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=$1 LIMIT 1', [`link-chat:${linkedChatId}`]).catch(() => ({ rows: [] })) : { rows: [] };
+  const telegramChatId = chatHeldByAnotherAccount(visitor.owner_email, linkedChatId, chatHolder.rows[0]?.payload) ? '' : linkedChatId;
   const alertText = [
     'ALERTA DE AJUDA — CrewCheck',
     `Visitante: ${visitor.display_name} (${visitor.email})`,
