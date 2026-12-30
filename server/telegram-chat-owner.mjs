@@ -20,24 +20,63 @@ export async function telegramChatMovedAway(db, email, chatId) {
   return chatHeldByAnotherAccount(email, chatId, reverse);
 }
 
-// Drops every address that still points other accounts to this chat. Their rosters and preferences
-// stay; only the chat is removed. Throws when the database refuses, so the caller does not link.
-export async function releaseTelegramChatFromOtherAccounts(pool, chatId, email) {
-  const chat = String(chatId ?? ''), owner = accountKey(email);
-  if (!pool || !isPrivateTelegramChat(chat) || !owner) return;
-  const sameChat = "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?";
+const PUT = 'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW()';
+const linkKeys = (link) => [`link-email:${accountKey(link.email)}`, `link-chat:${link.chatId}`, ...(link.code ? [`link-code:${link.code}`] : [])];
+async function inTransaction(pool, run) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    await connection.query(`DELETE FROM crewcheck_telegram_state WHERE (state_key LIKE 'link-email:%' OR state_key LIKE 'link-code:%')
-      AND ${sameChat} AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),''))<>?`, [chat, owner]);
-    await connection.query(`UPDATE crewcheck_telegram_state SET payload=JSON_SET(payload,'$.chatId',''),updated_at=updated_at
-      WHERE state_key LIKE 'snapshot:%' AND state_key NOT IN (?,?) AND ${sameChat}`, [`snapshot:${owner}`, `snapshot:telegram:${chat}`, chat]);
+    const result = await run(connection);
     await connection.commit();
+    return result;
   } catch (error) {
     try { await connection.rollback(); } catch {}
     throw error;
   } finally { connection.release(); }
+}
+
+// Records a confirmed /start. In one transaction, every address that still points other accounts to
+// this private chat goes away and the new link is written. Rosters and preferences of the other
+// accounts stay; only the chat is removed. Throws when the database refuses: nothing changes.
+export async function moveTelegramChat(pool, link) {
+  const chat = String(link.chatId), owner = accountKey(link.email);
+  const sameChat = "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?";
+  await inTransaction(pool, async (connection) => {
+    if (isPrivateTelegramChat(chat)) {
+      await connection.query(`DELETE FROM crewcheck_telegram_state WHERE (state_key LIKE 'link-email:%' OR state_key LIKE 'link-code:%')
+        AND ${sameChat} AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),''))<>?`, [chat, owner]);
+      await connection.query(`UPDATE crewcheck_telegram_state SET payload=JSON_SET(payload,'$.chatId',''),updated_at=updated_at
+        WHERE state_key LIKE 'snapshot:%' AND state_key NOT IN (?,?) AND ${sameChat}`, [`snapshot:${owner}`, `snapshot:telegram:${chat}`, chat]);
+    }
+    for (const key of linkKeys(link)) await connection.query(PUT, [key, JSON.stringify(link)]);
+    await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?', [`pending:${link.code}`]);
+  });
+}
+
+const sameLink = (a, b) => ['chatId', 'code', 'linkedAt'].every((field) => String(a?.[field] || '') === String(b?.[field] || ''));
+// Updates details (such as the username) of a link read earlier. Returns false, writing nothing, when
+// the link changed meanwhile: a late reply must never give the chat back to the previous account.
+export async function updateTelegramLinkIfCurrent(pool, link) {
+  return inTransaction(pool, async (connection) => {
+    const read = async (key) => {
+      const [rows] = await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [key]);
+      const payload = rows[0]?.payload;
+      return typeof payload === 'string' ? JSON.parse(payload) : payload || null;
+    };
+    const current = await read(`link-email:${accountKey(link.email)}`);
+    if (!current || !sameLink(current, link)) return false;
+    if (chatHeldByAnotherAccount(link.email, link.chatId, await read(`link-chat:${link.chatId}`))) return false;
+    for (const key of linkKeys(link)) await connection.query(PUT, [key, JSON.stringify(link)]);
+    return true;
+  });
+}
+
+// The same update for the local file. `data` must have been read just now, with no await in between.
+export function updateLocalTelegramLink(data, link) {
+  if (!data?.linked || (data.linked[link.email] && !sameLink(data.linked[link.email], link))) return false;
+  if (isPrivateTelegramChat(link.chatId) && Object.entries(data.linked).some(([key, other]) => accountKey(key) !== accountKey(link.email) && String(other?.chatId || '') === String(link.chatId))) return false;
+  data.linked[link.email] = link;
+  return true;
 }
 
 // Same rule for the local file copies. Both arguments are changed in place.

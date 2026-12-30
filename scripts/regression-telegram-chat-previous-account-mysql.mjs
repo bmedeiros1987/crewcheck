@@ -32,18 +32,22 @@ async function seedLink(email, chatId, code) {
   for (const key of [`link-email:${email}`, `link-chat:${chatId}`, `link-code:${code}`]) await put(key, link(email, chatId, code));
   await put(`snapshot:${email}`, { key: email, email, chatId, roster: { days: [1] }, preferences: { locale: 'pt-BR' } });
 }
-function server({ pool = db } = {}) {
+const prepared = fs.readFileSync('server.mjs', 'utf8').includes('async function persistTelegramLinkRecord(');
+const clone = value => JSON.parse(JSON.stringify(value));
+function server({ pool = db, configured = true, beforePool = async () => {} } = {}) {
   const files = { links: { pending: {}, linked: {} }, rosters: { snapshots: {} } }, sent = [];
-  const api = build('server.mjs', ['telegramTryBindFromWebhook', 'telegramLinkedRecordForEmail'], {
-    ...owners, telegramLinksRead: () => files.links, telegramLinksWrite: value => { files.links = value; },
-    telegramRostersRead: () => files.rosters, telegramRostersWrite: value => { files.rosters = value; },
-    conciergeSafeKey: value => String(value || '').trim().toLowerCase(), conciergeDbPool: async () => pool, conciergeDbGet: get, conciergeDbPut: put,
+  // Like the real files, every read returns a fresh copy.
+  const api = build('server.mjs', ['telegramTryBindFromWebhook', 'telegramLinkedRecordForEmail', ...(owners.moveTelegramChat ? ['saveTelegramLinkDetails'] : []), ...(prepared ? ['persistTelegramLinkRecord', 'refreshLinkedTelegramUsername'] : [])], {
+    ...owners, telegramLinksRead: () => clone(files.links), telegramLinksWrite: value => { files.links = clone(value); },
+    telegramRostersRead: () => clone(files.rosters), telegramRostersWrite: value => { files.rosters = clone(value); },
+    conciergeSafeKey: value => String(value || '').trim().toLowerCase(), conciergeDbPool: async () => { await beforePool(); return pool; }, conciergeDbGet: get, conciergeDbPut: put,
     conciergeDbDelete: key => db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?', [key]),
-    conciergeMergeChatSnapshot: async () => {}, conciergeSaveSnapshotAsync: async () => {}, normalizeTelegramUsername: value => value,
+    envAny: () => configured ? 'mysql://synthetic' : '', telegramUsernameFromChat: async () => { await api.whileWaiting?.(); return 'synthetic'; },
+    conciergeMergeChatSnapshot: async () => {}, conciergeSaveSnapshotAsync: async () => {}, normalizeTelegramUsername: value => String(value || ''),
     sendTelegramMessage: async (chat, text) => { sent.push([String(chat), text]); }, conciergeKeyboard: {}, callMeBotAuthorizationKeyboard: () => ({}), DEFAULT_CONCIERGE_NAME: 'Synthetic',
   });
   const bind = async (email, chat, code) => { await put(`pending:${code}`, { code, email }); return api.telegramTryBindFromWebhook({ chat: { id: Number(chat) }, from: { username: 'synthetic' } }, `/start ${code}`); };
-  return { ...api, bind, files, sent };
+  return Object.assign(api, { bind, files, sent });
 }
 // Every reader that turns an account into a Telegram destination.
 const destinations = async (app, email) => [(await linkedTelegramRecord(db, email))?.chatId, (await telegramLink(db, email))?.chatId, (await bidTelegramLink(db, email))?.chatId, (await app.telegramLinkedRecordForEmail(email))?.chatId].map(value => value || null);
@@ -96,12 +100,52 @@ await check('a group shared by two accounts is not changed', async () => {
 await check('a database refusal rolls back, links nothing and keeps the code valid', async () => {
   await seedLink(OLD, CHAT, 'cc_old');
   const pool = { getConnection: async () => { const c = await db.getConnection(); return { beginTransaction: () => c.beginTransaction(), commit: () => c.commit(), rollback: () => c.rollback(), release: () => c.release(),
-    query: (sql, args) => { if (sql.startsWith('UPDATE')) throw new Error('synthetic refusal'); return c.query(sql, args); } }; } };
+    query: (sql, args) => { if (sql.startsWith('INSERT')) throw new Error('synthetic refusal'); return c.query(sql, args); } }; } };
   const app = server({ pool });
   assert.equal(await app.bind(NEW, CHAT, 'cc_new'), true);
   assert.deepEqual(await destinations(app, OLD), all(CHAT));
   assert.equal(await get(`link-email:${NEW}`), null); assert(await get('pending:cc_new'));
   assert.equal(app.sent.length, 1); assert.match(app.sent[0][1], /Nada foi alterado/);
+});
+await check('without the database the link is refused, not half made', async () => {
+  const app = server({ pool: null });
+  await app.bind(NEW, CHAT, 'cc_new');
+  assert.equal(app.files.links.linked[NEW], undefined); assert.match(app.sent[0][1], /Nada foi alterado/);
+  const local = server({ pool: null, configured: false });
+  await local.bind(NEW, CHAT, 'cc_new'); assert.equal(local.files.links.linked[NEW].chatId, CHAT);
+});
+await check('an unrelated link saved at the same time does not bring the previous account back', async () => {
+  let other = null;
+  const app = server({ beforePool: async () => { const run = other; other = null; await run?.(); } });
+  await seedLink(OLD, CHAT, 'cc_old'); app.files.links.linked[OLD] = link(OLD, CHAT, 'cc_old');
+  other = () => app.bind(NEW, CHAT, 'cc_new');
+  await app.bind(THIRD, '9000099999', 'cc_third');
+  assert.deepEqual(Object.keys(app.files.links.linked).sort(), [NEW, THIRD]);
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+});
+await check('a stale local copy is refused and dropped', async () => {
+  const app = server();
+  await seedLink(NEW, CHAT, 'cc_new'); app.files.links.linked[OLD] = link(OLD, CHAT, 'cc_old');
+  assert.equal(await app.telegramLinkedRecordForEmail(OLD), null); assert.equal(app.files.links.linked[OLD], undefined);
+});
+await check('SOS commands use the account that holds the chat now', async () => {
+  const { profileForChat } = build('server/v1391/emergency.mjs', ['profileForChat'], { parseJsonColumn: parsedJson, safeEmail: value => String(value || '').toLowerCase() });
+  await seedLink(OLD, CHAT, 'cc_old'); await seedLink(NEW, CHAT, 'cc_new');
+  await db.query("UPDATE crewcheck_telegram_state SET updated_at='2099-01-01' WHERE state_key=?", [`snapshot:${OLD}`]);
+  assert.equal((await profileForChat(db, CHAT)).email, NEW);
+});
+if (prepared) await check('a late reply of the previous account does not take the chat back', async () => {
+  const app = server();
+  await seedLink(OLD, CHAT, 'cc_old'); const late = await app.telegramLinkedRecordForEmail(OLD), data = clone(app.files.links);
+  await app.bind(NEW, CHAT, 'cc_new');
+  assert.equal(await app.persistTelegramLinkRecord({ ...late, callMeBotVerifiedAt: '2026-10-02T00:00:00Z' }, data), false);
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+  const mine = await app.telegramLinkedRecordForEmail(NEW);
+  assert.equal(await app.persistTelegramLinkRecord({ ...mine, callMeBotVerifiedAt: '2026-10-02T00:00:00Z' }, clone(app.files.links)), true);
+  assert.equal((await get(`link-email:${NEW}`)).callMeBotVerifiedAt, '2026-10-02T00:00:00Z');
+  app.whileWaiting = () => app.bind(THIRD, CHAT, 'cc_third');
+  assert.equal(await app.refreshLinkedTelegramUsername({ ...mine, username: '' }, clone(app.files.links)), '');
+  assert.deepEqual(await destinations(app, NEW), all(null)); assert.deepEqual(await destinations(app, THIRD), all(CHAT));
 });
 await db.query('DELETE FROM crewcheck_telegram_state');
 await db.end();

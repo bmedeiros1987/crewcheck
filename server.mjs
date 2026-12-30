@@ -29,7 +29,7 @@ import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
 import { handleV139Route, handleV139Telegram } from './server/v139/index.mjs';
-import { chatHeldByAnotherAccount, releaseLocalTelegramChat, releaseTelegramChatFromOtherAccounts } from './server/telegram-chat-owner.mjs';
+import { chatHeldByAnotherAccount, moveTelegramChat, releaseLocalTelegramChat, updateLocalTelegramLink, updateTelegramLinkIfCurrent } from './server/telegram-chat-owner.mjs';
 import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } from './server/v1396/infobip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -3254,14 +3254,27 @@ function telegramLinkedUsernameForEmail(email = '') {
 async function telegramLinkedRecordForEmail(email = '') {
   const key = conciergeSafeKey(email);
   if (!key) return null;
+  const cached = telegramLinksRead().linked?.[key];
+  const record = cached || await conciergeDbGet(`link-email:${key}`);
+  if (!record?.chatId) return cached || null;
+  const held = chatHeldByAnotherAccount(key, record.chatId, await conciergeDbGet(`link-chat:${record.chatId}`));
+  // Read the file again after waiting: another link may have been saved meanwhile.
   const data = telegramLinksRead();
-  if (data.linked?.[key]) return data.linked[key];
-  const persisted = await conciergeDbGet(`link-email:${key}`);
-  if (!persisted?.chatId) return null;
-  if (chatHeldByAnotherAccount(key, persisted.chatId, await conciergeDbGet(`link-chat:${persisted.chatId}`))) return null;
-  data.linked[key] = persisted;
+  if (held) {
+    if (data.linked[key] && String(data.linked[key].chatId) === String(record.chatId)) { delete data.linked[key]; telegramLinksWrite(data); }
+    return null;
+  }
+  if (!cached && updateLocalTelegramLink(data, record)) telegramLinksWrite(data);
+  return record;
+}
+// Saves details of a link that was read before an external call. False when the link changed meanwhile.
+async function saveTelegramLinkDetails(link) {
+  const pool = await conciergeDbPool();
+  if (pool && !await updateTelegramLinkIfCurrent(pool, link)) return false;
+  const data = telegramLinksRead();
+  if (!updateLocalTelegramLink(data, link)) return Boolean(pool);
   telegramLinksWrite(data);
-  return persisted;
+  return true;
 }
 async function telegramLinkedChatIdForEmailAsync(email = '') {
   const record = await telegramLinkedRecordForEmail(email);
@@ -3310,6 +3323,7 @@ async function handleTelegramLinkStatus(req, res, url) {
   if (code) linked = Object.values(data.linked || {}).find((item) => item && item.code === code) || null;
   if (!linked && email) linked = data.linked?.[email] || null;
   if (!linked && code) linked = await conciergeDbGet(`link-code:${code}`);
+  if (linked?.chatId && chatHeldByAnotherAccount(linked.email, linked.chatId, await conciergeDbGet(`link-chat:${linked.chatId}`))) linked = null;
   if (!linked && email) linked = await telegramLinkedRecordForEmail(email);
   if (linked && email && conciergeSafeKey(linked.email) !== conciergeSafeKey(email)) linked = null;
   if (linked && !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, linked: false, message: 'Este dispositivo não está autorizado a consultar este vínculo.' });
@@ -3331,7 +3345,7 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
   const code = match[1];
   const chatId = message?.chat?.id;
   if (!chatId) return false;
-  const data = telegramLinksRead();
+  let data = telegramLinksRead();
   const pending = data.pending?.[code] || await conciergeDbGet(`pending:${code}`);
   if (!pending) {
     await sendTelegramMessage(chatId, 'Código de vínculo não localizado ou expirado. Gere um novo vínculo no CrewCheck.');
@@ -3342,16 +3356,7 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
     return true;
   }
   const email = String(pending.email || '').trim().toLowerCase();
-  // The chat moves to this account: no notice of the previous one may keep arriving here.
-  try { await releaseTelegramChatFromOtherAccounts(await conciergeDbPool(), chatId, email); }
-  catch {
-    await sendTelegramMessage(chatId, 'Não foi possível concluir o vínculo agora. Nada foi alterado. Tente de novo em instantes.');
-    return true;
-  }
-  const rosters = telegramRostersRead();
-  releaseLocalTelegramChat(data.linked, rosters.snapshots, chatId, email);
-  telegramRostersWrite(rosters);
-  data.linked[email] = {
+  const link = {
     email,
     name: pending.name || '',
     code,
@@ -3360,14 +3365,23 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
     accessKeyHash: pending.accessKeyHash || '',
     linkedAt: new Date().toISOString(),
   };
+  // The chat moves to this account: no notice of the previous one may keep arriving here.
+  try {
+    const pool = await conciergeDbPool();
+    if (pool) await moveTelegramChat(pool, link);
+    else if (/^mysql:\/\//i.test(envAny(['DATABASE_URL', 'CREWCHECK_DATABASE_URL', 'MYSQL_URL']))) throw new Error('database unavailable');
+  } catch {
+    await sendTelegramMessage(chatId, 'Não foi possível concluir o vínculo agora. Nada foi alterado. Tente de novo em instantes.');
+    return true;
+  }
+  // Read the files again after waiting: another link may have been saved meanwhile.
+  data = telegramLinksRead();
+  const rosters = telegramRostersRead();
+  releaseLocalTelegramChat(data.linked, rosters.snapshots, chatId, email);
+  data.linked[email] = link;
   delete data.pending[code];
   telegramLinksWrite(data);
-  await Promise.all([
-    conciergeDbPut(`link-email:${email}`, data.linked[email]),
-    conciergeDbPut(`link-chat:${String(chatId)}`, data.linked[email]),
-    conciergeDbPut(`link-code:${code}`, data.linked[email]),
-    conciergeDbDelete(`pending:${code}`),
-  ]);
+  telegramRostersWrite(rosters);
   await conciergeMergeChatSnapshot({ email, name: pending.name || '', chatId: String(chatId), accessKeyHash: pending.accessKeyHash || '' });
   await sendTelegramMessage(chatId, [
     'Telegram vinculado ao CrewCheck.',

@@ -221,8 +221,8 @@ async function profileForChat(db, chatId) {
   const [rows] = await db.query(
     `SELECT state_key,payload FROM crewcheck_telegram_state
      WHERE state_key=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?
-     ORDER BY updated_at DESC LIMIT 8`,
-    [`link-chat:${value}`, value],
+     ORDER BY (state_key=?) DESC,updated_at DESC LIMIT 8`,
+    [`link-chat:${value}`, value, `link-chat:${value}`],
   );
   for (const row of rows) {
     const payload = parseJsonColumn(row.payload, {}) || {};

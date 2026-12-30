@@ -76,16 +76,9 @@ function phoneProviderStatus() {
 
 async function persistTelegramLinkRecord(linked = null, data = null) {
   if (!linked?.email || !linked?.chatId) return false;
-  if (data?.linked) {
-    data.linked[linked.email] = linked;
-    telegramLinksWrite(data);
-  }
-  const writes = [
-    conciergeDbPut('link-email:' + linked.email, linked),
-    conciergeDbPut('link-chat:' + String(linked.chatId), linked),
-  ];
-  if (linked.code) writes.push(conciergeDbPut('link-code:' + linked.code, linked));
-  await Promise.all(writes);
+  // The caller waited on an external service: the chat may belong to another account by now.
+  if (!await saveTelegramLinkDetails(linked).catch(() => false)) return false;
+  if (data?.linked) data.linked[linked.email] = linked;
   return true;
 }
 
@@ -104,7 +97,7 @@ async function handleCallMeBotAuthorize(req, res) {
   const username = await refreshLinkedTelegramUsername(linked, data);
   if (!username) return sendJson(res, 400, { ok: false, message: 'Crie um @usuario publico no Telegram e atualize o status antes de continuar.' });
   const updated = { ...linked, callMeBotOnboardingVersion: 2, callMeBotAuthorizationRequestedAt: new Date().toISOString() };
-  await persistTelegramLinkRecord(updated, data);
+  if (!await persistTelegramLinkRecord(updated, data)) return sendJson(res, 409, { ok: false, message: 'O vinculo do Telegram mudou. Atualize o status e tente novamente.' });
   await sendTelegramMessage(linked.chatId, [
     'Falta uma confirmacao para receber ligacoes pelo Telegram.',
     '',
@@ -140,7 +133,7 @@ async function handleCallMeBotVerify(req, res) {
     return sendJson(res, 502, { ok: false, linked: true, callMeBotReady: false, usage: usage ? { ...usage, refunded: !admin } : null, message: result.message || 'O CallMeBot ainda nao aceitou a ligacao. Confirme o Start e tente novamente.' });
   }
   const updated = { ...linked, username, callMeBotOnboardingVersion: 2, callMeBotAuthorizationRequestedAt: linked.callMeBotAuthorizationRequestedAt || new Date().toISOString(), callMeBotVerifiedAt: new Date().toISOString() };
-  await persistTelegramLinkRecord(updated, data);
+  if (!await persistTelegramLinkRecord(updated, data)) return sendJson(res, 409, { ok: false, message: 'O vinculo do Telegram mudou. Atualize o status e tente novamente.' });
   return sendJson(res, 200, { ok: true, linked: true, username, callMeBotReady: true, callMeBotVerifiedAt: updated.callMeBotVerifiedAt, usage, message: 'CallMeBot confirmado. Atenda a ligacao de teste no Telegram.' });
 }
 

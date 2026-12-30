@@ -46,16 +46,9 @@ async function refreshLinkedTelegramUsername(linked = null, data = null) {
   const discovered = await telegramUsernameFromChat(linked?.chatId);
   if (!discovered || !linked?.email) return discovered;
   const updated = { ...linked, username: discovered, usernameUpdatedAt: new Date().toISOString() };
-  if (data?.linked) {
-    data.linked[linked.email] = updated;
-    telegramLinksWrite(data);
-  }
-  const writes = [
-    conciergeDbPut('link-email:' + linked.email, updated),
-    conciergeDbPut('link-chat:' + String(linked.chatId), updated),
-  ];
-  if (linked.code) writes.push(conciergeDbPut('link-code:' + linked.code, updated));
-  try { await Promise.all(writes); } catch {}
+  // getChat took a while: the chat may belong to another account by now.
+  try { if (!await saveTelegramLinkDetails(updated)) return ''; } catch {}
+  if (data?.linked) data.linked[linked.email] = updated;
   Object.assign(linked, updated);
   return discovered;
 }
