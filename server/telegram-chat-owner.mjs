@@ -58,13 +58,13 @@ async function inTransaction(pool, run, retries = 3) {
 
 // Records a confirmed /start. In one transaction, every address that still points other accounts to
 // this private chat goes away and the new link is written. Rosters and preferences of the other
-// accounts stay; only the chat is removed. Throws when the database refuses: nothing changes.
+// accounts stay; only the chat is removed. `link-code` stays: it is the proof of who came last. Throws when the database refuses: nothing changes.
 export async function moveTelegramChat(pool, link) {
   const chat = String(link.chatId), owner = accountKey(link.email);
   const sameChat = "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?";
   await inTransaction(pool, async (connection) => {
     if (isPrivateTelegramChat(chat)) {
-      await connection.query(`DELETE FROM crewcheck_telegram_state WHERE (state_key LIKE 'link-email:%' OR state_key LIKE 'link-code:%')
+      await connection.query(`DELETE FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%'
         AND ${sameChat} AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),''))<>?`, [chat, owner]);
       await connection.query(`UPDATE crewcheck_telegram_state SET payload=JSON_SET(payload,'$.chatId',''),updated_at=updated_at
         WHERE state_key LIKE 'snapshot:%' AND state_key NOT IN (?,?) AND ${sameChat}`, [`snapshot:${owner}`, `snapshot:telegram:${chat}`, chat]);

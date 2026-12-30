@@ -69,7 +69,6 @@ await check('the previous account stops reaching a chat linked to another accoun
   assert.deepEqual(await destinations(app, OLD), all(null));
   assert.deepEqual(await destinations(app, NEW), all(CHAT));
   assert.deepEqual(await destinations(app, THIRD), all('9000099999'));
-  assert.equal(await get('link-code:cc_old'), null);
   const snapshot = await get(`snapshot:${OLD}`);
   assert.equal(snapshot.chatId, ''); assert.deepEqual(snapshot.roster, { days: [1] }); assert.deepEqual(snapshot.preferences, { locale: 'pt-BR' });
   assert.equal(app.files.rosters.snapshots[OLD].chatId, ''); assert.equal((await get(`link-chat:${CHAT}`)).email, NEW);
@@ -219,6 +218,14 @@ await check('leaving a chat: older links written back before or after do not reo
 await check('an older link of the same account written back does not return it to the chat it left', async () => {
   const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(OLD, NEXT, 'cc_b', 2); await mainLink(OLD, CHAT, 'cc_a', 1);
   assert.deepEqual(await destinations(app, OLD), all(null)); assert.equal((await inbound(app)).linked, false);
+});
+await check('a chat its account left stays closed after a third account takes the next chat', async () => {
+  for (const late of [false, true]) {
+    await db.query('DELETE FROM crewcheck_telegram_state');
+    const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(OLD, NEXT, 'cc_b', 2); await app.bind(NEW, NEXT, 'cc_c');
+    if (late) await mainLink(OLD, CHAT, 'cc_a', 1);
+    await nobodyHolds(app);
+  }
 });
 await check('the alarm test ignores a chat remembered by the app', async () => {
   const app = server();
