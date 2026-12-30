@@ -55,7 +55,7 @@ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://loc
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});const results=[];
 console.log('fixture ready',origin);
-try{for(const width of [320,390,430,768,1440])for(const theme of ['light','dark'])for(const size of [100,200]){
+try{for(const width of [320,390,430,768,1440])for(const theme of ['light','dark'])for(const size of [100,150,200]){
  const context=await browser.newContext({viewport:{width,height:900},timezoneId:width===320?'Asia/Tokyo':width===390?'America/Los_Angeles':'UTC',serviceWorkers:'block'});let external=0;const errors=[];
  await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));
  await context.addInitScript(({theme,size})=>{const RealDate=Date;const now=RealDate.parse('2032-10-19T15:00:00Z');globalThis.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[window.__fixtureNow??now]));}static now(){return window.__fixtureNow??now;}};},{theme,size});
@@ -63,7 +63,28 @@ try{for(const width of [320,390,430,768,1440])for(const theme of ['light','dark'
  const card=id=>page.locator('[data-roster-event-id="'+id+'"]');
  const weekdays=await page.locator('.cc-home-roster-days button>small').evaluateAll(elements=>elements.map(el=>{const range=document.createRange();range.selectNodeContents(el);return{text:el.textContent,lines:new Set([...range.getClientRects()].filter(r=>r.width&&r.height).map(r=>Math.round(r.top))).size,whiteSpace:getComputedStyle(el).whiteSpace,wordBreak:getComputedStyle(el).wordBreak};}));
  assert.ok(weekdays.every(day=>day.lines===1),'Weekday abbreviations render whole on one line: '+JSON.stringify(weekdays));
- if(size===200&&width<=600){const days=page.locator('.cc-home-roster-days');assert.ok(await days.evaluate(el=>el.scrollWidth>el.clientWidth),'Large weekdays use an internal horizontal scroller');await days.locator('button').last().scrollIntoViewIfNeeded();assert.ok(await days.evaluate(el=>el.scrollLeft)>0,'Last whole weekday is reachable by internal scrolling');assert.equal(await page.evaluate(()=>scrollX),0,'Weekday scrolling never shifts the page');await days.evaluate(el=>el.scrollTo({left:0,behavior:'instant'}));}
+ // A date without an activity dot must not rise or sink; selecting it must not change the geometry.
+ const daysRow=page.locator('.cc-home-roster-days');
+ const dayAlignment=()=>daysRow.locator('button').evaluateAll(buttons=>buttons.map(button=>{const rect=el=>{const r=el.getBoundingClientRect();return {top:r.top,height:r.height};};return {weekday:rect(button.querySelector('small')),number:rect(button.querySelector('strong')),indicator:rect(button.querySelector('span')),present:button.querySelector('span').textContent.trim()!==''};}));
+ const assertAlignment=days=>{assert.equal(days.length,7);assert.ok(days.some(day=>day.present)&&days.some(day=>!day.present),'mixed dates with and without activity');for(const part of ['weekday','number','indicator'])for(const field of ['top','height']){const values=days.map(day=>day[part][field]);assert.ok(Math.max(...values)-Math.min(...values)<=1,`Uneven ${part} ${field}: ${JSON.stringify(days)}`);}};
+ assertAlignment(await dayAlignment());
+ const selectedDayColors=await daysRow.locator('button[aria-pressed="true"]').evaluate(b=>({border:getComputedStyle(b).borderTopColor,marker:getComputedStyle(b.querySelector('span')).color,background:getComputedStyle(b).backgroundColor}));
+ const ratio=(a,b)=>{const values=[luminance(a),luminance(b)];return (Math.max(...values)+.05)/(Math.min(...values)+.05);};
+ assert.ok(ratio(selectedDayColors.border,selectedDayColors.background)>=3,'Selected day outline has adequate contrast');
+ assert.ok(ratio(selectedDayColors.marker,selectedDayColors.background)>=3,'Activity marker has adequate contrast');
+ await daysRow.locator('button').nth(1).click();assert.equal(await daysRow.locator('button').nth(1).getAttribute('aria-pressed'),'true');assertAlignment(await dayAlignment());
+ await daysRow.locator('button').first().click();assertAlignment(await dayAlignment());
+ if(width===390&&theme==='light'&&size===100){
+   await page.emulateMedia({forcedColors:'active'});
+   const selectedDay=daysRow.locator('button').first(),emptyDay=daysRow.locator('button').nth(1);
+   await emptyDay.click();await emptyDay.evaluate(button=>button.blur());
+   const visual=button=>button.evaluate(el=>{const s=getComputedStyle(el);return {border:s.borderTopColor,outline:s.outlineStyle,width:s.outlineWidth,offset:s.outlineOffset,focusVisible:el.matches(':focus-visible')};});
+   const selectedStyle=await visual(emptyDay),unselectedStyle=await visual(selectedDay);
+   assert.notEqual(selectedStyle.border,unselectedStyle.border,'Forced colors retains a distinct selected border');assert.equal(selectedStyle.outline,'solid');assert.equal(selectedStyle.width,'1px');assert.equal(selectedStyle.offset,'-2px');assert.equal(unselectedStyle.outline,'none');assertAlignment(await dayAlignment());
+   await page.keyboard.press('Tab');await emptyDay.focus();const focusedStyle=await visual(emptyDay);assert.equal(focusedStyle.focusVisible,true);assert.equal(focusedStyle.outline,'solid');assert.equal(focusedStyle.width,'3px');assert.equal(focusedStyle.offset,'2px');
+   await page.emulateMedia({forcedColors:'none'});await selectedDay.click();assertAlignment(await dayAlignment());
+ }
+ if(size>=150&&width<=600){const days=page.locator('.cc-home-roster-days');assert.ok(await days.evaluate(el=>el.scrollWidth>el.clientWidth),'Large weekdays use an internal horizontal scroller');await days.locator('button').last().scrollIntoViewIfNeeded();assert.ok(await days.evaluate(el=>el.scrollLeft)>0,'Last whole weekday is reachable by internal scrolling');assert.equal(await page.evaluate(()=>scrollX),0,'Weekday scrolling never shifts the page');await days.evaluate(el=>el.scrollTo({left:0,behavior:'instant'}));}
 
  assert.equal(await card('base-rest').locator('.cc-home-roster-copy>strong').innerText(),'Descanso na base');
  assert.doesNotMatch(await card('base-rest').innerText(),/Apresentação|DESCANSO BASE ENTRE/);assert.match(await card('base-rest').innerText(),/Fim do descanso · dia seguinte/);
