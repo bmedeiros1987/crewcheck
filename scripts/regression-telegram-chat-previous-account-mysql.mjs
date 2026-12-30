@@ -266,6 +266,21 @@ await check('previous server still running: a link confirmed during the clean-up
   assert(raced); await owners.retireStaleTelegramAddresses(db);
   assert.deepEqual(await destinations(app, OLD), all(CHAT)); assert.deepEqual(await destinations(app, NEW), all(null)); assert.equal((await previousVersion()).sos, OLD);
 });
+await check('previous server still running: a roster saved with its link during the clean-up keeps the chat', async () => {
+  const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2);
+  let reads = 0;
+  await owners.retireStaleTelegramAddresses({ query: async (sql, args) => { if (sql.startsWith('SELECT') && ++reads === 2) { await app.bind(OLD, CHAT, 'cc_c'); await put(`snapshot:${OLD}`, { key: OLD, chatId: CHAT }); } return db.query(sql, args); } });
+  assert.equal(reads, 2); assert.equal((await get(`snapshot:${OLD}`)).chatId, CHAT); assert.deepEqual(await destinations(app, OLD), all(CHAT));
+});
+await check('previous server still running: a flight or account that left the database stays held', async () => {
+  const holds = [], stored = { roster: { flight: 'F1' } }, displaced = [[OLD], []];
+  const { protectFromPreviousTelegramVersion } = build('server.mjs', ['protectFromPreviousTelegramVersion'], { conciergeDbPool: async () => db, conciergeDbGet: async () => stored,
+    retireStaleTelegramAddresses: async () => displaced.shift(), holdPreviousVersionWeather: async (_pool, keys) => { holds.push([...keys]); },
+    conciergeWeatherCandidates: snapshot => [snapshot.roster.flight], weatherAlertStateKey: (_snapshot, flight) => flight });
+  const known = { accounts: new Set(), stateKeys: new Set() };
+  await protectFromPreviousTelegramVersion(known); stored.roster.flight = 'F2'; await protectFromPreviousTelegramVersion(known);
+  assert.deepEqual(holds, [['F1'], ['F1', 'F2']]);
+});
 await check('previous server still running: critical weather is held for it and unchanged for this version', async () => {
   const { evaluateCriticalWeatherDelivery } = await import('../server/weather/critical-observation.mjs');
   const now = Date.now(), at = new Date(Math.floor((now - 60_000) / 60_000) * 60_000), group = [at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes()].map(value => String(value).padStart(2, '0')).join('');

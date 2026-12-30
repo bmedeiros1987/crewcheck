@@ -132,9 +132,10 @@ export function releaseLocalTelegramChat(links, snapshots, chatId, email) {
 // Returns the accounts that lost a chat.
 export async function retireStaleTelegramAddresses(pool) {
   const field = (name) => `JSON_UNQUOTE(JSON_EXTRACT(payload,'$.${name}'))`;
-  const [linkRows] = await pool.query("SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%'");
+  // Copies first: a copy is written after its link, so the links read next already include it.
   const [copyRows] = await pool.query(`SELECT state_key,${field('chatId')} AS chat FROM crewcheck_telegram_state
     WHERE (state_key LIKE 'snapshot:%' OR state_key LIKE 'profile:%') AND state_key NOT LIKE 'snapshot:telegram:%'`);
+  const [linkRows] = await pool.query("SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%'");
   const byChat = new Map(), byAccount = new Map(), holders = new Map(), displaced = new Set();
   const add = (map, key, row) => { if (map.has(key)) map.get(key).push(row); else map.set(key, [row]); };
   for (const row of linkRows.map(linkRow)) {

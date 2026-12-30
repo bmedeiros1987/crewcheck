@@ -3964,7 +3964,7 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
         summary.reports += 1;
         const stateKey = weatherAlertStateKey(snapshot, candidate);
         const previous = canary
-          ? await canaryLease.readState(stateKey) || {}
+          ? withoutWeatherHold(await canaryLease.readState(stateKey)) || {}
           : withoutWeatherHold(await conciergeDbGet(stateKey)) || criticalWeatherMonitorMemory.get(stateKey) || {};
         const change = criticalWeatherChange(previous.raw || '', report.raw);
         const delivery = evaluateCriticalWeatherDelivery({ report, station: candidate.station, previous, change, now: observationNow() });
@@ -4093,11 +4093,14 @@ async function handleCriticalWeatherMonitorHealth(req, res) {
 // During a deploy the previous version keeps running for a while and does not know who holds each chat.
 // Before this server takes requests, and every second for 15 minutes, the addresses that version would
 // still use for the wrong account leave the database.
-async function protectFromPreviousTelegramVersion() {
+// `accounts` and `stateKeys` last for the whole deploy: the previous version may still have an account or flight that has
+// left the database since.
+async function protectFromPreviousTelegramVersion({ accounts, stateKeys } = { accounts: new Set(), stateKeys: new Set() }) {
   const pool = await conciergeDbPool();
   if (!pool) throw new Error('database unavailable');
-  const now = Date.now(), stateKeys = new Set();
-  for (const email of await retireStaleTelegramAddresses(pool)) {
+  const now = Date.now();
+  for (const email of await retireStaleTelegramAddresses(pool)) accounts.add(email);
+  for (const email of accounts) {
     const snapshot = await conciergeDbGet(`snapshot:${email}`);
     if (!snapshot?.roster) continue;
     for (const at of [now, now + 60_000]) for (const candidate of conciergeWeatherCandidates(snapshot, new Date(at))) stateKeys.add(weatherAlertStateKey(snapshot, candidate));
@@ -4106,11 +4109,11 @@ async function protectFromPreviousTelegramVersion() {
 }
 async function startPreviousTelegramVersionGuard({ intervalMs = 1000, durationMs = 15 * 60_000, firstWaitMs = 10_000 } = {}) {
   if (!conciergeDbConfigured()) return;
-  const until = Date.now() + durationMs;
+  const until = Date.now() + durationMs, known = { accounts: new Set(), stateKeys: new Set() };
   let warned = false;
   const run = async () => {
     const started = Date.now();
-    try { await protectFromPreviousTelegramVersion(); }
+    try { await protectFromPreviousTelegramVersion(known); }
     catch (error) { if (!warned) console.warn('[crewcheck:telegram] previous version guard failed:', String(error?.code || error?.name || 'ERROR').slice(0, 60)); warned = true; }
     // A slow database gets longer pauses.
     if (Date.now() < until) setTimeout(run, Math.max(intervalMs, (Date.now() - started) * 5)).unref?.();

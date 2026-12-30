@@ -7,6 +7,7 @@ import { createTelegramMenu, requestedWeatherAirport } from '../../server/concie
 import { interpretConciergeNaturalTextV14341 as interpretConciergeNaturalTextV14338 } from '../../server/v14341/concierge-semantic.mjs';
 import * as policy from '../../server/weather/monitor-readiness.mjs';
 import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from '../../server/weather/critical-observation.mjs';
+import { withoutWeatherHold } from '../../server/telegram-chat-owner.mjs';
 
 const source = fs.readFileSync(new URL('../../server.mjs', import.meta.url), 'utf8');
 const section = (start, end) => {
@@ -53,7 +54,7 @@ function fixture() {
     process: { env },
     envAny: keys => keys.map(key => env[key]).find(Boolean) || '',
     conciergeSafeKey: value => String(value || '').trim().toLowerCase(),
-    telegramChatBlocked: async () => false, withoutWeatherHold: state => state,
+    telegramChatBlocked: async () => false, withoutWeatherHold,
     conciergeDbGet: async key => { reads++; if (key.startsWith('weather:')) genericStateReads++; return structuredClone(records.get(key) || null); },
     conciergeDbPut: async (key, value) => { if (key.startsWith('weather:')) genericStateWrites++; records.set(key, structuredClone(value)); return true; },
     conciergeDbListSnapshots: async () => [structuredClone(snapshot), structuredClone(other)],
@@ -106,6 +107,17 @@ test('actual canary cycle preserves weather duplicate suppression', async () => 
   const f = fixture();
   await cycle(f); await cycle(f);
   assert.equal(f.sent.length, 1);
+});
+test('a record held for the previous server version neither blocks nor repeats the alert', async () => {
+  for (const canary of [true, false]) {
+    const f = fixture(), key = `weather:${EMAIL}:synthetic-flight`, hold = () => {
+      const { observedAt, ...rest } = f.records.get(key) || {};
+      f.records.set(key, { ...rest, ...(observedAt ? { heldObservedAt: observedAt } : {}), observedAt: '2026-10-04T17:10:00Z', held: true });
+    };
+    if (!canary) { delete f.env.CREWCHECK_WEATHER_MONITOR_CANARY_ENABLED; delete f.env.CREWCHECK_WEATHER_MONITOR_CANARY_RECIPIENT_SHA256; }
+    hold(); await cycle(f); hold(); await cycle(f);
+    assert.equal(f.sent.filter(item => item.chatId === CHAT).length, 1);
+  }
 });
 test('missing binding-specific weather opt-in suppresses the canary', async () => {
   const f = fixture(); delete f.records.get(`weather-consent:${EMAIL}`).weatherCriticalAlertsConsent;
