@@ -42,5 +42,10 @@ export function useRosterLayout() {
     setSelection({ owner: currentOwner, layout: next, zoom: nextZoom });
     setMessage(saved ? 'Visualização salva nesta conta, neste dispositivo.' : 'Visualização aplicada nesta sessão. Não foi possível salvar.');
   }
-  return { layout, zoom, choose, chooseZoom: (next: RosterZoom) => choose(layout, next), message: selection.owner === owner ? message : '' };
+  // One visit only: opening "today" must not replace the saved reading preference.
+  function showOnce(nextZoom: RosterZoom) {
+    const currentOwner = accountId();
+    setSelection({ owner: currentOwner, layout: load(currentOwner).layout, zoom: nextZoom });
+  }
+  return { layout, zoom, choose, showOnce, chooseZoom: (next: RosterZoom) => choose(layout, next), message: selection.owner === owner ? message : '' };
 }

@@ -50,13 +50,16 @@ for(const selected of Object.keys(names)){
 assert.ok(prepared.includes('<AimsDocumentView events={visibleEvents}'), 'AIMS uses the existing document projection');
 assert.ok(!prepared.includes('<option value="document">'), 'no duplicate Document option');
 // The calendar shows the filtered events, counts the whole period and keeps every operational event for details.
-assert.ok(prepared.includes('<CalendarRosterView operationalEvents={allOrdered} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== \'all\'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>'), 'calendar must use its own renderer');
+assert.ok(prepared.includes('const operationalEvents = useMemo(() => allOrdered.filter(event => !event.restContinuation), [allOrdered]);'), 'visual continuation must not enter operational context');
+assert.ok(prepared.includes('<CalendarRosterView operationalEvents={operationalEvents} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== \'all\'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>'), 'calendar must use its own renderer');
 
 assert.ok(prepared.includes('data-roster-iso={group.iso}'), 'date navigation remains reachable');
 const aimsTable = fs.readFileSync('client/src/components/v1391/AimsRosterTable.tsx', 'utf8');
-for (const heading of ['<small>Atividade</small>', 'Apresentação', 'Origem', 'Partida / início', 'Destino', 'Chegada / fim', 'Dados da fonte · {card.code}', 'Detalhes publicados']) {
+for (const heading of ["<small>{event.restContinuation ? 'Continuação' : 'Atividade'}</small>", 'Apresentação', 'Origem', 'Partida / início', 'Destino', 'Chegada / fim', 'Dados da fonte · {card.code}', 'Detalhes publicados']) {
   assert.ok(aimsTable.includes(heading), `missing published AIMS field: ${heading}`);
 }
+assert.ok(aimsTable.includes('const publishedCount = events.filter(event => !event.restContinuation).length;'), 'continuation is not a published activity');
+assert.ok(aimsTable.includes('const item = !event.restContinuation && event.canonical ? publication'), 'continuation cannot be joined to publication history');
 assert.ok(aimsTable.includes('className="cc-aims-days"'), 'AIMS must group each published day in a vertical column');
 assert.ok(aimsTable.includes('<dl className="cc-aims-published-fields">'), 'published values need semantic labels');
 assert.doesNotMatch(aimsTable, /cc-aims-roster-scroll|<table>/, 'AIMS must not require horizontal field scrolling');

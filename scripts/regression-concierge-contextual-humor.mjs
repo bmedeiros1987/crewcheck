@@ -5,6 +5,7 @@ import test from 'node:test';
 import { decorateConciergeReply as decorate, conciergeHumorContext, conciergeHumorSensitive } from '../server/v14336/concierge-personality.mjs';
 import { conciergeFormatTextV14354 as numeric } from '../server/v14354/concierge-language.mjs';
 import { buildProgramSummary } from '../server/v1404/telegram-language.mjs';
+import { replyToRestQuestion } from '../server/concierge/rest-questions.mjs';
 
 // Synthetic itineraries only. No account, network, notification or TTS request.
 const now = new Date('2026-10-05T12:00:00Z');
@@ -95,6 +96,7 @@ async function runtime({ days = [], query = '/proximo', dateKey = '', care = tru
     normalizeConciergeNaturalTextV14338: (value) => value, conciergeSemanticResolveV14338: async () => ({ handled: true, reply: render(record) }),
     conciergeSemanticFindRecordV14338: () => ({ record }), conciergeSemanticRecordExtraV14338: () => ({}), buildConciergeContextV14338: () => ({}),
     conciergeSaveSnapshotAsync: async (...args) => { saved.push(args); return null; },
+    replyToRestQuestion,
     conciergePreferencesV14336: () => ({ mode: 'comic' }), conciergeProgramRecords: () => [record],
     decorateConciergeReplyV14336: (reply, opts) => { options = opts; return decorate(reply, { ...opts, now, random: () => 0 }); },
     conciergeFinalizeReplyV14354: (reply) => reply, conciergeHumanizeReplyV14408: (reply) => reply,

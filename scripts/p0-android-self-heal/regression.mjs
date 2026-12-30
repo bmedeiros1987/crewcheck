@@ -82,4 +82,13 @@ assert.match(recovery, /crewCheckShellRecoveryAttempts <= CREWCHECK_MAX_FAST_REC
 assert.match(recovery, /10_000L/);
 assert.match(recovery, /Uri\.encode\(reason == null \? "unknown" : reason\)/);
 
+// Android may end the page process to free memory: the app must reopen instead of closing.
+assert.match(source, /public boolean onRenderProcessGone\(WebView view, RenderProcessGoneDetail detail\) \{\s*return reopenAfterRendererGone\(view\);/);
+const reopenStart = source.indexOf('private boolean reopenAfterRendererGone(WebView view)');
+assert.ok(reopenStart > 0, 'renderer recovery missing');
+const reopen = source.slice(reopenStart, source.indexOf('\n    }\n', reopenStart));
+assert.match(reopen, /now - lastRendererGoneAt < RENDERER_REOPEN_GUARD_MS\) return false/, 'a repeated loss must not loop');
+assert.ok(reopen.indexOf('setIntent(') > 0 && reopen.indexOf('setIntent(') < reopen.indexOf('recreate()'), 'a shared PDF is not imported twice');
+assert.doesNotMatch(reopen, /clearCache|removeAllCookies|deleteAllData|clearHistory/, 'session and roster stay on the device');
+
 console.log('[p0-android-self-heal] PASS — logo-only splash, delayed progress and non-destructive blank-screen recovery preserved.');

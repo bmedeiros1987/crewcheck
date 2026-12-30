@@ -54,6 +54,7 @@ import {createRoot} from 'react-dom/client';
 import {createPortal} from 'react-dom';
 ${icons}
 import {alertText} from '@/lib/alertExperienceText';
+import {BackSymbol,TodayCalendarIcon} from '@/components/navigation/HeaderSymbols';
 import {readAlertReviews} from '@/lib/alertReviewStore';
 import {peekPendingNavigationContext} from '@/lib/navigationContext';
 import CrewCheckPulse from '@/components/pulse/CrewCheckPulse';

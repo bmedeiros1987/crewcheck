@@ -79,7 +79,7 @@ html body .cz-app[data-version] .cz-departure .cc-departure-mode-grid > button {
 html body .cz-app[data-version] .cz-departure :is(button,a,input,select):focus-visible {
   outline:3px solid #16bcd0!important; outline-offset:3px!important;
 }
-/* The published APZ label gets a full row when three readable columns do not fit. */
+/* The published APZ label gets a full row when three readable columns do not fit; two clocks share the row. */
 html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397 {
   grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))!important; gap:8px!important;
 }
@@ -105,9 +105,17 @@ html body .cz-app[data-version]:is([data-view="departure"],[data-view="roster"],
 html:has(.cz-app:is([data-view="departure"],[data-view="roster"],[data-view="presentation"])) {
   scroll-padding-bottom:calc(var(--cc-operational-nav-clearance,100px) + 24px);
 }
-body:has(.cz-app:is([data-view="departure"],[data-view="roster"],[data-view="presentation"])) .cz-bottom-nav {
-  height:auto!important; min-height:var(--cc-canonical-nav-height,80px)!important; padding-bottom:max(8px,env(safe-area-inset-bottom))!important;
-}
 @media(max-width:600px) {
-  html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397 > span:first-child {grid-column:1 / -1!important}
+  html body .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-flight-grid-v1397:has(> span:nth-child(3):not(.wide)) > span:first-child {grid-column:1 / -1!important}
+}
+
+/* A month holds thousands of elements. Days outside the screen are laid out only
+   when they come near it; they stay in the page for search, focus and readers.
+   Only with scroll anchoring: without it, estimated heights would make the page jump. */
+@media screen {
+  @supports (overflow-anchor:auto) {
+    .cc-roster-days-v1397 > .cc-roster-day-v1397 {
+      content-visibility:auto; contain-intrinsic-size:auto 1200px;
+    }
+  }
 }

@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { notificationStateDeletionStatements } from '../../server/v139/notificationStateDeletion.mjs';
 import { financialLedgerErasureStatements } from '../../server/financial-ledger-erasure.mjs';
+import { rosterArchiveErasureStatements } from '../../server/roster-archive.mjs';
 import { eraseWhatsAppAccountState } from '../../server/whatsapp-lifecycle.mjs';
 
 const source = fs.readFileSync(new URL('../../server/platform.mjs', import.meta.url), 'utf8');
@@ -42,6 +43,7 @@ test('existing account-deletion transaction removes new weather consent only for
     accountHealthDeletionStatements: () => [],
     notificationStateDeletionStatements,
     financialLedgerErasureStatements,
+    rosterArchiveErasureStatements,
     eraseWhatsAppAccountState: async (ownerEmail, {client: transaction}) => {
       assert.equal(ownerEmail, email); assert.equal(transaction, client);
       assert.equal(queries[0].sql, 'BEGIN'); lifecycleCalls++;
@@ -64,6 +66,7 @@ test('existing account-deletion transaction removes new weather consent only for
     assert.equal(records.has(financialKey(table, other)), true, `${table}: other account preserved`);
   }
   for (const query of financialDeletes) assert.deepEqual(query.values, [email], 'financial erasure must remain owner-scoped inside account transaction');
+  assert.deepEqual(queries.filter(query => query.sql.includes('crewcheck_roster_archive')).map(({ sql, values }) => [sql, [...values]]), [['DELETE FROM crewcheck_roster_archive WHERE owner_id=$1', [email]]], 'the old-roster archive is erased with its account only');
   const deletion = queries.find(query => query.sql.startsWith('DELETE FROM crewcheck_telegram_state') && query.sql.includes('state_key IN'));
   assert.match(deletion.sql, /IN \(\$1,\$2,\$3,\$4\)/);
   assert.equal(deletion.values[3], `weather-consent:${email}`);

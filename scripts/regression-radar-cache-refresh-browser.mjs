@@ -14,7 +14,7 @@ const root=process.cwd(), tmp=fs.mkdtempSync(path.join(os.tmpdir(),'radar-cache-
 const baseline=process.env.RADAR_COUNTERPROOF_REF;
 const source=baseline?execFileSync('git',['show',baseline+':client/src/pages/Home.tsx'],{encoding:'utf8'}):fs.readFileSync('client/src/pages/Home.tsx','utf8');
 const ast=ts.createSourceFile('Home.tsx',source,99,true,ts.ScriptKind.TSX);
-const names=['RadarView','validatedRadarForEvent','radarGateInfo','radarFlightDateLabel','radarSnapshotKey','radarEventOperationalDate','radarSnapshotMatchesEvent','readRadarSnapshot','saveRadarSnapshot','browserRadarContextIsCurrent','fetchRadarSnapshot','setBrowserRadarContext','browserRadarGeneration','invalidateBrowserRadarResponse','browserRadarSignature','readBrowserRadarSnapshot','browserRadarDisplayDeadline','invalidateBrowserRadarWindow','syncBrowserRadarWindow','acceptBrowserRadarWindow','buildLegs','dedupeProjectedLegs','projectedFlightQuality','addMinutesToTime'];
+const names=['RadarView','useRadarSnapshot','validatedRadarForEvent','radarGateInfo','radarFlightDateLabel','radarSnapshotKey','radarEventOperationalDate','radarSnapshotMatchesEvent','readRadarSnapshot','saveRadarSnapshot','browserRadarContextIsCurrent','fetchRadarSnapshot','setBrowserRadarContext','browserRadarGeneration','invalidateBrowserRadarResponse','browserRadarSignature','readBrowserRadarSnapshot','browserRadarDisplayDeadline','invalidateBrowserRadarWindow','syncBrowserRadarWindow','acceptBrowserRadarWindow','buildLegs','dedupeProjectedLegs','durationHours','eventEndDateTime','projectedFlightQuality','addMinutesToTime'];
 const functions=names.map(name=>{const n=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);if(!n&&baseline)return '';assert(n,name);return n.getText(ast)}).join('\n');
 // Exercise the actual materialized effect. Raw sources use the materializer's
 // own before-template in a memory filesystem; no production checkout is prepared.
@@ -49,11 +49,11 @@ import {startupKey,startupOwner} from '@/lib/rosterStartup';
 import {getStoredUser,getToken,getMe,captureAuthSession,authFetch} from '@/lib/authClient';import * as gate from '@/lib/nextFlightGate';
 import {beginOperationalRadarRead,retainOperationalRadarResponse,originalOperationalRadarSnapshot,readOperationalRadarAdmission,setOperationalRadarContext} from '@/lib/operationalRadarAdmission';
 import {gateQueryDay,originFlightDate,publishedGateDate,radarResultDecision,radarSourceEpoch,gateQuerySuppressed} from './shared/gate-query-day.mjs';
-import {radarFailurePayload,radarAvailabilityLabel} from '@/lib/radarAvailability';
+import {radarFailurePayload,radarAvailabilityLabel,radarFailureKeepsReading} from '@/lib/radarAvailability';
 const {canonicalFlightId,retainLatestGateEvidence,nextGateUpdateWatermark,RADAR_GATE_STALE_MS,manualGateAccountKey,manualGateIdentity,readManualGate,resolveNextFlightGate,radarSnapshotStorageKey,flightOperationalDate,gateChangeAlertAllowed}=gate;
 const pad2=n=>String(n).padStart(2,'0'),applyPresentationManagement=e=>e,city=x=>x,dateChip=d=>d.toISOString().slice(0,10),parseDate=day=>new Date(day.date.split('/').reverse().join('-')+'T12:00:00Z');
 const safe=(x,f='')=>x||f,normalizedAirlineCode=()=> 'LA',airlineNameFor=()=> 'Synthetic airline',Brand=()=>null,FlightDeckNavigationContext=()=>null,AirlineLogo=()=>null,ManualGateEditor=()=>null,FollowFlightPanel=()=>null;
-const storage={get:(k,d)=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)},RADAR_CARD_CACHE_TTL_MS=21600000;
+const storage={get:(k,d)=>localStorage.getItem(k)||d,set:(k,v)=>localStorage.setItem(k,v)},RADAR_CARD_CACHE_TTL_MS=21600000,RADAR_CARD_REFRESH_MS=300000;
 const publishCrewCheckNotice=()=>{},publishCrewCheckPulse=()=>{},reconcileCrewCheckPulse=()=>window.saverSideEffect?.(),manualGateNoticeIdentity=()=>'',manualGateNoticeScope=()=>'',claimManualGateNotice=()=>false,eventStartDateTime=e=>new Date(e.canonical.startDateTime);
 const telegramConciergeIdentity=()=>({email:'synthetic@example.invalid',name:'Synthetic',conciergeKey:'synthetic'});
 window.requests=[];const nativeFetch=window.fetch.bind(window);window.fetch=(url,init)=>String(url).startsWith('/api/radar-flight?')?new Promise(resolve=>window.requests.push({url,init,resolve})):nativeFetch(url,init);
@@ -75,8 +75,13 @@ let selected=events.one;let windowCleanup=null;window.windowReads=[];const openR
 function mountPublication(primary){const bundle={roster:primary};const useState=()=>[primary,()=>{}],useRef=x=>({current:x}),useEffect=fn=>{windowCleanup=fn()};${windowBlock}}
 const app=createRoot(document.getElementById('root'));
 window.renderRadar=name=>{selected=events[name];app.render(<RadarView event={selected}/>)};
+// The roster card reads through the same hook as the app's FlightCard.
+function Card({event}){const radar=validatedRadarForEvent(event,useRadarSnapshot(event));return <output data-card-gate>{radarGateInfo(event,radar).gate||'Não confirmado'}</output>}
+window.renderCard=()=>app.render(<Card event={selected}/>);
+window.fail=(index,extra={},status=200)=>{const request=window.requests[index];request.resolve(new Response(JSON.stringify({ok:false,configured:true,...extra}),{status,headers:{'content-type':'application/json'}}));return request.completion.then(()=>true)};
 window.unmountRadar=()=>app.render(<p>Unmounted</p>);
 window.key=()=>radarSnapshotKey(selected);
+window.readings=()=>[readRadarSnapshot(selected)?.gate||null,gate.readCachedRadarForFlight(localStorage,selected)?.gate||null];
 window.inspectCache=()=>{const cached=readRadarSnapshot(selected);return {cacheGate:cached?.gate,ownedAdmissionCurrent:Boolean(cached&&readOperationalRadarAdmission(cached,radarSnapshotKey(selected),JSON.stringify(selected.canonical))),owner:manualGateAccountKey(getStoredUser())}};
 window.signal=(key=radarSnapshotKey(selected),snapshot={gate:'FORGED'})=>window.dispatchEvent(new CustomEvent('crewcheck:radar-updated',{detail:{key,snapshot}}));
 window.payload=(index,value,extra={})=>{const u=new URL(window.requests[index].url,location.origin);return {ok:true,configured:true,provider:'aerodatabox',flight:u.searchParams.get('flight'),origin:u.searchParams.get('origin'),destination:u.searchParams.get('destination'),scheduledDepartureUtc:u.searchParams.get('scheduledDepartureUtc'),sourceReceivedAt:Date.now(),gate:value,...extra}};
@@ -121,14 +126,12 @@ try {
   await ctx.addInitScript(()=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYNTHETIC-A',name:'Synthetic'}));localStorage.setItem('crewcheck_auth_token','synthetic-SYNTHETIC-A');const add=window.addEventListener.bind(window),remove=window.removeEventListener.bind(window);window.radarListeners=new Set();window.addEventListener=(name,fn,...args)=>{if(name==='crewcheck:radar-updated')window.radarListeners.add(fn);return add(name,fn,...args)};window.removeEventListener=(name,fn,...args)=>{if(name==='crewcheck:radar-updated')window.radarListeners.delete(fn);return remove(name,fn,...args)}});
   const page=await ctx.newPage();page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));await page.clock.install({time:new Date('2032-10-20T10:00:00Z')});await page.goto(origin);
   const gateLine=page.locator('[data-radar-gate-value]');
-  // These cache fixtures carry an occurrence-matched provider report, not
-  // a field observation. The highlighted operational gate must stay empty.
-  const gateReport=page.locator('article[aria-label="Voo e portão de embarque"]').getByText(/^Portão informado:/);
+  const gateInfo=page.getByRole('button',{name:'Informações sobre o portão',exact:true});
+  const gateReport=page.getByText(/O portão pode mudar\. Confira no painel do aeroporto\./);
   const gateIs=async value=>{
-   const reported=value!=='Não confirmado'&&value!=='M1';
-   assert.equal(await gateLine.innerText(),value==='M1'?'M1':'Não confirmado');
-   assert.equal(await gateReport.count(),reported?1:0);
-   if(reported)assert((await gateReport.innerText()).startsWith('Portão informado: '+value+' · a confirmar'));
+   assert.equal(await gateLine.innerText(),value);
+   assert.equal(await gateInfo.count(),value==='Não confirmado'?0:1);
+   assert.equal(await gateReport.count(),0,'the guidance must be collapsed by default');
   };
   const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const completeReply=async(index,gate,extra={})=>{let timer;try{return await Promise.race([page.evaluate(({index,gate,extra})=>window.reply(index,gate,extra),{index,gate,extra}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Synthetic Radar read did not complete within 5000ms')),5000)})])}finally{clearTimeout(timer)}};
@@ -138,6 +141,14 @@ try {
   const queryGate=async(gate,extra={})=>{const n=await start();await reply(n,gate,extra);return n};
   await page.waitForFunction(()=>window.requests?.length===1).catch(async error=>{console.error(JSON.stringify({errors,body:await page.locator('body').innerText()}));throw error});await gateIs('Não confirmado');
   await reply(0,'12');await gateIs('12');assert.equal(await page.getByText(/Fonte operacional · /).count(),0);
+  const beforeInfo=await count();
+  await gateInfo.focus();await gateInfo.press('Enter');
+  assert.equal(await gateInfo.getAttribute('aria-expanded'),'true');
+  assert.match(await gateReport.innerText(),/sem confirmação operacional/);
+  await gateInfo.click();
+  assert.equal(await gateInfo.getAttribute('aria-expanded'),'false');
+  await gateIs('12');
+  assert.equal(await count(),beforeInfo,'the notice never triggers a provider request');
   await queryGate('14');await gateIs('14');assert.equal(await page.evaluate(()=>window.radarListeners.size),1);
   const beforeSignals=await count();
   await page.evaluate(()=>window.signal('other-occurrence',{gate:'FORGED'}));await settle();await gateIs('14');
@@ -151,6 +162,56 @@ try {
   const six=await page.evaluate(()=>window.inspectCache());assert.equal(six.cacheGate,'26');assert.equal(six.ownedAdmissionCurrent,false);await gateIs('26');assert.equal(await count(),beforeSix);
   console.log('SYNTHETIC six-minute accepted response '+JSON.stringify(six));
   await page.clock.fastForward(24*60*1000+10);await settle();await gateIs('Não confirmado');assert.equal(await count(),beforeSix,'source expiry only clears UI');
+  // A refresh that brings no answer keeps the reading still in force and says so. A refusal
+  // about the flight or the session does not. The original receipt still ends it.
+  const press=async(extra={},status=200)=>{const n=await count();await page.getByRole('button',{name:'Atualizar Radar',exact:true}).click();await page.waitForFunction(n=>window.requests.length===n+1,n);await page.evaluate(([n,e,s])=>window.fail(n,e,s),[n,extra,status]);await settle()};
+  const kept=page.getByText(/^Não foi possível atualizar agora\. Portão recebido às \d{2}:\d{2} \(Brasília\)\.$/);
+  await queryGate('27');const receipt=await page.evaluate(()=>new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(Date.now()));
+  await page.clock.fastForward(10*60*1000);
+  for(const [extra,status] of [[{message:'Limite diário de consultas do radar atingido.'},200],[{querySuppressed:true,queryReason:'source-unavailable'},200],[{},503]]){
+   await press(extra,status);await gateIs('27');assert.equal(await kept.count(),1);assert.match(await kept.innerText(),new RegExp(receipt));
+  }
+  await press();assert.match(await page.locator('details').first().textContent(),/Nenhuma fonte confirmou esta ocorrência de voo/);
+  await queryGate('29');await gateIs('29');assert.equal(await kept.count(),0,'a new answer clears the note');
+  await press();await gateIs('29');await page.clock.fastForward(30*60*1000+10);await settle();await gateIs('Não confirmado');assert.equal(await kept.count(),0,'the original receipt still expires');
+  for(const [extra,status] of [[{querySuppressed:true,queryReason:'source-other-occurrence'},200],[{querySuppressed:true,queryReason:'occurrence-unverified'},200],[{},403]]){
+   await queryGate('31');await gateIs('31');await press(extra,status);await gateIs('Não confirmado');assert.equal(await kept.count(),0);
+   // A later failure cannot bring back what was refused; only a new accepted answer can.
+   await press({},503);await gateIs('Não confirmado');assert.equal(await kept.count(),0);
+  }
+  // The roster card: a reading older than five minutes is refreshed, and a failure does not erase it.
+  const cardIs=async value=>{await settle();assert.equal(await page.locator('[data-card-gate]').innerText(),value)};
+  for(const [extra,status,left] of [[{},200,'33'],[{},503,'33'],[{querySuppressed:true,queryReason:'source-other-occurrence'},200,'Não confirmado']]){
+   await queryGate('33');await page.evaluate(()=>window.unmountRadar());await settle();await page.clock.fastForward(6*60*1000);
+   const n=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,n);await cardIs('33');
+   await page.evaluate(([n,e,s])=>window.fail(n,e,s),[n,extra,status]);await cardIs(left);
+   if(left!=='33'){await page.evaluate(()=>window.unmountRadar());await settle();const again=await count();await page.evaluate(()=>window.renderCard());await page.waitForFunction(n=>window.requests.length===n+1,again);await cardIs(left);await page.evaluate(n=>window.fail(n,{},503),again);await cardIs(left);}
+   const back=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,back);await reply(back,'34');
+  }
+  // A refused reading stays refused on every path: a new mount inside the five-minute window,
+  // before any answer, after another refusal and after a failure. Nothing here calls a source.
+  const readings=()=>page.evaluate(()=>window.readings());
+  for(const [extra,status] of [[{querySuppressed:true,queryReason:'source-other-occurrence'},200],[{},403]]){
+   await queryGate('35');await gateIs('35');assert.deepEqual(await readings(),['35','35']);
+   await press(extra,status);await gateIs('Não confirmado');assert.deepEqual(await readings(),[null,null]);
+   for(const [again,code] of [[extra,status],[{},503]]){
+    await page.evaluate(()=>window.unmountRadar());await settle();await page.clock.fastForward(60*1000);
+    const n=await count();await page.evaluate(()=>window.renderCard());await cardIs('Não confirmado');
+    await page.waitForFunction(n=>window.requests.length===n+1,n);await cardIs('Não confirmado');
+    await page.evaluate(([n,e,s])=>window.fail(n,e,s),[n,again,code]);await cardIs('Não confirmado');assert.deepEqual(await readings(),[null,null]);
+   }
+   const radar=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,radar);await gateIs('Não confirmado');
+   await reply(radar,'36');await gateIs('36');assert.deepEqual(await readings(),['36','36'],'a new accepted answer ends the refusal');
+  }
+  // A card already on screen drops the gate as soon as another read is refused.
+  await page.evaluate(()=>window.unmountRadar());await settle();await page.evaluate(()=>window.renderCard());await cardIs('36');
+  const elsewhere=await start();await page.evaluate(n=>window.fail(n,{querySuppressed:true,queryReason:'source-other-occurrence'}),elsewhere);await cardIs('Não confirmado');
+  const reopened=await count();await page.evaluate(()=>window.renderRadar('one'));await page.waitForFunction(n=>window.requests.length===n+1,reopened);await reply(reopened,'34');
+  // The refused reading keeps its update watermark and receipt, for the next answer only.
+  await page.evaluate(()=>{const saved=JSON.parse(localStorage.getItem(window.key()));localStorage.setItem(window.key(),JSON.stringify({...saved,refusedAt:Date.now(),gateUpdateWatermark:{sourceUpdatedAtEpochMs:Date.now()-60000,gate:'34',conflicted:false}}))});
+  const marked=await page.evaluate(()=>JSON.parse(localStorage.getItem(window.key())));assert.deepEqual(await readings(),[null,null]);
+  await queryGate('34');assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem(window.key())).gateUpdateWatermark),marked.gateUpdateWatermark);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem(window.key())).refusedAt),undefined);
+  await page.evaluate(()=>window.removeCache());await settle(); // The synthetic watermark must not judge the cases below.
   // A delayed JSON body refutes the old two-RAF-only barrier without changing
   // the production read, timestamps, session/grant or cache. No text-until-pass.
   const delayed=await start();await page.evaluate(()=>{window.holdNextResponseJson=true});

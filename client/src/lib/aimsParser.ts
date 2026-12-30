@@ -1,6 +1,7 @@
-import { associateCrewOccurrences } from './crewOccurrenceAssociation';
+import { associateCrewOccurrences, leadingCrewVisualRecords, unhandledCrewPageTexts } from './crewOccurrenceAssociation';
 import { aimsSourceDateIso, aimsFlightSourceIdentity, newAimsFlightSourceCoverage, finalizeAimsFlightSourceCoverage, mergeAimsFlightSourceCoverage, type AimsFlightSourceCoverage } from './aimsFlightSourceCoverage';
-import { capturePublishedFreeDayStart, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { capturePublishedFreeDayStart, capturePublishedRestWindow, continuedRestEnd, attachPublishedFreeDayTimeZone } from './freeDayStartEvidence';
+import { withRosterClockBasis } from './rosterClockBasis';
 /**
  * Parser for "Escala de Tripulante Convertida para padrão AIMS" PDF format.
  * This format has a column-per-day layout extracted as sequential text blocks.
@@ -65,6 +66,12 @@ type AimsPhysicalLeg = AimsHumanLeg & {
   startsAfterActivity?: boolean;
 };
 
+/** The last of five or more dates printed side by side, with nothing between them. */
+function endsAimsDateRow(content: string, markers: readonly { marker: string; pos: number }[], index: number): boolean {
+  return index >= 4 && markers.slice(index - 4, index).every((item, offset) =>
+    !content.slice(item.pos + item.marker.length, markers[index - 3 + offset].pos).trim());
+}
+
 function aimsHumanRosterLooksComplete(roster: CrewRoster): boolean {
   const days = roster.days || [];
   const flightDays = days.filter((day) => day.type === 'VOO' && (day.legs || []).length > 0).length;
@@ -105,6 +112,9 @@ function parseAimsRosterHumanText(fullText: string): CrewRoster | null {
     const marker = markers[i];
     const start = marker.pos + marker.marker.length;
     const end = i + 1 < markers.length ? markers[i + 1].pos : content.length;
+    // Na grade, as datas vêm todas na mesma linha: o texto depois da última é o das outras colunas também,
+    // e não a programação dela. Quem lê esse dia é a leitura por coluna.
+    if (endsAimsDateRow(content, markers, i)) continue;
     const rawBlock = content.slice(start, end).trim();
     const dateObj = new Date(marker.year, marker.month - 1, marker.day);
     const date = formatAimsHumanDate(dateObj);
@@ -168,7 +178,7 @@ function parseAimsHumanBlock(tokens: string[], context: { date: string; dayOfWee
   if (restIndex >= 0) {
     const code = upper[restIndex];
     const type = code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO';
-    return [makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(tokens.slice(restIndex), context.date) }, context.rawBlock)];
+    return [makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(tokens.slice(restIndex), context.date), publishedRestWindow: capturePublishedRestWindow(tokens.slice(restIndex)) }, context.rawBlock)];
   }
 
   return [makeAimsHumanRosterDay(context, { type: 'OTHER', pairingCode: '', dutyReport: null, dutyDebrief: null, legs: [], dutyHours: null, flyingHours: null, isNextDay: false, hotel: null }, context.rawBlock)];
@@ -216,8 +226,15 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
   const groups: Group[] = [];
   let current: Group | null = null;
   let floor = 0;
+  let previousArrival = 0;
+  let previousDestination = '';
+  let previousDebriefEstimated = false;
   for (const humanLeg of humanLegs) {
-    const depAbs = normalizeAimsHumanForward(minutesOfDay(humanLeg.leg.departureTime), floor);
+    // A synthetic debrief after an intermediate leg can overlap a short
+    // published connection. For the same airport, use the actual arrival
+    // as the chronological floor; keep a published debrief as a boundary.
+    const departureFloor = previousDebriefEstimated && humanLeg.leg.origin === previousDestination ? previousArrival : floor;
+    const depAbs = normalizeAimsHumanForward(minutesOfDay(humanLeg.leg.departureTime), departureFloor);
     const reportBase = minutesOfDay(humanLeg.reportTime || humanLeg.leg.departureTime);
     let reportAbs = normalizeAimsHumanForward(reportBase, Math.max(0, depAbs - 6 * 60));
     while (reportAbs > depAbs) reportAbs -= 1440;
@@ -249,6 +266,9 @@ function buildAimsHumanFlightDays(tokens: string[], context: { date: string; day
       current = { legs: [enriched], startAbs: reportAbs, endAbs: debriefAbs, rawStartDate: addAimsHumanDays(context.dateObj, Math.floor(reportAbs / 1440)) };
     }
     floor = Math.max(floor, debriefAbs);
+    previousArrival = arrAbs;
+    previousDestination = humanLeg.leg.destination;
+    previousDebriefEstimated = humanLeg.debriefSource === 'estimated';
   }
   if (current) groups.push(current);
 
@@ -470,6 +490,7 @@ function makeAimsHumanRosterDay(context: { date: string; dayOfWeek: string; date
     base: context.base,
     rawText,
     ...(parsed.freeDayStartEvidence ? { freeDayStartEvidence: parsed.freeDayStartEvidence } : {}),
+    ...(parsed.publishedRestWindow ? { publishedRestWindow: parsed.publishedRestWindow } : {}),
   };
 }
 
@@ -845,6 +866,9 @@ function formatAimsDurationMinutes(minutes: number): string {
 }
 
 export function parseAimsRoster(fullText: string, visualRows?: AimsVisualRow[]): CrewRoster {
+  const withVisualCrew = (roster: CrewRoster): CrewRoster => visualRows?.length
+    ? { ...roster, days: applyTripulationRecords(roster.days, parseTripulationRecords(fullText, roster.crewName, roster.year, visualRows), roster.crewName) }
+    : roster;
   const visualParsed = visualRows?.length ? parseAimsRosterFromVisualRows(fullText, visualRows) : null;
   const humanTextParsed = parseAimsRosterHumanText(fullText);
   const legacyParsed = parseAimsRosterLegacy(fullText);
@@ -856,22 +880,30 @@ export function parseAimsRoster(fullText: string, visualRows?: AimsVisualRow[]):
   if (aimsVisualRosterLooksReliable(visualParsed)) {
     const secondary = humanTextParsed?.days?.length ? humanTextParsed : legacyParsed;
     const merged = mergeAimsParsedRosters(visualParsed as CrewRoster, secondary);
-    return finalizeAimsFlightSourceCoverage(attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(merged), visualParsed, humanTextParsed)));
+    return withVisualCrew(finalizeAimsFlightSourceCoverage(attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(merged), visualParsed, humanTextParsed))));
   }
 
   if (humanTextParsed && aimsHumanRosterLooksComplete(humanTextParsed)) {
-    return finalizeAimsFlightSourceCoverage(attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(humanTextParsed), visualParsed, humanTextParsed)));
+    return withVisualCrew(finalizeAimsFlightSourceCoverage(attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(humanTextParsed), visualParsed, humanTextParsed))));
   }
 
   const merged = visualParsed?.days?.length ? mergeAimsParsedRosters(visualParsed, legacyParsed) : legacyParsed;
-  return { ...attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(merged), visualParsed, humanTextParsed)), aimsFlightSourceCoverage: undefined };
+  return withVisualCrew({ ...attachVerifiedFlightRoles(attachFreeDayCandidateEvidence(humanReviewAimsRoster(merged), visualParsed, humanTextParsed)), aimsFlightSourceCoverage: undefined });
 }
 
 // Enrich rest provenance without changing the selected canonical parser days.
 // An exact date/code candidate is required; conflicting published tokens stay pending.
 function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (CrewRoster | null)[]): CrewRoster {
-  return { ...roster, days: roster.days.map(day => {
-    if (day.legs.length || !isAimsRestCode(day.pairingCode || day.type)) return day;
+  return { ...roster, days: roster.days.map(sourceDay => {
+    if (sourceDay.legs.length || !isAimsRestCode(sourceDay.pairingCode || sourceDay.type)) return sourceDay;
+    const windows = candidates.flatMap(candidate => candidate?.days || [])
+      .filter(item => item.date === sourceDay.date && (item.pairingCode || item.type) === (sourceDay.pairingCode || sourceDay.type))
+      .flatMap(item => item.publishedRestWindow || capturePublishedRestWindow(String(item.rawText || '').trim().split(/\s+/)) || []);
+    // Só a leitura por coluna enxerga o fim no dia seguinte: a leitura que não o vê não o contradiz.
+    const ends = new Set(windows.flatMap(item => item.end || []));
+    const sameWindow = windows.length > 0 && windows.every(item => item.start === windows[0].start) && ends.size <= 1;
+    const { publishedRestWindow: _unverified, ...withoutWindow } = sourceDay;
+    const day: RosterDay = sameWindow ? { ...withoutWindow, publishedRestWindow: { start: windows[0].start, end: [...ends][0] || null } } : withoutWindow;
     const matching = candidates.flatMap(candidate => candidate?.days || []).filter(item => item.date === day.date
       && (item.pairingCode || item.type) === (day.pairingCode || day.type));
     const evidence = matching.map(item => item.freeDayStartEvidence
@@ -884,7 +916,7 @@ function attachFreeDayCandidateEvidence(roster: CrewRoster, ...candidates: (Crew
 }
 
 function attachVerifiedFlightRoles(roster: CrewRoster): CrewRoster {
-  return attachPublishedFreeDayTimeZone({ ...roster, days: roster.days.map(day => ({ ...day,
+  return attachPublishedFreeDayTimeZone({ ...roster, days: withRosterClockBasis(roster).days.map(day => ({ ...day,
     legs: day.legs.map(leg => ({ ...leg, workTypeSource: AIMS_FLIGHT_ROLE_SOURCE })),
   })) });
 }
@@ -895,6 +927,7 @@ type TripulationRecord = {
   flightNumber: string;
   crew: CrewMember[];
   leadCcm: CrewMember | null;
+  sourceAmbiguous?: boolean;
 };
 
 function normalizeCrewNameForMatch(value: string): string {
@@ -979,7 +1012,18 @@ function parseAimsCrewMembersFromTripulationText(text: string, rosterName: strin
   return crew;
 }
 
-function parseTripulationRecords(fullText: string, rosterName: string, fallbackYear: number): TripulationRecord[] {
+function parseTripulationRecords(fullText: string, rosterName: string, fallbackYear: number, visualRows?: AimsVisualRow[]): TripulationRecord[] {
+  const visual = leadingCrewVisualRecords(visualRows, fallbackYear);
+  if (visual !== null) {
+    const records = visual.records.map(row => {
+      const crew = row.sourceAmbiguous ? [] : parseAimsCrewMembersFromTripulationText(row.crewText, rosterName);
+      return { date: row.date, flightNumber: row.flightNumber, crew, leadCcm: null, sourceAmbiguous: row.sourceAmbiguous || crew.length === 0 };
+    });
+    // Keep date-first evidence on other pages, never text-fallback a page whose
+    // leading layout was handled (including a page withheld as ambiguous).
+    const legacy = unhandledCrewPageTexts(visualRows, visual.handledPages).flatMap(text => parseTripulationRecords(text, rosterName, fallbackYear));
+    return [...records, ...legacy];
+  }
   const raw = String(fullText || '');
   const sectionMatch = raw.match(/(?:Tripula(?:ç|c)[oõ]es|Tripulacao|Tripula(?:ç|c)[aã]o|Crew\s+List|Crew\s+Complement|Crew\s+Members)([\s\S]*)/i);
   const sectionSource = sectionMatch ? sectionMatch[1] : raw;
@@ -1049,6 +1093,16 @@ function parseAimsRosterFromVisualRows(fullText: string, visualRows: AimsVisualR
       days.push(day);
     }
   }
+
+  // Uma folga que passa da meia-noite termina impressa no topo da coluna do dia seguinte.
+  columns.forEach((column, index) => {
+    const next = columns[index + 1];
+    if (!next || Math.round((next.dateObj.getTime() - column.dateObj.getTime()) / 86_400_000) !== 1) return;
+    const rest = continuedRestEnd(column.tokens, next.tokens);
+    const day = rest && days.find(item => item.date === column.date && item.pairingCode === rest.code && !item.legs.length
+      && (item.publishedRestWindow?.start ?? rest.start) === rest.start);
+    if (rest && day) day.publishedRestWindow = { start: rest.start, end: rest.end };
+  });
 
   const evidence = newAimsFlightSourceCoverage('aims_visual');
   evidence.sourceDates = columns.map(column => aimsSourceDateIso(column.date));
@@ -1439,7 +1493,7 @@ function parseAimsVisualColumnDays(tokens: string[], context: { date: string; da
     if (isAimsRestCode(token)) {
       const code = token;
       const type = code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO';
-      output.push(makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(source.slice(i, findAimsVisualActivityBlockEnd(source, i)), context.date) }, code));
+      output.push(makeAimsHumanRosterDay(context, { type, pairingCode: code, dutyReport: null, dutyDebrief: null, legs: [], dutyHours: 0, flyingHours: 0, isNextDay: false, hotel: null, freeDayStartEvidence: capturePublishedFreeDayStart(source.slice(i, findAimsVisualActivityBlockEnd(source, i)), context.date), publishedRestWindow: capturePublishedRestWindow(source.slice(i, findAimsVisualActivityBlockEnd(source, i))) }, code));
       i += 1;
       consumedEnd = i;
       continue;
@@ -2270,6 +2324,7 @@ function parseAimsRosterLegacy(fullText: string): CrewRoster {
 
 interface ParsedDay {
   freeDayStartEvidence?: RosterDay['freeDayStartEvidence'];
+  publishedRestWindow?: RosterDay['publishedRestWindow'];
   type: RosterDay['type'];
   pairingCode: string;
   dutyReport: string | null;

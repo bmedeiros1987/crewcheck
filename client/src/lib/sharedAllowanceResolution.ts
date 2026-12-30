@@ -53,9 +53,11 @@ export function resolveSharedAllowanceSlot(args: {
   const role=selection?.state==='applicable'?selection.event.role:defaultProfile!.role;
   const reference = resolveLatamAllowanceReference({ role, category: args.category, slot: args.slot, date: args.date });
   if (reference.amountMinor === null || !reference.calculableReference) return pending(reference.reason, reference);
-  return { kind: reference.state === 'resolved_enterprise_reference' ? 'forecast' : 'reference',
+  // International rows come from the ACT table in the currency of the place. They are
+  // forecast like the national ones, so each currency gets its own total, marked as an estimate.
+  return { kind: reference.state === 'resolved_enterprise_reference' || args.category !== 'domestic' ? 'forecast' : 'reference',
     value: reference.amountMinor / 100, currency: reference.currency, source: (defaultProfile?'system_default:':'')+(reference.sourceKind || 'pending'),
-    version: reference.version + ':' + role+(defaultProfile?':system-default-TAM-cabin':''), reason: (defaultProfile?'Padrão de cálculo LATAM Brasil/comissários; vínculo individual não confirmado. ':'')+reference.reason, reference };
+    version: reference.version + ':' + role+(defaultProfile?':system-default-TAM-'+role:''), reason: (defaultProfile?'Padrão de cálculo LATAM Brasil/'+(role==='pilot'?'pilotos':'comissários')+'; vínculo individual não confirmado. ':'')+reference.reason, reference };
 }
 
 /** Reference-only subtotal. Never substitute this for an enterprise forecast total. */
@@ -109,7 +111,7 @@ export function resolveLatamCabinAllowanceJourney<T extends { rateKey: string | 
   const preset=selection?.state==='missing'&&context.history?.events.length===0&&args.roster?financialPresetScope(args.roster,context):null;
   const defaultProfile=preset?.basis==='system_default'&&preset.allowsMonth(args.date.slice(0,7))?preset:null;
   if (selection?.state !== 'applicable'&&!defaultProfile) return pending('contexto financeiro LATAM não confirmado para esta conta/data.');
-  if (selection?.state==='applicable'&&selection.event.role !== 'cabin') return geography; // No extrapolation to pilots/other regimes.
+  if ((selection?.state==='applicable'?selection.event.role:defaultProfile?.role) !== 'cabin') return geography; // No extrapolation to pilots/other regimes.
   const base = String(args.base || '').trim().toUpperCase();
   if (args.classify(base, base, {}).rateKey !== 'domestic') return pending('base nacional não comprovada.');
   const start = (event: any) => Date.parse(event.canonical?.startDateTime || '');

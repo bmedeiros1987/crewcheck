@@ -18,7 +18,7 @@ public class CrewCheckNotificationReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null) return;
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
-        if (intent == null || !NotificationTiming.shouldAttempt(intent.getLongExtra("scheduledAt", 0L), System.currentTimeMillis(), true)) return;
+        if (intent == null || !NotificationTiming.shouldRemind(intent.getLongExtra("scheduledAt", 0L), System.currentTimeMillis())) return;
         synchronized (NotificationLedger.LOCK) {
             if (!new NotificationLedgerAndroid(context).ledger().claim(intent.getStringExtra("notificationKey"), intent.getStringExtra("notificationEpoch"), intent.getLongExtra("scheduledAt", 0L))) return;
             ensureChannel(context);
@@ -26,6 +26,11 @@ public class CrewCheckNotificationReceiver extends BroadcastReceiver {
             String body = intent == null ? "" : intent.getStringExtra("body");
             if (title == null || title.trim().isEmpty()) title = "CrewCheck";
             if (body == null) body = "";
+            long scheduledAt = intent.getLongExtra("scheduledAt", 0L);
+            if (NotificationTiming.late(scheduledAt, System.currentTimeMillis())) {
+                String planned = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT).format(new java.util.Date(scheduledAt));
+                body = "Aviso atrasado, previsto para " + planned + ". " + body;
+            }
             Intent open = new Intent(context, MainActivity.class);
             open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pi = PendingIntent.getActivity(context, 10837, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

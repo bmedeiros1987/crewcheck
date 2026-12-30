@@ -17,7 +17,11 @@ assert.match(labels, /CrewCheck Flight Deck/, 'face name must match the premium 
 // Clock must remain the visual hero.
 assert.match(face, /size="88" weight="BOLD"[^>]*color="#FFFFFFFF"/, 'active clock must dominate the face');
 assert.match(face, /size="80" weight="THIN"[^>]*color="#FFDDE3EC"/, 'ambient clock must stay restrained');
-assert.match(face, /format="EEE dd MMM"/, 'date must remain directly readable');
+assert.match(
+  face,
+  /<Template>%s %s %s\s*<Parameter expression="\[DAY_OF_WEEK_S\]" \/>\s*<Parameter expression="\[DAY_Z\]" \/>\s*<Parameter expression="\[MONTH_S\]" \/>\s*<\/Template>/,
+  'date must show abbreviated weekday, zero-padded day and abbreviated month',
+);
 
 // Preserve the installed complication contract while adding one genuinely useful free glance.
 for (const provider of [
