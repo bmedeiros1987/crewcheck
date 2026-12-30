@@ -12,11 +12,13 @@ const server=http.createServer((req,res)=>{
 });
 const off=date=>({date,dayOfWeek:'SYN',type:'DO',pairingCode:'DO',dutyReport:null,dutyDebrief:null,legs:[],dutyHours:0,flyingHours:0,isNextDay:false,hotel:null,base:'BSB',rawText:'SYNTHETIC ONLY'});
 const leg=(flightNumber,origin,destination,departureTime,arrivalTime)=>({flightNumber,origin,destination,departureTime,arrivalTime,workType:'OP',aircraftType:'320'});
-const work={type:'VOO',dutyReport:'07:00',dutyDebrief:'13:15',dutyHours:6.25};
+// The absence comparison needs a proven starting key with a published APZ: a
+// synthetic flight-number-only label would correctly leave breakfast pending.
+const work={type:'VOO',dutyReport:'07:00',dutyDebrief:'13:15',dutyReportSource:'published',dutyDebriefSource:'published',dutyHours:6.25};
 const month=changes=>({crewName:'SYNTHETIC QA',crewId:'900001',base:'BSB',rank:'CC',airline:'LA',month:12,year:2026,rawText:'SYNTHETIC — NO REAL ROSTER',days:Array.from({length:31},(_,i)=>({...off(String(i+1).padStart(2,'0')+'/12/2026'),...changes[i+1]}))});
 const two=(a,b)=>[leg(a,'BSB','GRU','08:00','09:45'),leg(b,'GRU','BSB','11:00','12:45')];
-const published=month({8:{...work,pairingCode:'SYN1',legs:two('LA9001','LA9002')},10:{...work,pairingCode:'SYN2',legs:two('LA9003','LA9004')},14:{...work,pairingCode:'SYN3',legs:two('LA9005','LA9006')}});
-const executed=month({8:{type:'OTHER',pairingCode:'DM'},14:{...work,pairingCode:'SYN3',legs:two('LA9005','LA9006')}});
+const published=month({8:{...work,pairingCode:'LA9001/081226/SYN-P',legs:two('LA9001','LA9002')},10:{...work,pairingCode:'LA9003/101226/SYN-P',legs:two('LA9003','LA9004')},14:{...work,pairingCode:'LA9005/141226/SYN-P',legs:two('LA9005','LA9006')}});
+const executed=month({8:{type:'OTHER',pairingCode:'DM'},14:{...work,pairingCode:'LA9005/141226/SYN-P',legs:two('LA9005','LA9006')}});
 function seed({theme,roster}){
  const NativeDate=Date,instant=Date.parse('2026-12-25T15:00:00Z');
  globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[instant]));}static now(){return instant;}};
@@ -46,7 +48,7 @@ function seed({theme,roster}){
   assert.equal(await block('08/12').locator('select').inputValue(),'medical');assert.equal(await block('10/12').locator('select').inputValue(),'company');
   assert.equal(await block('10/12').locator('dl').count(),0,'a company change is not a loss of the crew member');
   const variable=await value('08/12','Parte variável');assert.match(variable,/^-/);assert(money(variable)>0);
-  assert.match(await value('08/12','Diárias'),/^-/);
+  const allowances=await value('08/12','Diárias');assert.match(allowances,/^-/);assert.equal(money(allowances),143.49,'missing day loses the known 114.79 lunch plus 28.70 breakfast, not an ambiguous figure');
   await block('10/12').locator('select').selectOption('missed');
   assert.equal(money(await value('10/12','Desconto do fixo')),100,'1/30 of the fixed pay given');assert.equal(money(await value('10/12','Parte variável')),money(variable),'same flights, same difference');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no horizontal overflow');

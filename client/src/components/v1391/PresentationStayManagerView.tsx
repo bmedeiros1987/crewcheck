@@ -1,3 +1,4 @@
+import { stayDateCovered, stayIdentityMatches } from '@/lib/stayRosterWindow';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { loadStayEditor, persistStayEditor, persistConfirmedStayCancellation, persistStayDisplayPreference, stayEditorAccount } from '@/lib/stayEditorStore';
 import { preparedStayAlarmAdapter } from '../../lib/stayAlarmHost';
@@ -83,7 +84,7 @@ function labelDate(date: Date) {
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date);
 }
 
-export default function PresentationStayManagerView({ events, initialStayId, initialFocus, embedded = false }: { events: RosterEvent[]; initialStayId?: string; initialFocus?: 'time-zone' | 'emergency-sharing'; embedded?: boolean }) {
+export default function PresentationStayManagerView({ events, initialStayId, initialFocus, knownStayDates, alarmInventory = events, embedded = false }: { events: RosterEvent[]; knownStayDates?: ReadonlySet<string>; alarmInventory?: RosterEvent[]; initialStayId?: string; initialFocus?: 'time-zone' | 'emergency-sharing'; embedded?: boolean }) {
   const renderToken = getToken(), renderAccount = stayEditorAccount();
   const editorSessionCurrent = () => Boolean(renderToken && renderAccount)
     && renderToken === getToken() && renderAccount === stayEditorAccount();
@@ -164,6 +165,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   const [busy, setBusy] = useState(false);
   const selectedMatches = operational.filter(event => event.id === selectedId);
   const selected = selectedMatches.length === 1 ? selectedMatches[0] : null;
+  const nativeSelection = Boolean(selected && stayDateCovered(selected.id, knownStayDates) && stayIdentityMatches(selected, alarmInventory));
   useLayoutEffect(() => {
     // A pending reply issued for the previous selection cannot enable this one.
     const host = nativeHost.current;
@@ -303,10 +305,12 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     } catch { toast.error('Não foi possível salvar a preferência de exibição.'); }
   }
 
+  // Opening, hydrating or remounting a saved stay is not an edit and must keep its
+  // durable alarm authority; only inputs the user changed (dirty) revoke it.
   // Read both flags before the next input can mark a saved stay dirty or clear
   // the draft restoration marker. Typing a room must keep the existing alarm.
   useLayoutEffect(() => {
-    if (dirty.current && !restoringDraft.current && editorSessionCurrent()) void nativeHost.current?.invalidate();
+    if (dirty.current && nativeSelection && !restoringDraft.current && editorSessionCurrent()) void nativeHost.current?.invalidate();
   }, [apzDate, draft.presentationTime, apzEpoch, apzConfirmed, hotelTimeZone, alarmChoice, defaultLead, defaultWithoutBreakfast, breakfastPlan, draft.hotelName]);
   // Consume only the restored render. Later edits to time or zone must revoke
   // even when they leave the draft object itself untouched.
@@ -318,27 +322,32 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   // occurrence changed, or that vanished while its APZ date is still current and its
   // alarm was not cancelled. Past occurrences leaving the roster are not changes, and
   // an empty roster is unknown inventory, never evidence of removal.
-  const stayCanonical = useMemo(() => new Map(events.filter(event => event.kind === 'stay').map(event => [event.id, { signature: stayEventSignature(event), end: eventEnd(event).getTime() }])), [events]);
+  const stayCanonical = useMemo(() => new Map(alarmInventory.filter(event => event.kind === 'stay' && stayDateCovered(event.id, knownStayDates)).map(event => [event.id, { signature: stayEventSignature(event), end: eventEnd(event).getTime() }])), [alarmInventory, knownStayDates]);
   const canonicalRoster = useMemo(() => JSON.stringify([...stayCanonical.values()].map(stay => stay.signature).sort()), [stayCanonical]);
   const seenStays = useRef<Map<string, { signature: string; end: number }> | null>(null);
+  const seenStayAccount = useRef(renderAccount);
   useEffect(() => {
-    if (!events.length || !editorSessionCurrent()) return;
+    if (!alarmInventory.length || !editorSessionCurrent()) return;
+    if (seenStayAccount.current !== renderAccount) { seenStays.current = null; seenStayAccount.current = renderAccount; }
+    if (knownStayDates && !knownStayDates.size) return;
     const now = Date.now(), current = stayCanonical, previous = seenStays.current;
-    seenStays.current = current;
+    // Pending/out-of-scope dates do not erase previously observed authority.
+    seenStays.current = new Map([...(previous || new Map()).entries()].filter(([id]) => !stayDateCovered(id, knownStayDates)).concat([...current]));
     const stillCurrent = (end: number) => !Number.isFinite(end) || end >= now - 86400000;
     const rosterChanged = previous !== null && [...previous].some(([id, before]) => {
+      if (!stayDateCovered(id, knownStayDates)) return false;
       const after = current.get(id);
-      return after ? after.signature !== before.signature : stillCurrent(before.end);
+      return after ? after.signature !== before.signature : stayDateCovered(id, knownStayDates) && stillCurrent(before.end);
     });
     const recentDay = new Date(now - 86400000).toISOString().slice(0, 10);
     const savedChanged = Object.entries(loadStayEditor().stays || {}).some(([id, record]: [string, any]) => {
-      if (typeof record?.signature !== 'string') return false;
+      if (typeof record?.signature !== 'string' || !stayDateCovered(id, knownStayDates)) return false;
       const after = current.get(id);
       if (after) return after.signature !== record.signature;
-      return record.alarmState !== 'cancelled' && typeof record.apzDate === 'string' && record.apzDate >= recentDay;
+      return stayDateCovered(id, knownStayDates) && record.alarmState !== 'cancelled' && typeof record.apzDate === 'string' && record.apzDate >= recentDay;
     });
     if (rosterChanged || savedChanged) invalidateDurableAlarms();
-  }, [canonicalRoster]);
+  }, [canonicalRoster, knownStayDates, renderAccount]);
 
   function chooseHotel(hotel: (typeof CREW_HOTEL_CATALOG)[number]) {
     dirty.current = true;
@@ -405,6 +414,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     catch (error) { toast.error(error instanceof Error ? error.message : 'Não foi possível salvar o padrão.'); }
   }
   async function cancelStayAlarm() {
+    if (!nativeSelection) return toast.info('Despertador disponível somente na programação da escala ativa.');
     if (cancelling) return;
     const session = editSession.current;
     setCancelling(true);
@@ -476,10 +486,15 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   async function saveStay() {
     if (!selected || owner.current !== getToken() || !editorSessionCurrent()) return toast.info('Selecione a programação nesta conta.');
     if (selected.kind === 'stay') {
+      // persistStayEditor emits an account-wide authority invalidation. A
+      // history-only card can save local planning today (host OFF), but may
+      // never trigger that lifecycle in an enabled native test/future build.
+      if (!nativeSelection && nativeHost.current) return toast.info('Pernoite disponível para planejamento. Aguarde a escala ativa confirmada para salvar neste aparelho com despertador.');
       try { saveLocalStay(); toast.success('Pernoite e preferências salvos para sua conta neste aparelho. Despertador não programado.'); }
       catch (error) { toast.error(error instanceof Error ? error.message : 'Não foi possível salvar.'); }
       return;
     }
+    if (!stayIdentityMatches(selected, alarmInventory)) return toast.info('Esta programação ainda não integra a escala ativa.');
     const session = editSession.current, token = getToken();
     if (!draft.hotelName.trim()) return toast.info('Informe o hotel ou use o endereço de casa para descanso na base.');
     setBusy(true);
@@ -541,7 +556,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     </section>
     <section className="cc139-card">
       <h2>Programação a editar</h2><p>As alterações são privadas, salvas para sua conta neste aparelho. Não são sincronizadas ou compartilhadas automaticamente.</p>
-      {selected?.kind === 'stay' && <p role="status">{stayDisplay.label(selected.id)}</p>}
+      {selected?.kind === 'stay' && <p role="status">{stayDisplay.label(selected.id)}</p>}{selected?.kind === 'stay' && !nativeSelection && <p role="status">Planejamento de pernoite · despertador somente na escala ativa confirmada.</p>}
       <div className="cc139-form" onChange={event => {
         // Navigation can bubble while the prior stay is still hydrating.
         if (event.target !== programPicker.current) {
@@ -573,13 +588,14 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
       {selected?.kind === 'stay' && apzConfirmed && apzEpoch === null && validTimeZone(hotelTimeZone) && <p role="alert">Data ou hora local inválida, inexistente ou duplicada por mudança de horário (DST). Confira a fonte; nenhuma ocorrência foi escolhida automaticamente.</p>}
       {selected?.kind === 'stay' && <StayScreenshotReview key={screenshotContext} targetLabel={stayDisplay.label(selected.id)} currentValues={screenshotValues} isCurrent={() => Boolean(selected && owner.current === getToken() && editorSessionCurrent())} onApply={applyScreenshot}/>}
       {selected?.kind === 'stay' && screenshotImport && <p>Origem de campos: print revisado por você, não autenticado pelo MyCrewCare. <button type="button" onClick={removeScreenshot}>Remover campos importados do print</button></p>}
-      <div className="cc139-actions"><button className="primary" onClick={saveStay} disabled={busy || !selected}><Save/> Salvar alterações do pernoite</button><details><summary>Mais opções da edição</summary><button type="button" onClick={() => setManual(true)}><Building2/> Hotel de contingência / manual</button><button type="button" onClick={discardEdits} disabled={!selected}>Descartar edição deste pernoite</button>{selected?.kind === 'stay' && <button type="button" onClick={cancelStayAlarm} disabled={cancelling}>Cancelar despertador deste pernoite</button>}</details></div>
+      <div className="cc139-actions"><button className="primary" onClick={saveStay} disabled={busy || !selected}><Save/> Salvar alterações do pernoite</button><details><summary>Mais opções da edição</summary><button type="button" onClick={() => setManual(true)}><Building2/> Hotel de contingência / manual</button><button type="button" onClick={discardEdits} disabled={!selected}>Descartar edição deste pernoite</button>{selected?.kind === 'stay' && nativeSelection && <button type="button" onClick={cancelStayAlarm} disabled={cancelling}>Cancelar despertador deste pernoite</button>}</details></div>
     </section>
-    {nativeHost.current && (!hostReady || nativePermission === 'unknown') && <button type="button" onClick={() => { void nativeHost.current.authenticate(); }}>Validar sessão deste aparelho</button>}
+    {nativeSelection && nativeHost.current && (!hostReady || nativePermission === 'unknown') && <button type="button" onClick={() => { void nativeHost.current.authenticate(); }}>Validar sessão deste aparelho</button>}
     {selected?.kind === 'stay' && <><div id="cc-stay-timezone-preference"><EventTimeZonePreference value={displayPreference} onChange={saveDisplayPreference} localZone={hotelTimeZone} baseZone={baseTimeZone(getStoredUser()?.base)} instant={zoneReferenceInstant}/></div><StayHotelAlarmPreview eventId={selected.id} hotelApzIso={apzEpoch === null ? '' : new Date(apzEpoch).toISOString()} displayTimeZone={displayZone.zone || null}
       timeZone={hotelTimeZone} choice={alarmChoice} defaultLeadMinutes={defaultLead} defaultWithoutBreakfastMinutes={defaultWithoutBreakfast}
-      breakfastPlan={breakfastPlan} onBreakfastPlan={value => { dirty.current = true; void nativeHost.current?.invalidate(); setBreakfastPlan(value); }} onChoice={choice => { dirty.current = true; void nativeHost.current?.invalidate(); setAlarmChoice(choice); }}
-      nativeTestReady={hostReady} nativePermission={nativePermission} cancelling={cancelling} cancelled={alarmCancelled} onProgram={async (alarmAt: string, hotelReportAt: string) => {
+      breakfastPlan={breakfastPlan} onBreakfastPlan={value => { dirty.current = true; if (nativeSelection) void nativeHost.current?.invalidate(); setBreakfastPlan(value); }} onChoice={choice => { dirty.current = true; if (nativeSelection) void nativeHost.current?.invalidate(); setAlarmChoice(choice); }}
+      nativeTestReady={hostReady && nativeSelection} nativePermission={nativePermission} cancelling={cancelling} cancelled={alarmCancelled} onProgram={async (alarmAt: string, hotelReportAt: string) => {
+        if (!nativeSelection) return toast.info('Despertador disponível somente na programação da escala ativa.');
         if (!editorSessionCurrent()) return toast.info('A conta mudou. Reabra este pernoite.');
         if (nativeHost.current?.cancelPending?.({ accountId: stayEditorAccount(), eventId: selected.id }))
           return toast.info('O cancelamento deste pernoite ainda está em andamento. Aguarde a confirmação.');

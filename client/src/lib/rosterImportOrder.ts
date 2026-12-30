@@ -58,7 +58,7 @@ const EMPTY = -1;
 // Only a proven generated calendar spacer (including a server-sanitized copy
 // retaining its marker) is not a published change. It may keep a date visible only when no source proves
 // a real activity for that date.
-function emptyDisplayDay(day: RosterDay): boolean {
+export function emptyDisplayDay(day: RosterDay): boolean {
   const raw = String(day.rawText || '').trim();
   return value(day.type) === 'OTHER' && !value(day.pairingCode)
     && Array.isArray(day.legs) && !day.legs.length && (day.dutyHours == null || day.dutyHours === 0) && (day.flyingHours == null || day.flyingHours === 0) && !day.isNextDay && !day.dutyReport && !day.dutyDebrief && !day.hotel

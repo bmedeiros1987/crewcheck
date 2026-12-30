@@ -1,6 +1,8 @@
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue } from './financialIntervalEvidence';
 import { financialJourneyGroupKey } from './financialJourneyGrouping';
-import { rosterOperationalIso } from './compensationPolicy';
+import { mealWindowOccurrences, rosterOperationalIso } from './compensationPolicy';
+import { resolveCrewFunction, readStoredProfileFunction, inferCrewRole } from './actRules';
+import type { CrewRoster } from './pdfParser';
 import { roundCurrencyAmount } from './financialAmounts';
 import { financialActAt, type FinancialActSnapshot } from './financialActApplicability';
 import {financialPresetScope} from './payrollProjectionPeriods';
@@ -204,6 +206,65 @@ export function resolveLatamCabinAllowanceJourney<T extends { rateKey: string | 
     return { ...domestic, reason: source + 'Bate-volta na mesma jornada/data BRT, com retorno à base e sem pernoite comprovado; categoria nacional para esta previsão.' };
   }
   return pending('pernoite internacional não comprovado; mudança de dia, hotel ou intervalo inferido não bastam.');
+}
+
+/** The operational criterion is independent of tariff/ACT eligibility. Use the
+ * existing positive LATAM cabin publication scope, with pilot/profile vetoes;
+ * a missing/expired declaration cannot make an owned rate revive the old rule. */
+export function latamCabinBreakfastStartOnly(args: {
+  roster: { airline?: string; rank?: string; base?: string }; date: string; context: FinancialActSnapshot;
+  classify: (origin: string, destination: string, overrides: any) => { rateKey: string | null };
+}): boolean {
+  const { roster, context, date } = args;
+  if (!validAllowanceDay(date) || !['LA','TAM','LATAM'].includes(String(roster.airline || '').trim().toUpperCase())) return false;
+  const base = String(roster.base || '').trim().toUpperCase();
+  if (!base || args.classify(base, base, {}).rateKey !== 'domestic') return false;
+  const publication = resolveCrewFunction(roster.rank);
+  if (publication.role !== 'cabin' || publication.confidence !== 'alta'
+    || resolveCrewFunction(readStoredProfileFunction()).role === 'pilot'
+    || inferCrewRole(roster as CrewRoster).role === 'pilot') return false;
+  if (!context.ownerId || !context.session || !context.isCurrent()) return false;
+  const selection = context.history && context.ownerId === context.history.ownerId && context.isCurrent()
+    ? financialActAt(context.history,date) : null;
+  return !(selection?.event?.active && selection.event.role === 'pilot');
+}
+
+/** A journey's APZ proves a duty boundary, not the beginning of its multi-day
+ * pairing. The prepared official Roster Report reader preserves a literal
+ * `LA1234/DDMMYY/ EQUIPMENT-P` across offsets; AIMS/ticket fallback is commonly
+ * just a flight number. Do not manufacture an identity from that fallback. */
+export function latamCabinBreakfastKeyStart(args: { event: any; start: Date; kind: 'flight' | 'reserve' }): 'outside_window' | 'start' | 'continuation' | 'unknown' {
+  const { event, start, kind } = args;
+  const iso = rosterOperationalIso(start);
+  if (!iso || !mealWindowOccurrences(start,start,'breakfast','roster_brt').length) return 'outside_window';
+  const canon=event.canonical, day=canon?.publishedDay || event.day || {};
+  if (canon?.showPresentation === false || canon?.journeyBoundary === null) return 'continuation';
+  const evidence=day.publishedClockEvidence || day;
+  // Normalization keeps multiple source records; its chosen label cannot mint
+  // pairing certainty when they disagree or were merged from unknown sources.
+  if ((evidence.records || [evidence]).length !== 1) return 'unknown';
+  const code=String(day.pairingCode || '').trim().toUpperCase();
+  if (event.day?.pairingCode && String(event.day.pairingCode).trim().toUpperCase() !== code) return 'unknown';
+  const match=/^(LA\d{3,4}|ASB|RES|RESERVA|RSV)[-/](\d{2})(\d{2})(\d{2})\/\s*([A-Z0-9][A-Z0-9-]{0,40})$/.exec(code);
+  if (!match) return 'unknown';
+  const [, initialFlight, dd, mm, yy]=match, keyDate=`20${yy}-${mm}-${dd}`;
+  if (!validAllowanceDay(keyDate)) return 'unknown';
+  if (kind==='flight' ? !initialFlight.startsWith('LA') : !/^(ASB|RES|RESERVA|RSV)$/.test(initialFlight)) return 'unknown';
+  if (keyDate < iso) return 'continuation';
+  if (keyDate !== iso || /^\s*<==/.test(String(day.rawText || ''))) return 'unknown';
+  if (canon?.showPresentation !== true || !canon.journeyBoundary) return 'unknown';
+  if (kind==='flight') {
+    const flight=String(event.flightNumber || canon.leg?.flightNumber || '').trim().toUpperCase();
+    if (canon.kind==='flight' && Number.isInteger(canon.legIndex) && canon.legIndex>0
+      && String(day.legs?.[0]?.flightNumber || '').trim().toUpperCase()===initialFlight
+      && String(day.legs?.[canon.legIndex]?.flightNumber || '').trim().toUpperCase()===flight) return 'continuation';
+    if (canon.kind !== 'flight' || canon.legIndex !== 0 || flight !== initialFlight) return 'unknown';
+    if (day.legs?.length && String(day.legs[0]?.flightNumber || '').trim().toUpperCase() !== initialFlight) return 'unknown';
+    const leg=evidence.legs?.[0] || canon.leg;
+    const explicitLegReport=/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(leg?.presentationTime || '')) && leg.presentationTime !== leg.departureTime;
+    if (evidence.dutyReportSource!=='published' && !explicitLegReport) return 'unknown';
+  } else if (canon.kind !== 'duty' || !/^(ASB|RES|RESERVA|RSV)$/.test(String(day.type || '').trim().toUpperCase()) || evidence.dutyReportSource!=='published') return 'unknown';
+  return 'start';
 }
 
 /** Observed company statement + user confirmation, not a universal duty rule.
