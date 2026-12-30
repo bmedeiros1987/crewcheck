@@ -1,3 +1,4 @@
+import { stayAlarmIdentity } from './stay-alarm-adapter.mjs';
 import { createAndroidStayAlarmAdapter } from './stay-alarm-android.mjs';
 
 /** Prepared WebMessage transport. Caller supplies candidate auth only; native
@@ -8,6 +9,10 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
   let generation=0,sequence=0,adapter=null,session=null,leaseTimer=null,permission=false;
   let activeScope=null,inactiveScope=null;
   const scopes=new Map();
+  // A cancellation outlives the editor that asked for it. Until it settles, no
+  // other caller may queue a new alarm for the same stay behind it.
+  const cancelling=new Map();
+  const settle=key=>{const left=cancelling.get(key)-1;if(left>0)cancelling.set(key,left);else cancelling.delete(key);};
   const jobs=scope=>{const id=JSON.stringify([scope.account,scope.epoch]);if(!scopes.has(id))scopes.set(id,{account:scope.account,epoch:scope.epoch,keys:new Set()});return scopes.get(id).keys;};
   const belongs=(key,scope)=>{try{const parts=key.split(':');return parts.length===3&&parts[0]==='stay-hotel-apz'&&decodeURIComponent(parts[1])===scope.account&&Boolean(decodeURIComponent(parts[2]));}catch{return false;}};
   const pending=new Map();
@@ -61,6 +66,7 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
     async replace(input){const current=adapter,scope=activeScope;
       if(!current||!scope)return {state:'not-programmed',reason:'native-host-unavailable',key:input.key};
       if(!belongs(input.key,scope))return {state:'not-programmed',reason:'owner-epoch-mismatch',key:input.key};
+      if(cancelling.has(input.key))return {state:'not-programmed',reason:'cancellation-pending',key:input.key};
       jobs(scope).add(input.key);return current.replace(input);
     },
     async cancel(input){const current=adapter,scope=activeScope;
@@ -68,7 +74,9 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
       if(!belongs(input.key,scope))return {state:'unknown',reason:'owner-epoch-mismatch',key:input.key};
       const before=scope.cancelWrites.get(input.key);
       jobs(scope).add(input.key);
-      const result=await current.cancel(input);
+      cancelling.set(input.key,(cancelling.get(input.key)||0)+1);
+      let result;
+      try{result=await current.cancel(input);}finally{settle(input.key);}
       if(result.state==='cancelled'&&result.key===input.key)jobs(scope).delete(input.key);
       else {
         // A renewal or suspension can interrupt a read-only inspect. Do not
@@ -112,6 +120,7 @@ export function createStayHostRuntime({port,readAccount,readToken,onState=()=>{}
       // by revokeScope. Revalidation uses the existing explicit UI action.
       return revokeScope(scope);
     },
+    cancelPending:({accountId,eventId})=>Boolean(accountId&&eventId)&&cancelling.has(stayAlarmIdentity(accountId,eventId)),
     uncertainKeys:()=>[...scopes.values()].flatMap(scope=>[...scope.keys]),
     uncertainJobs:()=>[...scopes.values()].flatMap(scope=>[...scope.keys].map(key=>({key,account:scope.account,epoch:scope.epoch}))),
     permission:()=>permission,close(){void suspend();port.removeEventListener('message',listener);},ready:()=>Boolean(adapter),session:()=>session};
