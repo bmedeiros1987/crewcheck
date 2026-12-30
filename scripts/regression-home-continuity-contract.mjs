@@ -57,7 +57,7 @@ assert.throws(()=>repairRosterDeparture(''), /anchor missing/);
 console.log('HOME continuity: narrow repair, fail-closed anchors and repeat stability PASS');
 
 // December → January, no switching the active roster, no duplicate fetch.
-const stayFixture = old + '\nfunction HotelsView({ events }: { events: ZeroLeg[] }) {\n  const stayDisplay = orderStayDisplay(events.filter((event) => event.kind === \'stay\' || event.hotel),stayNow);\n    const current = event ? savedFor(event) : null;\n    const current = selectedEvent ? savedFor(selectedEvent) : null;\n  function openStaySurface(event: ZeroLeg, targetView: \'wakeup\' | \'concierge\') {\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
+const stayFixture = old + '\nfunction HotelsView({ events }: { events: ZeroLeg[] }) {\n  const stayDisplay = orderStayDisplay(events.filter((event) => event.kind === \'stay\' || event.hotel),stayNow);\n    const current = event ? savedFor(event) : null;\n    const current = selectedEvent ? savedFor(selectedEvent) : null;\n  function openStaySurface(event: ZeroLeg, targetView: \'wakeup\' | \'concierge\') {\n  async function loadCompanions(event: ZeroLeg) {\n<HotelsView events={events}/>\n<PresentationStayManagerView events={events} embedded/>';
 const stayFixed = repairStayWindow(stayFixture);
 assert.equal(repairStayWindow(stayFixed), stayFixed);
 assert.equal(repairStayWindow(stayFixture.replace('events={events} embedded/>','events={events}/>')), stayFixed);
@@ -65,16 +65,18 @@ assert.throws(() => repairStayWindow(stayFixture.replace('<HotelsView events={ev
 assert.throws(() => repairStayWindow(stayFixture + '\n<HotelsView events={events}/>'), /anchor missing/);
 if (home.includes(fence)) {
   assert.equal(repairStayWindow(home), home);
-  assert.match(home, /event.kind === 'stay' \|\| \(event.hotel && stayIdentityMatches\(event, activeEvents\)\)/);
+  assert.match(home, /hotelPlanningEligible\(event, activeEvents\)/);
+  assert.match(home, /if \(event.canonical\?\.kind === 'journey-rest'\) return null;/);
+  assert.match(home, /Planejamento privado; não consulta colegas/);
   assert.match(home, /selectedEvent.kind === 'stay' \|\| !stayIdentityMatches\(selectedEvent, activeEvents\)/);
   assert.match(home, /<HotelsView events=\{stayWindow.events\} activeEvents=\{events\}\/>/);
   assert.match(home, /<PresentationStayManagerView events=\{stayWindow.events\} knownStayDates=\{stayWindow.knownDates\} alarmInventory=\{events\} embedded\/>/);
 }
 const compiled = await build({
-  stdin: { contents: "export * from './client/src/lib/stayRosterWindow.ts'; export { markReconciledRosterWindow, resolveRosterDays } from './client/src/lib/rosterImportOrder.ts';", resolveDir: process.cwd() },
+  stdin: { contents: "export * from './client/src/lib/stayRosterWindow.ts'; export * from './client/src/lib/stayDisplayOrder.ts'; export { markReconciledRosterWindow, resolveRosterDays } from './client/src/lib/rosterImportOrder.ts';", resolveDir: process.cwd() },
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
-const { stayRosterWindow, stayDateCovered, markReconciledRosterWindow, resolveRosterDays } =
+const { stayRosterWindow, stayDateCovered, stayIdentityMatches, projectHotelPlanning, hotelPlanningEligible, orderStayDisplay, markReconciledRosterWindow, resolveRosterDays } =
   await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 const row = (date, pairingCode, extra = {}) => ({ date, type: 'LAYOVER', pairingCode, legs: [], ...extra });
 const dec = row('27/12/2026', 'DEC');
@@ -127,3 +129,40 @@ assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asStay(activ
 assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asStay(activeOther,'BSB'),asStay(activeOther,'BSB')],[asStay(displayOther,'BSB'),asStay(displayOther,'BSB')]).knownDates.has('2026-12-27'),false,'duplicate occurrence is ambiguous');
 assert.equal(stayRosterWindow(activeOtherRoster,displayOtherRoster,[asDuty(activeOther)],[asDuty(displayOther)]).knownDates.has('2026-12-27'),true,'proved active removal is still detectable');
 console.log('Canonical stay inventory proof: duty/stay, airport, hotel, duplicate and genuine removal PASS');
+
+// A long away interval is available for local hotel planning, never canonical
+// stay/alarms. Same-airport consecutive dates are distinct, base rest stays out.
+const inferredDay = (date) => row(date,'JOURNEY-REST',{type:'OTHER'});
+const interval = (date, station, away=true, proved=true) => {
+  const startDateTime=date+'T11:00:00Z',endDateTime=date+'T23:30:00Z';
+  return {id:`journey-rest|${startDateTime}|${station}`,day:inferredDay(date),kind:'journey-rest',origin:station,destination:station,hotel:'',presentation:'',canonical:{kind:'journey-rest',startDateTime,endDateTime,awayFromBase:away,...(proved?{restMinutes:750}:{})}};
+};
+const a=interval('2027-01-10','GRU'),b=interval('2027-01-11','GRU'),unknown=interval('2027-01-24','MAO',true,false),baseRest=interval('2027-01-12','BSB',false);
+const explicitBase={...asStay(row('12/01/2027','PERNOITE'),'BSB'),canonical:{startDateTime:'2027-01-12T10:00:00Z',endDateTime:'2027-01-12T23:00:00Z'}};
+const baseMarker={...explicitBase,id:'12/01/2027|stay|BASE',day:row('12/01/2027','DESCANSO BASE ENTRE JORNADAS',{type:'DESCANSO_BASE_CONTINUIDADE',continuityInferred:true,continuityAtBase:true}),hotel:''};
+const original=[a,b,unknown,baseRest,baseMarker,explicitBase];
+const snapshot=JSON.stringify(original),planning=projectHotelPlanning(original);
+assert.equal(JSON.stringify(original),snapshot);
+assert.equal(planning.filter(e=>e.kind==='stay').length,5);
+for (const [index,source] of [[0,a],[1,b],[2,unknown]]) {
+  assert.equal(planning[index].id,source.id);
+  assert.equal(planning[index].canonical,source.canonical);
+  assert.equal(planning[index].presentation,'');
+  assert.equal(stayIdentityMatches(planning[index],original),false,'derived hotel card cannot authorize operational or native actions');
+  assert.equal(stayDateCovered(planning[index].id,new Set(['2027-01-10','2027-01-11','2027-01-24'])),false);
+  assert.equal(hotelPlanningEligible(planning[index],original),true);
+}
+assert.notEqual(planning[0].id,planning[1].id);
+assert.equal(hotelPlanningEligible(baseMarker,original),false);
+assert.equal(hotelPlanningEligible(explicitBase,original),true,'explicit hotel at the base is still a hotel');
+assert.equal(planning[3],baseRest);
+assert.equal(hotelPlanningEligible(baseRest,original),false);
+const ordered=orderStayDisplay(planning.filter(e=>hotelPlanningEligible(e,original)),Date.parse('2027-01-01T09:00:00Z'));
+assert.match(ordered.label(a.id),/Pernoite provável/);
+assert.match(ordered.label(unknown.id),/intervalo a confirmar/);
+const overlap={...explicitBase,id:'overlap',origin:'GRU',destination:'GRU',canonical:{startDateTime:a.canonical.startDateTime,endDateTime:a.canonical.endDateTime}};
+assert.equal(projectHotelPlanning([a,overlap])[0],a,'explicit overlapping stay prevents a duplicate inferred hotel');
+assert.equal(projectHotelPlanning([a,a])[0],a,'ambiguous occurrence ID cannot be projected');
+assert.equal(projectHotelPlanning([{...a,canonical:{...a.canonical,awayFromBase:undefined}}])[0].kind,'journey-rest');
+assert.equal(projectHotelPlanning([{...a,canonical:{...a.canonical,endDateTime:a.canonical.startDateTime}}])[0].kind,'journey-rest');
+console.log('Hotel planning-only: away proof, distinct occurrences, base exclusion, bounded/ambiguous protection PASS');
