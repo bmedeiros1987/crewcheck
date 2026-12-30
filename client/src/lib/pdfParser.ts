@@ -317,6 +317,7 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
   const crewRecords = parseGenericTripulationRecords(fullText, header.crewName, header.year, header.month, rows);
   const days = applyGenericTripulationRecordsToDays(normalizeCrewRosterReportContinuationDays(rescuedDays, header.month, header.year, header.base), crewRecords, header.crewName);
 
+  const restoredDays = recoverLeadingReportRest(days, rows, header.base);
   return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
@@ -325,13 +326,51 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
     airline: header.airline,
     month: header.month,
     year: header.year,
-    days,
+    days: restoredDays,
     rawText: fullText,
     totals: header.totals,
   }));
 }
 
 
+
+/** A report starting after the first of the month can omit the date on the
+ * preceding rest row, while printing <==, the weekday, and a next-day end.
+ * Recover ONLY the immediate preceding civil date verified by the header,
+ * its weekday, and the next row's explicit date/pairing. No gap is filled. */
+function recoverLeadingReportRest(days: RosterDay[], rows: VisualRow[], base: string): RosterDay[] {
+  // A terminal legend is not a publication. Never recover a row from it.
+  const legendBoundary = rows.findIndex(row => /\bLEGEND\b/i.test(row.text));
+  const publicationRows = legendBoundary < 0 ? rows : rows.slice(0, legendBoundary);
+  const page = publicationRows.filter(row => row.page === 1 && row.text.trim());
+  const headerIndex = page.findIndex(row => /^Roster\s+Report\b/i.test(row.text.trim()));
+  if (headerIndex < 0) return days;
+  const header = /^Roster\s+Report\s+(?:Date\s+)?(\d{2})-([A-Za-z]{3})-(\d{4})\s+to\s+\d{2}-[A-Za-z]{3}-\d{4}\b/i.exec(page[headerIndex].text.trim());
+  if (!header) return days;
+  const months = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  const month = months.indexOf(header[2].toLowerCase());
+  if (month < 0) return days;
+  const start = new Date(Date.UTC(Number(header[3]), month, Number(header[1])));
+  if (start.getUTCMonth() !== month || start.getUTCDate() !== Number(header[1])) return days;
+  const first = page[headerIndex + 1]?.text.trim();
+  const next = page[headerIndex + 2]?.text.trim();
+  if (!first || !next) return days;
+  const rest = /^<==\s+(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+(DO|DOF|DOP|DOPR|DR|OFF|DH|VC)\s+([A-Z]{3})\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\3\s+((?:[01]\d|2[0-3]):[0-5]\d)\(\+1\)(?:\s+00:00){0,2}$/i.exec(first);
+  if (!rest || rest[3].toUpperCase() !== base.toUpperCase() || rest[5] > rest[4]) return days;
+  const previous = new Date(start.getTime() - 86_400_000);
+  const week = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  if (rest[1].toLowerCase() !== week[previous.getUTCDay()].toLowerCase()) return days;
+  const explicit = dateTokenFromReportLine(next, start.getUTCFullYear());
+  if (!explicit || explicit.toLowerCase() !== `${header[1]}-${header[2]}-${header[3]}`.toLowerCase()
+      || !new RegExp(`\\b${week[start.getUTCDay()]}\\b`, 'i').test(next)) return days;
+  const day = createRosterDay(previous.getUTCDate(), previous.getUTCMonth() + 1, previous.getUTCFullYear(), base);
+  // If any actual row already claims this date, do not synthesize a second.
+  if (days.some(item => item.date === day.date)) return days;
+  const code = rest[2].toUpperCase();
+  return [{ ...day, type: code === 'DOF' ? 'DOF' : code === 'DR' ? 'DR' : code === 'OFF' ? 'OFF' : 'DO',
+    pairingCode: code, dutyHours: 0, flyingHours: 0, rawText: first,
+    publishedRestWindow: { start: rest[4], end: `${rest[5]}(+1)` } }, ...days];
+}
 
 function countRosterEvents(days: RosterDay[]): number {
   return (days || []).reduce((sum, day) => sum + Math.max(1, (day.legs || []).length), 0);

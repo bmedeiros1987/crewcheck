@@ -2,6 +2,15 @@ import type { CrewRoster, RosterDay } from './pdfParser';
 import { rosterDisplayIso } from './rosterDisplayDate';
 
 type DisplayDay = RosterDay & { continuityInferred?: boolean };
+// Only the account/crew-fenced display merge can attest that many independent
+// publications were read. JSON imports cannot carry this marker.
+const reconciledWindow = Symbol('reconciled roster display window');
+export function markReconciledRosterWindow(roster: CrewRoster): CrewRoster {
+  return { ...roster, [reconciledWindow]: true } as CrewRoster;
+}
+export function isReconciledRosterWindow(roster: CrewRoster): boolean {
+  return (roster as CrewRoster & { [reconciledWindow]?: boolean })[reconciledWindow] === true;
+}
 
 export type RosterPublication = {
   roster: CrewRoster;
@@ -18,7 +27,8 @@ const value = (input: unknown) => String(input ?? '').trim().toUpperCase();
 export function rosterDayActivity(day: RosterDay): string {
   return JSON.stringify([value(day.type), value(day.pairingCode), value(day.dutyReport), value(day.dutyDebrief),
     (day.legs || []).map((leg) => [value(leg.flightNumber), value(leg.origin), value(leg.destination),
-      value(leg.departureTime), value(leg.arrivalTime), value(leg.workType)])]);
+      value(leg.departureTime), value(leg.arrivalTime), value(leg.workType)]),
+    day.legs?.length ? null : day.publishedRestWindow ? [value(day.publishedRestWindow.start), value(day.publishedRestWindow.end)] : null]);
 }
 
 export const rosterDayKey = (day: RosterDay): string | null => rosterDisplayIso({ day });

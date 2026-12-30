@@ -7,6 +7,7 @@ import type { RosterZoom } from '@/lib/rosterLayoutPreference';
 
 type CalendarRosterEvent = {
   id: string;
+  restContinuation?: { sourceDate: string; start: string; end: string };
   operationalTimeZone?: string;
   kind?: string;
   title?: string;
@@ -69,7 +70,7 @@ export function CalendarRosterView({ events, periodEvents = events, filtered = f
         <h2 id="cc-calendar-roster-title">Mês operacional</h2>
         <p>{filtered ? 'Cartões da categoria selecionada; datas preservadas.' : 'Todas as programações do dia.'}</p>
       </div>
-      <span>{periodEvents.length} {periodEvents.length === 1 ? 'programação' : 'programações'}</span>
+      <span>{periodEvents.filter(event => !event.restContinuation).length} {periodEvents.filter(event => !event.restContinuation).length === 1 ? 'programação' : 'programações'}</span>
     </header>
     <div className="cc-calendar-roster-scroll" tabIndex={0} aria-label="Calendário da escala; deslize horizontalmente para ver a semana completa">
       <table>
@@ -80,7 +81,7 @@ export function CalendarRosterView({ events, periodEvents = events, filtered = f
             {week.map((date) => {
               const iso = isoFromDate(date);
               const dayEvents = byDate.get(iso) || [];
-              const fullDayCount = periodEvents.filter(event => isoOf(event) === iso).length;
+              const fullDayCount = periodEvents.filter(event => isoOf(event) === iso && !event.restContinuation).length;
               const inside = iso.startsWith(`${month}-`);
               const calendarDate = classifyBrazilCalendarDate(iso);
               const calendarLabel = [calendarDate.sunday ? 'domingo' : '', calendarDate.nationalHoliday || ''].filter(Boolean).join(', ');
