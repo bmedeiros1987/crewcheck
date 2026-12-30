@@ -1,5 +1,7 @@
 import type { CrewRoster, FlightLeg, RosterDay } from './pdfParser';
-import { completeContinuityDays } from './rosterContinuity';
+import { isReconciledRosterWindow } from './rosterImportOrder';
+import { baseRelation, completeContinuityDays } from './rosterContinuity';
+import { BRASILIA_OFFSET_MINUTES, clockEvidence, clockShift, clockSource, sameClock, sourceWallInstant, withRosterClockBasis, type ClockPoint, type ClockReading, type ClockSide } from './rosterClockBasis';
 
 // `journey-rest` is the interval between real journeys. It is neither
 // intra-journey ground time nor a stay/overnight and therefore cannot be an
@@ -34,8 +36,14 @@ export type CanonicalRosterEvent = {
   journeyId: string;
   /** Por que esta etapa abriu uma jornada. `null` quando é continuação. */
   journeyBoundary: JourneyBoundaryReason | null;
+  /** Fonte sem relógio declarado: os mesmos horários lidos na hora de cada aeroporto. Ausente quando nada muda. */
+  localReading?: ClockReading;
+  /** Pontas sem instante comprovado: aeroporto sem fuso revisado, hora repetida ou virada de dia ambígua. */
+  clockUnproven?: ClockSide[];
   /** Proven duration of a journey-rest interval, when both endpoints exist. */
   restMinutes?: number;
+  /** Overnight-length journey-rest at an airport other than the published base. Label only: never proof of a hotel or of regulatory rest. */
+  awayFromBase?: boolean;
 };
 
 const MONTHS: Record<string, number> = {
@@ -77,10 +85,10 @@ function formatDate(day: number, month: number, year: number) {
   return `${pad2(day)}/${pad2(month)}/${year}`;
 }
 
-const BRAZIL_UTC_OFFSET_MINUTES = 3 * 60;
+const BRAZIL_UTC_OFFSET_MINUTES = -BRASILIA_OFFSET_MINUTES;
 
 /**
- * Horários publicados na escala são relógio operacional do Brasil.
+ * Sem outra declaração da fonte, os horários são lidos no relógio de Brasília.
  * Convertemos a parede BRT (UTC-03) diretamente para instante UTC para
  * que Node, browser, CI e servidor produzam o mesmo ISO independentemente
  * do timezone do processo (#530).
@@ -98,6 +106,13 @@ function dateAt(day: RosterDay, time: string | null, fallbackHour: number) {
     0,
     0,
   ));
+}
+
+/** Como `dateAt`, no relógio que a fonte declarou para aquele aeroporto. */
+function stationInstant(day: RosterDay, time: string | null, fallbackHour: number, station: string, dayOffset = 0) {
+  const wall = dateAt(day, time, fallbackHour).getTime() + dayOffset * 86_400_000 - BRAZIL_UTC_OFFSET_MINUTES * 60_000;
+  const { at, proven } = sourceWallInstant(wall, station, day.clockBasis);
+  return { date: new Date(at), proven };
 }
 
 function presentationLeadMinutes(presentation: string | null, departure: string | null): number | null {
@@ -266,6 +281,10 @@ function sortLegs(legs: FlightLeg[], anchorTime?: string | null) {
   return reconstructed ? rotateToPublishedStart(reconstructed, anchorTime) : byClock;
 }
 
+/** A escala imprime outro dia na chegada, e não só um relógio menor que o da partida. */
+export const printsNextDay = (leg: Pick<FlightLeg, 'departureTime' | 'arrivalTime' | 'isNextDay'>) => /\(\+\d+\)/.test(String(leg.arrivalTime || ''))
+  || Boolean(leg.isNextDay) && (minutes(leg.arrivalTime) ?? 0) >= (minutes(leg.departureTime) ?? 0);
+
 export function legCrossesNextDay(leg: FlightLeg): boolean {
   const departure = minutes(leg.departureTime);
   const arrival = minutes(leg.arrivalTime);
@@ -404,6 +423,8 @@ export function selectPhysicalLegSequence(legs: FlightLeg[]): FlightLeg[] {
  * parser AIMS (`splitAimsDayIntoPhysicalDutyGroups`) para manter um contrato só.
  */
 const MIN_REST_BETWEEN_JOURNEYS_MINUTES = 12 * 60;
+// Same ceiling as the stays inferred by completeContinuityDays.
+const MAX_INFERRED_STAY_MINUTES = 96 * 60;
 
 export type JourneyBoundaryReason =
   | 'primeira-etapa'
@@ -434,6 +455,17 @@ function legPresentationIsPublished(leg: FlightLeg): boolean {
   const presentation = normalizeTime(leg.presentationTime);
   // Igual à decolagem significa valor padrão do parser, não apresentação publicada.
   return Boolean(presentation) && presentation !== normalizeTime(leg.departureTime);
+}
+
+/** As duas pontas podem vir de fontes com relógios diferentes: a duração precisa caber no pernoite em qualquer combinação possível. */
+function isOvernightInAnyClock(first: ClockPoint, last: ClockPoint) {
+  const firstShift = clockShift(first), lastShift = clockShift(last);
+  if (firstShift === null || lastShift === null) return false;
+  const shifts = first.source === last.source ? [0, lastShift - firstShift] : [0, -firstShift, lastShift, lastShift - firstShift];
+  return shifts.every(shift => {
+    const gap = (last.at + shift - first.at) / 60_000;
+    return gap >= MIN_REST_BETWEEN_JOURNEYS_MINUTES && gap <= MAX_INFERRED_STAY_MINUTES;
+  });
 }
 
 function journeyBoundaryReason(
@@ -473,6 +505,9 @@ function dayDateTime(day: RosterDay, fallbackMonth: number, fallbackYear: number
 }
 
 function filterDaysByPublishedRange(days: RosterDay[], roster: CrewRoster, fallbackMonth: number, fallbackYear: number): RosterDay[] {
+  // The already reconciled dates have independent source publications. Applying
+  // only the active report's range here drops valid earlier/later dates.
+  if (isReconciledRosterWindow(roster)) return days;
   const range = inferPublishedRangeFromRawText(roster.rawText);
   if (!range) return days;
 
@@ -530,12 +565,49 @@ function inferCanonicalRosterPeriod(roster: CrewRoster, days: RosterDay[], fallb
   return inferRosterPeriodFromDays(days, fallbackMonth, fallbackYear);
 }
 
+/** Alguns PDFs trazem a duração da etapa ao lado da chegada. Quando a "liberação" é exatamente essa
+ *  duração e não cabe como pós-voo, ela não é um horário: vale chegada + 30 min, marcada como estimativa. Corrige também escalas já salvas. */
+export function repairDurationAsRelease(day: RosterDay): RosterDay {
+  const last = day.legs?.at(-1);
+  const arrival = normalizeTime(last?.arrivalTime), departure = normalizeTime(last?.departureTime), release = normalizeTime(day.dutyDebrief);
+  if (!arrival || !departure || !release) return day;
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+  const forward = (from: string, to: string) => (minutes(to) - minutes(from) + 1440) % 1440;
+  const afterArrival = forward(arrival, release);
+  // Até 90 min depois da chegada a liberação é plausível: a igualdade com a duração é coincidência e o horário publicado vale.
+  if (forward(departure, arrival) !== minutes(release) || (afterArrival >= 15 && afterArrival <= 90)) return day;
+  const end = (minutes(arrival) + 30) % 1440;
+  const dutyDebrief = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+  const report = normalizeTime(day.dutyReport);
+  return { ...day, dutyDebrief, dutyDebriefSource: 'estimated', dutyHours: report ? Math.round(forward(report, dutyDebrief) / 60 * 100) / 100 : day.dutyHours };
+}
+
+const LEGEND_CODE = /^(?:ASB|RES|HSBE?|DO[FPR]?|DOPR|DR|VC|OFF|MT|CRM[A-Z]*|EMER|CBF)$/;
+/**
+ * Escalas salvas antes da correção do leitor guardaram as siglas da legenda do PDF como
+ * atividades do último dia. Elas não têm data nem horário no texto de origem e dividem o
+ * dia com uma linha que tem a data publicada. Uma sigla isolada nunca é descartada, nem a de
+ * outro dia, a que traz a base impressa ou a que o leitor achou na linha das programações.
+ */
+export function withoutLegendLeftovers(days: RosterDay[]): RosterDay[] {
+  const raw = (day: RosterDay) => String(day.rawText || '');
+  const time = (date: string) => { const { day, month, year } = parseRosterDate(date, 1, 1970); return Date.UTC(year, month - 1, day); };
+  const leftover = (day: RosterDay) => Boolean(raw(day).trim()) && !/\d/.test(raw(day)) && !day.legs?.length && !day.publishedWithoutClock
+    && !(day.base && raw(day).toUpperCase().split(/[^A-Z]+/).includes(day.base.toUpperCase()))
+    && !day.dutyReport && !day.dutyDebrief && LEGEND_CODE.test(String(day.pairingCode || day.type || '').toUpperCase());
+  const dated = days.filter(day => /\b\d{2}-[A-Za-z]{3}-\d{4}\b/.test(raw(day)));
+  const last = Math.max(...dated.map(day => time(day.date)));
+  const suspects = days.filter(day => leftover(day) && time(day.date) === last);
+  return new Set(suspects.map(day => String(day.pairingCode || day.type))).size > 1 ? days.filter(day => !suspects.includes(day)) : days;
+}
+
 export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
+  roster = withRosterClockBasis(roster);
   const byActivity = new Map<string, RosterDay>();
   const defaultMonth = roster.month || new Date().getMonth() + 1;
   const defaultYear = roster.year || new Date().getFullYear();
 
-  for (const sourceDay of Array.isArray(roster.days) ? roster.days : []) {
+  for (const sourceDay of withoutLegendLeftovers(Array.isArray(roster.days) ? roster.days : [])) {
     const parsed = parseRosterDate(sourceDay.date, sourceDay.month || defaultMonth, sourceDay.year || defaultYear);
     const date = formatDate(parsed.day, parsed.month, parsed.year);
     const publishedClockEvidence = (sourceDay as any).publishedClockEvidence || {
@@ -543,8 +615,9 @@ export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
       dutyReportSource: (sourceDay as any).dutyReportSource, dutyDebriefSource: (sourceDay as any).dutyDebriefSource,
       legs: (sourceDay.legs || []).map(leg => ({ departureTime: leg.departureTime, arrivalTime: leg.arrivalTime, presentationTime: leg.presentationTime })),
     };
-    const day = cloneDay({ ...sourceDay, publishedClockEvidence, date, dayNumber: parsed.day, month: parsed.month, year: parsed.year } as RosterDay);
+    let day = cloneDay({ ...sourceDay, publishedClockEvidence, date, dayNumber: parsed.day, month: parsed.month, year: parsed.year } as RosterDay);
     day.legs = selectPhysicalLegSequence(sortLegs(day.legs || [], day.dutyReport));
+    day = repairDurationAsRelease(day);
 
     const activityKey = day.legs?.length
       ? `${date}|VOO|${day.dutyReport || ''}|${day.legs[0]?.flightNumber || day.pairingCode || ''}`
@@ -607,6 +680,9 @@ export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
   };
 }
 
+type StationReading = ReturnType<typeof stationInstant>;
+const unreadSides = (start: StationReading, end: StationReading): ClockSide[] => [...(start.proven ? [] : ['start' as const]), ...(end.proven ? [] : ['end' as const])];
+
 export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterEvent[] {
   const normalized = normalizeRosterDays(roster);
   const events: CanonicalRosterEvent[] = [];
@@ -619,6 +695,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
   let journeyPreviousEndMs: number | null = null;
   let journeyPreviousDay: RosterDay | null = null;
   let journeyPreviousLegClosesDay = false;
+  let journeyPreviousEndUnproven = false;
 
   const closeJourney = () => {
     currentJourneyId = '';
@@ -661,12 +738,18 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
           }
         }
 
-        const start = dateAt(day, departure, 0);
-        const end = dateAt(day, arrival, 23);
         while (previousArrivalAbsolute != null && departureMinute + physicalDayOffset * 1440 < previousArrivalAbsolute) physicalDayOffset += 1;
-        start.setUTCDate(start.getUTCDate() + physicalDayOffset);
-        const arrivalOffset = physicalDayOffset + (legCrossesNextDay(leg) || arrivalMinute < departureMinute ? 1 : 0);
-        end.setUTCDate(end.getUTCDate() + arrivalOffset);
+        const startReading = stationInstant(day, departure, 0, leg.origin, physicalDayOffset);
+        const start = startReading.date;
+        let arrivalOffset = physicalDayOffset + (legCrossesNextDay(leg) || arrivalMinute < departureMinute ? 1 : 0);
+        let endReading = stationInstant(day, arrival, 23, leg.destination, arrivalOffset);
+        // Na hora local, chegar com o relógio atrás da decolagem pode ser só troca de fuso, não outro dia.
+        // Com (+1) impresso, a contradição fica sem comprovação em vez de ser corrigida.
+        if (day.clockBasis === 'airport-local' && endReading.date.getTime() - start.getTime() >= 86_400_000 && !printsNextDay(leg)) {
+          arrivalOffset -= 1;
+          endReading = stationInstant(day, arrival, 23, leg.destination, arrivalOffset);
+        }
+        const end = endReading.date;
         previousArrivalAbsolute = arrivalMinute + arrivalOffset * 1440;
         const isNextDay = physicalDayOffset > 0 || arrivalOffset > 0;
 
@@ -693,7 +776,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
               const debrief = normalizeTime(journeyPreviousDay.dutyDebrief);
               const arrival = normalizeTime(journeyPreviousLeg?.arrivalTime);
               if (!debrief || !arrival || debrief === arrival) return null;
-              const value = dateAt(journeyPreviousDay, debrief, 0);
+              const { date: value, proven } = stationInstant(journeyPreviousDay, debrief, 0, station);
+              if (!proven) return null;
               if (value.getTime() < journeyPreviousEndMs) value.setUTCDate(value.getUTCDate() + 1);
               if (value.getTime() >= start.getTime()) return null;
               return value;
@@ -703,7 +787,8 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
                 ? normalizeTime(leg.presentationTime)
                 : (index === 0 && dayReportIsPublished(day) ? normalizeTime(day.dutyReport) : null);
               if (!publishedPresentation) return null;
-              const value = dateAt(day, publishedPresentation, 0);
+              const { date: value, proven } = stationInstant(day, publishedPresentation, 0, station);
+              if (!proven) return null;
               const upperBound = start.getTime();
               const lowerBound = restStartProved?.getTime() ?? journeyPreviousEndMs;
               while (value.getTime() > upperBound) value.setUTCDate(value.getUTCDate() - 1);
@@ -713,7 +798,14 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
             })();
             const restStart = restStartProved || new Date(journeyPreviousEndMs);
             const restEnd = restEndProved || new Date(start.getTime());
-            const provedRestMinutes = restStartProved && restEndProved
+            // O repouso junta duas programações, que podem vir de fontes com relógios diferentes.
+            const restClockProved = Boolean(journeyPreviousDay) && !journeyPreviousEndUnproven && sameClock(
+              { at: restStart.getTime(), station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!) },
+              { at: restEnd.getTime(), station, basis: day.clockBasis, source: clockSource(day) });
+            const intervalLooksOvernight = Boolean(journeyPreviousDay) && !journeyPreviousEndUnproven && startReading.proven && isOvernightInAnyClock(
+              { at: journeyPreviousEndMs, station, basis: journeyPreviousDay!.clockBasis, source: clockSource(journeyPreviousDay!) },
+              { at: start.getTime(), station, basis: day.clockBasis, source: clockSource(day) });
+            const provedRestMinutes = restStartProved && restEndProved && restClockProved
               ? Math.round((restEndProved.getTime() - restStartProved.getTime()) / 60_000)
               : undefined;
             const restMinutes = provedRestMinutes != null && provedRestMinutes > 0 ? provedRestMinutes : undefined;
@@ -753,6 +845,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
               showPresentation: false,
               groundBeforeMinutes: null,
               restMinutes,
+              ...(baseRelation(roster.base, station) === 'away' && intervalLooksOvernight ? { awayFromBase: true } : {}),
               journeyId: currentJourneyId,
               journeyBoundary: boundary,
             });
@@ -766,6 +859,7 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
         const rawPresentation = publishedPresentation || departure;
         const presentation = showPresentation && !presentationIsUnsafe(rawPresentation, departure) ? rawPresentation : departure;
 
+        const evidence = clockEvidence({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), origin: leg.origin, destination: leg.destination }, day.clockBasis, unreadSides(startReading, endReading));
         events.push({
           id: `${day.date}|${index}|${leg.flightNumber}|${leg.origin}|${leg.destination}|${departure}|${arrival}`,
           kind: 'flight',
@@ -790,10 +884,12 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
           leg,
           journeyId: currentJourneyId,
           journeyBoundary: boundary,
+          ...evidence,
         });
 
         journeyPreviousLeg = leg;
         journeyPreviousEndMs = end.getTime();
+        journeyPreviousEndUnproven = Boolean(evidence.clockUnproven?.includes('end'));
         journeyPreviousDay = day;
         journeyPreviousLegClosesDay = index === legs.length - 1;
       });
@@ -815,9 +911,10 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
     const continuityStart = continuity.continuityStart ? new Date(continuity.continuityStart) : null;
     const continuityEnd = continuity.continuityEnd ? new Date(continuity.continuityEnd) : null;
     const hasExactContinuity = Boolean(continuityStart && continuityEnd && Number.isFinite(continuityStart.getTime()) && Number.isFinite(continuityEnd.getTime()) && continuityEnd >= continuityStart);
-    const start = hasExactContinuity ? continuityStart! : dateAt(day, startTime, 0);
-    const end = hasExactContinuity ? continuityEnd! : dateAt(day, endTime, 23);
     const operationalAirport = String((day as any).operationalAirport || (day as any).airport || day.base || '').trim().toUpperCase();
+    const startReading = stationInstant(day, startTime, 0, operationalAirport), endReading = stationInstant(day, endTime, 23, operationalAirport);
+    const start = hasExactContinuity ? continuityStart! : startReading.date;
+    const end = hasExactContinuity ? continuityEnd! : endReading.date;
     if (!hasExactContinuity && (minutes(endTime) ?? 0) < (minutes(startTime) ?? 0)) end.setUTCDate(end.getUTCDate() + 1);
 
     events.push({
@@ -845,8 +942,15 @@ export function buildCanonicalRosterEvents(roster: CrewRoster): CanonicalRosterE
         ? `${day.date}|${kind}|${day.pairingCode || day.type || 'event'}|${startTime}|${endTime}|${operationalAirport}`
         : `${kind}|${day.date}|${day.pairingCode || day.type || 'event'}`,
       journeyBoundary: 'primeira-etapa',
+      ...(kind === 'duty' ? clockEvidence({ startDateTime: start.toISOString(), endDateTime: end.toISOString(), origin: operationalAirport, destination: operationalAirport }, day.clockBasis, unreadSides(startReading, endReading)) : {}),
     });
   });
+
+  // Pernoite, hotel ou folga já publicados no período são a informação da escala: o intervalo não vira um segundo pernoite.
+  const shown = events.filter(event => event.kind === 'stay' || event.kind === 'rest');
+  for (const event of events) {
+    if (event.awayFromBase && shown.some(item => item.startDateTime < event.endDateTime && item.endDateTime > event.startDateTime)) delete event.awayFromBase;
+  }
 
   return events.sort((a, b) => new Date(a.startDateTime).getTime() - new Date(b.startDateTime).getTime());
 }

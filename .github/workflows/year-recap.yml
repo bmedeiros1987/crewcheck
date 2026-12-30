@@ -1,0 +1,65 @@
+name: Year recap
+on:
+  pull_request:
+    paths:
+      - 'scripts/ci/prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-prefer-ubuntu-archive.py'
+      - 'scripts/ci/test-browser-mirror-coverage.py'
+      - 'client/src/lib/yearRecap.ts'
+      - 'client/src/lib/recapMilestones.ts'
+      - 'client/src/lib/yearRecapDelivery.ts'
+      - 'client/src/lib/absenceImpact.ts'
+      - 'client/src/lib/gymVisits.ts'
+      - 'client/src/lib/plannedRosterStore.ts'
+      - 'client/src/lib/rosterComparison.ts'
+      - 'client/src/lib/archivedMonths.ts'
+      - 'client/src/lib/rosterArchive.ts'
+      - 'client/src/lib/rosterImportOrder.ts'
+      - 'client/src/lib/airports.ts'
+      - 'client/src/components/roster/YearRecap.tsx'
+      - 'client/src/components/roster/RecapMagnitudeCard.tsx'
+      - 'client/src/components/roster/year-recap.css'
+      - 'client/src/pages/Home.tsx'
+      - 'scripts/p1-menu-premium/**'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-year-recap.mjs'
+      - 'scripts/regression-year-recap-browser.mjs'
+      - '.github/workflows/year-recap.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recap:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/regression-year-recap.mjs
+      - run: node scripts/v139/apply.mjs
+      - run: npx tsc --noEmit
+      - run: npx vite build
+      - name: Prefer Ubuntu archive for browser system dependencies
+        run: |
+          python3 scripts/ci/test-prefer-ubuntu-archive.py
+          python3 scripts/ci/test-browser-mirror-coverage.py
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            python3 scripts/ci/prefer-ubuntu-archive.py /etc/apt/apt-mirrors.txt > "$RUNNER_TEMP/browser-apt-mirrors.txt"
+            sudo install -m 644 "$RUNNER_TEMP/browser-apt-mirrors.txt" /etc/apt/apt-mirrors.txt
+          fi
+      - name: Install isolated synthetic browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/year-recap" --ignore-scripts --no-audit --no-fund playwright@1.55.0
+          node "$RUNNER_TEMP/year-recap/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify the recap in the compiled app
+        env:
+          MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/year-recap/package.json
+        run: node scripts/regression-year-recap-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-year-recap
+          path: artifacts/SYNTHETIC-year-recap

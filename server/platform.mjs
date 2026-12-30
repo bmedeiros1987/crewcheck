@@ -1,8 +1,11 @@
 import {resolveOwnedGatePublication} from './radar-publication-authority.mjs';
 import { PLATFORM_PLAN_IDS as PLAN_IDS, readPlatformEntitlement } from './platform-entitlement.mjs';
 import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-webhook-inbox.mjs';
+import { checkAsaas } from './asaas-check.mjs';
+import { requestPeerConnection } from './peer-connection.mjs';
 import {createFinancialFxHandler,FINANCIAL_FX_PATH} from './financial-fx.mjs';
-import {createFinancialLedgerHandler, FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
+import {FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
+import {createOwnerRecordHandlers, rosterArchiveErasureStatements, ROSTER_ARCHIVE_PATH} from './roster-archive.mjs';
 import {financialLedgerErasureStatements} from './financial-ledger-erasure.mjs';
 import {verifiedMysqlTls} from './mysql-verified-tls.mjs';
 import {eraseWhatsAppAccountState} from './whatsapp-lifecycle.mjs';
@@ -1481,6 +1484,14 @@ async function handleAdminAsaasInbox(req, res) {
   catch { return sendJson(res, 503, { ok: false, code: 'ASAAS_INBOX_UNAVAILABLE' }); }
 }
 
+async function handleAdminAsaasCheck(req, res) {
+  if (req.method !== 'GET') return sendJson(res, 405, { ok: false });
+  const identity = mainIdentity(req);
+  if (!identity.authenticated || !identity.token || identity.token.aud === 'crewcheck-visitor' || identity.role === 'visitor') return sendJson(res, 401, { ok: false });
+  if (!identity.admin) return sendJson(res, 403, { ok: false });
+  return sendJson(res, 200, await checkAsaas({ key: env('ASAAS_API_KEY'), base: env('ASAAS_API_BASE_URL', 'https://api.asaas.com/v3'), webhookToken: env('ASAAS_WEBHOOK_TOKEN') }));
+}
+
 async function handleGoogleRtdn(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método não permitido.' });
   await verifyGooglePubSubIdentity(req);
@@ -2074,6 +2085,7 @@ async function handleConnections(req, res) {
   const context = await requireMain(req, res, body);
   if (!context) return;
   if (!await requirePremium(context, res, 'Comparação de escala')) return;
+  let message;
   if (req.method === 'POST') {
     const targetEmail = safeEmail(body.email || body.publicId);
     const targetId = normalizeText(body.publicId, 20).toUpperCase();
@@ -2081,12 +2093,7 @@ async function handleConnections(req, res) {
       ? await context.db.query('SELECT email,display_name,public_id FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [targetEmail])
       : await context.db.query('SELECT email,display_name,public_id FROM crewcheck_platform_profiles WHERE public_id=$1 LIMIT 1', [targetId]);
     if (!target.rows[0] || target.rows[0].email === context.identity.email) return sendJson(res, 404, { ok: false, message: 'ID CrewCheck não localizado.' });
-    await context.db.query(
-      `INSERT INTO crewcheck_platform_connections(id,requester_email,target_email,status,permissions)
-       VALUES($1,$2,$3,'pending',$4)
-       ON DUPLICATE KEY UPDATE status='pending',permissions=VALUES(permissions),updated_at=NOW()`,
-      [crypto.randomUUID(), context.identity.email, target.rows[0].email, JSON.stringify({ compareRoster: true, chat: Boolean(body.chat !== false) })],
-    );
+    message = (await requestPeerConnection(context.db, context.identity.email, target.rows[0].email, { compareRoster: true, chat: Boolean(body.chat !== false) })).message;
   }
   if (req.method === 'PATCH') {
     const id = normalizeText(body.id, 80);
@@ -2094,7 +2101,7 @@ async function handleConnections(req, res) {
     await context.db.query('UPDATE crewcheck_platform_connections SET status=$3,updated_at=NOW() WHERE id=$1 AND target_email=$2', [id, context.identity.email, status]);
   }
   const result = await context.db.query(`SELECT c.*,pr.display_name requester_name,pr.public_id requester_id,pt.display_name target_name,pt.public_id target_id FROM crewcheck_platform_connections c JOIN crewcheck_platform_profiles pr ON pr.email=c.requester_email JOIN crewcheck_platform_profiles pt ON pt.email=c.target_email WHERE c.requester_email=$1 OR c.target_email=$1 ORDER BY c.updated_at DESC`, [context.identity.email]);
-  return sendJson(res, 200, { ok: true, connections: result.rows.map((row) => ({ id: row.id, direction: row.requester_email === context.identity.email ? 'outgoing' : 'incoming', status: row.status, person: row.requester_email === context.identity.email ? { displayName: row.target_name, publicId: row.target_id } : { displayName: row.requester_name, publicId: row.requester_id }, permissions: row.permissions })) });
+  return sendJson(res, 200, { ok: true, ...(message ? { message } : {}), connections: result.rows.map((row) => ({ id: row.id, direction: row.requester_email === context.identity.email ? 'outgoing' : 'incoming', status: row.status, person: row.requester_email === context.identity.email ? { displayName: row.target_name, publicId: row.target_id } : { displayName: row.requester_name, publicId: row.requester_id }, permissions: row.permissions })) });
 }
 async function handleCompare(req, res, url) {
   const context = await requireMain(req, res);
@@ -2485,7 +2492,7 @@ async function handleAccountDeletion(req, res) {
     await client.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN ($1,$2,$3,$4)', [`link-email:${context.identity.email}`, `snapshot:${context.identity.email}`, `profile:${context.identity.email}`, `weather-consent:${context.identity.email}`]);
     // Perfil médico de emergência, preferências, sessões com localização, alertas e cartões
     // Guardian são dados de saúde do titular: a exclusão da conta precisa alcançá-los.
-    for (const [sql, params] of accountHealthDeletionStatements(context.identity.email)) {
+    for (const [sql, params] of [...accountHealthDeletionStatements(context.identity.email), ...rosterArchiveErasureStatements(context.identity.email)]) {
       await deleteIfTableExists(client, sql, params);
     }
     await client.query('COMMIT');
@@ -2536,7 +2543,7 @@ export async function deleteIfTableExists(client, sql, params) {
 
 // Financial storage stays off until a separately operated additive migration.
 // Unlike legacy development routes, this path never accepts an email header/body.
-const financialLedgerRoute = createFinancialLedgerHandler({
+const financialLedgerRoute = createOwnerRecordHandlers({
   enabled: () => env('CREWCHECK_FINANCIAL_LEDGER_ENABLED', 'false') === 'true',
   identityProvider: (req) => {
     const claims = verifyJwt(requestToken(req));
@@ -2564,13 +2571,14 @@ export async function handlePlatformRoute(req, res, url) {
     if (legacy) { await handleLegacyDatabase(req, res, url); return true; }
     if(url.pathname===RELEASE_JOURNAL_PATH)return releaseJournalRoute(req,res,url);
     if(url.pathname===FINANCIAL_FX_PATH)return financialFxRoute(req,res,url);
-    if ([FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH].includes(url.pathname)) return financialLedgerRoute(req, res, url);
+    if ([FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH, ROSTER_ARCHIVE_PATH].includes(url.pathname) || url.pathname.startsWith(`${ROSTER_ARCHIVE_PATH}/`)) return financialLedgerRoute(req, res, url);
     if (url.pathname === '/api/platform/catalog') { await handleCatalog(req, res); return true; }
     if (url.pathname === '/api/platform/terms/current') { await handleTermsCurrent(req, res); return true; }
     if (url.pathname === '/api/platform/terms/accept') { await handleTermsAccept(req, res); return true; }
     if (url.pathname === '/api/platform/admin/terms') { await handleAdminTerms(req, res); return true; }
     if (url.pathname === '/api/platform/admin/unlimited') { await handleAdminUnlimited(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/asaas-webhooks') { await handleAdminAsaasInbox(req, res); return true; }
+    if (url.pathname === '/api/platform/admin/diagnostics/asaas') { await handleAdminAsaasCheck(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/cirium') { await handleAdminCiriumDiagnostic(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/cirium/flight') { await handleAdminCiriumFlightDiagnostic(req, res, url); return true; }
     if (url.pathname === '/api/platform/health/amil') { await handleAmilHealth(req, res); return true; }
@@ -2611,7 +2619,7 @@ export async function handlePlatformRoute(req, res, url) {
     if (url.pathname === '/api/platform/chat') { await handleChat(req, res, url); return true; }
     if (url.pathname === '/api/platform/gyms/checkins') { await handleGym(req, res, url); return true; }
     if (url.pathname === '/api/platform/parking') { await handleParking(req, res); return true; }
-    if (url.pathname === '/api/platform/account/delete') { await handleAccountDeletion(req, res); return true; }
+    if (url.pathname === '/api/platform/account/delete') { if (!await financialLedgerRoute(req, res, url)) await handleAccountDeletion(req, res); return true; }
     sendJson(res, 404, { ok: false, message: 'Recurso da plataforma não localizado.' });
     return true;
   } catch (error) {

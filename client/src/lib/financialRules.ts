@@ -1,5 +1,6 @@
 import type { CrewRoster } from './pdfParser';
 import { getLegalProfile, type CrewRoleSelection } from './actRules';
+import { crewFunctionText } from './crewProfile';
 
 export type PerDiemCurrency = 'BRL' | 'USD' | 'EUR' | 'GBP';
 export type PerDiemRateKey =
@@ -164,9 +165,9 @@ function readRegisteredCrewFunction(): string {
     } catch {}
     if (email) {
       const scoped = String(storage.getItem(`crewcheck_profile_rank:${email}`) || '').trim();
-      if (scoped) return scoped;
+      if (scoped) return crewFunctionText(scoped);
     }
-    return String(storage.getItem('crewcheck_profile_rank') || '').trim();
+    return crewFunctionText(String(storage.getItem('crewcheck_profile_rank') || '').trim());
   } catch {
     return '';
   }

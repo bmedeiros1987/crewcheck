@@ -11,13 +11,18 @@ function load(file, overrides = {}) {
   vm.runInNewContext(code, {exports, AbortController, require(name) {
     if (name in overrides) return overrides[name];
     if (name.startsWith('@/')) return {CREWCHECK_FOUNDER_PHOTO:'/founder.png'};
-    if (name.startsWith('.')) return load(path.resolve(path.dirname(file),name+'.ts'),overrides);
+    if (name.endsWith('.css')) return {};
+    if (name.startsWith('.')) {
+      const base = path.resolve(path.dirname(file),name);
+      return load(fs.existsSync(base+'.ts') ? base+'.ts' : base+'.tsx',overrides);
+    }
     return require(name);
   }, ...overrides.__globals}, {filename:file});
   return exports;
 }
 const app = fs.readFileSync('client/src/App.tsx','utf8');
-assert.match(app, /<Route path="\/atualizacoes" component={PublicUpdatesPage}/);
+assert.match(app, /<Route path="\/atualizacoes" component={UpdatesPage}/);
+assert.match(app, /function UpdatesPage\(\) \{ return <PublicUpdatesPage /);
 assert.match(app, /publicPaths = \['\/atualizacoes'/);
 for (const file of ['AboutUsPage','PublicUpdatesPage']) {
   const html = renderToStaticMarkup(React.createElement(load(`client/src/pages/${file}.tsx`).default));

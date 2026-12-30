@@ -111,3 +111,24 @@ test('QA notification controls use the private receiver and report independent c
  assert.match(driver,/new Notification\.Builder\(context,channelId\(\)\)/);
  assert.doesNotMatch(qa,/requestPermissions|setInterruptionFilter|setBypassDnd|Vibrator|startForeground|startActivity|https?:|WAKE_ACK/i);
 });
+
+test('QA alarm channel uses native alarm sound and vibration without touching release channels',()=>{
+ const root='android-wrapper/app/src/main/java/com/crewcheck/app/';
+ const qa=readFileSync(root+'StayAlarmQaAlerts.java','utf8');
+ const driver=readFileSync(root+'StayAlarmAndroid.java','utf8');
+ const fixture=readFileSync(root+'StayAlarmPhysicalFixtureActivity.java','utf8');
+ const main=readFileSync(root+'MainActivity.java','utf8');
+ const host=readFileSync(root+'StayAlarmHostAndroid.java','utf8');
+ assert.match(driver,/CHANNEL="crewcheck_alerts"/);
+ assert.match(qa,/CHANNEL_ID = "crewcheck_stay_qa_alarm_v1"/);
+ assert.match(driver,/return StayAlarmQaAlerts\.enabled\(context\) \? StayAlarmQaAlerts\.CHANNEL_ID : CHANNEL/);
+ assert.match(qa,/if \(!enabled\(context\)\) return;/);
+ assert.match(qa,/setUsage\(AudioAttributes\.USAGE_ALARM\)/);
+ assert.match(qa,/setSound\(RingtoneManager\.getDefaultUri\(RingtoneManager\.TYPE_ALARM\), alarmAudio\)/);
+ assert.match(qa,/channel\.enableVibration\(true\)/);
+ assert.match(qa,/notification\.setCategory\(Notification\.CATEGORY_ALARM\)/);
+ assert.match(fixture,/if\(!StayAlarmPhysicalFixture\.enabled\(this\)\)\{finish\(\);return;\}\s*if\(StayAlarmQaAlerts\.enabled\(this\)\)StayAlarmQaAlerts\.createChannel\(this\)/);
+ assert.match(host,/PREPARED_HOST_ENABLED=false/);
+ assert.match(host,/PREPARED_OVERNIGHT_LEASE_ENABLED=false/);
+ assert.doesNotMatch(main,/StayAlarmQaAlerts|crewcheck_stay_qa_alarm_v1/);
+});
