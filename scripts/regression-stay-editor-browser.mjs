@@ -40,6 +40,7 @@ import {Search,Hotel,LocateFixed,Plus,Check,MapPin,X,Save,ChevronRight,UserRound
 import {toast} from 'sonner';
 import {airportCity} from '@/lib/airports';
 import {orderStayDisplay} from '@/lib/stayDisplayOrder';
+import {stayIdentityMatches} from '@/lib/stayRosterWindow';
 import {listPlatformStays,updatePlatformStay,findHotelCompanions} from '@/lib/platformClient';
 import {CREW_HOTEL_CATALOG} from '@/data/crewHotels';
 import {saveNearbyPlacesOrigin} from '@/lib/nearbyPlacesOrigin';
