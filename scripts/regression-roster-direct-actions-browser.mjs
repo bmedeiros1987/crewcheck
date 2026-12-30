@@ -14,21 +14,29 @@ async function verifyClockLabels(page,{width,theme,scale,out,browser}) {
   };
   const night=make('clock-night','flight','23:00','01:00(+1)');night.flightNumber='QA9101';
   const both=make('clock-both-next','extra','01:00(+1)','02:00(+1)',next,next);both.flightNumber='QA9102';
+  const plain=make('clock-next-plain','flight','01:30','02:30',next,next);plain.flightNumber='QA9105';
   const dated=make('clock-full-date','flight','00:00(+2)','01:00(+2)',later,later);dated.flightNumber='QA9103';
   const reserve=make('clock-reserve','reserve','23:00','01:00(+1)');
   Object.assign(reserve.canonical.publishedDay,{dutyReport:'23:00',dutyDebrief:'01:00',dutyReportSource:'published',dutyDebriefSource:'published'});
   const stay=make('clock-stay','night','23:00','01:00(+1)');
   const unknown=clone('training');unknown.id='clock-unknown';unknown.date=new Date(day+'T15:00:00Z');unknown.day={...unknown.day,date:day};unknown.canonical={...unknown.canonical,id:unknown.id,date:day,publishedDay:{...unknown.canonical.publishedDay,date:day}};
   const conflict=make('clock-conflict','flight','23:00','01:00(+1)',day,day);conflict.flightNumber='QA9104';
-  window.__clockVariants=[night,both,dated,reserve,stay,unknown,conflict];window.__clockBefore=JSON.stringify(window.__clockVariants);window.__setEvents(window.__clockVariants);
+  window.__clockVariants=[night,both,plain,dated,reserve,stay,unknown,conflict];window.__clockBefore=JSON.stringify(window.__clockVariants);window.__setEvents(window.__clockVariants);
  });
  const night=page.locator('[data-roster-event-id="clock-night"]');await night.waitFor();
- assert.equal(await page.locator('[data-roster-event-id^="clock-"]').count(),7,'all real operating/extra/ground/unknown variants rendered');
+ assert.equal(await page.locator('[data-roster-event-id^="clock-"]').count(),8,'all real operating/extra/ground/unknown variants rendered');
  const labels=await page.locator('[data-roster-event-id^="clock-"] .cc-roster-flight-grid-v1397 small').evaluateAll(nodes=>nodes.map(e=>{
   const r=e.getBoundingClientRect(),cell=e.parentElement.getBoundingClientRect(),value=e.parentElement.querySelector('b').getBoundingClientRect(),s=getComputedStyle(e),range=document.createRange();range.selectNodeContents(e);
   return {text:e.textContent,font:parseFloat(s.fontSize),whiteSpace:s.whiteSpace,width:r.width,height:r.height,rects:[...range.getClientRects()].map(x=>({left:x.left-r.left,right:x.right-r.left,top:x.top-r.top,bottom:x.bottom-r.top})),insideCell:r.left>=cell.left&&r.right<=cell.right+1&&r.bottom<=cell.bottom+1,valueBelow:value.top>=r.bottom-.5,client:e.clientHeight,scroll:e.scrollHeight};
  }));
- const texts=labels.map(x=>x.text);for(const expected of ['Apresentação','Decolagem · dia seguinte','Pouso previsto · dia seguinte','Decolagem · 2 de novembro de 2032','Pouso previsto · 2 de novembro de 2032','Início da reserva','Fim da reserva · dia seguinte','Detalhes da etapa'])assert.ok(texts.includes(expected),JSON.stringify({missing:expected,texts}));
+ const texts=labels.map(x=>x.text);for(const expected of ['Apresentação','Decolagem · +1','Pouso previsto · +1','Decolagem · 2 de novembro de 2032','Pouso previsto · 2 de novembro de 2032','Início da reserva','Fim da reserva · +1','Detalhes da etapa'])assert.ok(texts.includes(expected),JSON.stringify({missing:expected,texts}));
+ const gridFor=id=>page.locator('[data-roster-event-id="'+id+'"] .cc-roster-flight-grid-v1397');
+ for(const [id,want] of [['clock-night',1],['clock-both-next',2],['clock-next-plain',2],['clock-reserve',1],['clock-full-date',0],['clock-conflict',0]]) {
+   const grid=gridFor(id);assert.equal(await grid.getByRole('img',{name:'dia seguinte',exact:true}).count(),want,'a single accessible marker per proven next-day endpoint: '+id);assert.doesNotMatch(await grid.innerText(),/dia seguinte/,'long label must not be visible');
+ }
+ assert.match(await gridFor('clock-both-next').innerText(),/01:00\(\+1\)[\s\S]*02:00\(\+1\)/,'explicit source times remain verbatim');
+ assert.equal(await gridFor('clock-both-next').locator('small abbr').count(),0,'no redundant label for a source suffix');
+ assert.match(await gridFor('clock-conflict').innerText(),/01:00\(\+1\)/,'unconfirmed printed source is retained, not labeled as confirmed');
  await drawn(page,page.locator('[data-roster-event-id="clock-unknown"]').first());assert.equal(await page.locator('[data-roster-event-id="clock-unknown"] .cc-roster-flight-grid-v1397 b').first().innerText(),'—','unknown clock remains unknown');
  await drawn(page,page.locator('[data-roster-event-id="clock-conflict"]').first());assert.match(await page.locator('[data-roster-event-id="clock-conflict"]').innerText(),/Virada de dia indicada; datas a confirmar/,'conflicting source boundary remains explicit, never invented');
  const valid=x=>x.font>=(scale===1?10:28)&&x.insideCell&&x.valueBelow&&x.scroll<=x.client+1&&x.rects.every(r=>r.left>=-1&&r.right<=x.width+1&&r.top>=-1&&r.bottom<=x.height+1);
@@ -79,6 +87,10 @@ async function verifyProgramDetails(page,openOptions,choice) {
    Object.assign(event,{id:'detail-boundary-dh',date,day:published,kind:'rest',leg:undefined,canonical:{...event.canonical,id:'detail-boundary-dh',kind:'rest',date,publishedDay:published,startDateTime:undefined,endDateTime:undefined}});
    window.__setEvents([event]);
  });
+ const dh=page.locator('[data-roster-event-id="detail-boundary-dh"] button[aria-haspopup="dialog"]');
+ await drawn(page,dh);assert.match(await dh.innerText(),/11:48 → 11:47 \+1/);assert.match(await dh.getAttribute('aria-label'),/11:47 dia seguinte/);assert.doesNotMatch(await dh.innerText(),/dia seguinte/);
+ await dh.click();await rest.waitFor();assert.match(await rest.innerText(),/Fim da folga · \+1/i);assert.equal(await rest.getByRole('img',{name:'dia seguinte',exact:true}).count(),1);
+ await rest.getByRole('button',{name:'Voltar à escala'}).click();await rest.waitFor({state:'detached'});
  const continuation=page.locator('[data-roster-event-id="detail-boundary-dh:rest-continuation:2032-10-20"] button[aria-haspopup="dialog"]');
  await drawn(page,continuation);await continuation.click();await rest.waitFor();
  assert.match(await rest.innerText(),/Continuação · Folga Final de Ano/);
