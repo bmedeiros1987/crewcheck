@@ -53,7 +53,7 @@ function fixture() {
     process: { env },
     envAny: keys => keys.map(key => env[key]).find(Boolean) || '',
     conciergeSafeKey: value => String(value || '').trim().toLowerCase(),
-    telegramChatBlocked: async () => false,
+    telegramChatBlocked: async () => false, withoutWeatherHold: state => state,
     conciergeDbGet: async key => { reads++; if (key.startsWith('weather:')) genericStateReads++; return structuredClone(records.get(key) || null); },
     conciergeDbPut: async (key, value) => { if (key.startsWith('weather:')) genericStateWrites++; records.set(key, structuredClone(value)); return true; },
     conciergeDbListSnapshots: async () => [structuredClone(snapshot), structuredClone(other)],

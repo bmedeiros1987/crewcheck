@@ -10,7 +10,7 @@ let owner = 'test@example.com', record = null, gps = {}, sends = [], messages = 
 const db = { async query(sql, args = []) {
   if (sql.startsWith('CREATE TABLE')) return [{}];
   if (queryFailure) throw new Error('PRIVATE DATABASE DETAIL');
-  if (sql.includes('SELECT state_key,payload')) return [[{ state_key: 'link-chat:10', payload: { email: owner } }]];
+  if (sql.includes('SELECT state_key,payload')) return [['link-chat:10', `link-email:${owner}`].map(state_key => ({ state_key, payload: { email: owner } }))];
   if (sql.includes('SELECT payload FROM crewcheck_telegram_state')) return [[...(args[0].startsWith('emergency-intent:') && record ? [{ payload: record }] : [])]];
   if (sql.includes('UPDATE crewcheck_telegram_state SET payload=')) { const ok = record && JSON.stringify(record) === args[2]; if (ok) record = JSON.parse(args[0]); return [{ affectedRows: ok ? 1 : 0 }]; }
   if (sql.includes('INSERT IGNORE INTO crewcheck_telegram_state')) { if (record) return [{ affectedRows: 0 }]; record = JSON.parse(args[1]); return [{ affectedRows: 1 }]; }

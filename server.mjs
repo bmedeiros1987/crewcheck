@@ -29,7 +29,7 @@ import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
 import { handleV139Route, handleV139Telegram } from './server/v139/index.mjs';
-import { isPrivateTelegramChat, moveTelegramChat, releaseLocalTelegramChat, telegramChatHolder, telegramChatMovedAway, updateLocalTelegramLink, updateTelegramLinkIfCurrent } from './server/telegram-chat-owner.mjs';
+import { holdPreviousVersionWeather, isPrivateTelegramChat, moveTelegramChat, releaseLocalTelegramChat, retireStaleTelegramAddresses, telegramChatHolder, telegramChatMovedAway, updateLocalTelegramLink, updateTelegramLinkIfCurrent, withoutWeatherHold } from './server/telegram-chat-owner.mjs';
 import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } from './server/v1396/infobip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2339,6 +2339,9 @@ async function conciergeDbPool() {
   if (!/^mysql:\/\//i.test(connectionString)) return null;
   if (!conciergeDbPoolPromise) {
     conciergeDbPoolPromise = (async () => {
+      let created = null;
+      // A failure is not remembered: this now runs at startup, and the next call tries again.
+      const unavailable = () => { conciergeDbPoolPromise = null; created?.end().catch(() => {}); return null; };
       try {
         const mysql = await import('mysql2/promise');
         const createPool = mysql.createPool || mysql.default?.createPool;
@@ -2355,13 +2358,14 @@ async function conciergeDbPool() {
           waitForConnections: true,
           ssl: verifiedMysqlTls(parsed.hostname,Number(parsed.port||3306),envAny(['MYSQL_SSL_MODE'])),
         });
+        created = pool;
         await pool.query('SELECT 1');
         const [schema] = await pool.query(
           'SELECT COUNT(*) count FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?',
           ['crewcheck_telegram_state'],
         );
         if (!Number(schema?.[0]?.count || 0)) {
-          if (String(process.env.CREWCHECK_DB_AUTO_MIGRATE || 'false').toLowerCase() !== 'true') return null;
+          if (String(process.env.CREWCHECK_DB_AUTO_MIGRATE || 'false').toLowerCase() !== 'true') return unavailable();
           await pool.query(`CREATE TABLE IF NOT EXISTS crewcheck_telegram_state (
             state_key VARCHAR(255) PRIMARY KEY,
             payload JSON NOT NULL,
@@ -2370,7 +2374,7 @@ async function conciergeDbPool() {
         }
         return pool;
       } catch {
-        return null;
+        return unavailable();
       }
     })();
   }
@@ -3961,7 +3965,7 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
         const stateKey = weatherAlertStateKey(snapshot, candidate);
         const previous = canary
           ? await canaryLease.readState(stateKey) || {}
-          : await conciergeDbGet(stateKey) || criticalWeatherMonitorMemory.get(stateKey) || {};
+          : withoutWeatherHold(await conciergeDbGet(stateKey)) || criticalWeatherMonitorMemory.get(stateKey) || {};
         const change = criticalWeatherChange(previous.raw || '', report.raw);
         const delivery = evaluateCriticalWeatherDelivery({ report, station: candidate.station, previous, change, now: observationNow() });
         if (!delivery.accepted) { summary.failures += 1; continue; }
@@ -4085,6 +4089,35 @@ async function handleCriticalWeatherMonitorHealth(req, res) {
             ? 'Último ciclo do monitor meteorológico falhou.'
             : 'Monitor meteorológico concluiu o último ciclo normalmente.',
   });
+}
+// During a deploy the previous version keeps running for a while and does not know who holds each chat.
+// Before this server takes requests, and every second for 15 minutes, the addresses that version would
+// still use for the wrong account leave the database.
+async function protectFromPreviousTelegramVersion() {
+  const pool = await conciergeDbPool();
+  if (!pool) throw new Error('database unavailable');
+  const now = Date.now(), stateKeys = new Set();
+  for (const email of await retireStaleTelegramAddresses(pool)) {
+    const snapshot = await conciergeDbGet(`snapshot:${email}`);
+    if (!snapshot?.roster) continue;
+    for (const at of [now, now + 60_000]) for (const candidate of conciergeWeatherCandidates(snapshot, new Date(at))) stateKeys.add(weatherAlertStateKey(snapshot, candidate));
+  }
+  await holdPreviousVersionWeather(pool, stateKeys, now);
+}
+async function startPreviousTelegramVersionGuard({ intervalMs = 1000, durationMs = 15 * 60_000, firstWaitMs = 10_000 } = {}) {
+  if (!conciergeDbConfigured()) return;
+  const until = Date.now() + durationMs;
+  let warned = false;
+  const run = async () => {
+    const started = Date.now();
+    try { await protectFromPreviousTelegramVersion(); }
+    catch (error) { if (!warned) console.warn('[crewcheck:telegram] previous version guard failed:', String(error?.code || error?.name || 'ERROR').slice(0, 60)); warned = true; }
+    // A slow database gets longer pauses.
+    if (Date.now() < until) setTimeout(run, Math.max(intervalMs, (Date.now() - started) * 5)).unref?.();
+  };
+  let timer;
+  await Promise.race([run(), new Promise((resolve) => { timer = setTimeout(resolve, firstWaitMs); })]);
+  clearTimeout(timer);
 }
 function scheduleCriticalWeatherMonitor() {
   const settings = criticalWeatherMonitorSettings();
@@ -4506,6 +4539,7 @@ const handleDownloadRelay = createDownloadRelay({
     return cc1371AuthRequired() ? '' : String(req.socket?.remoteAddress || 'local');
   },
 });
+await startPreviousTelegramVersionGuard();
 http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const incomingHost = String(req.headers.host || '').split(':')[0].toLowerCase();

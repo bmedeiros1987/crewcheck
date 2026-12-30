@@ -6,7 +6,7 @@ import { financialLedgerErasureStatements } from '../server/financial-ledger-era
 import * as policy from '../server/weather/monitor-readiness.mjs';
 import { evaluateCriticalWeatherDelivery } from '../server/weather/critical-observation.mjs';
 import { formatWeatherNoticeDetails } from '../shared/weatherNoticeDetails.mjs';
-import { isPrivateTelegramChat, telegramChatMovedAway } from '../server/telegram-chat-owner.mjs';
+import { isPrivateTelegramChat, telegramChatMovedAway, withoutWeatherHold } from '../server/telegram-chat-owner.mjs';
 
 // Deliberately no URL/host/password option: this script may only use the named
 // disposable CI socket. It cannot consume DATABASE_URL or reach production TCP.
@@ -271,7 +271,7 @@ try {
     const env = { CREWCHECK_WEATHER_MONITOR_CANARY_ENABLED: 'true', CREWCHECK_WEATHER_MONITOR_CANARY_RECIPIENT_SHA256: HASH, TELEGRAM_WEBHOOK_SECRET: 'synthetic-only' };
     const context = { ...policy, process: { env }, envAny: keys => keys.map(key => env[key]).find(Boolean) || '',
       conciergeDbPool: async () => pool, conciergeDbGet: read,
-      conciergeDbConfigured: () => true, isPrivateTelegramChat, telegramChatMovedAway,
+      conciergeDbConfigured: () => true, isPrivateTelegramChat, telegramChatMovedAway, withoutWeatherHold,
       conciergeDbPut: async (key, value) => value.lastSentAt ? false : put(key, value),
       conciergeWeatherCandidates: () => [{ key: 'synthetic-flight', station: 'SBGR', role: 'origem', flight: 'TEST1', route: 'GRU → BSB' }],
       weatherAlertStateKey: () => 'weather-alert:synthetic',

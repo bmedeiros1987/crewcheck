@@ -15,7 +15,7 @@ import { mysqlAdapter } from './mysql-platform-adapter.mjs';
 import { amilDocumentaryReferences, AMIL_DOCUMENTARY_NOTICE } from '../shared/amil-documentary-reference.mjs';
 import { amilPlanFamily, amilConfirmedProviders, amilUnknownMessage, AMIL_GUIDE_URL } from '../shared/amil-coverage.mjs';
 import { notificationStateDeletionStatements } from './v139/notificationStateDeletion.mjs';
-import { telegramChatMovedAway } from './telegram-chat-owner.mjs';
+import { telegramChatMovedAway, telegramLinkErasureStatement } from './telegram-chat-owner.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { diagnoseCirium, diagnoseCiriumFlight } from './cirium-diagnostic.mjs';
@@ -2504,6 +2504,7 @@ async function handleAccountDeletion(req, res) {
       await deleteIfTableExists(client, sql, params);
     }
     await client.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN ($1,$2,$3,$4)', [`link-email:${context.identity.email}`, `snapshot:${context.identity.email}`, `profile:${context.identity.email}`, `weather-consent:${context.identity.email}`]);
+    await client.query(...telegramLinkErasureStatement(context.identity.email));
     // Perfil médico de emergência, preferências, sessões com localização, alertas e cartões
     // Guardian são dados de saúde do titular: a exclusão da conta precisa alcançá-los.
     for (const [sql, params] of [...accountHealthDeletionStatements(context.identity.email), ...rosterArchiveErasureStatements(context.identity.email)]) {

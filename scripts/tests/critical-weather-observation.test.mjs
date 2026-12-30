@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import vm from 'node:vm';
 import { weatherMonitorSettings } from '../../server/weather/monitor-readiness.mjs';
+import { withoutWeatherHold } from '../../server/telegram-chat-owner.mjs';
 import { evaluateCriticalWeatherDelivery, WEATHER_OBSERVATION_MAX_AGE_MS } from '../../server/weather/critical-observation.mjs';
 
 // Public official observations retrieved 2026-10-04 17:34Z. No user/account data.
@@ -127,7 +128,7 @@ function cycleHarness({ snapshot, candidates, observation, sendOK = true, initia
   let state = initialState, fetches = 0;
   const states = new Map();
   const context = {
-    Map, Date, telegramChatBlocked: blocked, evaluateCriticalWeatherDelivery, formatWeatherNoticeDetails,
+    Map, Date, telegramChatBlocked: blocked, withoutWeatherHold, evaluateCriticalWeatherDelivery, formatWeatherNoticeDetails,
     criticalWeatherMonitorSettings: () => weatherMonitorSettings({}),
     criticalWeatherCanaryBlocked: () => false,
     telegramRostersRead: () => ({ snapshots: { test: snapshot ?? { key: 'synthetic', chatId: 'synthetic-chat', roster: {}, preferences: { weatherCriticalAlerts: true } } } }),

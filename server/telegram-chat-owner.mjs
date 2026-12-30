@@ -6,36 +6,48 @@ export const isPrivateTelegramChat = (chatId) => /^[1-9][0-9]{0,19}$/.test(Strin
 const parsed = (value) => { if (typeof value !== 'string') return value || null; try { return JSON.parse(value); } catch { return null; } };
 const linkedTime = (link) => { const time = Date.parse(link?.linkedAt); return Number.isFinite(time) ? time : -Infinity; };
 
+// `account` keeps the owner of a row hidden from the previous server version (retireStaleTelegramAddresses).
+const linkAccount = (link) => accountKey(link?.email || link?.account);
+
 // Who holds a private chat now: the account of the newest confirmed /start, if it still uses the chat.
 // `link-chat` alone is not enough: during a deploy, the previous version can write an older link over
 // it. A late write keeps its old `linkedAt`, and `link-code` keeps every /start, so the newest record
-// still tells who came last. When that account moved on to another private chat, nobody holds this one
-// (`released`): older accounts do not get it back. `db.query` is mysql2's ([rows]).
+// still tells who came last. Nobody holds the chat (`released`), and older accounts do not get it back,
+// when that account moved on to another private chat or was deleted (it then has no `link-email`).
+// `rows` are the link rows of the chat and `ownRows(account)` those of one account, as { key, link }.
+async function holderOf(chat, rows, ownRows) {
+  const found = rows.map(({ key, link }) => ({ reverse: key === `link-chat:${chat}`, link })).filter(({ link }) => linkAccount(link) || link?.removed);
+  if (!found.length) return { link: null };
+  const newest = Math.max(...found.map((item) => linkedTime(item.link)));
+  const latest = found.filter((item) => linkedTime(item.link) === newest);
+  const winner = latest.find((item) => item.reverse) || latest[0];
+  const owner = linkAccount(winner.link);
+  if (!winner.reverse && latest.some((item) => linkAccount(item.link) !== owner)) return { ambiguous: true, link: null, owner: '' };
+  const own = owner ? await ownRows(owner) : [];
+  const left = !own.some(({ key }) => key === `link-email:${owner}`)
+    || own.some(({ link }) => isPrivateTelegramChat(link?.chatId) && String(link.chatId) !== chat && linkedTime(link) > newest);
+  return left ? { released: true, link: null, owner } : { link: { ...winner.link, email: owner }, owner };
+}
+
+const linkRow = (row) => ({ key: row.state_key, link: parsed(row.payload) });
+// `db.query` is mysql2's ([rows]).
 export async function telegramChatHolder(db, chatId) {
   const chat = String(chatId ?? '');
   if (!isPrivateTelegramChat(chat)) return { link: null };
   const [rows] = await db.query(`SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key=?
     OR (state_key LIKE 'link-%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?)`, [`link-chat:${chat}`, chat]);
-  const found = (rows || []).map((row) => ({ reverse: row.state_key === `link-chat:${chat}`, link: parsed(row.payload) }))
-    .filter((item) => accountKey(item.link?.email));
-  if (!found.length) return { link: null };
-  const newest = Math.max(...found.map((item) => linkedTime(item.link)));
-  const latest = found.filter((item) => linkedTime(item.link) === newest);
-  const winner = latest.find((item) => item.reverse) || latest[0];
-  const owner = accountKey(winner.link.email);
-  if (!winner.reverse && latest.some((item) => accountKey(item.link.email) !== owner)) return { ambiguous: true, link: null };
-  const [own] = await db.query(`SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%'
-    AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')))=?`, [owner]);
-  const movedOn = (own || []).map((row) => parsed(row.payload))
-    .some((link) => isPrivateTelegramChat(link?.chatId) && String(link.chatId) !== chat && linkedTime(link) > newest);
-  return movedOn ? { released: true, link: null } : { link: winner.link };
+  return holderOf(chat, (rows || []).map(linkRow), async (owner) => {
+    const [own] = await db.query(`SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%'
+      AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.account'))))=?`, [owner]);
+    return (own || []).map(linkRow);
+  });
 }
 
 // True when this account must not use the chat: another one holds it, it was left, or it cannot be told.
 export async function telegramChatMovedAway(db, email, chatId) {
   if (!isPrivateTelegramChat(chatId)) return false;
   const holder = await telegramChatHolder(db, chatId);
-  return Boolean(holder.ambiguous || holder.released || (holder.link && accountKey(holder.link.email) !== accountKey(email)));
+  return Boolean(holder.ambiguous || holder.released || (holder.link && holder.owner !== accountKey(email)));
 }
 
 const PUT = 'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW()';
@@ -110,4 +122,69 @@ export function releaseLocalTelegramChat(links, snapshots, chatId, email) {
   for (const [key, snapshot] of Object.entries(snapshots || {})) {
     if (![owner, `telegram:${chat}`].includes(accountKey(key)) && String(snapshot?.chatId || '') === chat) snapshot.chatId = '';
   }
+}
+
+// The server version before this rule knows nothing about it, and during a deploy both run together.
+// For each notice, reset code and SOS, that version looks up `link-email` and `profile` in the database,
+// and for SOS commands it takes the first row of the chat with an e-mail. So the new version removes from
+// those rows every private chat that belongs to someone else, and the previous one finds no address.
+// Each write repeats what was read (chat and time), so a link confirmed meanwhile is never touched.
+// Returns the accounts that lost a chat.
+export async function retireStaleTelegramAddresses(pool) {
+  const field = (name) => `JSON_UNQUOTE(JSON_EXTRACT(payload,'$.${name}'))`;
+  const [linkRows] = await pool.query("SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%'");
+  const [copyRows] = await pool.query(`SELECT state_key,${field('chatId')} AS chat FROM crewcheck_telegram_state
+    WHERE (state_key LIKE 'snapshot:%' OR state_key LIKE 'profile:%') AND state_key NOT LIKE 'snapshot:telegram:%'`);
+  const byChat = new Map(), byAccount = new Map(), holders = new Map(), displaced = new Set();
+  const add = (map, key, row) => { if (map.has(key)) map.get(key).push(row); else map.set(key, [row]); };
+  for (const row of linkRows.map(linkRow)) {
+    const chat = row.key.startsWith('link-chat:') ? row.key.slice('link-chat:'.length) : String(row.link?.chatId ?? '');
+    if (isPrivateTelegramChat(chat)) add(byChat, chat, row);
+    if (linkAccount(row.link)) add(byAccount, linkAccount(row.link), row);
+  }
+  for (const [chat, rows] of byChat) holders.set(chat, await holderOf(chat, rows, async (owner) => byAccount.get(owner) || []));
+  const asRead = `state_key=? AND ${field('chatId')}<=>? AND ${field('linkedAt')}<=>?`;
+  for (const [chat, rows] of byChat) {
+    const { owner, link: current } = holders.get(chat);
+    if (owner === undefined) continue;
+    for (const { key, link } of rows) {
+      const account = linkAccount(link), read = [key, link?.chatId ?? null, link?.linkedAt ?? null];
+      if (!account || account === owner) continue;
+      displaced.add(account);
+      if (key.startsWith('link-email:')) await pool.query(`DELETE FROM crewcheck_telegram_state WHERE ${asRead}`, read);
+      else if (key.startsWith('link-chat:') && current) await pool.query(`UPDATE crewcheck_telegram_state SET payload=? WHERE ${asRead}`, [JSON.stringify(current), ...read]);
+      else if (link.email) await pool.query(`UPDATE crewcheck_telegram_state SET payload=JSON_REMOVE(JSON_SET(payload,'$.account',?),'$.email') WHERE ${asRead}`, [account, ...read]);
+    }
+  }
+  for (const { state_key: key, chat } of copyRows) {
+    const owner = holders.get(String(chat))?.owner, account = accountKey(key.slice(key.indexOf(':') + 1));
+    if (owner === undefined || owner === account) continue;
+    displaced.add(account);
+    await pool.query(`UPDATE crewcheck_telegram_state SET payload=JSON_SET(payload,'$.chatId',''${key.startsWith('profile:') ? ",'$.username',''" : ''}),updated_at=updated_at
+      WHERE state_key=? AND ${field('chatId')}=?`, [key, chat]);
+  }
+  return [...displaced];
+}
+
+// Deleting an account keeps only the proof that a chat was linked and when, without the e-mail.
+// With nothing left, the account linked before this one could get the chat back.
+export const telegramLinkErasureStatement = (email) => [`UPDATE crewcheck_telegram_state SET payload=JSON_OBJECT(
+    'chatId',JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId')),'linkedAt',JSON_UNQUOTE(JSON_EXTRACT(payload,'$.linkedAt')),'removed',TRUE)
+  WHERE (state_key LIKE 'link-chat:%' OR state_key LIKE 'link-code:%')
+    AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.account'))))=$1`, [accountKey(email)]];
+
+// The previous version sends critical weather from its own local copy of the roster, out of reach of the
+// database. It does refuse a report older than the last one recorded there, so a held record, dated a few
+// minutes ahead, stops it. The new version reads the record without the hold.
+export async function holdPreviousVersionWeather(pool, stateKeys, now = Date.now()) {
+  const until = new Date(now + 10 * 60_000).toISOString();
+  for (const key of stateKeys) await pool.query(`INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at)
+    VALUES (?,JSON_OBJECT('observedAt',?,'held',TRUE),NOW()) ON DUPLICATE KEY UPDATE payload=IF(JSON_CONTAINS_PATH(payload,'one','$.held'),
+      JSON_SET(payload,'$.observedAt',?),
+      JSON_SET(payload,'$.heldObservedAt',COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.observedAt')),''),'$.observedAt',?,'$.held',TRUE))`, [key, until, until, until]);
+}
+export function withoutWeatherHold(state) {
+  if (!state?.held) return state;
+  const { held, heldObservedAt, observedAt, ...rest } = state;
+  return heldObservedAt === undefined ? null : { ...rest, observedAt: heldObservedAt };
 }

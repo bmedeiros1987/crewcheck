@@ -227,7 +227,83 @@ await check('a chat its account left stays closed after a third account takes th
     await nobodyHolds(app);
   }
 });
-await check('the alarm test ignores a chat remembered by the app', async () => {
+// Lookups of the server version before this rule (main 4b732cc3), which may still be running during a deploy.
+async function previousVersion(chatId = CHAT) {
+  const reset = async email => { for (const kind of ['link-email', 'profile']) { const value = await get(`${kind}:${email}`); if (value?.chatId || value?.username) return value.chatId || value.username; } return null; };
+  const [rows] = await db.query(`SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?
+    ORDER BY updated_at DESC LIMIT 8`, [`link-chat:${chatId}`, chatId]);
+  return { reset, sos: rows.map(row => parsedJson(row.payload).email).find(Boolean) || null, inbound: (await get(`link-chat:${chatId}`))?.email || null };
+}
+await check('previous server still running: no reset, SOS or notice address of the other account is left', async () => {
+  const app = server();
+  await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2);
+  await put(`snapshot:${OLD}`, { key: OLD, email: OLD, chatId: CHAT, roster: { days: [1] } }); await put(`profile:${OLD}`, { email: OLD, chatId: CHAT, username: 'synthetic' });
+  await put(`link-chat:${CHAT}`, link(OLD, CHAT, 'cc_a'));
+  await seedLink(THIRD, NEXT, 'cc_third'); await seedLink('group@example.invalid', GROUP, 'cc_group');
+  await db.query("UPDATE crewcheck_telegram_state SET updated_at='2099-01-01' WHERE state_key IN ('link-code:cc_a',?)", [`snapshot:${OLD}`]);
+  const before = await previousVersion(); assert.equal(await before.reset(OLD), CHAT); assert.equal(before.sos, OLD);
+  const others = async () => [await get(`link-email:${THIRD}`), await get(`snapshot:${THIRD}`), await get('link-email:group@example.invalid')], untouched = await others();
+  for (let round = 0; round < 2; round++) assert.deepEqual(await owners.retireStaleTelegramAddresses(db), [OLD]);
+  const after = await previousVersion();
+  assert.equal(await after.reset(OLD), null); assert.equal(await after.reset(NEW), CHAT); assert.equal(after.sos, NEW); assert.equal(after.inbound, NEW);
+  const snapshot = await get(`snapshot:${OLD}`); assert.equal(snapshot.chatId, ''); assert.deepEqual(snapshot.roster, { days: [1] });
+  assert.deepEqual(await others(), untouched);
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+});
+await check('previous server still running: a hidden record still proves who came last', async () => {
+  const app = server();
+  await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2); await mainLink(NEW, NEXT, 'cc_c', 3); await mainLink(THIRD, NEXT, 'cc_d', 4);
+  for (let round = 0; round < 2; round++) await owners.retireStaleTelegramAddresses(db);
+  for (const email of [OLD, NEW]) assert.deepEqual(await destinations(app, email), all(null));
+  assert.equal((await inbound(app)).linked, false); assert.deepEqual(await destinations(app, THIRD), all(NEXT));
+  const previous = await previousVersion(); assert.notEqual(previous.inbound, OLD); assert.notEqual(previous.sos, OLD); assert.equal(await previous.reset(OLD), null);
+  await app.bind(OLD, CHAT, 'cc_e'); assert.deepEqual(await destinations(app, OLD), all(CHAT)); assert.equal((await inbound(app)).email, OLD);
+});
+await check('previous server still running: a link confirmed during the clean-up is kept', async () => {
+  const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2);
+  let raced = false;
+  await owners.retireStaleTelegramAddresses({ query: async (sql, args) => { if (!raced && !sql.startsWith('SELECT')) { raced = true; await app.bind(OLD, CHAT, 'cc_c'); } return db.query(sql, args); } });
+  assert(raced); await owners.retireStaleTelegramAddresses(db);
+  assert.deepEqual(await destinations(app, OLD), all(CHAT)); assert.deepEqual(await destinations(app, NEW), all(null)); assert.equal((await previousVersion()).sos, OLD);
+});
+await check('previous server still running: critical weather is held for it and unchanged for this version', async () => {
+  const { evaluateCriticalWeatherDelivery } = await import('../server/weather/critical-observation.mjs');
+  const now = Date.now(), at = new Date(Math.floor((now - 60_000) / 60_000) * 60_000), group = [at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes()].map(value => String(value).padStart(2, '0')).join('');
+  const report = { ok: true, official: true, provider: 'redemet', station: 'SBGR', observedAt: at.toISOString(), raw: `SBGR ${group}Z 09015KT 2000 TSRA BKN008 18/17 Q1013` };
+  const decide = previous => evaluateCriticalWeatherDelivery({ report, station: 'SBGR', previous: previous || {}, change: { severity: 2, fingerprint: 'synthetic', critical: false }, now });
+  const known = { raw: 'before', fingerprint: 'other', severity: 1, pendingDelivery: true, observedAt: new Date(now - 3_600_000).toISOString() };
+  await put('weather-alert:known', known);
+  assert.equal(decide(null).shouldSend, true); assert.equal(decide(known).shouldSend, true);
+  for (let round = 0; round < 2; round++) await owners.holdPreviousVersionWeather(db, ['weather-alert:known', 'weather-alert:none'], now);
+  for (const key of ['weather-alert:known', 'weather-alert:none']) assert.equal(decide(await get(key)).reason, 'older_observation');
+  assert.deepEqual(owners.withoutWeatherHold(await get('weather-alert:known')), known); assert.equal(owners.withoutWeatherHold(await get('weather-alert:none')), null);
+});
+await check('a deleted account no longer answers in its chat, and an older account does not get it', async () => {
+  const deleted = ['link-email', 'snapshot', 'profile', 'weather-consent'].map(kind => `${kind}:${NEW}`);
+  for (const byPreviousVersion of [false, true]) for (const leftover of [false, true]) {
+    await db.query('DELETE FROM crewcheck_telegram_state');
+    const app = server(); await mainLink(OLD, CHAT, 'cc_a', 1); await mainLink(NEW, CHAT, 'cc_b', 2); await seedLink(THIRD, NEXT, 'cc_third');
+    if (!leftover) await owners.retireStaleTelegramAddresses(db);
+    await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN (?,?,?,?)', deleted);
+    if (!byPreviousVersion) { const [sql, args] = owners.telegramLinkErasureStatement(NEW); await db.query(sql.replace(/\$1/g, '?'), args); }
+    assert.equal((await inbound(app)).linked, false); for (const email of [OLD, NEW]) assert.deepEqual(await destinations(app, email), all(null));
+    await owners.retireStaleTelegramAddresses(db);
+    assert.equal((await inbound(app)).linked, false); for (const email of [OLD, NEW]) assert.deepEqual(await destinations(app, email), all(null));
+    assert.deepEqual(await destinations(app, THIRD), all(NEXT));
+    const previous = await previousVersion(); assert.equal(await previous.reset(OLD), null); assert.notEqual(previous.sos, OLD); assert.notEqual(previous.inbound, OLD);
+    if (!byPreviousVersion) {
+      assert.equal(previous.sos, null); assert.equal(previous.inbound, null);
+      const [[{ n }]] = await db.query("SELECT COUNT(*) n FROM crewcheck_telegram_state WHERE JSON_SEARCH(payload,'one',?) IS NOT NULL", [NEW]); assert.equal(n, 0);
+    }
+    await app.bind(NEW, CHAT, 'cc_again'); assert.deepEqual(await destinations(app, NEW), all(CHAT)); assert.equal((await inbound(app)).email, NEW);
+  }
+});
+await check('account deletion releases the chat, and the server protects before it listens', async () => {
+  assert.match(fs.readFileSync('server/platform.mjs', 'utf8'), /await client\.query\(\.\.\.telegramLinkErasureStatement\(context\.identity\.email\)\);/);
+  const main = fs.readFileSync('server.mjs', 'utf8'), guard = main.indexOf('\nawait startPreviousTelegramVersionGuard();\n');
+  assert(guard > 0 && guard < main.indexOf('.listen(port'));
+});
+await check('the alarm test ignores a chat remembered by the app',async () => {
   const app = server();
   const run = async (identity, chatId = CHAT) => { app.sent.length = 0; try { await app.handleAlarmTest({ method: 'POST', identity: { token: 'synthetic', ...identity }, body: { testType: 'telegram-message', chatId, message: 'Teste' } }, {}); } catch {} return app.sent.map(([chat]) => chat); };
   await seedLink(OLD, CHAT, 'cc_old'); await app.bind(NEW, CHAT, 'cc_new');
