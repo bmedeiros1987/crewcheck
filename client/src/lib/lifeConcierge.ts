@@ -120,6 +120,7 @@ const KEYS = {
   nativeSummary: 'crewcheck:life:health-summary:v1',
   companionSummary: 'crewcheck:life:companion-summary:v1',
   profile: 'crewcheck:life:profile:v1',
+  nativeReminders: 'crewcheck:life:native-reminders:v1',
 };
 
 const DEFAULT_PREFERENCES: LifeAdaptivePreferences = {
@@ -653,16 +654,17 @@ function nativeLifeReminders() {
 }
 
 export function cancelDailyLifeReminders(): boolean {
-  try {
-    const life = nativeLifeReminders();
-    if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
-    let ok = true;
-    for (const [id, record] of Object.entries(life.records)) {
-      if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
-      if (!life.update(id)) ok = false;
-    }
-    return ok;
-  } catch { return false; }
+  let life: ReturnType<typeof nativeLifeReminders>;
+  // An unreadable native state is only a failure if this account may have a job there.
+  try { life = nativeLifeReminders(); } catch { return !readLifeAccountJson(KEYS.nativeReminders, false); }
+  if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
+  let ok = true;
+  for (const [id, record] of Object.entries(life.records)) {
+    if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
+    try { if (!life.update(id)) ok = false; } catch { ok = false; }
+  }
+  if (ok && readLifeAccountJson(KEYS.nativeReminders, false)) removeLifeAccountValue(KEYS.nativeReminders);
+  return ok;
 }
 
 export function scheduleLifeRemindersForToday(): number {
@@ -686,6 +688,8 @@ export function scheduleLifeRemindersForToday(): number {
   if (context.study.targetSessions > 0 && context.study.sessions7Days < context.study.targetSessions) {
     planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
+  // Remembered before arming, so even an interrupted request is known to need a cancel.
+  if (life && planned.length) writeLifeAccountJson(KEYS.nativeReminders, true);
   let count = 0;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime()).slice(0, 3).forEach((item) => {
     if (item.time.getTime() <= now.getTime() + 60_000) return;
@@ -706,6 +710,7 @@ export function clearLifeConciergeData(): boolean {
   // Clearing resets the reminder preference to off, so today's jobs must go too.
   const cancelled = cancelDailyLifeReminders();
   const removed = clearLifeAccountStorage();
+  if (!cancelled) writeLifeAccountJson(KEYS.nativeReminders, true); // Retried when Life is opened.
   window.dispatchEvent(new CustomEvent('crewcheck:life-adaptive-update', { detail: { cleared: true } }));
   return removed && cancelled;
 }

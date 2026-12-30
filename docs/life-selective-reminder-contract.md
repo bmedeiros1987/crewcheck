@@ -138,7 +138,9 @@ time and text are identical. The ledger removes the recorded job before arming,
 so this cannot duplicate it, and it restores an alarm that Android dropped after
 a force stop or refuses when notification permission is gone. A pending or
 failed record never blocks its slot. No receipt causes an automatic retry.
-While Life is paused or erased, opening the Life screen repeats any unconfirmed
+A local per-account mark records that a job may exist. Without it, an unavailable
+native state is not reported as a failed cancellation. While Life is paused or
+erased, opening the Life screen repeats any unconfirmed
 cancellation, because the other controls are hidden.
 
 ## Coordination with held #1085/#1088
