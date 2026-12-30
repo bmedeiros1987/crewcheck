@@ -114,7 +114,8 @@ async function open(t, { host = true, holdCancel = false, holdInspect = false, m
     w.localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: account }));
   };
   selectOwner('A');
-  w.Date.now = () => 1900000000000;
+  w.fixtureNow = 1900000000000;
+  w.Date.now = () => w.fixtureNow;
   const prefs = emptyStayEditor('A');
   w.roster = ['first','second'].map((id, index) => {
     const day = '2030-03-' + (18 + index), start = day + 'T00:00:00Z', end = day + 'T12:00:00Z';
@@ -643,7 +644,7 @@ test('Settings return: sample Android permission without replacing, revoking or 
 test('Settings return: a clock moved back offers revalidation instead of a dead end', async t => {
   const h = await open(t);
   await h.program();
-  h.w.Date.now = () => 1900000000000 - 2000;
+  h.w.fixtureNow -= 2000;
   h.returnFromSettings();
   await h.until(() => h.button('Validar sessão deste aparelho'), 'no way to recover the access');
   assert.equal(Boolean(h.button(confirm)), false);
