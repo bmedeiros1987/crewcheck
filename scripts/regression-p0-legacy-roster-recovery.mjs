@@ -624,6 +624,27 @@ export function makeDb(config = {}) {
   {
     const sample = { year: 2026, month: 6, crewId: 'crew-xyz', days: [{ date: '2026-06-01', legs: [{ flight: 'AB123' }], rawText: 'should be stripped' }], rawText: 'top level should be stripped too' };
     assert.deepEqual(mod.legacySanitizeRoster(sample), mod.canonicalSanitizeRoster(sample), 'legacySanitizeRoster deve produzir exatamente a mesma saída que sanitizeRoster()');
+    const marker = 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.';
+    const spacer = {date:'2026-06-02',type:'OTHER',pairingCode:'',legs:[],rawText:marker};
+    const provenance = { ...sample, days: [
+      spacer,                       // exact legacy marker is promoted
+      {...spacer,rawText:'',continuityPlaceholder:true}, // valid persisted marker
+      {...spacer,rawText:'CANCELLED',continuityPlaceholder:true}, // conflicting raw
+      {...spacer,pairingCode:'CANCELLED',continuityPlaceholder:true}, // explicit code
+      {...spacer,rawText:'',continuityPlaceholder:'true'}, // wrong type
+      {...spacer,rawText:'',continuityPlaceholder:true,legs:{}}, // invalid legs shape
+      {...spacer,dutyHours:2,continuityPlaceholder:true}, // duty evidence
+      {...spacer,flyingHours:2,continuityPlaceholder:true}, // flight hours
+      {...spacer,isNextDay:true,continuityPlaceholder:true}, // continuation evidence
+      {...spacer,dutyHours:'',continuityPlaceholder:true}, // malformed duration
+      {...spacer,rawText:''}, // no evidence
+    ] };
+    const current = mod.canonicalSanitizeRoster(provenance);
+    assert.deepEqual(mod.legacySanitizeRoster(provenance),current,'legacy and canonical preserve identical spacer provenance');
+    assert.deepEqual(current.days.map(day=>Object.hasOwn(day,'continuityPlaceholder')),[true,true,false,false,false,false,false,false,false,false,false],'only verified spacer flags survive; invalid flags are absent, not undefined properties');
+    assert(current.days.slice(0,2).every(day=>day.continuityPlaceholder===true&&day.rawText===''));
+    assert.deepEqual(mod.legacySanitizeRoster(current),current,'legacy re-sanitization idempotent');
+    assert.deepEqual(mod.canonicalSanitizeRoster(current),current,'canonical re-sanitization idempotent');
     assert.equal(mod.legacyDeriveRosterKey(sample), mod.canonicalRosterKey(sample), 'legacyDeriveRosterKey deve produzir exatamente a mesma saída que rosterKey()');
     assert.equal(mod.legacyRosterFingerprint(sample), mod.canonicalRosterFingerprint(sample), 'legacyRosterFingerprint deve produzir exatamente a mesma saída que rosterFingerprint()');
   }
