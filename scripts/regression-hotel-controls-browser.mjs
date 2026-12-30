@@ -39,6 +39,9 @@ fs.copyFileSync(cssPath, path.join(output, 'source.css'));
 const index = fs.readFileSync('dist/index.html', 'utf8');
 const links = [...index.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/g)].map(m => m[0]).join('\n');
 assert.ok(links, 'Use actual prepared production CSS, not a mock stylesheet');
+const fixtureNow = Date.now();
+const derivedStart = new Date(fixtureNow + 120 * 3600000).toISOString();
+const derivedId = 'journey-rest|' + derivedStart + '|GRU';
 const entry = `
 import React, {useState,useEffect,useMemo} from 'react';
 import PresentationStayManagerView from '@/components/v1391/PresentationStayManagerView';
@@ -66,14 +69,16 @@ import {OperationalLayoutSafety} from '@/components/navigation/OperationalLayout
 import {createRoot} from 'react-dom/client';
 import {setCrewCheckThemePreference} from '@/lib/themeRuntime';
 ${declarations.map(n => n.getText(ast)).join('\n')}
-const now=Date.now();
+const now=${fixtureNow};
 const event=(id,hours,airport,hotel,presentation)=>{const start=new Date(now+hours*3600000),end=new Date(start.getTime()+12*3600000);return {id,kind:'stay',date:start,origin:airport,destination:airport,hotel,presentation,day:{date:start.toISOString().slice(0,10)},canonical:{startDateTime:start.toISOString(),endDateTime:end.toISOString()}}};
 const rawEvents=[event('next',24,'BSB','Hotel sintético em Brasília','14:00'),event('manual',96,'JDO','','00:40'),event('long',160,'GRU','Hotel com nome longo para verificar o limite do seletor em uma tela estreita','09:00')];
 const activeEvents=rawEvents.slice(0,2);
 rawEvents.push({...event('history-flight',170,'CNF','Hotel em etapa histórica não editável','10:00'),kind:'flight'});
 const away=event('away',120,'GRU','','');away.id='journey-rest|'+away.canonical.startDateTime+'|GRU';away.kind='journey-rest';away.canonical={...away.canonical,kind:'journey-rest',awayFromBase:true,restMinutes:720};
 const base=event('base-rest',140,'BSB','','');base.day={...base.day,type:'DESCANSO_BASE_CONTINUIDADE',continuityInferred:true,continuityAtBase:true};
-rawEvents.push(away,base);
+const before=event('before-away',112,'JDO','','');before.kind='flight';before.destination='GRU';before.canonical.endDateTime=away.canonical.startDateTime;
+const after=event('after-away',132,'GRU','','');after.kind='flight';after.destination='BSB';
+rawEvents.push(away,base,before,after);
 activeEvents.push(away);
 const events=projectHotelPlanning(rawEvents);
 window.derivedHotelId=away.id;
@@ -187,7 +192,12 @@ try {
           if (u.origin !== origin) return route.abort();
           if (!u.pathname.startsWith('/api/')) return route.continue();
           if (route.request().method() !== 'GET') writes.push({ path: u.pathname, method: route.request().method() });
-          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, stays: [], items: [], data: [] }) });
+          const remote = {id:'synthetic-remote',stayDate:derivedStart.slice(0,10),airport:'GRU',hotelName:'REMOTE INCORRECT',room:'REMOTE-ROOM',presentationTime:'09:09',leadMinutes:17,shareSameHotel:true};
+          // Exercise legacy-only, exact-ID-only, and both authenticated rows.
+          // Neither is authority for a probable interval.
+          const seeded = viewport.width===320 ? [remote] : viewport.width===390 ? [{...remote,rosterEventId:derivedId}] : [remote,{...remote,id:'synthetic-exact',rosterEventId:derivedId}];
+          const stays = u.pathname === '/api/platform/hotels/stays' ? seeded : [];
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, stays, items: [], data: [] }) });
         });
         const page = await context.newPage();
         page.on('pageerror', error => { errors.push(error.message); console.error('Browser exception:', error.message); });
@@ -196,8 +206,19 @@ try {
         // Planning-only candidate can save and reopen a private hotel; the
         // original active raw event remains a journey-rest with no alarm authority.
         const candidate=page.getByRole('button',{name:/^Editar pernoite journey-rest\|/});
-        await candidate.click();
+        await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/platform/hotels/stays')), candidate.click()]);
         await page.getByText('Planejamento de pernoite · despertador somente na escala ativa confirmada.',{exact:true}).waitFor();
+        await settle(page);
+        const editorSelect=page.getByRole('combobox',{name:'Programação',exact:true});
+        assert.equal(await editorSelect.locator('option[value="base-rest"]').count(),0,'base rest cannot be selected in hotel editor');
+        assert.equal(await editorSelect.locator('option[value="next"]').count(),1,'explicit hotel at base remains selectable');
+        assert.equal(await editorSelect.inputValue(),derivedId,'exact planning selection');
+        assert.equal(await page.locator('.cc139-grid article').filter({hasText:'Programações'}).locator('strong').textContent(),'7','planning-only interval cannot increase program count');
+        assert.equal(await page.locator('.cc139-grid article').filter({hasText:'Descansos ≥ 12 h'}).locator('strong').textContent(),'1','derived stay cannot split a genuine 12h gap');
+        assert.equal(await page.getByRole('textbox',{name:'Hotel',exact:true}).inputValue(),'','remote exact/legacy hotel does not hydrate derived');
+        assert.equal(await page.getByRole('textbox',{name:'Número do quarto',exact:true}).inputValue(),'','remote room never hydrates derived');
+        assert.equal(await page.getByRole('textbox',{name:'APZ no hotel (manual ou salva)',exact:true}).inputValue(),'','remote APZ never hydrates derived');
+        assert.equal(await page.getByLabel('Autorizar colegas no mesmo hotel a me localizar em emergência').count(),0,'planning-only cannot select sharing');
         await page.getByRole('textbox',{name:'Hotel',exact:true}).fill('Hotel privado sintético');
         await page.getByRole('button',{name:'Salvar alterações do pernoite',exact:true}).click();
         await page.getByRole('button',{name:'Voltar ao pernoite',exact:true}).first().click();

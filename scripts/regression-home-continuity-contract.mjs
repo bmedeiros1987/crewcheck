@@ -163,6 +163,19 @@ assert.match(ordered.label(unknown.id),/intervalo a confirmar/);
 const overlap={...explicitBase,id:'overlap',origin:'GRU',destination:'GRU',canonical:{startDateTime:a.canonical.startDateTime,endDateTime:a.canonical.endDateTime}};
 assert.equal(projectHotelPlanning([a,overlap])[0],a,'explicit overlapping stay prevents a duplicate inferred hotel');
 assert.equal(projectHotelPlanning([a,a])[0],a,'ambiguous occurrence ID cannot be projected');
+const overlapDerived=(date, start, end, station='GRU', proved=true)=>{
+  const result=interval(date,station,true,proved);
+  return {...result,id:`journey-rest|${start}|${station}`,canonical:{...result.canonical,startDateTime:start,endDateTime:end}};
+};
+const conflicting=overlapDerived('2027-01-10','2027-01-10T12:00:00Z','2027-01-11T00:00:00Z','GRU',false);
+assert.deepEqual(projectHotelPlanning([a,conflicting]),[a,conflicting],'two distinct, overlapping derived stays are both withheld even without restMinutes');
+const crossStation=overlapDerived('2027-01-10','2027-01-10T12:00:00Z','2027-01-11T00:00:00Z','CNF');
+assert.deepEqual(projectHotelPlanning([a,crossStation]),[a,crossStation],'two simultaneous airports are ambiguous');
+const adjacent=overlapDerived('2027-01-10','2027-01-10T23:30:00Z','2027-01-11T03:00:00Z');
+assert.equal(projectHotelPlanning([a,adjacent]).filter(e=>e.kind==='stay').length,2,'adjacent distinct intervals do not overlap');
+assert.equal(projectHotelPlanning([{...a,id:a.id.replace('GRU','CNF')}])[0].kind,'journey-rest','identity must match the canonical station and start');
+assert.equal(projectHotelPlanning([{...a,day:inferredDay('2027-01-11')}])[0].kind,'journey-rest','published day must agree with canonical UTC start');
+
 assert.equal(projectHotelPlanning([{...a,canonical:{...a.canonical,awayFromBase:undefined}}])[0].kind,'journey-rest');
 assert.equal(projectHotelPlanning([{...a,canonical:{...a.canonical,endDateTime:a.canonical.startDateTime}}])[0].kind,'journey-rest');
 console.log('Hotel planning-only: away proof, distinct occurrences, base exclusion, bounded/ambiguous protection PASS');

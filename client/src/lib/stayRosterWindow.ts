@@ -18,20 +18,36 @@ export function projectHotelPlanning<T extends StayWindowEvent & StayIdentity>(e
     const end = rosterStrictInstant(event.canonical?.endDateTime)?.getTime();
     return start != null && end != null && end > start ? {start,end} : null;
   };
+  const candidateBounds = (event: T) => {
+    if (event.kind !== 'journey-rest' || event.canonical?.kind !== 'journey-rest'
+      || event.canonical.awayFromBase !== true || !event.origin || !/^[A-Z]{3}$/.test(event.origin)
+      || event.destination !== event.origin
+      || event.id !== `journey-rest|${event.canonical.startDateTime}|${event.origin}`) return null;
+    const bounds = interval(event);
+    // Canonical journey-rest publishes its civil day from the UTC start.
+    // Do not attach a planning record to an inconsistent date or occurrence.
+    return bounds && rosterDayKey(event.day) === new Date(bounds.start).toISOString().slice(0, 10) ? bounds : null;
+  };
   let changed = false;
   const projected = events.map(event => {
-    if (event.kind !== 'journey-rest' || event.canonical?.kind !== 'journey-rest'
-      || event.canonical.awayFromBase !== true || !event.id.startsWith('journey-rest|')
-      || counts.get(event.id) !== 1 || !event.origin || !/^[A-Z]{3}$/.test(event.origin)
-      || event.destination !== event.origin || !rosterDayKey(event.day)) return event;
-    const bounds = interval(event);
+    if (counts.get(event.id) !== 1) return event;
+    const bounds = candidateBounds(event);
     if (!bounds) return event;
-    // Do not create a second hotel for an explicit overlapping/uncertain stay.
+    // A conflicting explicit stay or another plausible derived interval is
+    // ambiguous, even when their IDs differ or restMinutes is unproved.
     if (events.some(other => {
-      if (other === event || other.kind !== 'stay' || (other.destination || other.origin) !== event.origin) return false;
+      if (other === event) return false;
+      const sameStation = (other.destination || other.origin) === event.origin;
+      if (other.kind === 'stay') {
+        const existing = interval(other);
+        return existing ? existing.start < bounds.end && existing.end > bounds.start
+          : sameStation && rosterDayKey(other.day) === rosterDayKey(event.day);
+      }
+      if (other.kind !== 'journey-rest' || other.canonical?.kind !== 'journey-rest'
+        || other.canonical.awayFromBase !== true) return false;
       const existing = interval(other);
       return existing ? existing.start < bounds.end && existing.end > bounds.start
-        : rosterDayKey(other.day) === rosterDayKey(event.day);
+        : sameStation && rosterDayKey(other.day) === rosterDayKey(event.day);
     })) return event;
     changed = true;
     return { ...event, kind: 'stay', title: `Pernoite provável · ${event.origin}`, hotel: '', presentation: '' } as T;
