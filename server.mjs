@@ -3270,8 +3270,13 @@ async function telegramLinkedRecordForEmail(email = '') {
 // Saves details of a link that was read before an external call. False when the link changed meanwhile.
 async function saveTelegramLinkDetails(link) {
   const pool = await conciergeDbPool();
-  if (pool && !await updateTelegramLinkIfCurrent(pool, link)) return false;
+  const saved = !pool || await updateTelegramLinkIfCurrent(pool, link);
   const data = telegramLinksRead();
+  if (!saved) {
+    // Drop the outdated local copy, so the next read comes from the database.
+    if (data.linked[link.email]?.code === link.code) { delete data.linked[link.email]; telegramLinksWrite(data); }
+    return false;
+  }
   if (!updateLocalTelegramLink(data, link)) return Boolean(pool);
   telegramLinksWrite(data);
   return true;

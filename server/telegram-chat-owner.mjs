@@ -22,7 +22,8 @@ export async function telegramChatMovedAway(db, email, chatId) {
 
 const PUT = 'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW()';
 const linkKeys = (link) => [`link-email:${accountKey(link.email)}`, `link-chat:${link.chatId}`, ...(link.code ? [`link-code:${link.code}`] : [])];
-async function inTransaction(pool, run) {
+// MySQL picks a victim when two links are saved at once; it rolled back, so running it again is safe.
+async function inTransaction(pool, run, retries = 3) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -31,8 +32,10 @@ async function inTransaction(pool, run) {
     return result;
   } catch (error) {
     try { await connection.rollback(); } catch {}
-    throw error;
+    if (error?.code !== 'ER_LOCK_DEADLOCK' || retries <= 0) throw error;
   } finally { connection.release(); }
+  await new Promise((resolve) => setTimeout(resolve, 10 + Math.random() * 40));
+  return inTransaction(pool, run, retries - 1);
 }
 
 // Records a confirmed /start. In one transaction, every address that still points other accounts to

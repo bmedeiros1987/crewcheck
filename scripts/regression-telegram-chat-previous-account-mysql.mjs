@@ -134,6 +134,20 @@ await check('SOS commands use the account that holds the chat now', async () => 
   await db.query("UPDATE crewcheck_telegram_state SET updated_at='2099-01-01' WHERE state_key=?", [`snapshot:${OLD}`]);
   assert.equal((await profileForChat(db, CHAT)).email, NEW);
 });
+await check('links saved at the same instant all succeed and leave one owner per chat', async () => {
+  const app = server(), people = Array.from({ length: 4 }, (_, i) => [`crew${i}@example.invalid`, `900001000${i}`]);
+  for (let round = 0; round < 5; round++) {
+    await Promise.all(people.map(([email, chat], i) => app.bind(email, chat, `cc_r${round}_${i}`)));
+    for (const [email, chat] of people) assert.equal((await get(`link-email:${email}`))?.code, (await get(`link-chat:${chat}`))?.code);
+  }
+  assert.equal(app.sent.filter(([, text]) => /Nada foi alterado/.test(text)).length, 0);
+});
+await check('an outdated local copy of the same account is replaced by the database', async () => {
+  const app = server();
+  await seedLink(OLD, CHAT, 'cc_new'); app.files.links.linked[OLD] = link(OLD, CHAT, 'cc_outdated');
+  assert.equal(await app.saveTelegramLinkDetails(link(OLD, CHAT, 'cc_outdated')), false);
+  assert.equal((await app.telegramLinkedRecordForEmail(OLD)).code, 'cc_new');
+});
 if (prepared) await check('a late reply of the previous account does not take the chat back', async () => {
   const app = server();
   await seedLink(OLD, CHAT, 'cc_old'); const late = await app.telegramLinkedRecordForEmail(OLD), data = clone(app.files.links);
