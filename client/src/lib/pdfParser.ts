@@ -319,7 +319,7 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
   const crewRecords = parseGenericTripulationRecords(fullText, header.crewName, header.year, header.month, rows);
   const days = applyGenericTripulationRecordsToDays(normalizeCrewRosterReportContinuationDays(rescuedDays, header.month, header.year, header.base), crewRecords, header.crewName);
 
-  const restoredDays = recoverLeadingReportRest(recoverDatedHolidayRest(days, publishedRows, header.month, header.year, header.base), rows, header.base);
+  const restoredDays = recoverLeadingReportRest(recoverDatedHolidayRest(days, rows, header.month, header.year, header.base), rows, header.base);
   return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
@@ -340,8 +340,18 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
  * Folga Final de Ano, not the DH work type of a flight. Recover only an entire
  * unambiguous source row, never a token within flight text or the legend. */
 function recoverDatedHolidayRest(days: RosterDay[], rows: VisualRow[], month: number, year: number, base: string): RosterDay[] {
+  // Keep the same terminal publication boundary in raw and materialized source.
+  // A dated-looking legend line is not a published holiday.
+  const legendIndex = rows.findIndex(row => /\bLEGEND\b/i.test(normalizeSpaces(String(row.text || ''))));
+  const publicationRows = legendIndex < 0 ? rows : rows.slice(0, legendIndex);
+  const boundaryRow = legendIndex < 0 ? null : rows[legendIndex];
+  const legendItemIndex = boundaryRow?.items?.findIndex(item => /\bLEGEND\b/i.test(String(item.str || ''))) ?? -1;
+  const boundaryItems = boundaryRow && legendItemIndex > 0 ? boundaryRow.items.slice(0, legendItemIndex) : [];
+  const candidateRows = boundaryRow && boundaryItems.length
+    ? [...publicationRows, { ...boundaryRow, items: boundaryItems, text: normalizeSpaces(boundaryItems.map(item => item.str).join(' ')) }]
+    : publicationRows;
   const result = [...days];
-  for (const row of rows) {
+  for (const row of candidateRows) {
     const match = /^(\d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{4})\s+(?:(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+)?DH\s+([A-Z]{3})\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\3\s+((?:[01]\d|2[0-3]):[0-5]\d(?:\(\+1\))?)(?:\s+00:00){0,2}$/i.exec(row.text.trim());
     if (!match || match[3].toUpperCase() !== base.toUpperCase()) continue;
     if (!match[5].endsWith('(+1)') && match[5] <= match[4]) continue;

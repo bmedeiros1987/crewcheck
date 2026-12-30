@@ -43,7 +43,7 @@ try {
         export { rosterContainsPublication } from ${lib('rosterImportOrder.ts')};
         export { buildCanonicalRosterEvents } from ${lib('canonicalRoster.ts')};
         export { selectNextFlight } from ${lib('nextFlightGate.ts')};
-        export { parseCrewRosterReportRows } from ${lib('pdfParser.ts')};
+        export { parseCrewRosterReportRows, recoverDatedHolidayRest } from ${lib('pdfParser.ts')};
         export { addPublishedRestContinuations, rosterCardPresentation, rosterOccurrenceCounts } from ${lib('rosterPresentation.ts')};`,
       resolveDir: root,
     },
@@ -52,7 +52,7 @@ try {
     plugins: [{ name: 'roster-fixture-entry', setup(build) {
       build.onResolve({filter: /pdf\.worker\.min\.mjs\?url$/}, () => ({path:'worker', namespace:'fixture-worker'}));
       build.onLoad({filter: /.*/, namespace:'fixture-worker'}, () => ({contents: "export default ''"}));
-      build.onLoad({filter: /\/pdfParser\.ts$/}, args => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport { parseCrewRosterReportRows };', loader: 'ts' }));
+      build.onLoad({filter: /\/pdfParser\.ts$/}, args => ({ contents: fs.readFileSync(args.path, 'utf8') + '\nexport { parseCrewRosterReportRows, recoverDatedHolidayRest };', loader: 'ts' }));
     }}],
 
     alias: { '@': path.join(root, 'client/src'), '@shared': path.join(root, 'shared') },
@@ -204,6 +204,13 @@ try {
   const deadhead=decParsed.days.find(d=>d.date==='04/01/2033');
   assert.equal(deadhead.legs[0].workType,'DH','flight deadhead is not holiday');
   assert(!decParsed.days.some(d=>d.date==='05/01/2033'&&d.pairingCode==='DH'),'legend cannot publish holiday');
+  const realDh='01-Jan-2033 DH BSB 11:48 BSB 11:47(+1) 00:00 00:00';
+  const legendDh='05-Jan-2033 DH BSB 11:48 BSB 11:47(+1) 00:00 00:00';
+  const visualRow = parts => ({page:1,key:700,text:parts.join(' '),items:parts.map((str,i)=>({str,x:80+i*100,y:700,page:1,width:20}))});
+  const mixed=app.recoverDatedHolidayRest([], [visualRow([realDh,'LEGEND',legendDh]),visualRow([legendDh])], 12, 2032, 'BSB');
+  assert.deepEqual(mixed.map(d=>[d.date,d.pairingCode]),[['01/01/2033','DH']], 'only published prefix of mixed LEGEND row is eligible');
+  assert.deepEqual(app.recoverDatedHolidayRest([], [visualRow(['LEGEND',legendDh])],12,2032,'BSB'),[], 'LEGEND first item cannot assert DH');
+
   const unproven = parseLines(decLines.map(row=>row.startsWith('01-Jan-2033 DH')?row.replaceAll('BSB','GRU'):row));
   assert(!unproven.days.some(d=>d.date==='01/01/2033'&&d.pairingCode==='DH'),'unknown/off-base row cannot assert DH');
   for (const wrongDate of ['01-Zzz-2033','01-Jan-2033 Mon','32-Jan-2033','31-Feb-2033']) {
