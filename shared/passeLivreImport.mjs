@@ -1,4 +1,4 @@
-// Local, editable flight details and an optional seat count from the screenshot.
+// Local, editable flight details and optional counts from the screenshot.
 // No passenger details, raw OCR, reservation identifiers or booking status.
 import { radarAirportTimeZone } from './airport-timezones.mjs';
 
@@ -75,6 +75,57 @@ function fieldReader(cards, gaps, field) {
   };
 }
 
+// "Meus Voos" repeats the flight in the heading and in "Trecho 1". Only
+// the latter has an unambiguous route. Use the dated rows, not the phone
+// clock or the repeated clocks printed over the photograph.
+function activePasses(text) {
+  if (!/\b(?:ATIVO|CANCELADO|PARTIDA|CHEGADA|VOO DIRETO)\b/.test(text)) return;
+  if (!/\bTRECHO *\d+\b/.test(text)) {
+    if (/\bATIVO\b/.test(text) && /\bPARTIDA\b/.test(text) && /\bCHEGADA\b/.test(text))
+      return {rows:[], skipped:1, active:true};
+    return;
+  }
+  const rows = [], seen = new Set();
+  let skipped = 0;
+  const cards = text.split(/\bVOO DIRETO\b/).filter(card => /\bTRECHO *\d+\b/.test(card));
+  for (const card of cards) {
+    const segments = [...card.matchAll(/\bTRECHO *(\d+)\b/g)];
+    if (rows.length >= 20 || segments.length !== 1 || segments[0][1] !== '1'
+        || !/\bATIVO\b/.test(card) || /\b(?:CANCELAD[OA]|INATIV[OA]|CONEXAO|CONEXOES|ESCALAS?|PARADAS?)\b/.test(card)) {
+      skipped++;
+      continue;
+    }
+    const head = card.slice(0,segments[0].index);
+    const details = card.slice(segments[0].index).split(/\b(?:WEB CHECK|CANCELAR RESERVA|MEUS VOOS|NOVA RESERVA)\b/)[0];
+    const route = details.match(/\(\s*([A-Z]{3})\s*(?:[-–—]+>?|→|>)\s*([A-Z]{3})\s*\)/);
+    const flights = tokens(details).flights;
+    const title = tokens(head).flights;
+    const times = [...head.matchAll(/\b(\d{2}\/\d{2}\/\d{4})\s*[·•.,–—-]?\s*(\d{1,2} *[:H] *\d{2})\b/g)];
+    if (!route || route[1] === route[2] || flights.length !== 1 || title.some(f => f !== flights[0])
+        || times.length !== 2 || head.indexOf('ATIVO') > times[0].index
+        || (head.includes('CHEGADA') && head.indexOf('CHEGADA') < times[0].index)) {
+      skipped++;
+      continue;
+    }
+    const date = isoDate(times[0][1]), end = isoDate(times[1][1]);
+    const [departure,arrival] = times.map(m => tokens(m[2]).times[0]?.clock);
+    const flight = flights[0], origin = route[1], destination = route[2];
+    const key = [flight,origin,destination,date,departure].join('/');
+    if (!date || !end || !departure || !arrival || seen.has(key)) { skipped++; continue; }
+    const row = {flight, origin, destination, date, departure, arrival};
+    const seats = [...details.matchAll(/(?:^|\s)(\d{1,3}) *ASSENTOS?\b/g)];
+    if (seats.length === 1) row.seats = +seats[0][1];
+    // The people icon sometimes touches the number and OCR turns it into
+    // an extra digit. Leave ambiguous runs blank for review, never subtract
+    // standby from seats or interpret it as a queue position.
+    const standby = [...details.matchAll(/(?:^|\s)(\d{1,3}|\(\d) *STAND[ -]*BY\b/g)];
+    if (standby.length === 1) row.standby = Number(standby[0][1].replace('(', ''));
+    rows.push(row);
+    seen.add(key);
+  }
+  return { rows, skipped, active: true, suggested: rows.length === 1 && skipped === 0 };
+}
+
 export function parsePasseLivre(text) {
   const rows = [];
   if (typeof text !== 'string') return { rows, skipped: 0 };
@@ -82,8 +133,10 @@ export function parsePasseLivre(text) {
   if (!text.trim()) return { rows, skipped: 0 };
   const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toUpperCase().replace(/[\u00a0\u202f\t]/g, ' ')
-    .replace(/\b(?:LOCALIZADOR|PNR|BILHETE|CODIGO (?:DA |DE )?RESERVA)(?: *[:#-])? *(?:\r?\n *)?[A-Z0-9-]+/g, ' ')
+    .replace(/\b(?:LOCALIZADOR|PNR|BILHETE|TICKET|COD(?:IGO|\.)? *(?:DA |DE )?RESERVA)(?: *[:#-])? *(?:\r?\n *)?(?!TRECHO\b)[A-Z0-9-]+/g, ' ')
     .replace(/^ *(?:NOME|PASSAGEIRO|CPF|TELEFONE|E-MAIL) *:[^\r\n]*/gm, '');
+  const passes = activePasses(normalized);
+  if (passes) return passes;
   const lines = normalized.split(/[\r\n;]+/).map(line => line.trim().replace(/ +/g,' ')).filter(Boolean);
   if (/^\d{1,2}:\d{2} .*(?:%|\b[45]G\b|\bLTE\b)/.test(lines[0])) lines.shift();
   const confirmation = lines.findIndex(line => /\bCONFIRMACAO DO VOO\b/.test(line));

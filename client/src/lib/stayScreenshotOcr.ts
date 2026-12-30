@@ -13,7 +13,7 @@ export class StayOcrError extends Error {
   constructor(public readonly code: StayOcrErrorCode) { super(code); this.name = 'StayOcrError'; }
 }
 export type StayScreenshotResult = { text: string; confidence: number };
-export type StayOcrOptions = { signal: AbortSignal; onProgress?: (progress: number) => void; sparse?: boolean };
+export type StayOcrOptions = { signal: AbortSignal; onProgress?: (progress: number) => void; sparse?: boolean; cardWidth?: 800 | 900 };
 function fail(code: StayOcrErrorCode): never { throw new StayOcrError(code); }
 const checkAbort = (signal: AbortSignal) => { if (signal.aborted) fail('cancelled'); };
 const abortable = <T>(promise: Promise<T>, signal: AbortSignal, disposeLate?: (value: T) => void): Promise<T> => new Promise((resolve, reject) => {
@@ -85,7 +85,7 @@ export function inspectStayScreenshot(bytes: Uint8Array, declaredType = ''): { m
 /** Decoding strips metadata and converts WebP to a format understood by the core.
  * Image/PNG bytes, canvas and bitmap stay in RAM and are released on every exit.
  */
-async function decodedPng(file: File, signal: AbortSignal): Promise<Uint8Array> {
+async function decodedPng(file: File, signal: AbortSignal, cardWidth?: 800 | 900): Promise<Uint8Array> {
   checkAbort(signal);
   if (!file.size || file.size > STAY_SCREENSHOT_MAX_BYTES) fail('too-large');
   const original = new Uint8Array(await abortable(file.arrayBuffer(), signal, value => new Uint8Array(value).fill(0)));
@@ -98,7 +98,7 @@ async function decodedPng(file: File, signal: AbortSignal): Promise<Uint8Array> 
     bitmap = await abortable(createImageBitmap(new Blob([original], { type: info.mime })), signal, value => value.close());
     checkAbort(signal);
     if (!bitmap.width || !bitmap.height || bitmap.width > MAX_EDGE || bitmap.height > MAX_EDGE || bitmap.width * bitmap.height > MAX_PIXELS) fail('too-large');
-    const scale = Math.min(1, OCR_EDGE / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, OCR_EDGE / Math.max(bitmap.width, bitmap.height), cardWidth ? cardWidth / bitmap.width : 1);
     canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d', { alpha: false });
@@ -123,7 +123,7 @@ async function decodedPng(file: File, signal: AbortSignal): Promise<Uint8Array> 
  * Timeout/abort terminate the native worker immediately, including initialization.
  * Only public engine/model assets can be fetched; OCR output is never logged.
  */
-export async function recognizeStayScreenshot(file: File, { signal, onProgress, sparse }: StayOcrOptions): Promise<StayScreenshotResult> {
+export async function recognizeStayScreenshot(file: File, { signal, onProgress, sparse, cardWidth }: StayOcrOptions): Promise<StayScreenshotResult> {
   checkAbort(signal);
   if (typeof Worker !== 'function' || typeof WebAssembly !== 'object') fail('unavailable');
   const lifetime = new AbortController();
@@ -141,7 +141,7 @@ export async function recognizeStayScreenshot(file: File, { signal, onProgress, 
   };
   lifetime.signal.addEventListener('abort', stop, { once: true });
   try {
-    png = await decodedPng(file, lifetime.signal);
+    png = await decodedPng(file, lifetime.signal, cardWidth);
     checkAbort(lifetime.signal);
     const base = new URL(STAY_OCR_ASSET_PATH, window.location.origin);
     worker = new Worker(new URL('worker-f7266295819b4f8f.js', base), { name: 'crewcheck-local-screenshot-ocr' });

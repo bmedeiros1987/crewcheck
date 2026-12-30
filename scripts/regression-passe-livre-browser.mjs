@@ -124,6 +124,35 @@ try {
   assert.equal(JSON.parse(await state()).length,2);
   assert(!(await state()).includes('ZZZ888'));
   await flight('LA2345').getByText('Principal').waitFor();
+  const before = await state();
+  await click('Meus Voos'); await click('Colar texto');
+  await page.locator('textarea').fill([
+    'Ativos 1 Cancelados 7 Histórico 3', 'Cód. reserva LA7777', 'BSB JPA 10:15 12:45',
+    'Voo direto', 'LA2345 ATIVO', 'PARTIDA 10/02/2030 · 10:15', 'CHEGADA 10/02/2030 · 12:45',
+    'TICKET 1234567890123', 'Trecho 1 - LA2345 (BSB→JPA)', '6 assentos 2 Stand by',
+    'Web Check-in', 'Cancelar reserva'
+  ].join('\n'));
+  await click('Conferir voos');
+  assert.equal(await page.locator('fieldset').count(),1);
+  await page.getByText('6 assentos · 2 em stand by').waitFor();
+  assert.equal(await state(),before);
+  assert(!/LA7777|1234567890123/.test(await page.locator('body').innerText()));
+  await shot('ativo');
+  await click('Salvar no Radar');
+  assert(!/LA7777|1234567890123/.test(await state()));
+  assert.equal(JSON.parse(await state()).length,2);
+  await flight('LA2345').getByText('6 assentos').waitFor();
+  await flight('LA2345').getByText('2 em stand by').waitFor();
+  await flight('LA2345').getByText(/B12 informado por você/).waitFor();
+  await flight('LA1234').getByText('Marcado como lotado').waitFor();
+  await shot('salvo');
+  await page.reload();
+  await click(/^Passe Livre/);
+  await flight('LA2345').getByText('Principal').waitFor();
+  await click('Editar LA2345');
+  await page.getByLabel('Pessoas em stand by (opcional)').fill('0');
+  await click('Salvar no Radar');
+  await flight('LA2345').getByText('0 em stand by').waitFor();
   await click('Nova busca'); await click('Digitar voo');
   for (const [label, value] of [['Voo','LA6565'],['Data de saída','2030-02-11'],['Origem','JPA'],['Destino','BSB'],['Saída','14:15']]) {
     await page.getByLabel(label,{exact:true}).fill(value);

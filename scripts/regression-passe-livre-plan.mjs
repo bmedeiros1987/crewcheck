@@ -33,6 +33,9 @@ try {
     { seats:-1 }, { seats:1000 }, { seats:3.5 }, { seats:'7' }, { seats:null }, { seats:NaN },
     { seatsReadAt:Date.now() }, { seats:1, seatsReadAt:0 }, { seats:0, seatsReadAt:Infinity },
     { seats:1, seatsReadAt:Number.MAX_SAFE_INTEGER }, { seats:1, seatsReadAt:'2030-02-10' },
+    { standby:-1 }, { standby:1000 }, { standby:3.5 }, { standby:'2' }, { standby:null }, { standby:NaN },
+    { standbyReadAt:Date.now() }, { standby:1, standbyReadAt:0 }, { standby:0, standbyReadAt:Infinity },
+    { standby:1, standbyReadAt:Number.MAX_SAFE_INTEGER }, { standby:1, standbyReadAt:'2030-02-10' },
   ]) assert.equal(check({ ...base, ...bad }), null, JSON.stringify(bad));
 
   const rows = merge([], [tomorrow, later, other, via, base], 'search');
@@ -142,6 +145,34 @@ try {
     assert.equal(JSON.stringify(read(edited)), JSON.stringify(edited));
   }
   assert.equal(confirmed[0].seatsReadAt, oldTime);
+
+  // Standby is informational. It cannot change selection, eligibility or the age of a seat count.
+  const active = merge(confirmed, [{ ...base, standby:4, standbyReadAt:oldTime+1000 }], 'mine');
+  assert.deepEqual(active, [{ ...confirmed[0], standby:4, standbyReadAt:oldTime+1000 }]);
+  assert.equal(JSON.stringify(read(active)), JSON.stringify(active));
+  assert.throws(() => read([{ ...active[0], standbyReadAt:undefined }]));
+  assert.throws(() => read([{ ...active[0], standby:undefined }]));
+  const reimport = merge(active,[{ ...base, seats:8 }],'search');
+  assert.equal(reimport[0].standby,4);
+  assert.equal(reimport[0].standbyReadAt,oldTime+1000);
+  assert(reimport[0].seatsReadAt >= before);
+  assert.deepEqual(merge(active,[base],'mine'),active);
+  const both = merge([], [{ ...next, standby:9, seats:1 }, { ...later, standby:0 }], 'mine');
+  assert.equal(both[0].standbyReadAt,both[0].seatsReadAt);
+  assert.equal(both[1].standby,0);
+  assert.equal(both[1].standbyReadAt,both[0].seatsReadAt);
+  assert.equal(alternative(both,base,now).flight,next.flight);
+  assert.deepEqual(selected(both),[]);
+  const revise = changes => merge(active,[{ ...active[0], ...changes }],'mine',active[0]);
+  assert.equal(revise({gate:'A2'})[0].standbyReadAt,oldTime+1000);
+  assert.equal(revise({standby:0})[0].seatsReadAt,oldTime);
+  assert(revise({standby:0})[0].standbyReadAt >= before);
+  assert.deepEqual(revise({standby:undefined,standbyReadAt:undefined}),confirmed);
+  const renamed = revise({flight:'LA1007'});
+  assert(!('seats' in renamed[0]) && !('standby' in renamed[0]) && !('standbyReadAt' in renamed[0]));
+  for (const options of [both,reimport,renamed,revise({standby:0})]) {
+    assert.equal(JSON.stringify(read(options)),JSON.stringify(options));
+  }
   const one = find(plan, later);
   assert.deepEqual(read([{ ...one, pnr:'test', email:'test', token:'ignored' }]), [one]);
   for (const corrupt of [
@@ -157,4 +188,4 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
-console.log('PASS Passe Livre plan: validation, seat snapshots, per-route choices, alternatives, origin clocks, edits, limits, account isolation and no fetch');
+console.log('PASS Passe Livre plan: validation, seat and standby snapshots, per-route choices, alternatives, origin clocks, edits, limits, account isolation and no fetch');

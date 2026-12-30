@@ -29,6 +29,40 @@ assert.deepEqual(parse(header+'\n'+second+' 1000 assentos').rows, [direct[1]]);
 assert.deepEqual(parse(header+'\n'+second+' 12 assentos 5 assentos').rows, [direct[1]]);
 assert.deepEqual(parse(header+'\n'+second+' cancelado').rows, []);
 
+// Issued passes use dated departure/arrival rows, including arrivals next day.
+// The repeated flight, tab counters, ticket, phone clock and locator are not legs.
+const active = [
+  '18:29 4G 80%', 'Ativos 1 Cancelados 9 Histórico 6', '10/02/2030 Cód. reserva LA8888',
+  'GRU REC', '23:45 02:50', 'Voo direto', 'LA1212 @ ATIVO',
+  'PARTIDA 10/02/2030 · 23:45', 'CHEGADA 11/02/2030 · 02:50',
+  'TICKET 1234567890123', 'Trecho 1 · LA1212 (GRU→REC)',
+  '8 assentos 2 Stand by', 'Web Check-in', 'Cancelar reserva',
+].join('\n');
+const issued = {...row('LA1212','GRU','REC',day,'23:45','02:50'),seats:8,standby:2};
+assert.deepEqual(parse(active),{rows:[issued],skipped:0,active:true,suggested:true});
+assert.deepEqual(parse(active.replace('1234567890123','LA5678').replace('8 assentos 2','8assentos (2')
+  .replace('GRU→REC','GRU>REC').replace('Trecho 1 · ','Trecho 1\n')).rows,[issued]);
+assert.deepEqual(parse(active.replace('1234567890123','').replace('2 Stand by','0 Standby')).rows,[{...issued,standby:0}]);
+assert.deepEqual(parse(active.replace('2 Stand by','12 Stand-by')).rows,[{...issued,standby:12}]);
+assert.deepEqual(parse(active.replace('8 assentos 2','1 assento ( 02')).rows,[{...issued,seats:1}]);
+for (const ambiguous of ['(92 Stand by','(,222 Stand by','Stand by','2 Stand by 4 Stand by']) {
+  const {standby,...withoutCount} = issued;
+  assert.deepEqual(parse(active.replace('2 Stand by',ambiguous)).rows,[withoutCount]);
+}
+for (const invalid of [
+  active.replace('ATIVO','CANCELADO'),active.replace('ATIVO','INATIVO'),active.replace('ATIVO',''),
+  active.replace('LA1212 @','LA3434 @'),active.replace('11/02/2030','31/02/2030'),
+  active.replace('PARTIDA 10/02/2030 · 23:45','PARTIDA 10/02/2030 · 25:45'),
+  active.replace('Trecho 1','Trecho 2'),active.replace('Trecho 1','?'),
+  active.replace('GRU→REC','GRU→GRU'), active.replace('GRU→REC','GRU→GIG→REC'),
+  active + '\nTrecho 2 · LA9999 (REC→GIG)',
+]) assert.deepEqual(parse(invalid).rows,[]);
+assert.deepEqual(parse(active+'\n'+active).rows,[issued]);
+const multiple = parse(active+'\n'+active.replaceAll('LA1212','LA3434'));
+assert.deepEqual(multiple.rows,[issued,{...issued,flight:'LA3434'}]);
+assert.equal(multiple.suggested,false);
+assert.deepEqual(parse('Cód. reserva LA8888\nTICKET LA9999').rows,[]);
+
 assert.deepEqual(parse(`
   Passe Livre • Nova Reserva
   Brasília (BSB) → João Pessoa (JPA)

@@ -10,6 +10,10 @@ import './passeLivre.css';
 type Session = ReturnType<typeof captureAuthSession>;
 type Step = 'list' | 'add' | 'paste' | 'review';
 
+function recordedAt(time:number) {
+  return new Date(time).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+}
+
 function openPortal(event: React.MouseEvent<HTMLAnchorElement>) {
   const native = (window as Window & { AndroidCrewCheckNative?: {openExternal?: (url:string) => boolean} }).AndroidCrewCheckNative;
   try { if (native?.openExternal?.(PORTAL)) event.preventDefault(); } catch { /* Keep the fixed link. */ }
@@ -98,7 +102,7 @@ function Plan({session}: {session: Session}) {
         return;
       }
       persist(chosen ? change(next,chosen,'select') : next, editing ? 'Voo atualizado no Radar.'
-        : chosen ? chosen.flight+' é o principal no Radar. A reserva é feita no Passe Livre.'
+        : chosen ? chosen.flight+' é o principal no Radar. '+(source === 'mine' ? 'Sua reserva na LATAM continua igual.' : 'A reserva é feita no Passe Livre.')
         : 'Voos salvos neste aparelho. A escolha no Radar não emite uma reserva.');
       goTop();
     } catch (error) { setMessage((error as Error).message); }
@@ -113,22 +117,24 @@ function Plan({session}: {session: Session}) {
       : action === 'undo' ? 'Marcação de lotado removida.' : 'Removido apenas do Radar.';
     persist(next, notice);
   }
-  function review(text:string) {
-    const result = parsePasseLivre(text);
+  function review(text:string, result = parsePasseLivre(text)) {
     setPaste('');
     if (!result.rows.length) {
       setStep('add');
       setMessage(/n[aã]o tem voos ativos/i.test(text) ? 'A captura mostra a lista de ativos vazia. Você pode importar os resultados de uma busca.'
+        : result.active ? 'Confira se a captura mostra um passe ativo e direto, com partida, chegada e a linha Trecho 1.'
         : /realizada com sucesso/i.test(text) ? 'A tela de sucesso não mostra o trecho. Use a confirmação do voo ou Meus Voos.'
         : 'Não identifiquei um voo direto. Recorte a captura ou digite os dados.');
       return;
     }
     const rows = result.rows.map((d:Draft) => ({...blank(), ...d}));
+    if (result.active) setSource('mine');
     setDrafts(rows);
     setFolded(rows.map((d:Draft) => Boolean(check(d))));
     setPrimaryIndex(result.suggested ? 0 : -1);
     setStep('review');
     setMessage(result.skipped ? 'Alguns trechos ficaram de fora. Confira cada voo antes de salvar.'
+      : result.active ? 'Passe ativo na captura. O total em stand by não indica sua posição na fila.'
       : result.suggested ? 'Confira a escolha de voo principal. Salvar aqui não emite o passe.'
       : /consultando/i.test(text) ? 'A LATAM ainda consultava os assentos. Você pode salvar os horários e atualizar a contagem depois.' : '');
   }
@@ -139,8 +145,24 @@ function Plan({session}: {session: Session}) {
     task.current = job;
     setBusy(true); setMessage('');
     try {
-      const result = await recognizeStayScreenshot(file,{signal:job.signal, sparse:true});
-      if (task.current === job && !job.signal.aborted && session.isCurrent()) review(result.text);
+      const {text} = await recognizeStayScreenshot(file,{signal:job.signal, sparse:source === 'search',
+        cardWidth:source === 'mine' ? 900 : undefined});
+      const result = parsePasseLivre(text);
+      const first = result.rows[0];
+      // A small icon can merge into the standby count. Retry just that field
+      // at a second scale, only for a single matching active pass.
+      if (result.active && result.rows.length === 1 && first.standby === undefined && /stand[ -]*by/i.test(text)
+          && task.current === job && !job.signal.aborted && session.isCurrent()) {
+        try {
+          const retry = await recognizeStayScreenshot(file,{signal:job.signal, cardWidth:800});
+          const again = parsePasseLivre(retry.text);
+          const other = again.rows[0];
+          if (again.active && again.rows.length === 1 && !again.skipped && other.standby !== undefined
+            && identity(first) === identity(other) && first.arrival === other.arrival && first.seats === other.seats)
+            first.standby = other.standby;
+        } catch { /* Keep the original itinerary if the optional count is unreadable. */ }
+      }
+      if (task.current === job && !job.signal.aborted && session.isCurrent()) review(text,result);
     } catch {
       if (task.current === job && !job.signal.aborted && session.isCurrent())
         setMessage('Não consegui ler a imagem. Use PNG, JPG ou WebP de até 10 MB, cole o texto ou digite o voo.');
@@ -224,8 +246,12 @@ function Plan({session}: {session: Session}) {
               <small>{row.source === 'mine' ? 'Meus Voos' : 'Opção de busca'}{row.gate && ' · Portão '+row.gate+' informado por você'}</small>
               {row.seats !== undefined && row.seatsReadAt ? <small className="pl-seats">
                 <strong>{row.seats === 1 ? '1 assento' : row.seats+' assentos'}</strong>
-                {' · Registro de '+new Date(row.seatsReadAt).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
+                {' · Registro de '+recordedAt(row.seatsReadAt)}
               </small> : <small>Assentos sem informação</small>}
+              {row.standby !== undefined && row.standbyReadAt && <small className="pl-seats">
+                <strong>{row.standby} em stand by</strong>
+                {' · Registro de '+recordedAt(row.standbyReadAt)}
+              </small>}
               {passed && <small>Horário previsto já passou</small>}
               {next === row && <strong className="pl-pick">Próxima opção salva</strong>}
               <div className="pl-actions">
@@ -248,11 +274,11 @@ function Plan({session}: {session: Session}) {
       {step === 'list' && items.length > 0 && <>{portal}<small>Horários locais informados. Sem atualização automática de portão, lotação ou reserva.</small></>}
       {step === 'add' && <>
         <h3>{source === 'mine' ? 'Importar de Meus Voos' : 'Comparar voos de passe'}</h3>
-        <p>{source === 'mine' ? 'Em Meus Voos, abra Ativos e copie o trecho ou faça uma captura com a data e os horários.'
+        <p>{source === 'mine' ? 'Em Meus Voos, abra Ativos. Capture o cartão com partida, chegada, a linha Trecho 1 e as contagens.'
           : 'Em Nova Reserva, pesquise a rota e espere a contagem de assentos. Capture a lista com a data antes de selecionar o voo, para guardar as alternativas.'}</p>
         {source === 'search' && <small>Se já escolheu, use a tela do voo selecionado ou a de confirmação. As outras opções salvas ficam no Radar.</small>}
         {portal}
-        <small>Use apenas os trechos. Oculte seu nome, localizador e QR Code. A leitura é feita no aparelho.</small>
+        <small>Oculte nome, código de reserva, bilhete e QR Code. A leitura é feita no aparelho.</small>
         <input type="file" hidden ref={file} accept="image/png,image/jpeg,image/webp" aria-label="Captura do Passe Livre"
           onChange={event => { const image = event.currentTarget.files?.[0]; event.currentTarget.value=''; if (image) void read(image); }}/>
         {busy ? <p role="status">Lendo a captura no aparelho…</p> : <div className="pl-actions">
@@ -270,13 +296,15 @@ function Plan({session}: {session: Session}) {
       </>}
       {step === 'review' && <>
         <h3>{editing ? 'Editar voo' : 'Confira os dados'}</h3>
-        <small>Confira a data de saída e os horários locais. Salve os voos juntos para ter alternativas.</small>
+        <small>{source === 'mine' ? 'Use os horários locais. As alternativas salvas continuam no Radar.'
+          : 'Use a data de saída e os horários locais. Salve os voos juntos para ter alternativas.'}</small>
         {drafts.map((d,n) => <fieldset key={n}>
           <legend>{drafts.length > 1 ? 'Voo '+(n+1) : 'Trecho'}</legend>
           {folded[n] && <div className="pl-copy pl-preview">
             <div className="pl-route"><strong>{d.origin} → {d.destination}</strong><span>{shortDate(d.date)}</span></div>
             <div className="pl-line"><strong>{d.departure}{d.arrival && ' – '+d.arrival}</strong><span>{d.flight}</span></div>
             <small>{d.seats === undefined ? 'Assentos sem informação' : d.seats === 1 ? '1 assento' : d.seats+' assentos'}
+              {d.standby !== undefined ? ' · '+d.standby+' em stand by' : source === 'mine' && ' · Stand by sem informação'}
               {d.gate && ' · Portão '+d.gate}</small>
           </div>}
           <div className="pl-fields" hidden={Boolean(folded[n])}>
@@ -296,6 +324,13 @@ function Plan({session}: {session: Session}) {
                 if (/^\d{0,3}$/.test(value)) edit({...d,seats:value === '' ? undefined : Number(value), seatsReadAt:undefined},n);
               }}/>
           </label>
+          {(source === 'mine' || d.standby !== undefined) && <label className="pl-copy">Pessoas em stand by (opcional)
+            <input type="text" inputMode="numeric" autoComplete="off" maxLength={3} placeholder="—" value={d.standby ?? ''}
+              onChange={e => {
+                const value = e.target.value;
+                if (/^\d{0,3}$/.test(value)) edit({...d,standby:value === '' ? undefined : Number(value), standbyReadAt:undefined},n);
+              }}/>
+          </label>}
           </div>
           {!editing && <div className="pl-copy pl-actions">
             <button type="button" className="pl-choice" aria-pressed={primaryIndex===n}
