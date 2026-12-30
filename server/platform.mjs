@@ -651,11 +651,21 @@ function hotelKey(value) {
 function sanitizeRoster(roster) {
   const clone = JSON.parse(JSON.stringify(roster || {}));
   clone.rawText = '';
-  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => ({
-    ...day,
-    rawText: '',
-    legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [],
-  })) : [];
+  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => {
+    const sanitized = { ...day, rawText: '', legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [] };
+    // Keep the canonical and legacy sanitizers equivalent. A spacer marker
+    // survives only if the source agrees; absent/invalid markers stay absent.
+    delete sanitized.continuityPlaceholder;
+    if (((day?.continuityPlaceholder === true && !String(day?.rawText || '').trim())
+      || day?.rawText === 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.')
+      && day.type === 'OTHER' && !day.pairingCode && Array.isArray(day.legs) && !day.legs.length
+      && !day.dutyReport && !day.dutyDebrief && !day.hotel && !day.publishedRestWindow
+      && !day.freeDayStartEvidence && !day.publishedWithoutClock
+      && (day.dutyHours == null || day.dutyHours === 0) && (day.flyingHours == null || day.flyingHours === 0) && !day.isNextDay) {
+      sanitized.continuityPlaceholder = true;
+    }
+    return sanitized;
+  }) : [];
   return clone;
 }
 
