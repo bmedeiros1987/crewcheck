@@ -45,6 +45,16 @@ for(const pending of [false,true]){
 assert.equal(JSON.stringify({repeated,civilRest,finance}),signature,'grouping never writes financial/source inputs');
 for(const [clock,source,firstKind] of [['00:00','published','rest'],['12:00','published','flight'],['13:00','published','flight'],['00:00','estimated','flight'],['00:00','unknown','flight']]){const cases=m.events({...roster,days:[{...marker,dutyReport:clock,dutyReportSource:source},flight]});assert.equal(m.sort(cases)[0].kind,firstKind,'known midnight/equal source order retained; estimated clock is not proof: '+clock+'/'+source);assert.deepEqual(m.sort(m.sort(cases)).map(e=>e.id),m.sort(cases).map(e=>e.id),'stable repeated presentation');}
 for(const [date,month,origin,destination] of [['31/10/2032',10,'BSB','CGH'],['01/11/2032',11,'CGH','BSB']]){const scoped={...roster,month,days:[{...marker,date,month},{...flight,date,month,legs:[{...flight.legs[0],origin,destination}]}]};const events=m.events(scoped);assert.equal(m.sort(events)[0].kind,'flight');assert.equal(m.sort(events)[0].origin,origin);assert.equal(m.sort(events)[0].destination,destination);assert.deepEqual(m.events(JSON.parse(JSON.stringify(scoped))).map(e=>e.id),events.map(e=>e.id),'reimport preserves identities and month boundary');}
+// A published next-day endpoint is visible in the real Escala component but
+// does not mint another occurrence or persist another RosterDay.
+const carryRoster={...roster,days:[{...marker,date:'14/10/2032',pairingCode:'DH',publishedRestWindow:{start:'11:48',end:'11:47(+1)'}}]};
+const carryEvents=m.events(carryRoster),carryHTML=m.markup(carryEvents,true);
+assert.match(carryHTML,/data-roster-iso="2032-10-15"/,'continuation visible on its civil date');
+assert.match(carryHTML,/Continuação · Folga Final de Ano/);
+assert.match(carryHTML,/11:47/);
+assert.equal(carryEvents.length,1,'underlying canonical data still contains one rest');
+const newDayHTML=m.markup(m.events({...carryRoster,days:[...carryRoster.days,flight]}),true);
+assert.doesNotMatch(newDayHTML,/Continuação · Folga Final de Ano/,'next published program replaces a visual continuation');
 assert.equal(JSON.stringify(roster),before);console.log('PASS raw/normalized/serialized real canonical -> daily/full presentation: clockless marker vs PS; source unchanged',zone);}
 globalThis.Date=RealDate;
 }finally{globalThis.Date=PreviousDate;if(previousTZ===undefined)delete process.env.TZ;else process.env.TZ=previousTZ;fs.rmSync(dir,{recursive:true,force:true});}

@@ -1,6 +1,6 @@
 import { allowanceRowMark } from '@/lib/latamAllowanceCatalog';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
-import { filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
+import { addPublishedRestContinuations, filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
 import { carePresentationForScheduleActivity } from '@/lib/scheduleActivityClassification';
 import { RosterActivityIcon, RosterLegend, useRosterCategoryFilter } from './RosterLegend';
 import { useFinancialPrivacy, FinancialPrivacyToggle } from '@/components/finance/FinancialPrivacy';
@@ -59,6 +59,7 @@ import './roster-list.css';
 type RosterEvent = {
   id: string;
   placeholder?: boolean;
+  restContinuation?: { sourceDate: string; start: string; end: string };
   operationalTimeZone?: string;
   kind?: string;
   title?: string;
@@ -216,8 +217,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const currencyMoney = (value: number, currency = 'BRL') => privacy.text(formatCurrencyMoney(value, currency));
   const { layout, zoom, choose, chooseZoom, showOnce, message } = useRosterLayout();
   const categoryFilter = useRosterCategoryFilter(events);
-  const allOrdered = useMemo(() => [...events]
-    .filter((event) => !event.placeholder && !event.id?.includes('placeholder'))
+  const allOrdered = useMemo<RosterEvent[]>(() => addPublishedRestContinuations(events.filter((event) => !event.placeholder && !event.id?.includes('placeholder')))
     .sort(rosterDisplayCompare), [events, categoryFilter.signature]);
   const months = useMemo(() => Array.from(new Set(allOrdered.map(monthOf).filter(Boolean))).sort(), [allOrdered]);
   const currentMonth = isoFromDate(new Date()).slice(0, 7);
@@ -326,7 +326,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
       else if (!['stay', 'rest', 'journey-rest'].includes(workMode(event))) duty = event;
     }
   }
-  const countedEvents = periodEvents.filter(inLayout);
+  const countedEvents = periodEvents.filter(event => !event.restContinuation && inLayout(event));
   const timedEvents = periodEvents.filter(event => rosterDisplaySortInstant(event) !== null);
   const civilOnlyEvents = visibleEvents.filter(event => rosterDisplaySortInstant(event) === null && workMode(event) !== 'rest');
   // Consecutive runs retain canonical chronology when published dates recur
