@@ -73,7 +73,25 @@ try {
     assert.equal(await cockpitButton.locator('svg.cc-flightdeck-icon').count(),1,label+'rodapé com cockpit');
     assert.equal(await headerButton.locator('svg').count(),1,label+'cabeçalho sem seta');
     assert.equal(await headerButton.locator('svg.cc-flightdeck-icon').count(),1,label+'mesmo símbolo no cabeçalho');
-    assert.equal(await headerButton.locator('svg path').first().getAttribute('d'),await cockpitButton.locator('svg path').first().getAttribute('d'));
+    const geometry=button=>button.locator('svg.cc-flightdeck-icon').evaluate(svg=>({
+      viewBox:svg.getAttribute('viewBox'), hidden:svg.getAttribute('aria-hidden'),
+      stroke:svg.getAttribute('stroke'), fill:svg.getAttribute('fill'),
+      paintedWidth:parseFloat(getComputedStyle(svg).strokeWidth),
+      width:svg.getAttribute('stroke-width'), cap:svg.getAttribute('stroke-linecap'),
+      join:svg.getAttribute('stroke-linejoin'), paths:[...svg.children].map(p=>p.getAttribute('d')),
+      inherits:getComputedStyle(svg).color===getComputedStyle(svg).stroke
+    }));
+    const cockpit=await geometry(cockpitButton);
+    assert.deepEqual(await geometry(headerButton),cockpit,label+'mesmo vetor completo e acessível');
+    assert.deepEqual(cockpit,{
+      viewBox:'0 0 24 24',hidden:'true',stroke:'currentColor',fill:'none',width:'1.65',paintedWidth:1.65,
+      cap:'round',join:'round',inherits:true,paths:[
+        'M4 12 1.46 4.48Q1.03 3.15 2.46 3.33L10.9 4.38Q12 4.52 13.1 4.38L21.54 3.33Q22.97 3.15 22.54 4.48L20 12M5.04 3.65 7.46 11.33M12 4.45V11M18.96 3.65 16.54 11.33',
+        'M8.95 18.5H2.4Q1 18.5 1.6 17.24L4 12Q12 10 20 12L22.4 17.24Q23 18.5 21.6 18.5H15.05',
+        'M8.36 20.9 10.2 14.52H13.8L15.64 20.9Z',
+        'M5.16 15.1H7.13M16.87 15.1H18.84M12 17.76V20.6',
+      ]
+    },label+'geometria do cockpit');
     await headerButton.focus(); await page.keyboard.press('Enter');await page.locator('.cz-app[data-view="cockpit"]').waitFor();
     await footer.click();await count.filter({hasText:'no mês'}).waitFor();
     await cockpitButton.click();await page.locator('.cz-app[data-view="cockpit"]').waitFor();
