@@ -13,7 +13,7 @@ for (const name of ['IFlight', 'Native', 'Billing']) assert.ok(exposed.includes(
 assert.deepEqual(exposed.filter((entry) => !entry.startsWith('webView:')), ['portalWebView:AndroidCrewCheckPortal'], 'only the iFlight portal screen keeps its own object');
 assert.ok(activity.indexOf('webView = new CrewCheckGuardedWebView') < activity.indexOf('webView.addJavascriptInterface('));
 
-assert.match(activity, /String safe = raw == null \|\| raw\.isBlank\(\) \? "\{}" : new JSONObject\(raw\)\.toString\(\);/, 'the companion summary reaches the page as data');
+assert.ok(activity.includes('var detail=JSON.parse(" + JSONObject.quote(safe) + ");"'), 'the companion summary reaches the page as data');
 
 const guard = read('CrewCheckGuardedWebView.java');
 assert.equal(guard.match(/super\.addJavascriptInterface\(/g).length, 1, 'only the gate itself reaches the platform');

@@ -1020,8 +1020,8 @@ public class MainActivity extends Activity {
         try {
             if (webView == null) return;
             // Comes from another app: only data may reach the page, never code.
-            String safe = raw == null || raw.isBlank() ? "{}" : new JSONObject(raw).toString();
-            final String js = "(function(){try{var detail=" + safe + ";" +
+            String safe = raw == null || raw.isBlank() ? "{}" : raw;
+            final String js = "(function(){try{var detail=JSON.parse(" + JSONObject.quote(safe) + ");" +
                     "window.__crewcheckLifeCompanionSummary=detail;" +
                     "window.dispatchEvent(new CustomEvent('crewcheck:life-companion-summary',{detail:detail}));" +
                     "}catch(e){}})();";
