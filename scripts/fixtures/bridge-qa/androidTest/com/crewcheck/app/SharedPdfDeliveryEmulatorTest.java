@@ -30,10 +30,11 @@ import java.util.concurrent.atomic.AtomicReference;
 public class SharedPdfDeliveryEmulatorTest {
     private static final String OFFICIAL="https://crewcheck.online/",OTHER="https://example.com/";
     /** Takes a file as the CrewCheck page does: the event, or the one already waiting; each id once. Confirms only when told to. */
-    private static final String PAGE="<script>window.taken=[];window.at='';function take(p){if(!p||taken.indexOf(p.shareId)>=0)return;taken.push(p.shareId);at=p.document;"
+    private static final String PAGE="<script>window.taken=[];window.at='';window.receipt='';function take(p){if(!p||taken.indexOf(p.shareId)>=0)return;taken.push(p.shareId);at=p.document;receipt='';"
         +"AndroidCrewCheckNative.took(p.shareId,String(p.dataBase64.length));}"
         +"addEventListener('crewcheck:native-pdf',function(e){take(e.detail);});take(window.__crewcheckPendingNativePdf);"
-        +"function confirmLast(){return AndroidCrewCheckNative.acknowledgeSharedPdf(taken[taken.length-1]);}</script>";
+        +"function begin(account){receipt=AndroidCrewCheckNative.takeSharedPdf(taken[taken.length-1],at,account||'Ana');return receipt!=='';}"
+        +"function confirmLast(){return (receipt!==''||begin())&&AndroidCrewCheckNative.acknowledgeSharedPdf(taken[taken.length-1],receipt);}</script>";
     private static final String HOSTILE="<script>window.leaked=0;addEventListener('crewcheck:native-pdf',function(){leaked++;});</script>";
     private final List<String> taken=new CopyOnWriteArrayList<>(),said=new CopyOnWriteArrayList<>();
     private BridgeQaActivity activity;private WebView web;private SharedPdfDelivery delivery;
@@ -41,11 +42,12 @@ public class SharedPdfDeliveryEmulatorTest {
 
     public final class Bridge {
         @JavascriptInterface public void took(String id,String size){taken.add(id+":"+size);}
-        @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.acknowledge(id);}
-        @JavascriptInterface public boolean takeSharedPdf(String id,String page){return delivery.take(id,page);}
-        @JavascriptInterface public boolean returnSharedPdf(String id,String page){return delivery.giveBack(id,page);}
-        @JavascriptInterface public void discardSharedPdfs(){delivery.discard();}
-        @JavascriptInterface public boolean declineSharedPdf(String id,String page){return delivery.decline(id,page);}
+        @JavascriptInterface public boolean acknowledgeSharedPdf(String id,String receipt){return delivery.acknowledge(id,receipt);}
+        @JavascriptInterface public String ownSharedPdf(String id,String page,String account,boolean signedIn){return delivery.own(id,page,account,signedIn);}
+        @JavascriptInterface public String takeSharedPdf(String id,String page,String account){return delivery.take(id,page,account);}
+        @JavascriptInterface public boolean returnSharedPdf(String id,String receipt){return delivery.giveBack(id,receipt);}
+        @JavascriptInterface public boolean discardSharedPdfs(String page){return delivery.discard(page);}
+        @JavascriptInterface public boolean declineSharedPdf(String id,String proof){return delivery.decline(id,proof);}
     }
     @Before public void setup(){
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().startsWith("com.crewcheck.app.bridgeqa"));
@@ -62,7 +64,9 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("one page gets the file once",1,taken.size());
         assertTrue(taken.get(0),taken.get(0).endsWith(":5000"));
         assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
-        for(String wrong:new String[]{"''","null","'share_other'"})assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf("+wrong+")"));
+        for(String wrong:new String[]{"taken[0],''","taken[0],null","taken[0],'other'","taken[0],at","'share_other',at"})assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf("+wrong+")"));
+        assertEquals("true",js("begin()"));assertEquals("one import at a time","false",js("(function(){var mine=receipt,again=begin();receipt=mine;return again;})()"));
+        assertEquals("the receipt is of one file","false",js("AndroidCrewCheckNative.acknowledgeSharedPdf('share_other',receipt)"));
         settle();assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
@@ -106,9 +110,10 @@ public class SharedPdfDeliveryEmulatorTest {
         main(()->{offer("primeira.pdf",file(10));offer("segunda.pdf",file(20));});
         waitForTaken(2);settle();
         assertEquals("the second file waits for the first",2,taken.size());assertTrue(taken.get(1),taken.get(1).endsWith(":10"));
-        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0],at)"));waitForTaken(3);
+        assertEquals("true",js("begin()"));assertEquals("taken: only its receipt answers","false",js("AndroidCrewCheckNative.declineSharedPdf(taken[0],at)"));
+        assertEquals("true",js("(window.old=receipt,AndroidCrewCheckNative.declineSharedPdf(taken[0],receipt))"));waitForTaken(3);
         assertTrue(taken.get(2),taken.get(2).endsWith(":20"));
-        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));assertTrue(delivery.pending());
+        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1],old)"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.QUEUED,SharedPdfDelivery.NOT_IMPORTED,"confirmed"));assertFalse(delivery.pending());
     }
@@ -132,8 +137,8 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("from the list of recent apps",Intent.ACTION_MAIN,reopen(null,"escala.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
         // Shared again and answered on another screen in the meantime.
         main(()->offer("escala.pdf",file(10)));waitForTaken(2);
-        String id=taken.get(1).split(":")[0];
-        main(()->{assertTrue(delivery.acknowledge(id));assertEquals("before anything else runs",Intent.ACTION_MAIN,source.getAction());});settle();
+        String id=taken.get(1).split(":")[0],page=js("at").replace("\"","");
+        main(()->{assertTrue(delivery.acknowledge(id,delivery.take(id,page,"Ana")));assertEquals("before anything else runs",Intent.ACTION_MAIN,source.getAction());});settle();
         assertEquals("[]",remaining("confirmed"));said.clear();
         assertEquals(Intent.ACTION_MAIN,reopen(waiting,"escala.pdf",0));assertEquals("[]",remaining());
     }
@@ -176,7 +181,7 @@ public class SharedPdfDeliveryEmulatorTest {
     @Test public void aFileBeingImportedDoesNotExpire() throws Exception {
         main(()->web.destroy());start(1000,2500);
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        assertEquals("true",js("begin()"));
         SystemClock.sleep(3500);
         assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
         load(OFFICIAL);waitForTaken(2);
@@ -185,11 +190,11 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** As the sign-in code of the site does it: the stored person changes, then the event. */
     @Test public void signingInKeepsTheFileAndLeavingDropsIt() throws Exception {
-        for(String next:new String[]{"null","'{\"id\":\"other\"}'"}){
+        for(String next:new String[]{"null","'{\"id\":\"other\"}'","'{\"id\":\"new\",\"email\":\"ana@example.com\"}'","'{\"email\":\"ana@example.com\"}'"}){
             said.clear();taken.clear();load(OFFICIAL);account("null");
             main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);
             js("dispatchEvent(new Event('crewcheck:auth-will-change'))");
-            account("'{\"id\":\"Ana\"}'");account("'{\"id\":\"ana\",\"email\":\"Ana@example.com\"}'");account("'{\"email\":\"ana@example.com\"}'");account("'{\"id\":\"7\",\"email\":\"ana@example.com\"}'");settle();
+            account(ANA);account("'{\"id\":\"Ana\",\"email\":\"other@example.com\"}'");settle();
             assertEquals("["+SharedPdfDelivery.QUEUED+"]",said.toString());assertTrue(delivery.pending());
             assertEquals("\"object\"",js("typeof __crewcheckPendingNativePdf"));
             account(next);settle();
@@ -197,6 +202,56 @@ public class SharedPdfDeliveryEmulatorTest {
             assertEquals("["+SharedPdfDelivery.QUEUED+", "+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
             load(OFFICIAL);settle();assertEquals(1,taken.size());
         }
+    }
+    private static final String ANA="'{\"id\":\"Ana\",\"email\":\"ana@example.com\"}'";
+    /** What the site stores, without telling the page, as another tab or a reload would find it. */
+    private void stored(String user,String token) throws Exception {
+        js("(localStorage.setItem('crewcheck_auth_user',"+user+"),"+(token==null?"localStorage.removeItem('crewcheck_auth_token')":"localStorage.setItem('crewcheck_auth_token','"+token+"')")+")");
+    }
+    private String owner() throws Exception {return js("__crewcheckPendingNativePdf.owner");}
+    /** Shared by a signed-in person: theirs on every later page, by id. A person made again with the same e-mail is another one. */
+    @Test public void aFileStaysWithTheAccountThatGotIt() throws Exception {
+        for(String next:new String[]{"'{\"id\":\"other\"}'","'{\"id\":\"new\",\"email\":\"ana@example.com\"}'","'null'"}){
+            said.clear();taken.clear();load(OFFICIAL);stored(ANA,"synthetic");
+            main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("\"Ana\"",owner());
+            stored(ANA,null);load(OFFICIAL);waitForTaken(2);assertEquals("an expired session keeps it","\"Ana\"",owner());
+            stored(next,"synthetic");load(OFFICIAL);settle();
+            assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));assertEquals(2,taken.size());
+            assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
+            stored(ANA,"synthetic");load(OFFICIAL);settle();assertEquals("back to the first account",2,taken.size());
+        }
+        stored("'null'",null);
+    }
+    /** The stored person and the token are two values: the server's answer is the one that counts when taking it. */
+    @Test public void onlyTheAccountConfirmedForItMayTakeAFile() throws Exception {
+        load(OFFICIAL);stored(ANA,"synthetic");main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        assertEquals("false",js("begin(' ')"));assertTrue(delivery.pending());
+        assertEquals("false",js("begin('other')"));settle();
+        assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
+        stored("'null'",null);
+    }
+    /** Nobody was signed in: no later page decides by itself whose it is, and the first account that takes it keeps it. */
+    @Test public void aFileWithoutAnOwnerWaitsForThePersonToSay() throws Exception {
+        load(OFFICIAL);stored(ANA,null);main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("\"\"",owner());
+        stored(ANA,"synthetic");load(OFFICIAL);waitForTaken(2);assertEquals("\"\"",owner());
+        assertEquals("true",js("begin()"));
+        load(OFFICIAL);waitForTaken(3);assertEquals("\"Ana\"",owner());
+        assertEquals("false",js("begin('other')"));settle();assertFalse(delivery.pending());
+        stored("'null'",null);
+    }
+    /** Android closed the app and another person opened it: the file is still of the first, with the time it had. */
+    @Test public void aReopenedFileKeepsItsOwnerAndItsTime() throws Exception {
+        for(boolean owned:new boolean[]{true,false}){
+            said.clear();taken.clear();load(OFFICIAL);stored(ANA,owned?"synthetic":null);
+            main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+            Bundle saved=new Bundle(),later=new Bundle();main(()->{delivery.save(saved);delivery.pause();});
+            SystemClock.sleep(1500);stored("'{\"id\":\"other\"}'","synthetic");
+            main(()->{delivery.reopen(source,saved);delivery.offer("escala.pdf",file(10),source);delivery.save(later);});settle();
+            for(String key:saved.keySet())if(key.endsWith("until"))assertTrue("the wait goes on, it does not start again",Math.abs(later.getLong(key)-saved.getLong(key))<1000);
+            if(owned){assertEquals(1,taken.size());assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());}
+            else{waitForTaken(2);assertEquals("\"\"",owner());main(()->delivery.abandon());}
+        }
+        stored("'null'",null);
     }
     private void account(String user) throws Exception {
         js("(localStorage.setItem('crewcheck_auth_user',"+user+"),dispatchEvent(new CustomEvent('crewcheck:auth-changed')))");
@@ -211,7 +266,7 @@ public class SharedPdfDeliveryEmulatorTest {
                 @Override public void problem(String message){other.add(message);}
             });
             second.offer("escala.pdf",file(10),null);
-            assertFalse(first.pending());assertFalse("the first page may no longer import it",first.take(id[0],page[0]));assertTrue(second.pending());
+            assertFalse(first.pending());assertEquals("the first page may no longer import it","",first.take(id[0],page[0],"Ana"));assertTrue(second.pending());
             second.abandon();
         });
         settle();assertTrue(said.toString(),said.isEmpty());assertEquals("["+SharedPdfDelivery.LOST+"]",other.toString());
@@ -219,7 +274,7 @@ public class SharedPdfDeliveryEmulatorTest {
     /** The first screen is importing it: the second says so and starts nothing, and a refusal of the first leaves nothing behind. */
     @Test public void aFileBeingImportedOnAnotherScreenIsNotStartedAgain() throws Exception {
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        assertEquals("true",js("begin()"));
         Intent again=new Intent(Intent.ACTION_SEND);List<String> other=new CopyOnWriteArrayList<>();
         main(()->{
             SharedPdfDelivery second=new SharedPdfDelivery(()->null,600_000,new SharedPdfDelivery.Listener(){
@@ -236,12 +291,12 @@ public class SharedPdfDeliveryEmulatorTest {
     @Test public void aFileGivenBackIsSentAgain() throws Exception {
         main(()->web.destroy());start(600_000,7000);
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
-        assertEquals("not taken yet","false",js("AndroidCrewCheckNative.returnSharedPdf(taken[0],at)"));
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        assertEquals("not taken yet","false",js("AndroidCrewCheckNative.returnSharedPdf(taken[0],receipt)"));
+        assertEquals("true",js("begin()"));
         SystemClock.sleep(4000);
-        assertFalse(delivery.giveBack(taken.get(0).split(":")[0],"another page"));
-        js("(delete window.__crewcheckPendingNativePdf,taken.length=0)");
-        assertTrue(delivery.giveBack(taken.get(0).split(":")[0],js("at").replace("\"","")));waitForTaken(2);
+        assertFalse(delivery.giveBack(taken.get(0).split(":")[0],"another receipt"));
+        String given=js("receipt").replace("\"","");js("(delete window.__crewcheckPendingNativePdf,taken.length=0)");
+        assertTrue(delivery.giveBack(taken.get(0).split(":")[0],given));waitForTaken(2);
         SystemClock.sleep(3500);
         assertEquals("the first limit does not drop the second copy","\"object\"",js("typeof __crewcheckPendingNativePdf"));
         assertTrue(said.toString(),said.isEmpty());assertEquals(1,taken.stream().distinct().count());
@@ -252,13 +307,13 @@ public class SharedPdfDeliveryEmulatorTest {
     @Test public void thePageLeftBehindCannotRefuseTheFileOfTheNext() throws Exception {
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
         String id=taken.get(0).split(":")[0],before=js("at").replace("\"","");
-        assertTrue(delivery.take(id,before));
+        String given=delivery.take(id,before,"Ana");assertFalse(given.isEmpty());
         load(OFFICIAL);waitForTaken(2);
         assertEquals("the same file, with the same id",1,taken.stream().distinct().count());
-        assertFalse(delivery.take(id,before));assertFalse(delivery.decline(id,before));assertFalse(delivery.decline(id,null));settle();
+        assertEquals("",delivery.take(id,before,"Ana"));for(String proof:new String[]{before,given,"",null})assertFalse(delivery.decline(id,proof));assertFalse(delivery.giveBack(id,given));assertFalse(delivery.discard(before));settle();
         assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
-        assertTrue(delivery.acknowledge(id));settle();
+        assertEquals("true",js("begin()"));
+        assertFalse(delivery.acknowledge(id,before));assertTrue(delivery.acknowledge(id,given));settle();
         assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
     }
     /** The timer stops while the phone sleeps, so an import can be over without having been let go. */
@@ -266,7 +321,7 @@ public class SharedPdfDeliveryEmulatorTest {
         main(()->web.destroy());start(600_000,2500);
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);String page=js("at").replace("\"","");
         main(()->{
-            assertTrue(delivery.take(taken.get(0).split(":")[0],page));SystemClock.sleep(7700);
+            assertFalse(delivery.take(taken.get(0).split(":")[0],page,"Ana").isEmpty());SystemClock.sleep(7700);
             offer("escala.pdf",file(10));assertTrue(delivery.pending());assertEquals(Intent.ACTION_SEND,source.getAction());
         });
         assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());waitForTaken(2);
@@ -282,7 +337,7 @@ public class SharedPdfDeliveryEmulatorTest {
     @Test public void aLateImportStillCorrectsTheMessage() throws Exception {
         main(()->web.destroy());start(600_000,700);
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));SystemClock.sleep(3000);
+        assertEquals("true",js("begin()"));SystemClock.sleep(3000);
         assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("["+SharedPdfDelivery.LOST+", confirmed]",said.toString());assertEquals("false",js("confirmLast()"));
@@ -294,7 +349,7 @@ public class SharedPdfDeliveryEmulatorTest {
         main(()->offer("escala.pdf",file(5000)));waitForTaken(2);
         assertEquals(1,taken.stream().distinct().count());
         assertEquals(Intent.ACTION_MAIN,first.getAction());assertEquals(Intent.ACTION_SEND,source.getAction());
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        assertEquals("true",js("begin()"));
         main(()->offer("escala.pdf",file(5000)));settle();
         assertEquals("["+SharedPdfDelivery.IN_PROGRESS+"]",said.toString());assertEquals(2,taken.size());
         assertEquals("true",js("confirmLast()"));settle();

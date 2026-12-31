@@ -36,11 +36,21 @@ function nativeContract(delivery) {
   expect(dispatchBody, 'Não foi possível isolar a entrega.');
   expect(!dispatchBody.includes('confirmed'), 'Android ainda declara sucesso logo após disparar o evento.');
   expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(share.id)){listener.problem(TOO_LARGE);'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');
-  const ackBody = javaMethodBody(delivery, 'boolean acknowledge(String received)');
-  expect(ackBody.includes('!release(received.trim())') && ackBody.includes('listener.confirmed()'), 'ACK precisa liberar o PDF com a mesma identidade antes de confirmar.');
+  const method = (signature) => { const body = javaMethodBody(delivery, signature); expect(body, `Método ausente: ${signature}`); return body; };
+  const ackBody = method('synchronized boolean acknowledge(String received,String receipt)');
+  expect(ackBody.includes('share.receipts.contains(receipt)&&release(share.id)') && ackBody.includes('receipt.isEmpty()') && ackBody.includes('listener.confirmed()'), 'ACK precisa do recibo dado a quem pegou este PDF.');
   expect(delivery.split('listener.confirmed(').length === 2 && !delivery.includes('listener::confirmed'), 'Só o ACK confirma.');
   expect(javaMethodBody(delivery, 'private synchronized boolean release(String share)').includes('!waiting.peek().id.equals(share)'), 'ACK de outro PDF não pode liberar este.');
-  for (const answer of ['synchronized boolean take(String received,String document)', 'synchronized boolean decline(String received,String document)', 'synchronized boolean giveBack(String received,String document)']) expect(javaMethodBody(delivery, answer).includes('!fromCurrentPage(document)'), 'Página anterior não pode pegar nem recusar o PDF da atual.');
+  const take = method('synchronized String take(String received,String document,String account)');
+  expect(take.includes('!fromCurrentPage(document)') && take.includes('now.isEmpty()') && take.includes('||share.taken||') && take.includes('SystemClock.elapsedRealtime()>=share.deadline'), 'Só a página atual, com conta confirmada e dentro do prazo, pega o PDF, e uma vez.');
+  expect(take.includes('else if(!share.owner.equals(now)){lose(share);return "";}') && take.includes('share.receipts.add(share.receipt=UUID.randomUUID().toString())'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
+  const own = method('synchronized String own(String received,String document,String account,boolean signedIn)');
+  expect(own.includes('if(share.fresh&&signedIn&&share.owner.isEmpty())share.owner=now;') && own.includes('share.fresh=false;') && own.includes('lose(share);return REFUSED;'), 'Só a primeira página, com sessão, diz de quem é o PDF; outra conta não o recebe.');
+  expect(method('synchronized boolean decline(String received,String proof)').includes('share.taken?proof.equals(share.receipt):fromCurrentPage(proof)'), 'Página anterior não pode recusar o PDF da atual.');
+  expect(method('synchronized boolean giveBack(String received,String receipt)').includes('!share.taken||!share.receipt.equals(receipt)'), 'Só quem está importando devolve o PDF.');
+  expect(method('synchronized boolean discard(String document)').includes('!fromCurrentPage(document)'), 'Página anterior não pode descartar o PDF da atual.');
+  expect(!dispatchBody.includes('email') && dispatchBody.includes('if(now===seen)return;') && dispatchBody.indexOf("payload.owner==='") < dispatchBody.indexOf('window.__crewcheckPendingNativePdf=payload'), 'A página só recebe o PDF depois de conferida a conta, pelo id e nunca pelo e-mail.');
+  expect(method('void reopen(Intent opened,Bundle saved)').includes('restoredOwner=') && method('void offer(String filename,String base64,Intent source)').includes('if(!share.fresh){share.owner=restoredOwner;share.end=restoredEnd;'), 'Tela reaberta precisa manter o dono e o prazo.');
   expect(javaMethodBody(delivery, 'private boolean fromCurrentPage(String document)').includes('String.valueOf(current).equals(document)') && delivery.includes('.put("document",String.valueOf(to))'), 'A entrega precisa dizer a que página pertence.');
   const offerBody = javaMethodBody(delivery, 'void offer(String filename,String base64,Intent source)');
   expect(offerBody.includes('elsewhere|=screen.handOver(base64)') && offerBody.indexOf('if(elsewhere)') < offerBody.indexOf('waiting.add('), 'PDF em importação em outra tela não pode começar de novo.');
@@ -54,8 +64,8 @@ const chain = read('scripts/v14365/apply.mjs');
 
 expect(home.includes("window.addEventListener('crewcheck:native-pdf'"), 'Home não escuta o PDF compartilhado pelo Android.');
 expect(home.includes('await handleFile({ target: { files: [file] } }'), 'PDF compartilhado não reutiliza o fluxo canônico handleFile.');
-expect(home.includes('answerNativePdf(payload, Boolean(saved && rosterIsStored(saved)), session);') && home.includes('else native?.acknowledgeSharedPdf?.(shareId);'), 'Cliente só pode confirmar o PDF nativo depois de importar.');
-expect(home.includes('if (!imported && native?.declineSharedPdf) native.declineSharedPdf(shareId, payload.document);'), 'Importação cancelada ou com erro precisa ser informada ao Android.');
+expect(home.includes('String(owner).toLowerCase() === session.owner') && home.includes('if (imported) native.acknowledgeSharedPdf(shareId, receipt);'), 'Cliente só pode confirmar o PDF nativo depois de importar.');
+expect(home.includes('else native.declineSharedPdf(shareId, receipt);'), 'Importação cancelada ou com erro precisa ser informada ao Android.');
 const importer = home.slice(home.indexOf('async function handleFile(inputEvent:'), home.indexOf('async function copyCurrentSummarySilently('));
 const saves = importer.search(/(?<!function )saveRoster\(roster, file\.name\)/);
 const marks = importer.indexOf('savedImports.set(file, roster);');
@@ -65,8 +75,8 @@ expect(home.includes('syncPlatformRoster(roster, newCompliance, file.name)'), 'F
 
 expect(android.includes('intent.getClipData().getItemAt(0).getUri()'), 'Android não aceita URI recebida via ClipData.');
 expect(android.includes('sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), source);'), 'PDF compartilhado não passa pela entrega com confirmação.');
-expect(/public boolean acknowledgeSharedPdf\(final String shareId\) \{\s+return sharedPdf\.acknowledge\(shareId\);/.test(android), 'Bridge Android não expõe ACK do PDF.');
-expect(/public boolean declineSharedPdf\(final String shareId, final String document\) \{\s+return sharedPdf\.decline\(shareId, document\);/.test(android), 'Bridge Android não aceita a recusa do PDF.');
+expect(/public boolean acknowledgeSharedPdf\(final String shareId, final String receipt\) \{\s+return sharedPdf\.acknowledge\(shareId, receipt\);/.test(android), 'Bridge Android não expõe ACK do PDF.');
+expect(/public boolean declineSharedPdf\(final String shareId, final String proof\) \{\s+return sharedPdf\.decline\(shareId, proof\);/.test(android), 'Bridge Android não aceita a recusa do PDF.');
 expect(!/pendingSharedPdf|Dados recebidos pelo CrewCheck|PDF recebido do Drive/.test(android), 'MainActivity não pode guardar outra cópia nem declarar sucesso por conta própria.');
 expect(android.includes('sharedPdf.pageStarted();') && android.includes('sharedPdf.pageReady();'), 'Uma página oficial nova precisa receber o PDF ainda não confirmado.');
 
@@ -74,12 +84,20 @@ nativeContract(delivery);
 // Each fence taken away on purpose must be noticed (idea from #1039).
 for (const [label, before, after] of [
   ['ACK without the same id', '!waiting.peek().id.equals(share)', 'false'],
-  ['ACK that confirms without releasing', '!release(received.trim())&&!wasLate(received.trim())', 'false'],
+  ['ACK without a receipt of this file', 'share.receipts.contains(receipt)&&', ''],
+  ['file taken without an account', 'now.isEmpty()||share.taken', 'share.taken'],
+  ['file taken by another account', 'else if(!share.owner.equals(now)){lose(share);return "";}', ''],
+  ['file taken twice', '||share.taken||', '||'],
+  ['file taken after its time', '||SystemClock.elapsedRealtime()>=share.deadline)return "";', ')return "";'],
+  ['owner without a session', 'share.fresh&&signedIn&&', 'share.fresh&&'],
+  ['owner changed by a later page', 'share.fresh=false;', ''],
+  ['delivery to another account', 'lose(share);return REFUSED;', 'return share.owner;'],
+  ['reopened file without its owner', 'share.owner=restoredOwner;', ''],
   ['success right after sending', 'if(!"true".equals(ran))notDelivered(share,to);', 'listener.confirmed();'],
   ['file released by sending it', 'if(!"true".equals(ran))notDelivered(share,to);', 'release(share.id);'],
-  ['take from a page left behind', 'if(received==null||!fromCurrentPage(document)||waiting.isEmpty()', 'if(received==null||waiting.isEmpty()'],
-  ['refusal from a page left behind', 'if(received==null||!fromCurrentPage(document)||!release(', 'if(received==null||!release('],
-  ['return from a page left behind', 'if(received==null||!fromCurrentPage(document)||waiting.isEmpty()||!waiting.peek().id.equals(received.trim())||', 'if('],
+  ['take from a page left behind', 'if(share==null||!fromCurrentPage(document)||now', 'if(share==null||now'],
+  ['refusal from a page left behind', 'proof.equals(share.receipt):fromCurrentPage(proof)', 'true:true'],
+  ['return without the receipt', '!share.receipt.equals(receipt)', 'false'],
   ['any page accepted as current', 'String.valueOf(current).equals(document)', 'true'],
   ['delivery without its page', '.put("document",String.valueOf(to))', ''],
   ['second import on another screen', 'elsewhere|=screen.handOver(base64)', 'screen.handOver(base64)'],
@@ -95,43 +113,77 @@ expect(chain.includes("await import('../v14368/apply.mjs');"), 'Hotfix v14.3.68 
 // The prepared code itself, with a synthetic app object and importer.
 const effect = home.slice(home.indexOf('    let alive = true;\n    // On window, for an import'), home.indexOf('    const onNativePdf = '));
 expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
-const code = ts.transpileModule(`function mount(){${effect}return consumeNativePdf;}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-async function share(outcome, { old = false, waiting, twice = false, expiresAt, held = true, leaves = false, token = 'synthetic', expires = false, again = false, remount = false } = {}) {
-  const calls = [];
-  const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), expiresAt, document: '4' };
-  let current = true;
-  const listeners = {};
-  const window = { atob, addEventListener: (name, run) => { assert.ok(!listeners[name], 'one watcher for every Home'); listeners[name] = run; }, __crewcheckPendingNativePdf: waiting || payload, AndroidCrewCheckNative: { acknowledgeSharedPdf: (id) => calls.push(`ack ${id}`) } };
-  if (!old) Object.assign(window.AndroidCrewCheckNative, { declineSharedPdf: (id, page) => calls.push(`decline ${id} ${page}`), returnSharedPdf: (id, page) => { calls.push(`return ${id} ${page}`); window.__crewcheckPendingNativePdf = payload; }, takeSharedPdf: (id, page) => { calls.push(`take ${id} ${page}`); return held; } });
-  const savedImports = new WeakMap(), rosters = { stored: { days: ['now'] }, full: { days: ['before'] } };
-  const scope = vm.createContext({ savedImports, window, File, Uint8Array, setView() {}, captureAuthSession: () => { current = true; return { token, isCurrent: () => current }; }, toast: { message() {}, error() {} }, rosterIsStored: (roster) => roster === rosters.stored, handleFile: async (request) => { calls.push('import'); if (remount) await scope.mount()(payload); if (leaves) listeners.pagehide(); if (expires) current = false; const saved = rosters[outcome()]; if (saved) savedImports.set(request.target.files[0], saved); } });
+const code = ts.transpileModule(`function mount(){${effect}return Object.assign(consumeNativePdf,{stop(){alive=false;}});}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+// Synthetic app, server and importer. `person` and `token` are the two values stored on the phone; the server knows whose each token is.
+async function share(run, { old = false, owner = 'a', person = 'a', token = 'token-a', receipt = 'receipt', answer = true, waiting, server } = {}) {
+  const calls = [], listeners = {};
+  const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), document: '4', owner };
+  const auth = { person, token, generation: 0 };
+  const log = (name, result) => (...given) => { calls.push([name, ...given].join(' ')); return result; };
+  const window = {
+    atob, confirm: (text) => { calls.push(`ask ${text.includes('a.pdf') ? 'with its name' : text.match(/\S+@\S+(?=\?)/)[0]}`); return typeof answer === 'function' ? answer(auth) : answer; },
+    setTimeout: (work) => setTimeout(work, 0), dispatchEvent: (event) => { calls.push('again'); return event; },
+    addEventListener: (name, work) => { assert.ok(!listeners[name], 'one watcher for every Home'); listeners[name] = work; },
+    __crewcheckPendingNativePdf: waiting || payload,
+    AndroidCrewCheckNative: old ? { acknowledgeSharedPdf: log('ack') }
+      : { acknowledgeSharedPdf: log('ack', true), declineSharedPdf: log('decline', true), returnSharedPdf: log('return', true), takeSharedPdf: log('take', receipt) },
+  };
+  const savedImports = new WeakMap(), storedFor = new WeakMap();
+  const importer = async (request) => {
+    calls.push('import');
+    const stored = await run({ auth, listeners, window, payload, scope, home: () => scope.mount() });
+    if (stored === undefined) return;
+    const roster = {}; savedImports.set(request.target.files[0], roster); storedFor.set(roster, stored);
+  };
+  const scope = vm.createContext({
+    window, File, Uint8Array, CustomEvent: class { constructor(name, init) { Object.assign(this, { type: name }, init); } }, savedImports, storedFor, handleFile: importer,
+    setView() {}, toast: { message() {}, error() {} },
+    captureAuthSession: () => { const now = { ...auth }; return { token: now.token, owner: String(now.person).toLowerCase(), isCurrent: () => now.token === auth.token && now.person === auth.person && now.generation === auth.generation }; },
+    confirmDeletionOwner: async (session) => {
+      const at = auth.generation, id = { 'token-a': 'a', 'token-b': 'b', 'token-new-a': 'new-a' }[session.token];
+      if (server) await server({ auth, window, scope });
+      if (at !== auth.generation) return { status: 'changed' };
+      if (!id) return { status: 'unavailable' };
+      return id === auth.person ? { status: 'confirmed', owner: id, email: 'same@example.com' } : { status: 'mismatch' };
+    },
+  });
   vm.runInContext(code, scope);
-  await Promise.all([scope.mount()(payload), ...(twice ? [scope.mount()(payload)] : [])]);
-  if (again) { held = true; expires = false; await scope.mount()(payload); }
+  const first = scope.mount();
+  await first(payload);
+  await new Promise((done) => setTimeout(done, 5));
   return { calls, left: window.__crewcheckPendingNativePdf?.shareId };
 }
-assert.deepEqual(await share(() => 'stored'), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
-assert.deepEqual(await share(() => undefined), { calls: ['take share_a 4', 'import', 'decline share_a 4'], left: undefined });
-assert.deepEqual(await share(() => { throw new Error('synthetic'); }), { calls: ['take share_a 4', 'import', 'decline share_a 4'], left: undefined });
-assert.deepEqual(await share(() => undefined, { old: true }), { calls: ['import', 'ack share_a'], left: undefined });
-assert.deepEqual(await share(() => 'stored', { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: 'share_b' });
-assert.deepEqual(await share(() => 'stored', { expiresAt: 1 }), { calls: ['decline share_a 4'], left: undefined });
-assert.deepEqual(await share(() => 'stored', { held: false }), { calls: ['take share_a 4'], left: undefined });
-assert.deepEqual(await share(() => undefined, { leaves: true }), { calls: ['take share_a 4', 'import'], left: 'share_a' });
-assert.deepEqual(await share(() => 'stored', { twice: true }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
-// The session ended during the import: the app gets the file back, and the same person signing in starts it again.
-assert.deepEqual(await share(() => undefined, { expires: true }), { calls: ['take share_a 4', 'import', 'return share_a 4'], left: 'share_a' });
-assert.deepEqual(await share(() => { throw new Error('synthetic'); }, { expires: true, again: true }), { calls: ['take share_a 4', 'import', 'return share_a 4', 'take share_a 4', 'import', 'decline share_a 4'], left: undefined });
-assert.deepEqual(await share(() => undefined, { expires: true, old: true }), { calls: ['import', 'ack share_a'], left: undefined });
-assert.deepEqual(await share(() => 'stored', { token: '' }), { calls: [], left: 'share_a' });
-// Saved, then the session ended: it is imported. Not saved: it is not.
-assert.deepEqual(await share(() => 'stored', { expires: true }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
-assert.deepEqual(await share(() => 'full'), { calls: ['take share_a 4', 'import', 'decline share_a 4'], left: undefined });
-// Home mounted again during the import, then the page closed or the session ended.
-assert.deepEqual(await share(() => undefined, { remount: true, leaves: true }), { calls: ['take share_a 4', 'import'], left: 'share_a' });
-assert.deepEqual(await share(() => undefined, { remount: true, expires: true }), { calls: ['take share_a 4', 'import', 'return share_a 4'], left: 'share_a' });
-// Refused by the app, then sent again to this page.
-assert.deepEqual(await share(() => 'stored', { held: false, again: true }), { calls: ['take share_a 4', 'take share_a 4', 'import', 'ack share_a'], left: undefined });
+const took = 'take share_a 4 a', ask = 'ask same@example.com';
+const outcome = async (run, options, calls, left, label) => assert.deepEqual(await share(run, options), { calls, left }, label);
+await outcome(() => 'a', {}, [took, 'import', 'ack share_a receipt'], undefined, 'stored for the account of the receipt');
+await outcome(() => undefined, {}, [took, 'import', 'decline share_a receipt'], undefined, 'cancelled');
+await outcome(() => { throw new Error('synthetic'); }, {}, [took, 'import', 'decline share_a receipt'], undefined, 'failed');
+await outcome(() => null, {}, [took, 'import', 'decline share_a receipt'], undefined, 'storage was full');
+await outcome(() => 'b', {}, [took, 'import', 'decline share_a receipt'], undefined, 'stored for someone else is not success');
+await outcome(() => 'a', { receipt: '' }, [took], undefined, 'the app no longer holds it');
+await outcome(() => 'a', { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }, [], 'share_b', 'another file took its place');
+// Whose it is: the server's word for this token, by id.
+await outcome(() => 'a', { token: '' }, [], 'share_a', 'signed out');
+await outcome(() => 'a', { token: 'token-b' }, [], 'share_a', 'token of B, stored person A');
+await outcome(() => 'a', { token: 'revoked' }, [], 'share_a', 'revoked, or no connection');
+await outcome(() => 'new-a', { person: 'new-a', token: 'token-new-a', receipt: '' }, ['take share_a 4 new-a'], undefined, 'deleted and made again with the same e-mail: the app compares ids');
+await outcome(() => 'a', { server: ({ auth }) => { auth.generation += 1; } }, [], 'share_a', 'away and back to A, with the same token, while the server answered');
+await outcome(() => 'a', { server: ({ window }) => { delete window.__crewcheckPendingNativePdf; } }, [], undefined, 'dropped while the server answered');
+// Shared with nobody signed in: asked, by the account's name only.
+await outcome(() => 'a', { owner: '' }, [ask, took, 'import', 'ack share_a receipt'], undefined, 'accepted');
+await outcome(() => 'a', { owner: '', answer: false }, [ask, 'decline share_a 4'], undefined, 'not wanted');
+await outcome(() => 'a', { owner: '', answer: (auth) => { auth.token = 'token-b'; return true; } }, [ask], 'share_a', 'account changed on another screen while asking');
+// The session ends during the import.
+const ends = (stored) => ({ auth }) => { auth.generation += 1; auth.token = ''; return stored; };
+await outcome(ends(undefined), {}, [took, 'import', 'return share_a receipt'], undefined, 'given back for the same person');
+await outcome(ends('a'), {}, [took, 'import', 'ack share_a receipt'], undefined, 'stored before it ended: done');
+await outcome(({ auth }) => { Object.assign(auth, { person: 'b', token: 'token-b' }); return 'b'; }, {}, [took, 'import', 'return share_a receipt'], undefined, 'another account: no success');
+await outcome(({ listeners }) => { listeners.pagehide(); }, {}, [took, 'import'], 'share_a', 'page closed during the review');
+await outcome(async ({ home, payload, listeners }) => { await home()(payload); listeners.pagehide(); }, {}, [took, 'import', 'again'], 'share_a', 'Home mounted again, then the page closed');
+await outcome(() => 'a', { server: async ({ window, scope }) => { await scope.mount()(window.__crewcheckPendingNativePdf); } }, [took, 'import', 'ack share_a receipt'], undefined, 'two Homes, one import');
+// The apps already installed keep their contract.
+await outcome(() => 'a', { old: true }, ['import', 'ack share_a'], undefined, 'old app');
+await outcome(() => undefined, { old: true }, ['import', 'ack share_a'], undefined, 'old app, cancelled');
 // The importer's own word on storage: saved and read back by the page's own code, whole, full or for another account.
 const storeCode = ts.transpileModule(home.slice(home.indexOf('function loadRoster()'), home.indexOf('type PlannedRosterSnapshot =')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function kept({ full = false, other = false } = {}) {

@@ -1078,28 +1078,33 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean acknowledgeSharedPdf(final String shareId) {
-            return sharedPdf.acknowledge(shareId);
+        public boolean acknowledgeSharedPdf(final String shareId, final String receipt) {
+            return sharedPdf.acknowledge(shareId, receipt);
         }
 
         @JavascriptInterface
-        public boolean declineSharedPdf(final String shareId, final String document) {
-            return sharedPdf.decline(shareId, document);
+        public boolean declineSharedPdf(final String shareId, final String proof) {
+            return sharedPdf.decline(shareId, proof);
         }
 
         @JavascriptInterface
-        public boolean takeSharedPdf(final String shareId, final String document) {
-            return sharedPdf.take(shareId, document);
+        public String ownSharedPdf(final String shareId, final String document, final String account, final boolean signedIn) {
+            return sharedPdf.own(shareId, document, account, signedIn);
         }
 
         @JavascriptInterface
-        public boolean returnSharedPdf(final String shareId, final String document) {
-            return sharedPdf.giveBack(shareId, document);
+        public String takeSharedPdf(final String shareId, final String document, final String account) {
+            return sharedPdf.take(shareId, document, account);
         }
 
         @JavascriptInterface
-        public void discardSharedPdfs() {
-            sharedPdf.discard();
+        public boolean returnSharedPdf(final String shareId, final String receipt) {
+            return sharedPdf.giveBack(shareId, receipt);
+        }
+
+        @JavascriptInterface
+        public boolean discardSharedPdfs(final String document) {
+            return sharedPdf.discard(document);
         }
 
         @JavascriptInterface

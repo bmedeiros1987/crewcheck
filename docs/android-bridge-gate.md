@@ -43,13 +43,17 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   novo e o arquivo espera a mesma pessoa entrar.
   Um segundo PDF espera a resposta do primeiro; o mesmo PDF compartilhado de novo não vira outra importação. Se a
   página não começar a importar em 10 minutos, não terminar em 30, ou se a pessoa sair ou trocar de conta, o arquivo é descartado com aviso.
-  Limite aceito: quem compartilha sem entrar e passa o aparelho em menos de 10 minutos ainda depende da revisão da escala. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
+  O PDF pertence à conta, pelo identificador e nunca pelo e-mail: antes de importar, a página pergunta ao servidor de quem
+  é o token em uso, e o app só entrega o recibo da importação a essa conta. Compartilhado por quem estava dentro, é só
+  dessa conta, também depois de recarregar ou reabrir o app. Compartilhado sem ninguém dentro, só entra se a pessoa
+  aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar a conta, não importa.
+  A confirmação exige o recibo e a escala gravada para a mesma conta. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 
   Se o Android fechar o app e reabrir a tela, só o PDF que a abriu e ainda estava à espera é lido de novo; um já
   respondido, descartado ou vencido não é oferecido a quem abrir, e o que não puder ser lido é avisado como perdido.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
-  compartilhar de novo; a conta é a que a página conhece, sem conferência no servidor; e o site instalado
-  pelo navegador (PWA) segue como estava.
+  compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os
+  aplicativos já instalados seguem o contrato antigo; e o site instalado pelo navegador (PWA) segue como estava.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.
@@ -97,7 +101,7 @@ sem rede:
 - texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva ou importa (35 MB), nos dois sentidos;
 - troca para outro site antes, durante e depois da entrega de arquivos fictícios de 2 e 48 milhões de caracteres;
 - entrega do PDF compartilhado: confirmação só com o identificador certo, uma entrega por página, troca de página antes
-  e durante a entrega, recarga, resposta atrasada da página anterior, o mesmo arquivo em duas telas, falta de confirmação, falta de memória e arquivo de 35 MB. A página do teste é fictícia;
+  e durante a entrega, recarga, resposta atrasada da página anterior, conta trocada, recriada com o mesmo e-mail ou ausente, o mesmo arquivo em duas telas, falta de confirmação, falta de memória e arquivo de 35 MB. A página do teste é fictícia;
   a tela real do CrewCheck, que exige conta, não entra;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
