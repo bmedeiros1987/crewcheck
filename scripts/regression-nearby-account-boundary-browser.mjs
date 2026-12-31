@@ -139,6 +139,12 @@ try {
     await page.locator('.cz-parking-form input').first().fill('Typed level');
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => (document.body.innerText + [...document.querySelectorAll('input,textarea')].map(field => field.value).join(' ')).includes('Spot of A'));
     assert.equal(await page.locator('.cz-parking-form input').first().inputValue(), 'Typed level', 'what is being typed is not replaced'); assert.equal(await page.locator('.cz-parking-form textarea').inputValue(), 'Notes of A', 'and the other fields arrive');
+    // Deleted while a new mark is still being saved: the late save does not bring the car back.
+    let save; const calls = []; await page.route('**/api/platform/parking', route => { const method = route.request().method(); calls.push(method); if (method === 'POST') { save = route; return; } return route.fulfill({ json: { ok: true, position: null } }); });
+    await page.evaluate(() => { window.located = null; }); await page.getByRole('button', { name: 'Atualizar marcação' }).click(); await page.waitForFunction(() => window.located); await page.evaluate(() => window.located());
+    for (let i = 0; i < 50 && !save; i++) await page.waitForTimeout(100); await page.getByRole('button', { name: 'Apagar marcação' }).click(); await page.waitForTimeout(200);
+    const seen = calls.length; await save.fulfill({ json: { ok: true, position: JSON.parse(save.request().postData()) } }); await page.waitForTimeout(400);
+    assert.deepEqual(calls.slice(seen), ['DELETE']); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_my_car_parking_position_v1')), null);
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 2);

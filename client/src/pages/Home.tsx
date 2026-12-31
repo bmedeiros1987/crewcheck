@@ -3283,7 +3283,9 @@ function CarView({ event }: { event: ZeroLeg }) {
       const saved: ParkingPosition = { lat: position.lat, lng: position.lng, accuracy: position.accuracy, level: details.level.trim(), spot: details.spot.trim(), reference: details.reference.trim(), notes: details.notes.trim(), label: details.reference.trim(), savedAt: new Date().toISOString(), localOnly: true };
       setRouteOrigin(coordsLabel(position.lat, position.lng));
       const synced = await saveParkingPosition(saved).catch(() => ({ localOnly: true }));
-      if (!session.isCurrent() || action.current !== mine) return;
+      if (!session.isCurrent()) return;
+      // Deleted while this was being saved: the save that arrived later leaves too, here and in the account.
+      if (action.current !== mine) { clearCarParkingPosition(); await deleteParkingPosition().catch(() => undefined); return; }
       const next = { ...saved, localOnly: Boolean((synced as any)?.localOnly) };
       saveCarParkingPosition(next);
       setParking(next);
