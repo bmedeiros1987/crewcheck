@@ -62,10 +62,10 @@ function currentLocationUrl(): Promise<string> {
   });
 }
 
-// Contacts without a confirmed notice may still be on their way: keep it on screen longer, never as success.
+// Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.
 // It names contacts, so it leaves with the account, including a sign-out made in another tab.
 function warnUnconfirmedNotice(message: string) {
-  const id = toast.warning(message, { duration: 60_000, closeButton: true });
+  const id = toast.warning(message, { duration: Infinity, closeButton: true });
   const scope = emergencyAccountScope();
   const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'storage'];
   const leave = (event: Event) => {

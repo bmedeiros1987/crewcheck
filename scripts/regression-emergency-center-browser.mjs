@@ -20,7 +20,7 @@ const bundled = await build({
     builder.onResolve({ filter: /^sonner$/ }, () => ({ path: 'toast', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: name === 'css' ? '' : name === 'shell'
       ? 'export const V139Header = () => null;'
-      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:t=>{record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
+      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:(t,o)=>{if(o?.duration!==Infinity||!o.closeButton)throw new Error('warning must stay until dismissed');record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
     builder.onResolve({ filter: /^@\// }, ({ path: name }) => ({ path: path.resolve('client/src', name.slice(2) + '.ts') }));
   } }],
 });
