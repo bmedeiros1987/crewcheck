@@ -149,7 +149,10 @@ const fixture = { 10: pdf(10, { 30: 'LA8130', 31: 'LA8131' }), 11: pdf(11, { 1: 
         await chooseRosterFormat(p,'cards',{close:false});
         await p.getByRole('dialog',{name:'Visualização',exact:true}).getByRole('button',{name:'Mês completo',exact:true}).click();
         await closeRosterViewOptions(p);
-        await p.getByRole('combobox',{name:'Mês',exact:true}).selectOption('2026-10');
+        await p.getByRole('button',{name:/^Escolher mês e ano: /}).click();
+        const period = p.getByRole('dialog',{name:'Mês e ano',exact:true});
+        await period.getByRole('combobox',{name:'Mês',exact:true}).selectOption('2026-10');
+        await period.getByRole('button',{name:'Ver escala',exact:true}).click();
         await p.locator('[data-roster-iso="2026-10-30"]').getByRole('button',{name:'Saída Inteligente',exact:true}).click();
         await p.waitForTimeout(1000);
         consumers.rosterDeparture = await p.locator('body').innerText();

@@ -14,7 +14,7 @@ function assert(condition, message) {
   console.log(`OK: ${message}`);
 }
 
-assert(home.includes("import JSZip from 'jszip'"), 'JSZip importado');
+assert(home.includes("await import('jszip')"), 'JSZip carregado apenas na leitura de pacote');
 assert(home.includes("| 'updates'"), 'view updates registrada');
 assert(home.includes('function UpdateCenterView()'), 'UpdateCenterView existe');
 assert(home.includes('JSZip.loadAsync'), 'leitor ZIP ativo');

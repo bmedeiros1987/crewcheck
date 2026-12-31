@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { BackSymbol } from './HeaderSymbols';
 import {
   clearPendingNavigationContext,
   peekPendingNavigationContext,
@@ -53,7 +54,7 @@ export default function StayNavigationContext({ targetView }: { targetView: Stay
 
   return <section className="cc-stay-context-return cc-readable-surface" aria-label="Contexto aberto pelo Pernoite">
     <button type="button" onClick={returnToStay}>
-      <span aria-hidden="true">←</span>
+      <BackSymbol to="hotels"/>
       {context.returnLabel || 'Voltar ao Pernoite'}
     </button>
     <div>

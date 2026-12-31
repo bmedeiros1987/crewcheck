@@ -37,3 +37,9 @@ export function radarAvailabilityLabel(state: { querySuppressed?: boolean; query
   if (state?.queryReason === 'backend-unavailable') return 'Serviço indisponível';
   return state?.querySuppressed ? 'Consulta suspensa' : 'Radar aguardando fonte';
 }
+/** A failure that says nothing about the flight, the account or the session: no source or
+ * service answered. The accepted reading stays, until its own receipt expires. */
+export function radarFailureKeepsReading(payload: { ok?: boolean; querySuppressed?: boolean; queryReason?: string; httpStatus?: number } | null | undefined): boolean {
+  if (!payload || payload.ok || payload.httpStatus === 401 || payload.httpStatus === 403) return false;
+  return payload.querySuppressed !== true && !payload.queryReason || ['backend-unavailable', 'provider-unavailable', 'source-unavailable'].includes(payload.queryReason || '');
+}

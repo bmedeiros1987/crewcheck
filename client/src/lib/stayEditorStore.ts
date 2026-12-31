@@ -8,6 +8,18 @@ export function persistStayEditor(state: any, expectedAccount: string | null) {
   writeStayEditor(localStorage, expectedAccount, state);
   window.dispatchEvent(new CustomEvent('crewcheck:stay-editor-saved', { detail: { eventId: state.lastEditedEventId } }));
 }
+// A completed, per-stay cancellation changes only that preference. Read again
+// after the native reply so unrelated edits made in the meantime survive.
+export function persistConfirmedStayCancellation(eventId: string, fallback: any, expectedAccount: string) {
+  if (!expectedAccount || expectedAccount !== stayEditorAccount() || !eventId || fallback.eventId !== eventId)
+    throw new Error('A conta ou o pernoite mudou.');
+  const current = loadStayEditor();
+  const record = current.stays[eventId] || fallback;
+  writeStayEditor(localStorage, expectedAccount, { ...current, stays: {
+    ...current.stays, [eventId]: { ...record, alarmState: 'cancelled' },
+  } });
+  window.dispatchEvent(new CustomEvent('crewcheck:stay-editor-saved', { detail: { eventId, change: 'native-alarm-cancelled' } }));
+}
 // Presentation-only persistence cannot accept or invalidate an operational edit.
 export function persistStayDisplayPreference(value: StayTimeZonePreference, expectedAccount: string | null) {
   if (!expectedAccount || expectedAccount !== stayEditorAccount()) throw new Error('A conta mudou. Reabra o pernoite.');

@@ -28,7 +28,7 @@ export function finalizeApprovedBrandAssets() {
   for (const alias of svgAliases) fs.writeFileSync(path.join('client/public/brand', alias), svg);
 
   const iconUrls = new Set();
-  for (const file of ['client/index.html', 'client/src/lib/brand.ts', 'client/src/App.tsx', 'client/src/pages/Home.tsx', 'client/src/pages/AuthPage.tsx', 'client/src/styles/brand-mark-2026.css']) {
+  for (const file of ['client/index.html', 'client/src/lib/brand.ts', 'client/src/App.tsx', 'client/src/components/TermsGate.tsx', 'client/src/pages/Home.tsx', 'client/src/pages/AuthPage.tsx', 'client/src/styles/brand-mark-2026.css']) {
     const source = fs.readFileSync(file, 'utf8');
     const tagged = source.replace(iconUrl, value => file.endsWith('.html') ? tagUrl(value).replaceAll('&', '&amp;') : tagUrl(value));
     fs.writeFileSync(file, tagged);

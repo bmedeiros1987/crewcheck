@@ -8,6 +8,8 @@ on:
       - 'server/web-push/**'
       - 'server/watch-authority/mysql-authority-producer.mjs'
       - 'scripts/regression-gate-host-off.mjs'
+      - 'scripts/regression-gate-notice-target.mjs'
+      - 'client/src/lib/gateNoticeTarget.ts'
       - 'scripts/regression-gate-source-history.mjs'
       - 'server/gate-source-update.mjs'
       - 'server/cirium-flex-radar.mjs'
@@ -43,10 +45,12 @@ jobs:
         run: |
           node --check server/web-push/gateCandidate.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-cirium-flex-gate-delta-off.mjs; done
+          node --test scripts/check-gate-delivery-evidence.test.mjs
           TZ=UTC node scripts/regression-gate-source-history.mjs
           TZ=America/Sao_Paulo node scripts/regression-gate-source-history.mjs
           TZ=Pacific/Auckland node scripts/regression-gate-source-history.mjs
           node scripts/regression-gate-host-off.mjs
+          node scripts/regression-gate-notice-target.mjs
           node scripts/regression-gate-push-candidate.mjs
           node scripts/regression-gate-receiver-fence.mjs
           node scripts/regression-web-push-offline.mjs
@@ -65,6 +69,7 @@ jobs:
           TZ=America/Sao_Paulo node scripts/regression-gate-source-history.mjs
           TZ=Pacific/Auckland node scripts/regression-gate-source-history.mjs
           node scripts/regression-gate-host-off.mjs
+          node scripts/regression-gate-notice-target.mjs
           node scripts/regression-gate-push-candidate.mjs
           node scripts/regression-gate-receiver-fence.mjs
           node scripts/regression-web-push-offline.mjs
@@ -95,6 +100,7 @@ jobs:
         run: |
           node scripts/regression-gate-receiver-browser.mjs
           node scripts/regression-web-push-shipping-worker.mjs
+          node scripts/regression-web-push-generic-cancellation-browser.mjs
           node scripts/regression-web-push-device-browser.mjs
 
   isolated-sql:

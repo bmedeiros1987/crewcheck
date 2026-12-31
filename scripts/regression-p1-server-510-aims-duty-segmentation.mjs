@@ -35,12 +35,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tempDir = fs.mkdtempSync(path.join('/tmp', 'crewcheck-510-server-regression-'));
+const tempDir = fs.mkdtempSync(path.join(tmpdir(), 'crewcheck-510-server-regression-'));
 const src = fs.readFileSync(path.join(ROOT, 'server/rosterParser.mjs'), 'utf8');
 assert.ok(src.includes('export { parsePdfOnServer };'), 'ponto de export esperado não encontrado — arquivo mudou de forma inesperada');
 const currentBaseGuard = "  const routeBoundaries = new Set(['CNA']);\n  if (upper.slice(0, arrItem.idx).some((token) => routeBoundaries.has(token))) return;";

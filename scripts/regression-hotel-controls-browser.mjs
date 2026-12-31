@@ -39,10 +39,14 @@ fs.copyFileSync(cssPath, path.join(output, 'source.css'));
 const index = fs.readFileSync('dist/index.html', 'utf8');
 const links = [...index.matchAll(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/g)].map(m => m[0]).join('\n');
 assert.ok(links, 'Use actual prepared production CSS, not a mock stylesheet');
+const fixtureNow = Date.now();
+const derivedStart = new Date(fixtureNow + 120 * 3600000).toISOString();
+const derivedId = 'journey-rest|' + derivedStart + '|GRU';
 const entry = `
 import React, {useState,useEffect,useMemo} from 'react';
 import PresentationStayManagerView from '@/components/v1391/PresentationStayManagerView';
 import {alertText} from '@/lib/alertExperienceText';
+import {BackSymbol,FlightDeckIcon,TodayCalendarIcon} from '@/components/navigation/HeaderSymbols';
 import {isFinancialSetting,readFinancialSetting,writeFinancialSetting} from '@/lib/financialSettingStore';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {getToken} from '@/lib/authClient';
@@ -51,6 +55,7 @@ import {Search,Hotel,LocateFixed,Plus,Check,MapPin,X,Save,ChevronRight,UserRound
 import {toast} from 'sonner';
 import {airportCity} from '@/lib/airports';
 import {orderStayDisplay} from '@/lib/stayDisplayOrder';
+import {stayIdentityMatches,hotelPlanningEligible,projectHotelPlanning} from '@/lib/stayRosterWindow';
 import {listPlatformStays,updatePlatformStay,findHotelCompanions} from '@/lib/platformClient';
 import {CREW_HOTEL_CATALOG} from '@/data/crewHotels';
 import {saveNearbyPlacesOrigin} from '@/lib/nearbyPlacesOrigin';
@@ -64,13 +69,24 @@ import {OperationalLayoutSafety} from '@/components/navigation/OperationalLayout
 import {createRoot} from 'react-dom/client';
 import {setCrewCheckThemePreference} from '@/lib/themeRuntime';
 ${declarations.map(n => n.getText(ast)).join('\n')}
-const now=Date.now();
+const now=${fixtureNow};
 const event=(id,hours,airport,hotel,presentation)=>{const start=new Date(now+hours*3600000),end=new Date(start.getTime()+12*3600000);return {id,kind:'stay',date:start,origin:airport,destination:airport,hotel,presentation,day:{date:start.toISOString().slice(0,10)},canonical:{startDateTime:start.toISOString(),endDateTime:end.toISOString()}}};
-const events=[event('next',24,'BSB','Hotel sintético em Brasília','14:00'),event('manual',96,'JDO','','00:40'),event('long',160,'GRU','Hotel com nome longo para verificar o limite do seletor em uma tela estreita','09:00')];
+const rawEvents=[event('next',24,'BSB','Hotel sintético em Brasília','14:00'),event('manual',96,'JDO','','00:40'),event('long',160,'GRU','Hotel com nome longo para verificar o limite do seletor em uma tela estreita','09:00')];
+const activeEvents=rawEvents.slice(0,2);
+rawEvents.push({...event('history-flight',170,'CNF','Hotel em etapa histórica não editável','10:00'),kind:'flight'});
+const away=event('away',120,'GRU','','');away.id='journey-rest|'+away.canonical.startDateTime+'|GRU';away.kind='journey-rest';away.canonical={...away.canonical,kind:'journey-rest',awayFromBase:true,restMinutes:720};
+const base=event('base-rest',140,'BSB','','');base.day={...base.day,type:'DESCANSO_BASE_CONTINUIDADE',continuityInferred:true,continuityAtBase:true};
+const before=event('before-away',112,'JDO','','');before.kind='flight';before.destination='GRU';before.canonical.endDateTime=away.canonical.startDateTime;
+const after=event('after-away',132,'GRU','','');after.kind='flight';after.destination='BSB';
+rawEvents.push(away,base,before,after);
+activeEvents.push(away);
+const events=projectHotelPlanning(rawEvents);
+window.derivedHotelId=away.id;
+
 window.hotelNavigation=[];
 window.addEventListener('crewcheck:set-view',e=>window.hotelNavigation.push(e.detail));
 window.applyHotelTheme=setCrewCheckThemePreference;
-function App(){const [view,setView]=useState('hotels');useEffect(()=>{const navigate=e=>setView(e.detail);window.addEventListener('crewcheck:set-view',navigate);return()=>window.removeEventListener('crewcheck:set-view',navigate)},[]);return <><main {...${JSON.stringify(rootProps)}} data-view={view}><OperationalLayoutSafety/><InternalHeaderFrame><Brand back backLabel={view==='presentation'?'Voltar ao pernoite':'Voltar ao FlightDeck'} onMenu={view==='presentation'?returnFromStayProgramEditor:undefined}/></InternalHeaderFrame>{view==='presentation'?<PresentationStayManagerView events={events} embedded/>:<HotelsView events={events}/>}</main><BottomNav view={view} setView={setView} openMenu={()=>window.hotelNavigation.push('menu')}/></>}
+function App(){const [view,setView]=useState('hotels');useEffect(()=>{const navigate=e=>setView(e.detail);window.addEventListener('crewcheck:set-view',navigate);return()=>window.removeEventListener('crewcheck:set-view',navigate)},[]);return <><main {...${JSON.stringify(rootProps)}} data-view={view}><OperationalLayoutSafety/><InternalHeaderFrame><Brand back backLabel={view==='presentation'?'Voltar ao pernoite':'Voltar ao FlightDeck'} onMenu={view==='presentation'?returnFromStayProgramEditor:undefined}/></InternalHeaderFrame>{view==='presentation'?<PresentationStayManagerView events={events} alarmInventory={activeEvents} embedded/>:<HotelsView events={events} activeEvents={activeEvents}/>}</main><BottomNav view={view} setView={setView} openMenu={()=>window.hotelNavigation.push('menu')}/></>}
 createRoot(document.getElementById('root')).render(<App/>);
 `;
 await build({ stdin: { contents: entry, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, platform: 'browser', format: 'esm', jsx: 'automatic', tsconfig: 'tsconfig.json', outfile: path.join(output, 'harness.js'), loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"test"', 'import.meta.env': JSON.stringify({ DEV: false, PROD: true, MODE: 'test', BASE_URL: '/' }) } });
@@ -97,6 +113,10 @@ async function inspect(page, name) {
   await page.screenshot({ path: path.join(output, `${name}-before-selection.png`), animations: 'disabled' });
   fs.writeFileSync(path.join(output, `${name}-before-selection.html`), await page.content());
   const select = page.getByRole('combobox', { name: 'Pernoite que deseja atualizar', exact: true });
+  assert.equal(await select.locator('option[value="history-flight"]').count(),0,'history-only nonstay is not offered to legacy hotel form');
+  assert.equal(await select.locator('option[value="base-rest"]').count(),0,'base rest does not offer hotel editing');
+  assert.equal(await select.locator('option').filter({hasText:'Pernoite provável'}).count(),1,'one derived planning occurrence shown');
+
   await select.selectOption('manual');
   await select.evaluate(el => el.scrollIntoView({ block: 'center' }));
   await select.focus();
@@ -144,6 +164,11 @@ async function inspect(page, name) {
   await page.locator('.cc-stay-more > summary').last().click();
   await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
   await settle(page);
+  const beforeContext = await page.evaluate(() => window.hotelNavigation.length);
+  await page.locator('.cz-hotel-stay-card').last().getByRole('button', { name: 'Concierge', exact: true }).click();
+  assert.equal(await page.evaluate(() => window.hotelNavigation.length),beforeContext,'future stay cannot launch active-scale Concierge');
+  await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
+  await settle(page);
   const lastAction = page.locator('.cz-hotel-stay-card').last().getByRole('button', { name: 'Farmácias', exact: true });
   const end = await lastAction.boundingBox();
   const nav = await page.locator('body > nav.cz-bottom-nav').boundingBox();
@@ -167,12 +192,43 @@ try {
           if (u.origin !== origin) return route.abort();
           if (!u.pathname.startsWith('/api/')) return route.continue();
           if (route.request().method() !== 'GET') writes.push({ path: u.pathname, method: route.request().method() });
-          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, stays: [], items: [], data: [] }) });
+          const remote = {id:'synthetic-remote',stayDate:derivedStart.slice(0,10),airport:'GRU',hotelName:'REMOTE INCORRECT',room:'REMOTE-ROOM',presentationTime:'09:09',leadMinutes:17,shareSameHotel:true};
+          // Exercise legacy-only, exact-ID-only, and both authenticated rows.
+          // Neither is authority for a probable interval.
+          const seeded = viewport.width===320 ? [remote] : viewport.width===390 ? [{...remote,rosterEventId:derivedId}] : [remote,{...remote,id:'synthetic-exact',rosterEventId:derivedId}];
+          const stays = u.pathname === '/api/platform/hotels/stays' ? seeded : [];
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, stays, items: [], data: [] }) });
         });
         const page = await context.newPage();
         page.on('pageerror', error => { errors.push(error.message); console.error('Browser exception:', error.message); });
         await page.goto(origin);
         await page.getByRole('heading', { name: 'Hotéis e pernoites', exact: true }).waitFor({ timeout: 15000 }).catch(async error => { await page.screenshot({ path: path.join(output, `${engine}-startup-error.png`) }); throw error; });
+        // Planning-only candidate can save and reopen a private hotel; the
+        // original active raw event remains a journey-rest with no alarm authority.
+        const candidate=page.getByRole('button',{name:/^Editar pernoite journey-rest\|/});
+        await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/platform/hotels/stays')), candidate.click()]);
+        await page.getByText('Planejamento de pernoite · despertador somente na escala ativa confirmada.',{exact:true}).waitFor();
+        await settle(page);
+        const editorSelect=page.getByRole('combobox',{name:'Programação',exact:true});
+        assert.equal(await editorSelect.locator('option[value="base-rest"]').count(),0,'base rest cannot be selected in hotel editor');
+        assert.equal(await editorSelect.locator('option[value="next"]').count(),1,'explicit hotel at base remains selectable');
+        assert.equal(await editorSelect.inputValue(),derivedId,'exact planning selection');
+        assert.equal(await page.locator('.cc139-grid article').filter({hasText:'Programações'}).locator('strong').textContent(),'7','planning-only interval cannot increase program count');
+        assert.equal(await page.locator('.cc139-grid article').filter({hasText:'Descansos ≥ 12 h'}).locator('strong').textContent(),'1','derived stay cannot split a genuine 12h gap');
+        assert.equal(await page.getByRole('textbox',{name:'Hotel',exact:true}).inputValue(),'','remote exact/legacy hotel does not hydrate derived');
+        assert.equal(await page.getByRole('textbox',{name:'Número do quarto',exact:true}).inputValue(),'','remote room never hydrates derived');
+        assert.equal(await page.getByRole('textbox',{name:'APZ no hotel (manual ou salva)',exact:true}).inputValue(),'','remote APZ never hydrates derived');
+        assert.equal(await page.getByLabel('Autorizar colegas no mesmo hotel a me localizar em emergência').count(),0,'planning-only cannot select sharing');
+        await page.getByRole('textbox',{name:'Hotel',exact:true}).fill('Hotel privado sintético');
+        await page.getByRole('button',{name:'Salvar alterações do pernoite',exact:true}).click();
+        await page.getByRole('button',{name:'Voltar ao pernoite',exact:true}).first().click();
+        await page.getByRole('heading',{name:'Hotel privado sintético',exact:true}).waitFor();
+        await candidate.click();
+        assert.equal(await page.getByRole('textbox',{name:'Hotel',exact:true}).inputValue(),'Hotel privado sintético');
+        assert.equal(await page.getByRole('textbox',{name:'APZ no hotel (manual ou salva)',exact:true}).inputValue(),'');
+        await page.getByText('Nenhum alarme foi programado.',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'Voltar ao pernoite',exact:true}).first().click();
+        await page.getByRole('button',{name:'Voltar à sugestão da escala',exact:true}).click();
         for (const theme of ['light', 'dark']) {
           await page.evaluate(theme => window.applyHotelTheme(theme), theme);
           await inspect(page, `${engine}-${viewport.width}x${viewport.height}-${theme}`);
