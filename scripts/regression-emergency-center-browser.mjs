@@ -156,6 +156,11 @@ try {
     const warnings = await page.evaluate(() => (window.toasts || []).filter(item => item.type === 'warning').map(item => item.text));
     assert.deepEqual(warnings, next === 'A' ? ['Synthetic: nobody confirmed'] : [], 'warning after leaving, next account ' + next);
     delayedClose = null; closeNotice = {};
+    if (next === 'A') {
+      const dismissed = () => page.evaluate(() => window.toasts.filter(item => item.type === 'dismiss').length);
+      await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }))); assert.equal(await dismissed(), 0, 'unrelated storage keeps the warning');
+      await switchAccount('B'); assert.equal(await dismissed(), 1, 'account change in another tab removes contact names');
+    }
   }
   posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
