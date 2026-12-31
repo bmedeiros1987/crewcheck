@@ -143,14 +143,24 @@ async function checkRosterScroll(browser, origin, errors) {
         }
         if (mode==='cards' || mode==='list') {
           const destination = page.locator('.cc-roster-days-v1397 [data-roster-iso="'+todayIso+'"]').first();
+          await scroll(0);
           await page.locator('.cc-roster-period-today').click();
           await page.waitForFunction(iso => {
             const day = document.querySelector('.cc-roster-days-v1397 [data-roster-iso="'+iso+'"]');
-            return day && Math.abs(day.getBoundingClientRect().top-parseFloat(getComputedStyle(day).scrollMarginTop))<=1;
-          },todayIso);
+            const bar = document.querySelector('.cc-roster-shortcuts').getBoundingClientRect();
+            const nav = document.querySelector('body > nav.cz-bottom-nav').getBoundingClientRect();
+            return day && day.getBoundingClientRect().top>=bar.bottom-1 && day.getBoundingClientRect().top<nav.top-20;
+          },todayIso,{timeout:3500}).catch(async error => {
+            console.error('Today destination',label,mode,todayIso,await destination.boundingBox(),await read(),
+              await page.evaluate(() => [new Date().toISOString(),getComputedStyle(document.documentElement).scrollPaddingTop]));
+            throw error;
+          });
           await paint();
           const row = await destination.boundingBox(), pinned = await read();
-          assert.ok(row.y>=pinned.bottom-1 && row.y<pinned.footer-20,JSON.stringify({row,pinned,label,mode}));
+          const offset = await destination.evaluate(el => parseFloat(getComputedStyle(el).scrollMarginTop)
+            + (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0));
+          console.log('Today position',JSON.stringify({label,mode,todayIso,top:row.y,offset,bar:pinned.bottom,footer:pinned.footer}));
+          assert.ok(Math.abs(row.y-offset)<=1 && row.y>=pinned.bottom-1 && row.y<pinned.footer-20,JSON.stringify({row,offset,pinned,label,mode}));
         }
         if (mode==='aims' && width===390 && height===640) {
           await page.locator('.cc-roster-period-today').click();

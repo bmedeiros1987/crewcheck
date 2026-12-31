@@ -235,7 +235,8 @@ function revealRosterDay(target: HTMLElement) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (!target.isConnected || Math.abs(window.scrollY - initialY) > 1 || document.querySelector('dialog[open]')) return;
     const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
-    if (Math.abs(target.getBoundingClientRect().top - margin) > 1) align();
+    const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    if (Math.abs(target.getBoundingClientRect().top - margin - padding) > 1) align();
   }));
 }
 
