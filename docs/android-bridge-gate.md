@@ -43,11 +43,17 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   novo e o arquivo espera a mesma pessoa entrar.
   Um segundo PDF espera a resposta do primeiro; o mesmo PDF compartilhado de novo não vira outra importação. Se a
   página não começar a importar em 10 minutos, não terminar em 30, ou se a pessoa sair ou trocar de conta, o arquivo é descartado com aviso.
-  O PDF pertence à conta, pelo identificador e nunca pelo e-mail: antes de importar, a página pergunta ao servidor de quem
-  é o token em uso, e o app só entrega o recibo da importação a essa conta. Compartilhado por quem estava dentro, é só
-  dessa conta, também depois de recarregar ou reabrir o app. Compartilhado sem ninguém dentro, só entra se a pessoa
-  aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar a conta, não importa.
-  A confirmação exige o recibo e a escala gravada para a mesma conta. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
+  Enquanto a conta não é confirmada, a página só sabe que há um PDF à espera: recebe um número da entrega, sem o nome
+  nem o conteúdo, que ficam no app. O PDF pertence à conta, pelo identificador e nunca pelo e-mail: antes de importar, a
+  página pergunta ao servidor de quem é o token em uso. Só com essa resposta, para a entrega em vigor e na página atual, o
+  app dá um recibo, e só com o recibo entrega o nome e o conteúdo, em partes, conferindo tudo de novo a cada parte.
+  O que o aparelho diz sobre quem está dentro serve apenas para recusar outra conta, nunca para liberar. Qualquer mudança
+  de sessão, mesmo que volte à mesma pessoa e ao mesmo token, encerra a entrega anterior: a seguinte pede outra vez a
+  resposta do servidor e a escolha da pessoa. Sair ou entrar com outra conta descarta o PDF. Compartilhado sem ninguém
+  dentro, só entra se a pessoa aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar
+  a conta, não importa.
+  A confirmação exige o recibo, com o mesmo PDF, a mesma página, a mesma conta e a marca da escala relida do armazenamento,
+  também quando chega depois do prazo. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 
   Se o Android fechar o app e reabrir a tela, só o PDF que a abriu e ainda estava à espera é lido de novo; um já
   respondido, descartado ou vencido não é oferecido a quem abrir, e o que não puder ser lido é avisado como perdido.
@@ -55,8 +61,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   cair com um PDF à espera, a próxima abertura avisa que ele se perdeu.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os
-  aplicativos já instalados seguem o contrato antigo, e uma cópia antiga do site em cache solta o arquivo sem que o app
-  declare sucesso; e o site instalado pelo navegador (PWA) segue como estava.
+  aplicativos já instalados seguem o contrato antigo, e uma cópia antiga do site em cache não recebe o arquivo, e o app avisa
+  que ele não foi importado; e o site instalado pelo navegador (PWA) segue como estava.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.
@@ -104,7 +110,7 @@ sem rede:
 - texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva ou importa (35 MB), nos dois sentidos;
 - troca para outro site antes, durante e depois da entrega de arquivos fictícios de 2 e 48 milhões de caracteres;
 - entrega do PDF compartilhado: confirmação só com o identificador certo, uma entrega por página, troca de página antes
-  e durante a entrega, recarga, resposta atrasada da página anterior, conta trocada, recriada com o mesmo e-mail ou ausente, o mesmo arquivo em duas telas, falta de confirmação, falta de memória e arquivo de 35 MB. A página do teste é fictícia;
+  e durante a entrega, recarga, resposta atrasada da página anterior, conta trocada, recriada com o mesmo e-mail ou ausente, o mesmo arquivo em duas telas, falta de confirmação, leitura antes da permissão, sessão que muda e volta à mesma pessoa, confirmação trocada ou atrasada e arquivo de 35 MB com pouca memória livre. A página do teste é fictícia;
   a tela real do CrewCheck, que exige conta, não entra;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 

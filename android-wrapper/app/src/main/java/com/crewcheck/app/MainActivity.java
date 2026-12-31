@@ -1078,8 +1078,8 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean confirmSharedPdf(final String shareId, final String receipt) {
-            return sharedPdf.acknowledge(shareId, receipt);
+        public boolean confirmSharedPdf(final String shareId, final String receipt, final String document, final String account, final String commit) {
+            return sharedPdf.acknowledge(shareId, receipt, document, account, commit);
         }
 
         @JavascriptInterface
@@ -1093,13 +1093,28 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String ownSharedPdf(final String shareId, final String document, final String account, final boolean signedIn) {
-            return sharedPdf.own(shareId, document, account, signedIn);
+        public String ownSharedPdf(final String shareId, final String document, final String offer, final String account, final boolean signedIn) {
+            return sharedPdf.own(shareId, document, offer, account, signedIn);
         }
 
         @JavascriptInterface
-        public String takeSharedPdf(final String shareId, final String document, final String account) {
-            return sharedPdf.take(shareId, document, account);
+        public String takeSharedPdf(final String shareId, final String document, final String offer, final String account, final boolean agreed) {
+            return sharedPdf.take(shareId, document, offer, account, agreed);
+        }
+
+        @JavascriptInterface
+        public String describeSharedPdf(final String shareId, final String receipt, final String document) {
+            return sharedPdf.describe(shareId, receipt, document);
+        }
+
+        @JavascriptInterface
+        public String readSharedPdf(final String shareId, final String receipt, final String document, final String from) {
+            return sharedPdf.read(shareId, receipt, document, from);
+        }
+
+        @JavascriptInterface
+        public boolean renewSharedPdfs(final String document) {
+            return sharedPdf.renew(document);
         }
 
         @JavascriptInterface

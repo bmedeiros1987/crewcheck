@@ -1130,20 +1130,28 @@ function saveRoster(roster: CrewRoster, source: string): ComplianceResult {
     localStorage.setItem('crewcheck_last_roster', JSON.stringify(roster));
     window.dispatchEvent(new CustomEvent('crewcheck:roster-updated', { detail: { roster, compliance, source } }));
   } catch {}
-  if (importWatch.has(roster) && rosterIsStored(roster)) {
+  const commit = importWatch.has(roster) ? storedRosterCommit(roster) : '';
+  if (commit) {
     storedImports.add(roster);
-    importWatch.get(roster)?.(String(getStoredUser()?.id || ''));
+    importWatch.get(roster)?.(String(getStoredUser()?.id || ''), commit);
   }
   return compliance;
 }
 /** A shared file is settled as soon as its roster is stored, and for whom, however the import ends after that. */
-type StoredImport = (owner: string) => void;
+type StoredImport = (owner: string, commit: string) => void;
 const sharedImports = new WeakMap<File, StoredImport>();
 const importWatch = new WeakMap<CrewRoster, StoredImport | undefined>();
 const storedImports = new WeakSet<CrewRoster>();
-function rosterIsStored(roster: CrewRoster): boolean {
-  // Reads as the next opening will, whatever saveRoster could not write.
-  try { return JSON.stringify(loadRoster().roster) === JSON.stringify(roster); } catch { return false; }
+/** A mark of what is stored, or empty when it is not this roster. */
+function storedRosterCommit(roster: CrewRoster): string {
+  try {
+    // Reads as the next opening will, whatever saveRoster could not write.
+    const stored = JSON.stringify(loadRoster().roster);
+    if (stored !== JSON.stringify(roster)) return '';
+    let hash = 0;
+    for (let index = 0; index < stored.length; index += 1) hash = (Math.imul(hash, 31) + stored.charCodeAt(index)) >>> 0;
+    return `${stored.length}:${hash.toString(16)}`;
+  } catch { return ''; }
 }
 
 type PlannedRosterSnapshot = OwnedPlannedRoster;

@@ -12,8 +12,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,7 +25,9 @@ import java.util.function.Supplier;
  * or that it was not. Running the script is not an answer: the page may have changed, and then nothing ran.
  * The page asks about one import at a time, so a second file waits for the first. Each page gets a file once; the next
  * official page gets it again while there is no answer, and a page left behind can no longer take or refuse it. A file nobody took in ten minutes, or left behind when the
- * account changes, is let go here and in the page: whoever uses the phone next must not be asked to import it. */
+ * account changes, is let go here and in the page: whoever uses the phone next must not be asked to import it.
+ * The page is only told that a file waits. Its name and content stay here until the page brings the account that the
+ * server confirmed for this very offer, and any change of session makes a new offer. */
 final class SharedPdfDelivery {
     interface Listener {
         void confirmed();
@@ -39,25 +42,40 @@ final class SharedPdfDelivery {
     static final String ELSEWHERE="Outra importação está aberta em outra tela do CrewCheck. Conclua ou cancele, e este PDF vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final String FILES="shared_pdf_waiting",UNTIL="shared_pdf_waiting_until",OWNERS="shared_pdf_owners";
-    static final String REFUSED="!",WAIT="?";
+    static final String REFUSED="!",WAIT="?",ASK="ask",KNOWN="known";
+    /** Of base64, so a multiple of four: each piece is decoded on its own and no whole copy is made. */
+    static final int PIECE=1<<20;
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
+    /** For whom, where and for which file an import was allowed. Everything it says about itself must match. */
+    private static final class Grant {
+        final String id,document,owner;
+        Grant(String id,String document,String owner){this.id=id;this.document=document;this.owner=owner;}
+        boolean matches(String id,String document,String owner){return this.id.equals(id)&&this.document.equals(document)&&this.owner.equals(owner);}
+    }
     private static final class Share {
         final String id="share_"+UUID.randomUUID(),name,data;
         /** Where a recreated screen would read the file again; null for a picked file, which it cannot. */
         Intent source;
         /** The page is importing it, perhaps waiting for the person to review: no notice, and more time. */
         boolean taken;
-        /** The account it belongs to, by the id of the server; empty when nobody was signed in to receive it. */
+        /** The account it belongs to, by the id that the server confirmed; empty until somebody took it. */
         String owner="";
-        /** Only the first page to get it may say whose it is without asking the person. */
+        /** Who the phone says was signed in when it was shared. Not a proof: it only refuses others and never lets anyone in. */
+        String hint="";
+        /** The person must say that it goes to their account: nobody was signed in, or the session has changed since. */
+        boolean ask;
+        /** One delivery to one page in one session; empty when there is none under way. */
+        String offer="";
+        /** Only the first page to get it may leave the hint. */
         boolean fresh=true;
         /** The page that was open when it was shared; NONE until the first one is ready. */
         int born=NONE;
         /** Given to the page that took it, for that one import, and the only thing that answers for it. */
-        String receipt="";final Set<String> receipts=new HashSet<>();
+        String receipt="";final Map<String,Grant> receipts=new HashMap<>();int epoch;
         long deadline,end=Long.MAX_VALUE;int armed;boolean blocked;
         Share(String name,String data,Intent source){this.name=name;this.data=data;this.source=source;}
+        String bound(){return owner.isEmpty()?hint:owner;}
     }
 
     private final Supplier<WebView> page;
@@ -66,7 +84,7 @@ final class SharedPdfDelivery {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ArrayDeque<Share> waiting=new ArrayDeque<>();
     /** Receipts of files given up while the page was importing them. */
-    private final Set<String> late=new HashSet<>();
+    private final Map<String,Grant> late=new HashMap<>();
     /** Android opens a second screen for a share; screens are used on the main thread and leave in abandon. */
     private static final List<SharedPdfDelivery> SCREENS=new ArrayList<>();
     /** Answered or let go; also kept on the phone, as a hash and a time, for when Android closes the app after save. */
@@ -75,6 +93,8 @@ final class SharedPdfDelivery {
     private Intent restored;private String restoredOwner;private long restoredEnd;
     /** The screen whose page is importing a file: a second import would cancel the review of the first. */
     private static final AtomicReference<SharedPdfDelivery> IMPORTING=new AtomicReference<>();
+    /** Grows with every change of session that the page tells. */
+    private int epoch;
     private int current,sentTo=NONE;
     private boolean ready;
 
@@ -86,7 +106,7 @@ final class SharedPdfDelivery {
     /** For a screen that Android closes and opens again, always with its first intent. */
     synchronized void save(Bundle out){
         ArrayList<String> files=new ArrayList<>(),owners=new ArrayList<>();
-        for(Share share:waiting){files.add(key(share));owners.add(share.owner);}
+        for(Share share:waiting){files.add(key(share));owners.add(share.bound());}
         out.putStringArrayList(FILES,files);out.putStringArrayList(OWNERS,owners);
         out.putLong(UNTIL,waiting.isEmpty()?0:System.currentTimeMillis()+waiting.peek().deadline-SystemClock.elapsedRealtime());
     }
@@ -146,7 +166,7 @@ final class SharedPdfDelivery {
             // Shared now by whoever is here, unless Android is only opening the screen again.
             share.fresh=source==null||source!=restored;
             share.end=Long.MAX_VALUE;share.born=ready?current:NONE;
-            if(!share.fresh){share.owner=restoredOwner;share.end=restoredEnd;restored=null;}
+            if(!share.fresh){share.hint=restoredOwner;share.ask=true;share.end=restoredEnd;restored=null;}
             settle(share,false);
             if(waiting.peek()==share&&!busy)arm();
         }
@@ -168,6 +188,7 @@ final class SharedPdfDelivery {
     }
     synchronized void pageStarted(){
         current++;ready=false;
+        for(Share share:waiting)share.offer="";
         if(!waiting.isEmpty()&&waiting.peek().taken)arm();
     }
     /** An official page finished loading. */
@@ -180,7 +201,7 @@ final class SharedPdfDelivery {
     private synchronized void arm(){
         IMPORTING.compareAndSet(this,null);
         sentTo=NONE;Share share=waiting.peek();if(share==null)return;
-        share.taken=false;share.receipt="";
+        share.taken=false;share.receipt="";share.offer="";
         // Only the id: the file must not stay in memory after its answer.
         String id=share.id;int turn=++share.armed;
         main.postDelayed(()->{if(unanswered(id,turn))listener.problem(NOT_CONFIRMED);},patience);
@@ -193,97 +214,136 @@ final class SharedPdfDelivery {
     }
     /** Never before an official page is ready: a blank page could only refuse a large file. */
     private void deliver(){
-        boolean expired=false;WebView web=page.get();Share share;int to;long left;
+        boolean expired=false;WebView web=page.get();Share share;int to;long left;String offer="";
         synchronized(this){
             // Real time, sleep included; the timer alone stops while the phone sleeps.
             while(!waiting.isEmpty()&&SystemClock.elapsedRealtime()>=waiting.peek().deadline){
-                if(waiting.peek().taken)late.addAll(waiting.peek().receipts);
+                if(waiting.peek().taken)late.putAll(waiting.peek().receipts);
                 release(waiting.peek().id);expired=true;
             }
             share=waiting.peek();to=current;
             left=share==null?0:share.deadline-SystemClock.elapsedRealtime();
             if(web==null||!ready||sentTo==current)share=null;
-            else if(share!=null)sentTo=current;
+            else if(share!=null){sentTo=current;offer=share.offer=UUID.randomUUID().toString();}
         }
         if(expired)listener.problem(LOST);
-        if(share!=null)send(web,share,to,left);
+        if(share!=null)send(web,share,to,left,offer);
     }
-    private void send(WebView web,Share share,int to,long left){
+    private void send(WebView web,Share share,int to,long left,String offer){
         try{
-            String about=new JSONObject().put("ok",true).put("filename",share.name).put("sourceFileName",share.name).put("shareId",share.id).put("document",String.valueOf(to)).toString();
-            // concat allocates each result once at its exact size; a builder would hold more copies of a large file.
-            String script=(CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.dataBase64=\"").concat(share.data)
-                .concat("\";payload.expiresAt=Date.now()+"+left+";"
-                    +"function who(){try{return String((JSON.parse(localStorage.getItem('crewcheck_auth_user'))||{}).id||'').trim();}catch(e){return '';}}"
+            // Nothing about the file itself: whoever is on the page has proved nothing yet.
+            String about=new JSONObject().put("ok",true).put("shareId",share.id).put("document",String.valueOf(to)).put("offer",offer).toString();
+            String script=CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.expiresAt=Date.now()+"+left+";"
+                    +"function id(raw){try{return String((JSON.parse(raw)||{}).id||'').trim();}catch(e){return '';}}"
+                    +"function who(){try{return id(localStorage.getItem('crewcheck_auth_user'));}catch(e){return '';}}"
                     +"function signed(){try{return !!localStorage.getItem('crewcheck_auth_token');}catch(e){return false;}}"
-                    +"var seen=who();payload.owner=AndroidCrewCheckNative.ownSharedPdf(payload.shareId,payload.document,seen,signed());"
-                    +"if(payload.owner==='"+REFUSED+"')return true;window.__crewcheckPendingNativePdf=payload;"
-                    // These stay after the answer, so they hold the id and never the file.
-                    +"var id=payload.shareId,d=payload.document,until=payload.expiresAt;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===id)delete window.__crewcheckPendingNativePdf;}"
+                    +"var seen=who(),state=AndroidCrewCheckNative.ownSharedPdf(payload.shareId,payload.document,payload.offer,seen,signed());"
+                    +"if(state==='"+REFUSED+"')return true;payload.ask=state!=='"+KNOWN+"';"
+                    +"if(window.__crewcheckNativePdfWatch)window.__crewcheckNativePdfWatch();window.__crewcheckPendingNativePdf=payload;"
+                    +"var share=payload.shareId,d=payload.document,until=payload.expiresAt;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===share)delete window.__crewcheckPendingNativePdf;}"
                     +"setTimeout(function(){var p=window.__crewcheckPendingNativePdf;if(p&&p.expiresAt===until)drop();},"+left+");"
-                    // The first sign-in, or again with the same id, keeps the file. Signing out or another account drops it,
-                    // also when it happened on another screen of the app, which this one only learns from storage.
-                    +"function changed(){var now=who();if(!seen){seen=now;return;}if(now===seen)return;"
-                    +"window.removeEventListener('crewcheck:auth-changed',changed);window.removeEventListener('storage',changed);drop();try{AndroidCrewCheckNative.discardSharedPdfs(d);}catch(e){}}"
-                    +"window.addEventListener('crewcheck:auth-changed',changed);window.addEventListener('storage',changed);"
-                    +"window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END);
+                    // Signing out or another account drops the file, also when it happened on another screen of the app, which
+                    // this one only learns from storage. Any other change, even back to the same person and token, ends this
+                    // offer: the next one asks the server and the person again.
+                    +"var events=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired','storage'];"
+                    +"function stop(){events.forEach(function(name){window.removeEventListener(name,moved);});if(window.__crewcheckNativePdfWatch===stop)delete window.__crewcheckNativePdfWatch;}"
+                    +"function moved(e){var stored=e.type==='storage';if(stored&&e.key!==null&&e.key!=='crewcheck_auth_user'&&e.key!=='crewcheck_auth_token')return;"
+                    +"var other=!!seen&&(who()!==seen||(stored&&e.key==='crewcheck_auth_user'&&id(e.newValue)!==seen));drop();"
+                    +"if(other)stop();try{if(other)AndroidCrewCheckNative.discardSharedPdfs(d);else AndroidCrewCheckNative.renewSharedPdfs(d);}catch(x){}}"
+                    +"events.forEach(function(name){window.addEventListener(name,moved);});window.__crewcheckNativePdfWatch=stop;"
+                    +"window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END;
             web.evaluateJavascript(script,ran->{if(!"true".equals(ran))notDelivered(share,to);});
-        }catch(OutOfMemoryError tooLarge){
-            if(release(share.id)){listener.problem(TOO_LARGE);main.post(this::deliver);}
         }catch(JSONException|RuntimeException failed){notDelivered(share,to);}
     }
-    /** From the script that delivers it: whose the file is, empty while unknown, or REFUSED when the page has another account. */
-    synchronized String own(String received,String document,String account,boolean signedIn){
-        Share share=held(received);
-        if(share==null||!fromCurrentPage(document))return REFUSED;
+    /** From the script that announces it: may this page be told? REFUSED when the phone says that another account is here.
+     * What the phone says is never a reason to let someone in: only take, with the server's answer, does. */
+    synchronized String own(String received,String document,String offer,String account,boolean signedIn){
+        Share share=offered(received,document,offer);
+        if(share==null)return REFUSED;
         String now=account==null?"":account.trim();
         // Also those behind it: their turn may come on a later page, with someone else.
         for(Share each:waiting){
-            if(each.fresh&&each.born==current&&signedIn&&each.owner.isEmpty())each.owner=now;
+            if(each.fresh&&each.born==current&&signedIn&&each.bound().isEmpty())each.hint=now;
             each.fresh=false;
         }
-        if(share.owner.isEmpty()||share.owner.equals(now))return share.owner;
+        if(share.bound().isEmpty()){share.ask=true;return ASK;}
+        if(share.bound().equals(now))return share.ask?ASK:KNOWN;
         loseAll();return REFUSED;
     }
-    /** From the page, on the bridge thread, right before it imports, with the account the server has just confirmed. Empty
-     * when the app no longer holds the file, sent it to a later page or keeps it for another account: then it must not.
-     * WAIT while another screen of the app is importing: later. */
-    synchronized String take(String received,String document,String account){
-        Share share=held(received);String now=account==null?"":account.trim();
-        if(share==null||!fromCurrentPage(document)||now.isEmpty()||share.taken||SystemClock.elapsedRealtime()>=share.deadline)return "";
-        if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}
+    /** From the page, on the bridge thread, right before it imports, with the account the server has just confirmed and
+     * whether the person agreed to it. Empty when the app no longer holds the file, made a later offer, keeps it for
+     * another account or needs that agreement: then it must not. WAIT while another screen of the app is importing: later. */
+    synchronized String take(String received,String document,String offer,String account,boolean agreed){
+        Share share=offered(received,document,offer);String now=account==null?"":account.trim();
+        if(share==null||now.isEmpty()||share.taken||SystemClock.elapsedRealtime()>=share.deadline)return "";
+        if(!share.bound().isEmpty()&&!share.bound().equals(now)){loseAll();return "";}
+        if((share.ask||share.bound().isEmpty())&&!agreed)return "";
         if(!IMPORTING.compareAndSet(null,this)){
             // Its time does not run while it cannot begin, and the other notice, to sign in, would mislead.
             share.armed++;expireIn(share,Math.min(life,share.end-SystemClock.elapsedRealtime()));
             if(!share.blocked)main.post(()->listener.problem(ELSEWHERE));
             share.blocked=true;return WAIT;
         }
-        share.owner=now;
-        share.taken=true;share.receipts.add(share.receipt=UUID.randomUUID().toString());
+        share.owner=now;share.ask=false;share.epoch=epoch;
+        share.taken=true;share.receipts.put(share.receipt=UUID.randomUUID().toString(),new Grant(share.id,document,now));
         expireIn(share,3*life);
         return share.receipt;
     }
-    /** From the page, on the bridge thread, once the roster was stored for the account of the receipt. A page left behind
-     * may still say so: its receipt proves that it was given the file, and what it stored is stored. */
-    synchronized boolean acknowledge(String received,String receipt){
+    /** The name and the size, only to the import that was allowed. */
+    synchronized String describe(String received,String receipt,String document){
+        Share share=granted(received,receipt,document);
+        try{return share==null?"":new JSONObject().put("filename",share.name).put("size",share.data.length()).toString();}
+        catch(JSONException impossible){return "";}
+    }
+    /** The next piece of the content, under the same conditions each time: a session that changed halfway gets no more. */
+    synchronized String read(String received,String receipt,String document,String from){
+        Share share=granted(received,receipt,document);int start;
+        try{start=Integer.parseInt(from);}catch(NumberFormatException wrong){return "";}
+        if(share==null||start<0||start>=share.data.length())return "";
+        return share.data.substring(start,Math.min(share.data.length(),start+PIECE));
+    }
+    private Share granted(String received,String receipt,String document){
         Share share=held(received);
-        if(receipt==null||receipt.isEmpty()||!(share!=null&&share.receipts.contains(receipt)&&release(share.id))&&!late.remove(receipt))return false;
+        return share!=null&&share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)?share:null;
+    }
+    private Share offered(String received,String document,String offer){
+        Share share=held(received);
+        return share!=null&&!share.offer.isEmpty()&&share.offer.equals(offer)&&fromCurrentPage(document)?share:null;
+    }
+    /** From the page, on the bridge thread, once the roster was stored for the account of the receipt, with the mark of what
+     * was read back from the storage. A page left behind may still say so: its receipt proves that it was given the file,
+     * and what it stored is stored. It answers for that file, page and account only, also when the time was already over. */
+    synchronized boolean acknowledge(String received,String receipt,String document,String account,String commit){
+        Share share=held(received);
+        Grant grant=share==null?null:share.receipts.get(receipt);boolean over=grant==null;
+        if(over)grant=late.get(receipt);
+        if(grant==null||!grant.matches(received,document,account)||commit==null||commit.trim().isEmpty())return false;
+        if(over)late.remove(receipt);else release(share.id);
         main.post(()->{listener.confirmed();deliver();});
         return true;
     }
-    /** From an older copy of the page, which knows no receipts and answers alike for an import that worked and one that did
-     * not: the file is let go and the app claims nothing. */
+    /** From an older copy of the page, which knows no offers and cannot import: the file is let go and the app claims nothing. */
     synchronized boolean leave(String received){
         Share share=held(received);
         if(share==null||!share.receipts.isEmpty())return false;
         release(share.id);main.post(this::deliver);
         return true;
     }
-    /** From the page: cancelled or unreadable, with its receipt; or not wanted, before taking it, with its document. The
+    /** From the page: the session changed, though not to another account. What was offered or allowed before is over. */
+    synchronized boolean renew(String document){
+        if(!fromCurrentPage(document))return false;
+        epoch++;
+        for(Share share:waiting){share.ask=true;share.offer="";}
+        // An import under way answers for itself, with its receipt: stored, or given back.
+        if(!waiting.isEmpty()&&!waiting.peek().taken)sentTo=NONE;
+        main.post(this::deliver);
+        return true;
+    }
+    /** From the page: cancelled or unreadable, with its receipt; or not wanted, before taking it, with its offer. The
      * file is let go, without claiming success. A page left behind cannot: the one after it has the file. */
     synchronized boolean decline(String received,String proof){
         Share share=held(received);
-        if(share==null||proof==null||!(share.taken?proof.equals(share.receipt):fromCurrentPage(proof)))return false;
+        if(share==null||proof==null||proof.isEmpty()||!proof.equals(share.taken?share.receipt:share.offer))return false;
         release(share.id);
         main.post(()->{listener.problem(NOT_IMPORTED);deliver();});
         return true;
@@ -307,7 +367,7 @@ final class SharedPdfDelivery {
     /** The account changed: what waits behind was not shared by whoever is here now either. */
     private void loseAll(){
         for(Share share:waiting)forget(share);
-        waiting.clear();arm();
+        waiting.clear();late.clear();arm();
         main.post(()->listener.problem(LOST));
     }
     /** This screen is over. */
@@ -318,7 +378,7 @@ final class SharedPdfDelivery {
             IMPORTING.compareAndSet(this,null);
             lost=!waiting.isEmpty();
             for(Share share:waiting)forget(share);
-            waiting.clear();sentTo=NONE;
+            waiting.clear();late.clear();sentTo=NONE;
             // Timers would keep a closed screen in memory.
             main.removeCallbacksAndMessages(null);
         }
