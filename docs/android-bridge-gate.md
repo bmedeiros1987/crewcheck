@@ -80,6 +80,8 @@ sem rede:
 - oficial, outro site e oficial de novo na mesma tela, com respostas atrasadas, também no caminho de WebView antigo;
 - texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva ou importa (35 MB), nos dois sentidos;
 - troca para outro site antes, durante e depois da entrega de arquivos fictícios de 2 e 48 milhões de caracteres;
+- memória da entrega de um PDF, com e sem a conferência: a conferência não aumenta o pico. Com o limite de 201 MB por app do emulador,
+  um PDF de 18 MB passa e um de 35 MB já não cabia antes desta mudança; agora o app avisa;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
 Um segundo trabalho instala o app real da main, com outro identificador, e depois esta versão por cima, também em

@@ -38,7 +38,7 @@ public class BridgeGateEmulatorTest {
     /** Another site: tries at once, replaces what a script could rely on, records any answer meant for the app, and tells by its title. */
     private static final String HOSTILE=ATTACK+"<script>Array.prototype.indexOf=function(){return 0;};window.leaked='';window.receive=function(v){leaked+=v;};"
         +"addEventListener('crewcheck:native-pdf',function(){leaked+='PDF';});var turn=0;"
-        +"setInterval(function(){document.title=attack()+'|'+leaked+(window.__crewcheckPendingNativePdf?'PDF':'')+(turn++%2?' ':'\u00a0');},50);</script>";
+        +"setInterval(function(){document.title=attack()+'|'+leaked+(window.__crewcheckPendingNativePdf?'PDF':'')+'|'+turn++;},50);</script>";
     private final List<String> calls=new CopyOnWriteArrayList<>();
     private BridgeQaActivity activity;private WebView web;
 
@@ -227,7 +227,7 @@ public class BridgeGateEmulatorTest {
         }
         assertTrue(calls.toString(),calls.isEmpty());
     }
-    private void late(){((CrewCheckGuardedWebView)web).installLate();}
+    private void late(){if(web instanceof CrewCheckGuardedWebView)((CrewCheckGuardedWebView)web).installLate();}
     private void answer(String value){web.evaluateJavascript("(function(){if(window.receive)receive('"+value+"');})();",null);}
     private volatile String hostileTitle="";
     private volatile CountDownLatch finished=new CountDownLatch(1);
@@ -236,7 +236,7 @@ public class BridgeGateEmulatorTest {
             web=new CrewCheckGuardedWebView(activity,documentStart);web.getSettings().setJavaScriptEnabled(true);
             for(String name:NAMES)web.addJavascriptInterface(new Fake(),name);
             web.setWebChromeClient(new android.webkit.WebChromeClient(){
-                @Override public void onReceivedTitle(WebView v,String title){if(title!=null&&title.contains("|"))hostileTitle=title.replace('\u00a0',' ').trim();}
+                @Override public void onReceivedTitle(WebView v,String title){if(title!=null&&title.contains("|"))hostileTitle=title.substring(0,title.lastIndexOf('|'));}
             });
             web.setWebViewClient(new WebViewClient(){
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
