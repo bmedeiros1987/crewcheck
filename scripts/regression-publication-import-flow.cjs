@@ -119,20 +119,26 @@ async function checkImportWindows(context, browser) {
                     return b.left>=-1 && b.right<=innerWidth+1 && b.top>=-1 && b.bottom<=innerHeight+1;
                 };
                 const logo=node.querySelector('img');
-                return {fits:fits(node)&&fits(status)&&fits(logo),
+                const port=node.querySelector('.cc-pane'), sky=port.getBoundingClientRect();
+                const pane=port.querySelector('.cc-horizon').getBoundingClientRect();
+                const banks=[...port.querySelectorAll('svg')].map(svg=>svg.getBoundingClientRect());
+                return {fits:fits(node)&&fits(status)&&fits(logo)&&fits(port)&&sky.width>0&&sky.bottom<=logo.getBoundingClientRect().top+1,
+                    fullSky:banks.length===2&&banks.every(b=>b.left<=pane.left&&b.right>=pane.right),
                     animations:node.getAnimations({subtree:true}).map(a=>a.animationName),
                     budget:node.getAnimations({subtree:true}).every(a=>a.effect.getComputedTiming().endTime<=9000),
                     brand:logo.currentSrc===document.querySelector('link[rel=preload][as=image][href*="crewcheck-icon-v2.png"]').href,
                     text:status.textContent, details:node.closest('.cz-busy').innerText};
             });
-            assert.ok(geometry.fits && geometry.brand && geometry.budget,JSON.stringify({width,geometry}));
+            assert.ok(geometry.fits && geometry.brand && geometry.budget && geometry.fullSky,JSON.stringify({width,geometry}));
             assert.doesNotMatch(geometry.details,/900001|TESTE|first.pdf|%/);
             if (reduced) assert.deepEqual(geometry.animations,[]);
             else assert.ok(['cc-high-cloud','cc-low-cloud'].every(name=>geometry.animations.includes(name)),JSON.stringify(geometry));
+            if(!reduced)assert.equal(geometry.animations.filter(a=>a==='cc-distant-gold').length,key==='new-year'?2:0);
             if (index < themes.length) samples.set(key,await scene.evaluate(node=>node.outerHTML));
             if(index===0) {
                 await scene.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.animationName==='cc-window-lift').map(a=>a.finished)));
                 await page.screenshot({path:path.join(out,'CrewCheck-reading.png')});
+                console.log('Boot reading (JPEG): '+(await page.screenshot({type:'jpeg',quality:58})).toString('base64'));
             }
             if (key==='new-year' && label!=='zoom') {
                 // Keep the REAL synthetic file pending beyond the longest CSS pass.
@@ -256,6 +262,8 @@ syntheticPDF('partial', ['LA1234'], true);
         } return r.continue(); });
         await c.addInitScript(() => { if (!localStorage.getItem('crewcheck_auth_user'))
             localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'publication-QA-A', name: 'TESTE SINTETICO', role: 'user' })); localStorage.setItem('crewcheck_auth_token', 'synthetic-not-valid-outside-local-QA-' + JSON.parse(localStorage.getItem('crewcheck_auth_user')).id); localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1'); localStorage.setItem('crewcheck_demo_mode_seen', '1'); sessionStorage.setItem('crewcheck_initial_view', 'import'); });
+        const {openingProof} = await import('./lib/opening-proof.mjs');
+        await openingProof(b,origin,dist,out);
         await checkImportWindows(c, b);
         const p = await c.newPage();
         p.setDefaultTimeout(15000);
