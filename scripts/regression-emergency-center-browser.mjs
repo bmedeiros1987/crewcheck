@@ -20,7 +20,7 @@ const bundled = await build({
     builder.onResolve({ filter: /^sonner$/ }, () => ({ path: 'toast', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: name === 'css' ? '' : name === 'shell'
       ? 'export const V139Header = () => null;'
-      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:(t,o)=>{if(o?.duration!==Infinity||!o.closeButton)throw new Error('warning must stay until dismissed');window.closeWarning=o.onDismiss;window.warningIds=[...(window.warningIds||[]),o.id];record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
+      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; const show = type => (text, options = {}) => { if (type === 'warning' && (options.duration !== Infinity || !options.closeButton)) throw new Error('warning must stay until dismissed'); if (type === 'warning') window.closeWarning = options.onDismiss; const id = options.id ?? record.next++; (window.screen_ ||= {})[id] = text; record(type, text); return id; }; record.next = 1; export const toast = { error: show('error'), success: show('success'), info: show('info'), warning: show('warning') };`, loader: 'js' }));
     builder.onResolve({ filter: /^@\// }, ({ path: name }) => ({ path: path.resolve('client/src', name.slice(2) + '.ts') }));
   } }],
 });
@@ -140,8 +140,9 @@ try {
   await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted; await empty();
   assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
   // Closed by the person: a later session change does not bring anything back.
-  const NAMED = 'Synthetic: nobody confirmed', GENERIC = /^Um SOS foi encerrado neste aparelho sem confirmação/;
-  const texts = () => page.evaluate(() => (window.toasts || []).filter(item => item.type === 'warning').map(item => item.text));
+  const NAMED = 'Synthetic: nobody confirmed', NEUTRAL = 'Sessão alterada.';
+  const texts = () => page.evaluate(() => (window.toasts || []).map(item => item.text));
+  const onScreen = () => page.evaluate(() => Object.values(window.screen_ || {}));
   const fire = (name, changes = {}) => page.evaluate(([name, changes]) => {
     for (const [key, value] of Object.entries(changes)) { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }
     window.dispatchEvent(name === 'storage' ? new StorageEvent('storage', { key: Object.keys(changes)[0] || 'unrelated' }) : new Event(name));
@@ -151,12 +152,12 @@ try {
   await fire('crewcheck:auth-changed', { [TOKEN]: 'A' });
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
-  // Names are shown only under the exact session that closed the SOS. Any other session, even one that looks like the
-  // same person, gets at most the text without names, and the names never come back.
-  const closeUnconfirmed = async (stored, whileSending) => {
+  // An SOS message is shown only under the exact session that used it. Any other session, even one that looks like the
+  // same person or has the same token again, sees nothing about an SOS: not from a late answer, not from an open toast.
+  const closeSos = async (stored, whileSending, notice = { message: NAMED, notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } }) => {
     accounts.A = [fixtureAlert('names-A', 'Recipient A old')]; await switchAccount('A'); await fire('storage', { [USER]: stored }); await page.reload(); await card('names-A').waitFor();
-    closeNotice = { message: NAMED, notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
-    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
+    closeNotice = notice || {}; const failing = notice === null;
+    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve, fail: failing }; });
     const accepted = expectDialog('names-A', 'Recipient A old', true);
     await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending; await whileSending?.();
     const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
@@ -181,20 +182,31 @@ try {
     ['same person, new session', A, async () => { await fire('crewcheck:auth-expired', { [TOKEN]: null }); await fire('crewcheck:auth-changed', { [TOKEN]: 'A-again' }); }],
     ['other id under the same token', A, () => fire('storage', { [USER]: user('43', 'a@fixture.invalid') })],
     ['signed out', A, () => fire('storage', { [TOKEN]: null })],
+    ['change announced, token still equal', A, () => fire('crewcheck:auth-will-change')],
+    ['same token again after expiry', A, async () => { await fire('crewcheck:auth-expired', { [TOKEN]: null }); await fire('crewcheck:auth-changed', { [TOKEN]: 'A' }); }],
+    ['same token again from another tab', A, async () => { await fire('storage', { [TOKEN]: null }); await fire('storage', { [TOKEN]: 'A' }); }],
+    ['storage cleared', A, () => page.evaluate(() => { const token = localStorage.getItem('crewcheck_auth_token'); localStorage.clear(); localStorage.setItem('crewcheck_auth_token', token); window.dispatchEvent(new StorageEvent('storage', { key: null })); })],
   ];
-  for (const [list, names] of [[kept, true], [replaced, false]]) for (const [label, stored, change] of list) {
-    await closeUnconfirmed(stored, change); let seen = await texts(); assert.equal(seen.length, 1, label);
-    if (names) assert.equal(seen[0], NAMED, 'in flight: ' + label); else assert.match(seen[0], GENERIC, 'in flight: ' + label);
-    await closeUnconfirmed(stored); assert.deepEqual(await texts(), [NAMED]);
-    await change(); seen = await texts();
-    if (names) { assert.deepEqual(seen, [NAMED], 'open: ' + label); continue; }
-    assert.equal(seen.length, 2, 'open: ' + label); assert.match(seen[1], GENERIC, 'open: ' + label);
-    assert.equal(await page.evaluate(() => window.warningIds.at(-1)), 'warning-id', 'the names are overwritten in place');
+  for (const [label, stored, change] of kept) {
+    await closeSos(stored, change); assert.deepEqual(await texts(), [NAMED], 'in flight: ' + label);
+    await closeSos(stored); await change(); assert.deepEqual(await texts(), [NAMED], 'open: ' + label);
   }
-  // The names hide before the session is written, and a late or failed user write never restores them.
-  await closeUnconfirmed(A); await fire('crewcheck:auth-will-change'); assert.match((await texts()).at(-1), GENERIC);
-  await fire('storage', { [TOKEN]: 'B' }); await page.waitForTimeout(700); await fire('storage', { [TOKEN]: 'A' }); await fire('focus');
-  assert.equal((await texts()).filter(text => text === NAMED).length, 1, 'names never come back');
+  for (const [label, stored, change] of replaced) {
+    await closeSos(stored, change); assert.deepEqual(await texts(), [], 'in flight: ' + label);
+    await closeSos(stored); assert.deepEqual(await onScreen(), [NAMED]);
+    await change(); assert.deepEqual(await texts(), [NAMED, NEUTRAL], 'open: ' + label);
+    assert.deepEqual(await onScreen(), [NEUTRAL], 'overwritten in place: ' + label);
+  }
+  // Not only the warning: a confirmed closure and a failed one follow the same boundary.
+  for (const notice of [{ message: 'Synthetic: all confirmed', notice: { confirmed: true, notified: 1, pending: [] } }, null]) {
+    await closeSos(A, () => fire('crewcheck:auth-will-change'), notice); assert.deepEqual(await texts(), []);
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Atualizar alertas')?.disabled === false);
+    await closeSos(A, undefined, notice); assert.equal((await onScreen()).length, 1);
+    await fire('crewcheck:auth-will-change'); assert.deepEqual(await onScreen(), [NEUTRAL]);
+  }
+  // A late or failed user write, or the first token coming back, never restores anything.
+  await closeSos(A); await fire('crewcheck:auth-will-change'); await fire('storage', { [TOKEN]: 'B' }); await page.waitForTimeout(700);
+  await fire('storage', { [TOKEN]: 'A' }); await fire('focus'); assert.deepEqual(await texts(), [NAMED, NEUTRAL]);
   posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
   await card('already-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await empty(); assert.equal(posts.length, 2, 'already closed preflight cannot close a different alert');

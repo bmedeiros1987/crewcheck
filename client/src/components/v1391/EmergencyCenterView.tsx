@@ -62,8 +62,6 @@ function currentLocationUrl(): Promise<string> {
   });
 }
 
-const UNCONFIRMED_WITHOUT_NAMES = 'Um SOS foi encerrado neste aparelho sem confirmação de aviso a todos os contatos. Se foi você, fale diretamente com quem recebeu o alerta.';
-
 function signedInOwner() {
   const token = getToken() || '';
   const user = token ? getStoredUser() : null;
@@ -71,7 +69,7 @@ function signedInOwner() {
   return { token, id: key(user?.id), email: key(user?.email) };
 }
 
-// Names belong to the exact session that closed the SOS. The stored user proves nothing for another token: it is
+// An SOS belongs to the exact session that used it. The stored user proves nothing for another token: it is
 // written after the token and an e-mail can be reused. Under the same token it may only gain or refresh its data.
 function isSameSession(owner: ReturnType<typeof signedInOwner>) {
   const now = signedInOwner();
@@ -80,21 +78,43 @@ function isSameSession(owner: ReturnType<typeof signedInOwner>) {
   return !owner.email || !now.email || owner.email === now.email;
 }
 
-// Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.
-// On any session change the names are replaced at once by a text without names, and never come back.
-function warnUnconfirmedNotice(message: string, owner: ReturnType<typeof signedInOwner>) {
-  const options = { duration: Infinity, closeButton: true };
-  if (!isSameSession(owner)) { toast.warning(UNCONFIRMED_WITHOUT_NAMES, options); return; }
-  const events = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage', 'focus'];
-  const stop = () => { for (const name of events) window.removeEventListener(name, check); };
-  const id = toast.warning(message, { ...options, onDismiss: stop });
-  const check = (event: Event) => {
-    if (event.type !== 'crewcheck:auth-will-change' && isSameSession(owner)) return;
-    stop();
-    // Same toast, new text: dismissing would keep the names during the exit animation, or while the tab is hidden.
-    toast.warning(UNCONFIRMED_WITHOUT_NAMES, { ...options, id });
+// Every SOS message goes through the session that started the action. The session ends for good at the first
+// authentication boundary, even if the same token comes back: late answers then show nothing, and messages already
+// on screen are overwritten in place by a neutral text (dismissing would keep them during the exit animation).
+function openSosSession() {
+  const owner = signedInOwner();
+  const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'crewcheck:auth-changed', 'storage', 'focus'];
+  const onScreen = new Set<string | number>();
+  let valid = Boolean(owner.token);
+  let released = false;
+  const settle = () => {
+    if (!valid || (released && !onScreen.size)) for (const name of events) window.removeEventListener(name, check);
+  };
+  const end = () => {
+    if (!valid) return;
+    valid = false;
+    for (const id of onScreen) toast.info('Sessão alterada.', { id, duration: 1000 });
+    onScreen.clear();
+    settle();
+  };
+  const check = (event?: Event) => {
+    const type = event?.type;
+    const key = type === 'storage' ? (event as StorageEvent).key : undefined;
+    const boundary = type === 'crewcheck:auth-will-change' || type === 'crewcheck:auth-expired' || key === null || key === 'crewcheck_auth_token';
+    if (boundary || !isSameSession(owner)) end();
   };
   for (const name of events) window.addEventListener(name, check);
+  return {
+    isCurrent: () => { check(); return valid; },
+    show(type: 'success' | 'info' | 'error' | 'warning', message: string, options: { duration?: number; closeButton?: boolean } = {}) {
+      check();
+      if (!valid) return;
+      const gone = () => { onScreen.delete(id); settle(); };
+      const id = toast[type](message, { ...options, onDismiss: gone, onAutoClose: gone });
+      onScreen.add(id);
+    },
+    release: () => { released = true; settle(); },
+  };
 }
 
 export default function EmergencyCenterView() {
@@ -206,7 +226,9 @@ export default function EmergencyCenterView() {
     if (!confirmed) return;
     if (scope !== emergencyAccountScope()) return;
     const request = ++operation.current;
-    const current = () => request === operation.current && scope === emergencyAccountScope();
+    const sos = openSosSession();
+    const latest = () => request === operation.current && scope === emergencyAccountScope();
+    const current = () => latest() && sos.isCurrent();
     setBusy('send');
     try {
       let effectiveLocation = locationUrl;
@@ -223,11 +245,12 @@ export default function EmergencyCenterView() {
       reportScope.current = scope;
       setDeliveryReport({ alertId: String(payload.alertId || ''), sent: Number(payload.sent || 0), failed: Number(payload.failed || 0), recipients: Array.isArray(payload.recipients) ? payload.recipients : [] });
       void active.refresh();
-      toast.success(payload.message || 'Alerta enviado.');
+      sos.show('success', payload.message || 'Alerta enviado.');
     } catch (error) {
-      if (current()) toast.error(error instanceof Error ? error.message : 'Não consegui enviar o alerta. Acione o serviço público/local de emergência.');
+      if (current()) sos.show('error', error instanceof Error ? error.message : 'Não consegui enviar o alerta. Acione o serviço público/local de emergência.');
     } finally {
-      if (current()) setBusy('');
+      if (latest()) setBusy('');
+      sos.release();
     }
   }
 
@@ -236,34 +259,37 @@ export default function EmergencyCenterView() {
     const token = getToken();
     if (closing.current || active.loading || !scope || !token || scope !== emergencyAccountScope()) return;
     const request = ++operation.current;
-    const current = () => request === operation.current && scope === emergencyAccountScope();
+    const sos = openSosSession();
+    const latest = () => request === operation.current && scope === emergencyAccountScope();
+    const current = () => latest() && sos.isCurrent();
     closing.current = request;
     setBusy('close');
     try {
       const alerts = await loadActiveEmergencyAlerts();
       if (!current()) return;
       const alert = alerts.find(item => item.alertId === alertId);
-      if (!alert) { toast.info('Este alerta já foi encerrado ou não está disponível nesta conta.'); await active.refresh(); return; }
+      if (!alert) { sos.show('info', 'Este alerta já foi encerrado ou não está disponível nesta conta.'); await active.refresh(); return; }
       const names = alert.recipients.filter(recipient => recipient.ok).map(recipient => recipient.name).join(', ') || 'Nenhum';
       if (!window.confirm(`Encerrar alerta ${alert.alertId}${action === 'assisted' ? ' como assistido' : ''}?\nData: ${new Date(alert.createdAt).toLocaleString('pt-BR')}\nDestinatários que serão avisados: ${names}`)) return;
       if (!current()) return;
-      const owner = signedInOwner();
       const endpoint = action === 'assisted' ? '/api/platform/emergency/assisted' : '/api/platform/emergency/cancel';
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
       const unconfirmed = payload.notice?.confirmed === false;
-      // The closure cannot be repeated, so the same account must see this even after leaving the screen.
-      if (unconfirmed) warnUnconfirmedNotice(payload.message, owner);
+      // Contacts may still be on their way and the closure cannot be repeated: same session sees this even after leaving
+      // the screen, until dismissed, never as success.
+      if (unconfirmed) sos.show('warning', payload.message, { duration: Infinity, closeButton: true });
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);
-        if (!unconfirmed) toast.success(payload.message || 'Alerta selecionado encerrado.');
-      } else toast.info('Este alerta já foi encerrado ou não está disponível nesta conta.');
+        if (!unconfirmed) sos.show('success', payload.message || 'Alerta selecionado encerrado.');
+      } else sos.show('info', 'Este alerta já foi encerrado ou não está disponível nesta conta.');
       await active.refresh();
     } catch {
-      if (current()) { toast.error('Não consegui confirmar o encerramento. Atualize os alertas antes de tentar novamente.'); await active.refresh(); }
+      if (current()) { sos.show('error', 'Não consegui confirmar o encerramento. Atualize os alertas antes de tentar novamente.'); await active.refresh(); }
     } finally {
       if (closing.current === request) closing.current = 0;
-      if (current()) setBusy('');
+      if (latest()) setBusy('');
+      sos.release();
     }
   }
 
