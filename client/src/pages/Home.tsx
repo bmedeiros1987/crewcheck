@@ -6183,7 +6183,7 @@ export default function Home() {
     return () => window.removeEventListener('crewcheck:financial-config-changed', sync);
   }, []);
   useEffect(() => { if (bundle.roster.days?.length) rememberRosterCrewProfile(bundle.roster); }, [bundle.roster]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<boolean | 'review'>(false);
   const [drawer, setDrawerState] = useState(false);
   const menuScrollRef = useRef(0);
   const menuOpenerRef = useRef<HTMLElement | null>(null);
@@ -6465,6 +6465,8 @@ export default function Home() {
       const parsed = await parsePDFResilient(file);
       if (!plannedImport.canCommit()) return;
       const roster = withImportedDocument(parsed.roster);
+      // Retire the window at confirmation. Keep the input shield through the existing finally.
+      setBusy('review');
       const decision = confirmRosterImport(roster, file.name);
       if (!decision.ok) {
         toast.message(decision.toastText || 'Importação cancelada.');
@@ -6557,7 +6559,10 @@ export default function Home() {
     </div>
     <div className="cz-global-header-spacer" aria-hidden="true"/>
     {(view === 'cockpit' || view === 'roster') && <RosterAccountPendingNotice roster={bundle.roster}/>}
-    {busy && <div className="cz-busy"><RosterImportScene/><strong role="status">Lendo sua escala</strong></div>}
+    {busy && <div className="cz-busy">
+      {busy === true && <RosterImportScene logo="/icons/crewcheck-icon-v2.png"/>}
+      <strong role="status">{busy === true ? 'Lendo sua escala' : 'Conferindo sua escala'}</strong>
+    </div>}
     {showIntro && <OpeningVideo onDone={() => setShowIntro(false)}/>}
     <MenuDrawer open={drawer} close={() => setDrawer(false)} view={view} setView={setView} actions={actions}/>
     {view === 'cockpit' && <Cockpit events={events} compliance={reviewableCompliance(compliance, bundle.roster)} setView={setView} onUpload={actions.upload} openMenu={() => setDrawer(true)}/>}
