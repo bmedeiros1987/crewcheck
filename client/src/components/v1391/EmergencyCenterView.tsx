@@ -82,7 +82,7 @@ function isSameSession(owner: ReturnType<typeof signedInOwner>) {
 // authentication boundary, even if the same token comes back: late answers then show nothing, and messages already
 // on screen are overwritten in place by a neutral text (dismissing would keep them during the exit animation).
 function openSosSession() {
-  const owner = signedInOwner();
+  let owner = signedInOwner();
   const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'crewcheck:auth-changed', 'storage', 'focus'];
   const onScreen = new Set<string | number>();
   let valid = Boolean(owner.token);
@@ -101,7 +101,10 @@ function openSosSession() {
     const type = event?.type;
     const key = type === 'storage' ? (event as StorageEvent).key : undefined;
     const boundary = type === 'crewcheck:auth-will-change' || type === 'crewcheck:auth-expired' || key === null || key === 'crewcheck_auth_token';
-    if (boundary || !isSameSession(owner)) end();
+    if (boundary || !isSameSession(owner)) return end();
+    // An identity gained during the session is kept, so a later different one ends it.
+    const now = signedInOwner();
+    owner = { token: now.token, id: now.id || owner.id, email: now.email || owner.email };
   };
   for (const name of events) window.addEventListener(name, check);
   return {
@@ -109,7 +112,8 @@ function openSosSession() {
     show(type: 'success' | 'info' | 'error' | 'warning', message: string, options: { duration?: number; closeButton?: boolean } = {}) {
       check();
       if (!valid) return;
-      const gone = () => { onScreen.delete(id); settle(); };
+      // The text stays readable during the exit animation (200 ms), so it is let go only after it.
+      const gone = () => window.setTimeout(() => { onScreen.delete(id); settle(); }, 300);
       const id = toast[type](message, { ...options, onDismiss: gone, onAutoClose: gone });
       onScreen.add(id);
     },
@@ -169,17 +173,20 @@ export default function EmergencyCenterView() {
     const scope = active.scope;
     if (!scope || scope !== emergencyAccountScope()) return;
     const request = ++operation.current;
-    const current = () => request === operation.current && scope === emergencyAccountScope();
+    const sos = openSosSession();
+    const latest = () => request === operation.current && scope === emergencyAccountScope();
+    const current = () => latest() && sos.isCurrent();
     setBusy('location');
     try {
       const url = await currentLocationUrl();
       if (!current()) return;
       setLocationUrl(url);
-      toast.success('Localização pronta para o alerta.');
+      sos.show('success', 'Localização pronta para o alerta.');
     } catch (error) {
-      if (current()) toast.error(error instanceof Error ? error.message : 'Localização indisponível.');
+      if (current()) sos.show('error', error instanceof Error ? error.message : 'Localização indisponível.');
     } finally {
-      if (current()) setBusy('');
+      if (latest()) setBusy('');
+      sos.release();
     }
   }
 
@@ -188,7 +195,9 @@ export default function EmergencyCenterView() {
     const token = getToken();
     if (!configurationReady || !token || scope !== emergencyAccountScope()) return;
     const request = ++operation.current;
-    const current = () => request === operation.current && scope === emergencyAccountScope();
+    const sos = openSosSession();
+    const latest = () => request === operation.current && scope === emergencyAccountScope();
+    const current = () => latest() && sos.isCurrent();
     const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
     const profileInput = { ...profile, consentMedicalShare };
     const preferenceInput = { ...preferences };
@@ -208,11 +217,12 @@ export default function EmergencyCenterView() {
       }
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || profile) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
-      toast.success(profilePayload.message || 'Preferências e perfil médico protegidos.');
+      sos.show('success', profilePayload.message || 'Preferências e perfil médico protegidos.');
     } catch (error) {
-      if (current()) toast.error(error instanceof Error ? error.message : 'Não consegui salvar.');
+      if (current()) sos.show('error', error instanceof Error ? error.message : 'Não consegui salvar.');
     } finally {
-      if (current()) setBusy('');
+      if (latest()) setBusy('');
+      sos.release();
     }
   }
 

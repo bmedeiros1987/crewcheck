@@ -119,6 +119,8 @@ try {
   await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic A');
   await save().click();
   await page.waitForFunction(() => window.toasts?.some(t => t.text === 'Preferências e perfil médico protegidos.'));
+  await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-will-change')));
+  assert.deepEqual(await page.evaluate(() => Object.values(window.screen_)), ['Sessão alterada.'], 'medical profile message leaves with the session');
   assert.equal(writes.length, 2);
   assert.ok(writes.every(write => write.bearer === 'A' && write.cookie === 'B' && write.token === 'A'));
   assert.equal(medical.B.allergies, 'Synthetic B', 'Bearer A/cookie B must not write medical data to B');
@@ -148,7 +150,7 @@ try {
     window.dispatchEvent(name === 'storage' ? new StorageEvent('storage', { key: Object.keys(changes)[0] || 'unrelated' }) : new Event(name));
   }, [name, changes]);
   const TOKEN = 'crewcheck_auth_token', USER = 'crewcheck_auth_user', user = (id, email) => JSON.stringify({ id, email });
-  await page.evaluate(() => window.closeWarning()); await fire('crewcheck:auth-expired', { [TOKEN]: null }); assert.deepEqual(await texts(), [NAMED]);
+  await page.evaluate(() => window.closeWarning()); await page.waitForTimeout(350); await fire('crewcheck:auth-expired', { [TOKEN]: null }); assert.deepEqual(await texts(), [NAMED]);
   await fire('crewcheck:auth-changed', { [TOKEN]: 'A' });
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
@@ -197,6 +199,11 @@ try {
     await change(); assert.deepEqual(await texts(), [NAMED, NEUTRAL], 'open: ' + label);
     assert.deepEqual(await onScreen(), [NEUTRAL], 'overwritten in place: ' + label);
   }
+  // Closed a moment before the change: still readable in the exit animation, so still overwritten.
+  await closeSos(A); await page.evaluate(() => window.closeWarning()); await fire('crewcheck:auth-will-change'); assert.deepEqual(await onScreen(), [NEUTRAL]);
+  // The id gained during the session counts: a later different id is another account.
+  await closeSos(noId); await fire('storage', { [USER]: A }); assert.deepEqual(await onScreen(), [NAMED]);
+  await fire('storage', { [USER]: user('43', 'a@fixture.invalid') }); assert.deepEqual(await onScreen(), [NEUTRAL]);
   // Not only the warning: a confirmed closure and a failed one follow the same boundary.
   for (const notice of [{ message: 'Synthetic: all confirmed', notice: { confirmed: true, notified: 1, pending: [] } }, null]) {
     await closeSos(A, () => fire('crewcheck:auth-will-change'), notice); assert.deepEqual(await texts(), []);
