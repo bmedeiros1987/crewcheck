@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
 import { getStoredUser, getToken } from '@/lib/authClient';
-import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
+import { rememberProfilePlan, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
@@ -215,9 +215,7 @@ export default function EmergencyCenterView() {
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || {}) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       setLoadedScope(scope);
-      // The plan search follows the saved profile until this account chooses there.
-      const plan = profilePayload.profile;
-      if (sos.isCurrent() && plan?.healthPlanProvider === 'Amil' && ['S450', 'S750'].includes(plan.healthPlanCode) && !readHealthPlanSetting('crewcheck:amil-plan')) writeHealthPlanSetting('crewcheck:amil-plan', plan.healthPlanCode);
+      if (sos.isCurrent()) rememberProfilePlan(profilePayload.profile);
     }).catch(() => { if (current && scope === emergencyAccountScope()) sos.show('error', 'Não consegui carregar a Central de Emergência.'); }).finally(sos.release);
     return () => { current = false; ++operation.current; answer(false); };
   }, [active.scope]);
@@ -268,6 +266,7 @@ export default function EmergencyCenterView() {
       if (profile.healthPlanProvider === 'Amil' && ['S450', 'S750'].includes(profile.healthPlanCode)) {
         writeHealthPlanSetting('crewcheck:amil-plan', profile.healthPlanCode);
       }
+      rememberProfilePlan(profilePayload.profile || profile);
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || profile) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       sos.show('success', profilePayload.message || 'Preferências e perfil médico protegidos.');

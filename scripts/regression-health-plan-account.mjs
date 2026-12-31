@@ -35,15 +35,20 @@ signIn('token-C', 'C', 'a@fixture.invalid'); assert.equal(read('plan'), 'none', 
 signIn('token-D', null, 'a@fixture.invalid'); assert.equal(read('plan'), 'none', 'an e-mail alone is not an owner'); assert.equal(write('plan', 'S750'), false);
 signIn('token-A2', 'a:1', 'new@fixture.invalid'); assert.equal(read('plan'), 'S450', 'same person, new session');
 
+// Without a choice in the search, the plan of the saved profile counts, and it follows later changes of the profile.
+signIn('token-E', 'E', 'e@fixture.invalid');
+plan.rememberProfilePlan({ healthPlanProvider: 'Amil', healthPlanCode: 'S450' }); assert.equal(read('plan'), 'S450'); assert.equal(read('care'), 'none');
+plan.rememberProfilePlan({ healthPlanProvider: 'Amil', healthPlanCode: 'S750' }); assert.equal(read('plan'), 'S750');
+write('plan', 'S450'); plan.rememberProfilePlan({ healthPlanProvider: 'Amil', healthPlanCode: 'S750' }); assert.equal(read('plan'), 'S450', 'a choice wins');
+plan.eraseDeletedAccountRecords('E', 'e@fixture.invalid', localStorage); assert.equal(read('plan'), 'none');
+plan.rememberProfilePlan({ healthPlanProvider: 'Outro', healthPlanCode: 'X' }); assert.equal(read('plan'), 'none');
+
 // Deleting the account removes its choices and leaves the others.
 signIn('token-B', 'A', 'b@fixture.invalid'); write('plan', 'S750');
 plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage);
 assert.equal(read('plan'), 'S750'); signIn('token-A', 'A:1', 'a@fixture.invalid'); assert.equal(read('plan'), 'none');
 
 // Every reader and writer in the app goes through the account storage.
-const home = fs.readFileSync('client/src/pages/Home.tsx', 'utf8');
-assert.match(home, /isHealthPlanSetting\(key\)\) return readHealthPlanSetting\(key, fallback\)/);
-assert.match(home, /isHealthPlanSetting\(key\)\) return writeHealthPlanSetting\(key, value\)/);
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))
-  assert.doesNotMatch(fs.readFileSync('client/src/' + file, 'utf8'), /localStorage\.\w+\(\s*['"`]crewcheck:amil/, file);
+  assert.doesNotMatch(fs.readFileSync('client/src/' + file, 'utf8'), /(?:localStorage|storage)\.\w+\(\s*['"`]crewcheck:amil/, file);
 console.log('PASS: health plan choices are separate per account id, the unowned value is erased and account deletion removes them');

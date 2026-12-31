@@ -6,11 +6,10 @@ import { getStoredUser, getToken } from './authClient';
  */
 const FIELD_PREFIX = 'crewcheck:amil-';
 const ACCOUNT_PREFIX = 'crewcheck:amil:v2:';
+const PROFILE_PLAN = 'crewcheck:amil-profile-plan';
 /** Older versions kept one value for the whole device. It names no owner, so it is erased when the app opens and never read. */
 const UNOWNED_KEYS = ['crewcheck:amil-plan', 'crewcheck:amil-care', 'crewcheck:amil-state', 'crewcheck:amil-city'];
 try { for (const key of UNOWNED_KEYS) localStorage.removeItem(key); } catch {}
-
-export function isHealthPlanSetting(key: string): boolean { return key.startsWith(FIELD_PREFIX); }
 
 function accountKey(key: string): string | null {
   const owner = getToken() ? String(getStoredUser()?.id || '').trim().toLowerCase() : '';
@@ -18,7 +17,19 @@ function accountKey(key: string): string | null {
 }
 
 export function readHealthPlanSetting(key: string, fallback = ''): string {
-  try { const scoped = accountKey(key); return (scoped && localStorage.getItem(scoped)) ?? fallback; } catch { return fallback; }
+  try {
+    const stored = (name: string) => { const scoped = accountKey(name); return scoped && localStorage.getItem(scoped); };
+    return stored(key) ?? (key === 'crewcheck:amil-plan' ? stored(PROFILE_PLAN) : null) ?? fallback;
+  } catch { return fallback; }
+}
+
+/** The search follows the plan of the saved medical profile until this account chooses another one there. */
+export function rememberProfilePlan(profile?: { healthPlanProvider?: string; healthPlanCode?: string } | null): void {
+  try {
+    const scoped = accountKey(PROFILE_PLAN), code = profile?.healthPlanProvider === 'Amil' ? String(profile.healthPlanCode || '') : '';
+    if (!scoped) return;
+    if (['S450', 'S750'].includes(code)) localStorage.setItem(scoped, code); else localStorage.removeItem(scoped);
+  } catch {}
 }
 
 export function writeHealthPlanSetting(key: string, value: string): boolean {

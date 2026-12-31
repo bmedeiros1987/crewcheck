@@ -107,7 +107,7 @@ try{
   '@/lib/rosterFocus':{consumePendingRosterFocus:()=>null},
   '../alerts/AlertRosterNavigation':{AlertRosterNavigation:decoration},
   '@/components/v139/Shell':{V139Header:decoration},
-  './AimsDocumentView':{AimsDocumentView:decoration},'./AimsRosterTable':{AimsRosterTable:decoration},'./CalendarRosterView':{CalendarRosterView:decoration},'./RosterListRow':{RosterListRow:decoration},
+  './AimsDocumentView':{AimsDocumentView:decoration},'./AimsRosterTable':{AimsRosterTable:decoration},'./CalendarRosterView':{CalendarRosterView:decoration},'./RosterPeriodNavigator':{RosterPeriodNavigator:decoration},'./RosterListRow':{RosterListRow:decoration},
   // The legend/filter is a transient view selection covered by its own suite; keep every card visible here.
   './RosterLegend':{RosterLegend:decoration,RosterActivityIcon:decoration,useRosterCategoryFilter:()=>({filter:'all',choose(){},reset(){},signature:''})},
  };

@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { isHealthPlanSetting, readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
+import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
 import '@/styles/compact-navigation.css';
@@ -279,12 +279,10 @@ const storage = {
   get(key: string, fallback = '') {
     const preference=readAccountNotificationSetting(key,fallback);if(preference!==undefined)return preference;
     if (isFinancialSetting(key)) return readFinancialSetting(key, fallback);
-    if (isHealthPlanSetting(key)) return readHealthPlanSetting(key, fallback);
     try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
   },
   set(key: string, value: string) {
     if (isFinancialSetting(key)) return writeFinancialSetting(key, value);
-    if (isHealthPlanSetting(key)) return writeHealthPlanSetting(key, value);
     try { localStorage.setItem(key, value); return true; } catch { return false; }
   },
 };
@@ -439,8 +437,8 @@ async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyA
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
     // The region of the plan search belongs to the account that asked.
     if (!session.isCurrent()) return address;
-    if (address.state) storage.set('crewcheck:amil-state', address.state);
-    if (address.city) storage.set('crewcheck:amil-city', address.city);
+    if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
+    if (address.city) writeHealthPlanSetting('crewcheck:amil-city', address.city);
     return address;
   } catch {
     return null;
@@ -5456,10 +5454,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const [amilMessage, setAmilMessage] = useState('');
   const [amilTotal, setAmilTotal] = useState(0);
   const [amilSourcePage, setAmilSourcePage] = useState('');
-  const [amilPlan, setAmilPlan] = useState<'S450' | 'S750'>(() => storage.get('crewcheck:amil-plan', 'S750') === 'S450' ? 'S450' : 'S750');
-  const [amilCare, setAmilCare] = useState(() => storage.get('crewcheck:amil-care', 'adult_emergency'));
-  const [amilState, setAmilState] = useState(() => storage.get('crewcheck:amil-state', ''));
-  const [amilCity, setAmilCity] = useState(() => storage.get('crewcheck:amil-city', ''));
+  const [amilPlan, setAmilPlan] = useState<'S450' | 'S750'>(() => readHealthPlanSetting('crewcheck:amil-plan', 'S750') === 'S450' ? 'S450' : 'S750');
+  const [amilCare, setAmilCare] = useState(() => readHealthPlanSetting('crewcheck:amil-care', 'adult_emergency'));
+  const [amilState, setAmilState] = useState(() => readHealthPlanSetting('crewcheck:amil-state', ''));
+  const [amilCity, setAmilCity] = useState(() => readHealthPlanSetting('crewcheck:amil-city', ''));
   const [amilQuery, setAmilQuery] = useState('');
   const [plan, setPlan] = useState(() => storage.get('crewcheck:gym-provider-plan', 'wellhub'));
   const [onlyOpen, setOnlyOpen] = useState(() => storage.get('crewcheck:gym-only-open', '1') !== '0');
@@ -5632,10 +5630,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const amilResultsSection = category === 'hospital' ? <section className="cc-amil-results cc-amil-network-v1394">
     <header><div><Hospital/><span><small>Amil dentro do CrewCheck · S450 / S750</small><h2>Atendimento coberto pelo plano</h2></span></div><strong>{amilTotal ? `${amilProviders.length} de ${amilTotal}` : 'Escolha a região'}</strong></header>
     <div className="cc-amil-filter-grid">
-      <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; setAmilPlan(value); storage.set('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
-      <label><span>Tipo de atendimento</span><select value={amilCare} onChange={(event) => { setAmilCare(event.target.value); storage.set('crewcheck:amil-care', event.target.value); }}><option value="adult_emergency">Pronto atendimento adulto</option><option value="adult_hospital">Hospital adulto</option><option value="clinic">Clínicas e diagnóstico</option><option value="obstetric">Obstetrícia</option><option value="pediatric">Pediatria</option><option value="all">Toda a rede coberta</option></select></label>
-      <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); storage.set('crewcheck:amil-state', event.target.value); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
-      <label><span>Cidade</span><input value={amilCity} onChange={(event) => setAmilCity(event.target.value)} onBlur={() => storage.set('crewcheck:amil-city', amilCity)} placeholder="Ex.: Brasília"/></label>
+      <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; setAmilPlan(value); writeHealthPlanSetting('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
+      <label><span>Tipo de atendimento</span><select value={amilCare} onChange={(event) => { setAmilCare(event.target.value); writeHealthPlanSetting('crewcheck:amil-care', event.target.value); }}><option value="adult_emergency">Pronto atendimento adulto</option><option value="adult_hospital">Hospital adulto</option><option value="clinic">Clínicas e diagnóstico</option><option value="obstetric">Obstetrícia</option><option value="pediatric">Pediatria</option><option value="all">Toda a rede coberta</option></select></label>
+      <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); writeHealthPlanSetting('crewcheck:amil-state', event.target.value); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
+      <label><span>Cidade</span><input value={amilCity} onChange={(event) => setAmilCity(event.target.value)} onBlur={() => writeHealthPlanSetting('crewcheck:amil-city', amilCity)} placeholder="Ex.: Brasília"/></label>
       <label className="cc-amil-query"><span>Nome do hospital ou clínica</span><input value={amilQuery} onChange={(event) => setAmilQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && search()} placeholder="Opcional"/></label>
       <button className="primary" onClick={search} disabled={loading}><Search/> {loading ? 'Consultando…' : 'Pesquisar cobertura'}</button>
     </div>
