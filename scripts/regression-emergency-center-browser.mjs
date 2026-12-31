@@ -144,21 +144,25 @@ try {
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
   // Leaving the screen while the closure is sent: the same account still gets the warning, another account never does.
-  for (const next of ['A', 'B']) {
+  for (const next of ['A', 'A-new-session', 'B']) {
     accounts.A = [fixtureAlert('left-A', 'Recipient A old')]; await switchAccount('A'); await page.reload(); await card('left-A').waitFor();
     closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
     const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
     const accepted = expectDialog('left-A', 'Recipient A old', true);
     await card('left-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending;
     if (next === 'B') await switchAccount('B'); else await page.evaluate(() => window.remount());
+    // Same person, new session token written by another tab.
+    const renew = () => page.evaluate(() => { localStorage.setItem('crewcheck_auth_token', 'A-renewed'); window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_token' })); });
+    if (next === 'A-new-session') await renew();
     const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
     delayedClose.resume(); await answered; await page.waitForTimeout(100);
     const warnings = await page.evaluate(() => (window.toasts || []).filter(item => item.type === 'warning').map(item => item.text));
-    assert.deepEqual(warnings, next === 'A' ? ['Synthetic: nobody confirmed'] : [], 'warning after leaving, next account ' + next);
+    assert.deepEqual(warnings, next !== 'B' ? ['Synthetic: nobody confirmed'] : [], 'warning after leaving, next account ' + next);
     delayedClose = null; closeNotice = {};
     if (next === 'A') {
       const dismissed = () => page.evaluate(() => window.toasts.filter(item => item.type === 'dismiss').length);
       await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }))); assert.equal(await dismissed(), 0, 'unrelated storage keeps the warning');
+      await renew(); assert.equal(await dismissed(), 0, 'a new session of the same person keeps the warning');
       await switchAccount('B'); assert.equal(await dismissed(), 1, 'account change in another tab removes contact names');
     }
   }

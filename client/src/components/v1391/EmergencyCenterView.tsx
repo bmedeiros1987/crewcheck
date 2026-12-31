@@ -3,7 +3,7 @@ import { AlertTriangle, Bell, CheckCircle2, Flame, HeartPulse, LocateFixed, MapP
 import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
-import { getToken } from '@/lib/authClient';
+import { getStoredUser, getToken } from '@/lib/authClient';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
 import '@/components/v1395/v1395.css';
@@ -62,14 +62,20 @@ function currentLocationUrl(): Promise<string> {
   });
 }
 
+// A new session of the same person is still the same person.
+function signedInOwner() {
+  const user = getToken() ? getStoredUser() : null;
+  return String(user?.id || user?.email || '').toLowerCase();
+}
+
 // Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.
 // It names contacts, so it leaves with the account, including a sign-out made in another tab.
 function warnUnconfirmedNotice(message: string) {
   const id = toast.warning(message, { duration: Infinity, closeButton: true });
-  const scope = emergencyAccountScope();
+  const owner = signedInOwner();
   const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'storage'];
   const leave = (event: Event) => {
-    if (event.type === 'storage' && scope === emergencyAccountScope()) return;
+    if (event.type === 'storage' && owner === signedInOwner()) return;
     toast.dismiss(id);
     for (const name of events) window.removeEventListener(name, leave);
   };
@@ -226,11 +232,12 @@ export default function EmergencyCenterView() {
       const names = alert.recipients.filter(recipient => recipient.ok).map(recipient => recipient.name).join(', ') || 'Nenhum';
       if (!window.confirm(`Encerrar alerta ${alert.alertId}${action === 'assisted' ? ' como assistido' : ''}?\nData: ${new Date(alert.createdAt).toLocaleString('pt-BR')}\nDestinatários que serão avisados: ${names}`)) return;
       if (!current()) return;
+      const owner = signedInOwner();
       const endpoint = action === 'assisted' ? '/api/platform/emergency/assisted' : '/api/platform/emergency/cancel';
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
       const unconfirmed = payload.notice?.confirmed === false;
       // The closure cannot be repeated, so the same account must see this even after leaving the screen.
-      if (unconfirmed && scope === emergencyAccountScope()) warnUnconfirmedNotice(payload.message);
+      if (unconfirmed && owner && owner === signedInOwner()) warnUnconfirmedNotice(payload.message);
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);
