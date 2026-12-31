@@ -65,11 +65,19 @@ public class LifeReminderEmulatorTest {
     @Test public void scheduledThroughThePageIsDeliveredOnce() throws Exception {
         open(OFFICIAL,"ok");
         String id="hydration:"+LocalDate.now()+":daily";
-        assertEquals("accepted",update(id,"replace",1,60).getString("status"));
+        long replaced=SystemClock.elapsedRealtime()+20_000;
+        assertEquals("accepted",update(id,"replace",1,20).getString("status"));
         assertEquals("a repeat replaces, never duplicates","accepted",update(id,"replace",2,8).getString("status"));
         assertTrue(waitForTitle("TESTE Life",45));
-        SystemClock.sleep(3000);assertEquals(1,count("TESTE Life"));
-        assertEquals("cancelled",update(id,"cancel",3,0).getString("status"));
+        assertEquals(1,count("TESTE Life"));
+        // Clear the tray, then let the replaced time pass: a surviving old alarm would show up again.
+        tray().cancelAll();
+        control(20);assertTrue(waitForTitle("TESTE controle",60));
+        SystemClock.sleep(Math.max(0,replaced-SystemClock.elapsedRealtime())+4000);
+        assertEquals("the replaced time must not deliver again",0,count("TESTE Life"));
+        // A notice already on screen leaves with the cancellation.
+        assertEquals("accepted",update(id,"replace",3,5).getString("status"));assertTrue(waitForTitle("TESTE Life",45));
+        assertEquals("cancelled",update(id,"cancel",4,0).getString("status"));
         SystemClock.sleep(1000);assertEquals(0,count("TESTE Life"));
     }
     @Test public void switchedOffNeverArrivesAndTheOtherModuleDoes() throws Exception {
