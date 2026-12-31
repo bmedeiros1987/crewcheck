@@ -739,6 +739,11 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   // Still to come from an earlier plan. Whatever this plan does not replace is cancelled below.
   const outdated = new Set(Object.entries(life?.records ?? {}).filter(([id, record]) => DAILY_REMINDER_ID.test(id) &&
     record.at > now.getTime() && ['armed', 'arm_pending', 'cancel_pending'].includes(record.phase)).map(([id]) => id));
+  // Still planned for the same time but too close to arm again: leave its alarm alone.
+  for (const item of planned) {
+    const at = item.time.getTime(), id = dailyReminderId(item);
+    if (at <= now.getTime() + 60_000 && life?.records[id]?.at === at) outdated.delete(id);
+  }
   // Remembered before arming, so even an interrupted request is known to need a cancel.
   // If that cannot be stored, do not arm what could later look cancelled.
   if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return { count: 0, confirmed: !outdated.size };

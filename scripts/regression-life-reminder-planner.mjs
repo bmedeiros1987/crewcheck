@@ -111,6 +111,10 @@ await schedule();assert.equal(confirmed,true);
 assert.deepEqual(calls.filter(r=>r.op==='cancel').map(r=>[r.id,r.revision]),[[movement,5]]);
 fault='partial';await schedule();assert.equal(confirmed,false);fault='';
 full=true;assert.equal(await schedule(),0);assert.equal(confirmed,false,'an older alarm remains when nothing can be stored');full=false;
+// Still planned and due within the minute: neither re-armed nor cancelled.
+stored='{"remindersEnabled":true,"preferredExercisePeriod":"tarde"}';const noon=clock,due=Date.parse('2026-12-22T16:00:00-03:00');
+clock=due-30_000;records[movement]={revision:5,phase:'armed',at:due};
+await schedule();assert.ok(!calls.some(r=>r.id===movement));clock=noon;
 stored='{"remindersEnabled":true}';for (const id of Object.keys(records)) delete records[id];
 records[water]={revision:1,phase:'armed',at};
 // The account changes while Android answers: nothing is armed, cancelled or marked for the next one.
