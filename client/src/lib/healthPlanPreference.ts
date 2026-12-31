@@ -23,12 +23,15 @@ export function readHealthPlanSetting(key: string, fallback = ''): string {
   } catch { return fallback; }
 }
 
-/** The search follows the plan of the saved medical profile until this account chooses another one there. */
-export function rememberProfilePlan(profile?: { healthPlanProvider?: string; healthPlanCode?: string } | null): void {
+/** The search follows the plan of the saved medical profile until this account chooses another one there; saving the profile renews it. */
+export function rememberProfilePlan(profile?: { healthPlanProvider?: string; healthPlanCode?: string } | null, saved = false): void {
   try {
     const scoped = accountKey(PROFILE_PLAN), code = profile?.healthPlanProvider === 'Amil' ? String(profile.healthPlanCode || '') : '';
     if (!scoped) return;
-    if (['S450', 'S750'].includes(code)) localStorage.setItem(scoped, code); else localStorage.removeItem(scoped);
+    if (!['S450', 'S750'].includes(code)) return localStorage.removeItem(scoped);
+    localStorage.setItem(scoped, code);
+    const choice = saved && accountKey('crewcheck:amil-plan');
+    if (choice) localStorage.removeItem(choice);
   } catch {}
 }
 

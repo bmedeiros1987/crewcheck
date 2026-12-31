@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
 import { getStoredUser, getToken } from '@/lib/authClient';
-import { rememberProfilePlan, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
+import { rememberProfilePlan } from '@/lib/healthPlanPreference';
 import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
@@ -263,10 +263,7 @@ export default function EmergencyCenterView() {
         method: 'POST', headers, body: JSON.stringify(preferenceInput),
       });
       if (!current()) return;
-      if (profile.healthPlanProvider === 'Amil' && ['S450', 'S750'].includes(profile.healthPlanCode)) {
-        writeHealthPlanSetting('crewcheck:amil-plan', profile.healthPlanCode);
-      }
-      rememberProfilePlan(profilePayload.profile || profile);
+      rememberProfilePlan(profilePayload.profile || profile, true);
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || profile) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       sos.show('success', profilePayload.message || 'Preferências e perfil médico protegidos.');

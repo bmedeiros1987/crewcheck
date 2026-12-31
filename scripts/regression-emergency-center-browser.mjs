@@ -147,7 +147,7 @@ try {
   assert.deepEqual(await page.evaluate(() => Object.values(window.screen_)), ['Sessão alterada.'], 'medical profile message leaves with the session');
   assert.equal(writes.length, 2);
   // The plan is a health choice: kept for this account id only, and the old device-wide value is gone.
-  assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('amil')).sort()), [['crewcheck:amil:v2:a:plan', 'S450'], ['crewcheck:amil:v2:a:profile-plan', 'S450']]);
+  assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('amil')).sort()), [['crewcheck:amil:v2:a:profile-plan', 'S450']]);
   assert.ok(writes.every(write => write.bearer === 'A' && write.cookie === 'B' && write.token === 'A'));
   assert.equal(medical.B.allergies, 'Synthetic B', 'Bearer A/cookie B must not write medical data to B');
   await page.reload(); await card('old-A').waitFor(); assert.equal(await page.locator('[data-alert-id]').count(), 2, 'reload restores both, no implicit newest');
