@@ -44,7 +44,7 @@ function nativeContract(delivery) {
   expect(method('synchronized boolean leave(String received)').includes('!share.receipts.isEmpty()') && !method('synchronized boolean leave(String received)').includes('confirmed'), 'O site antigo solta o PDF, mas não declara sucesso.');
   const take = method('synchronized String take(String received,String document,String account)');
   expect(take.includes('!fromCurrentPage(document)') && take.includes('now.isEmpty()') && take.includes('||share.taken||') && take.includes('SystemClock.elapsedRealtime()>=share.deadline'), 'Só a página atual, com conta confirmada e dentro do prazo, pega o PDF, e uma vez.');
-  expect(take.includes('if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this))return WAIT;') && take.includes('share.receipts.add(share.receipt=UUID.randomUUID().toString())'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
+  expect(take.includes('if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this)){') && take.includes('share.receipts.add(share.receipt=UUID.randomUUID().toString())'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
   const own = method('synchronized String own(String received,String document,String account,boolean signedIn)');
   expect(own.includes('if(share.fresh&&share.born==current&&signedIn&&share.owner.isEmpty())share.owner=now;') && own.includes('share.fresh=false;') && own.includes('loseAll();return REFUSED;'), 'Só a primeira página, com sessão, diz de quem é o PDF; outra conta não o recebe.');
   expect(method('synchronized boolean decline(String received,String proof)').includes('share.taken?proof.equals(share.receipt):fromCurrentPage(proof)'), 'Página anterior não pode recusar o PDF da atual.');
@@ -88,7 +88,7 @@ for (const [label, before, after] of [
   ['ACK without a receipt of this file', 'share.receipts.contains(receipt)&&', ''],
   ['file taken without an account', 'now.isEmpty()||share.taken', 'share.taken'],
   ['file taken by another account', 'if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}', ''],
-  ['two imports at once on two screens', 'if(!IMPORTING.compareAndSet(null,this))return WAIT;', ''],
+  ['two imports at once on two screens', 'if(!IMPORTING.compareAndSet(null,this)){', 'if(false){'],
   ['file taken twice', '||share.taken||', '||'],
   ['file taken after its time', '||SystemClock.elapsedRealtime()>=share.deadline)return "";', ')return "";'],
   ['owner without a session', 'share.born==current&&signedIn&&', 'share.born==current&&'],
@@ -118,9 +118,9 @@ const effect = home.slice(home.indexOf('    let alive = true;\n    // On window,
 expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
 const code = ts.transpileModule(`function mount(){${effect}return Object.assign(consumeNativePdf,{stop(){alive=false;}});}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 // Synthetic app, server and importer. `person` and `token` are the two values stored on the phone; the server knows whose each token is.
-async function share(run, { old = false, owner = 'a', person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, answer = true, waiting, server } = {}) {
+async function share(run, { old = false, owner = 'a', person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server } = {}) {
   const calls = [], listeners = {}, later = [];
-  const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), document: '4', owner };
+  const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), document: '4', owner, expiresAt };
   const auth = { person, token, generation: 0 };
   const log = (name, result) => (...given) => { calls.push([name, ...given].join(' ')); return result; };
   const window = {
@@ -181,6 +181,7 @@ await outcome(() => 'a', { server: ({ auth }) => { auth.generation += 1; } }, ['
 await outcome(() => 'a', { server: ({ window }) => { delete window.__crewcheckPendingNativePdf; } }, [], undefined, 'dropped while the server answered');
 await outcome(() => 'a', { busy: 'review' }, ['again'], 'share_a', 'another import under review is not cancelled');
 await outcome(() => 'a', { server: ({ nativePdfBusy }) => { nativePdfBusy.current = true; } }, ['again'], 'share_a', 'another import began while the server answered');
+await outcome(() => 'a', { busy: true, expiresAt: 1 }, [], undefined, 'nothing is kept in the page past its time');
 // Shared with nobody signed in: asked, by the account's name only.
 await outcome(() => 'a', { owner: '' }, [ask, took, 'import', 'ack share_a receipt'], undefined, 'accepted');
 await outcome(() => 'a', { owner: '', answer: false }, [ask, 'decline share_a 4'], undefined, 'not wanted');

@@ -35,6 +35,7 @@ final class SharedPdfDelivery {
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
     static final String QUEUED="Outro PDF ainda está à espera. Este vem em seguida.";
+    static final String ELSEWHERE="Outra importação está aberta em outra tela do CrewCheck. Conclua ou cancele, e este PDF vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final String FILES="shared_pdf_waiting",UNTIL="shared_pdf_waiting_until",OWNERS="shared_pdf_owners";
     static final String REFUSED="!",WAIT="?";
@@ -54,7 +55,7 @@ final class SharedPdfDelivery {
         int born=NONE;
         /** Given to the page that took it, for that one import, and the only thing that answers for it. */
         String receipt="";final Set<String> receipts=new HashSet<>();
-        long deadline,end=Long.MAX_VALUE;int armed;
+        long deadline,end=Long.MAX_VALUE;int armed;boolean blocked;
         Share(String name,String data,Intent source){this.name=name;this.data=data;this.source=source;}
     }
 
@@ -246,7 +247,12 @@ final class SharedPdfDelivery {
         Share share=held(received);String now=account==null?"":account.trim();
         if(share==null||!fromCurrentPage(document)||now.isEmpty()||share.taken||SystemClock.elapsedRealtime()>=share.deadline)return "";
         if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}
-        if(!IMPORTING.compareAndSet(null,this))return WAIT;
+        if(!IMPORTING.compareAndSet(null,this)){
+            // Its time does not run while it cannot begin, and the other notice, to sign in, would mislead.
+            share.armed++;expireIn(share,Math.min(life,share.end-SystemClock.elapsedRealtime()));
+            if(!share.blocked)main.post(()->listener.problem(ELSEWHERE));
+            share.blocked=true;return WAIT;
+        }
         share.owner=now;
         share.taken=true;share.receipts.add(share.receipt=UUID.randomUUID().toString());
         expireIn(share,3*life);

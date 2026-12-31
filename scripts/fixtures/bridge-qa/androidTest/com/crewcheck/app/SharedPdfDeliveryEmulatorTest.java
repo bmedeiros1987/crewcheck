@@ -242,7 +242,7 @@ public class SharedPdfDeliveryEmulatorTest {
         WebView[] web2={null};SharedPdfDelivery[] second={null};
         main(()->{
             web2[0]=new CrewCheckGuardedWebView(activity);web2[0].getSettings().setJavaScriptEnabled(true);web2[0].getSettings().setDomStorageEnabled(true);
-            second[0]=new SharedPdfDelivery(()->web2[0],600_000,new SharedPdfDelivery.Listener(){
+            second[0]=new SharedPdfDelivery(()->web2[0],2500,3500,new SharedPdfDelivery.Listener(){
                 @Override public void confirmed(){other.add("confirmed");}
                 @Override public void problem(String message){other.add(message);}
             });
@@ -260,11 +260,12 @@ public class SharedPdfDeliveryEmulatorTest {
         });
         for(int i=0;i<100&&other.isEmpty();i++)SystemClock.sleep(200);
         String id=other.get(0);
-        assertEquals(SharedPdfDelivery.WAIT,second[0].take(id,"0","Ana"));assertTrue(second[0].pending());
+        for(int i=0;i<4;i++){assertEquals(SharedPdfDelivery.WAIT,second[0].take(id,"0","Ana"));SystemClock.sleep(1500);}
+        assertTrue("its time does not run meanwhile",second[0].pending());assertEquals("["+id+", "+SharedPdfDelivery.ELSEWHERE+"]",other.toString());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[confirmed]",said.toString());
         String receipt=second[0].take(id,"0","Ana");assertTrue(receipt,receipt.length()>10);
-        assertTrue(second[0].acknowledge(id,receipt));settle();assertEquals("["+id+", confirmed]",other.toString());
+        assertTrue(second[0].acknowledge(id,receipt));settle();assertEquals("["+id+", "+SharedPdfDelivery.ELSEWHERE+", confirmed]",other.toString());
         main(()->{second[0].abandon();web2[0].destroy();});
     }
     private static final String ANA="'{\"id\":\"Ana\",\"email\":\"ana@example.com\"}'";
