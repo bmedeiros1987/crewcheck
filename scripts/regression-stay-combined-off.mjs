@@ -64,7 +64,7 @@ test('actual preview keeps native instants while display timezone changes and us
 test('real manager confirmation schedules via real controller/host; cancellation stays cancelled after persistence and display changes',async()=>{
  const f=hostFixture();await f.runtime.authenticate();const controller=createStayAlarmController(f.runtime),toasts=[];
  let current=true,cancelled=false;const epoch={current:0};
- const handler=()=>programHandler({editorSessionCurrent:()=>current,toast:{info:v=>toasts.push(v)},editSession:epoch,alarmController:{current:controller},nativeHost:{current:f.runtime},stayEditorAccount:()=> 'synthetic-account',selected:{id:'synthetic-stay'},apzConfirmed:true,alarmCancelled:cancelled,alarmChoice:undefined});
+ const handler=()=>programHandler({nativeSelection:true,editorSessionCurrent:()=>current,toast:{info:v=>toasts.push(v)},editSession:epoch,alarmController:{current:controller},nativeHost:{current:f.runtime},stayEditorAccount:()=> 'synthetic-account',selected:{id:'synthetic-stay'},apzConfirmed:true,alarmCancelled:cancelled,alarmChoice:undefined});
  const p=preview({onProgram:handler()});await p.button.props.onClick();assert.equal(f.jobs.size,1);
  assert.equal(f.jobs.values().next().value.alarmAt,'2030-10-11T07:00:00.000Z');
  assert.equal((await controller.cancel({accountId:'synthetic-account',eventId:'synthetic-stay'})).state,'cancelled');cancelled=true;assert.equal(f.jobs.size,0);
@@ -73,6 +73,11 @@ test('real manager confirmation schedules via real controller/host; cancellation
  const before=readStayEditor(storage,'synthetic-account');writeStayEditor(storage,'synthetic-account',{...before,timeZonePreference:{source:'utc'}});assert.equal(readStayEditor(storage,'synthetic-account').stays['synthetic-stay'].alarmState,'cancelled');
  await preview({displayTimeZone:'UTC',onProgram:handler()}).button.props.onClick();assert.equal(f.jobs.size,0);
  current=false;await handler()('2030-10-11T07:00:00Z','2030-10-11T08:30:00Z');assert.equal(f.jobs.size,0);assert.match(toasts.at(-1),/conta mudou/);
+});
+test('history-only onProgram fails closed before invoking the bridge', async()=>{
+ const notices=[];
+ const run=programHandler({nativeSelection:false,editorSessionCurrent:()=>true,toast:{info:value=>notices.push(value)},alarmController:{current:{replace:()=>assert.fail('history must not program')}}});
+ await run('2030-10-11T07:00:00Z','2030-10-11T08:30:00Z');assert.match(notices[0],/escala ativa/);
 });
 test('revoked session cannot program from an old preview and source pickup local fields survive display preference persistence',async()=>{
  const f=hostFixture();await f.runtime.authenticate();const controller=createStayAlarmController(f.runtime);await f.runtime.revoke();
@@ -119,7 +124,7 @@ test('actual display callback and persistence preserve the host session; operati
   throw Error('Unexpected store import '+name);
  }});
  const store=storeModule.exports,f=hostFixture();await f.runtime.authenticate();const controller=createStayAlarmController(f.runtime);
- await preview({onProgram:programHandler({editorSessionCurrent:()=>true,toast:{info:()=>{}},editSession:{current:0},alarmController:{current:controller},nativeHost:{current:f.runtime},stayEditorAccount:()=>account,selected:{id:'synthetic-stay'},apzConfirmed:true,alarmCancelled:false,alarmChoice:undefined})}).button.props.onClick();
+ await preview({onProgram:programHandler({nativeSelection:true,editorSessionCurrent:()=>true,toast:{info:()=>{}},editSession:{current:0},alarmController:{current:controller},nativeHost:{current:f.runtime},stayEditorAccount:()=>account,selected:{id:'synthetic-stay'},apzConfirmed:true,alarmCancelled:false,alarmChoice:undefined})}).button.props.onClick();
  assert.equal(f.jobs.size,1);const scheduled=JSON.stringify([...f.jobs]),messageCount=f.messages.length;
  writeStayEditor(storage,account,{...emptyStayEditor(account),stays:{'synthetic-stay':{eventId:'synthetic-stay',signature:'r1',draft:{hotelName:'Synthetic',presentationTime:'08:30'},timeZone:'America/Manaus',apzDate:'2030-10-11',apzConfirmed:true,apzSource:'manual',alarmState:'scheduled',breakfastPlan:'with'}}});
  const originalStays=JSON.stringify(store.loadStayEditor().stays),detach=attachStayAlarmLifecycle(target,f.runtime),shown=[];
