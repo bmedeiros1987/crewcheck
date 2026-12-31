@@ -155,7 +155,8 @@ export function patchNearbyPlacesHomeV14355(source) {
   next = replaceRequired(
     next,
     "  const [locationMode, setLocationMode] = useState<'layover' | 'current'>(() => storedMode || ((storedLocation || target) ? 'layover' : 'current'));",
-    "  const [locationMode, setLocationMode] = useState<NearbyPlacesOriginMode>(() => storedMode);",
+    `  const [locationMode, setLocationMode] = useState<NearbyPlacesOriginMode>(() => storedMode);
+  const locationModeRef = useRef(locationMode); locationModeRef.current = locationMode;`,
     'estado inicial da origem da busca',
   );
   next = replaceRequired(next, currentLocationRequestBefore, currentLocationRequestAfter, 'seleção persistente da localização atual');
@@ -164,8 +165,9 @@ export function patchNearbyPlacesHomeV14355(source) {
     `    setManualPlaces(loadManualPlaces());
   }), []);`,
     `    setManualPlaces(loadManualPlaces());
-    setLocationMode(loadNearbyPlacesOrigin(storage).mode);
-    setCoordinates(current => { const saved = current ? null : loadFreshNearbyCurrentGeo(storage); return saved ? { lat: saved.lat, lon: saved.lng } : current; });
+    const savedMode = loadNearbyPlacesOrigin(storage).mode;
+    if (savedMode !== locationModeRef.current) { searchRequest.current++; setLoading(false); setPlaces([]); setSelected(null); setLocationMode(savedMode); }
+    setCoordinates(current => { const saved = current ? null : loadFreshCurrentGeo(); return saved ? { lat: saved.lat, lon: saved.lng } : current; });
   }), []);`,
     'origem salva quando a conta é confirmada depois da abertura',
   );

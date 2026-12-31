@@ -3241,7 +3241,7 @@ function YearRecapView({ roster, setView }: { roster: CrewRoster; setView: (view
 function CarView({ event }: { event: ZeroLeg }) {
   const [parking, setParking] = useState<ParkingPosition | null>(() => loadCarParkingPosition());
   const [busy, setBusy] = useState(false);
-  const marked = useRef(false);
+  const touched = useRef<'' | 'typed' | 'changed'>(''); // what the person did here wins over a late answer
   const [routeOrigin, setRouteOrigin] = useState(() => storage.get('crewcheck_last_geo', ''));
   const [details, setDetails] = useState(() => ({
     level: loadCarParkingPosition()?.level || '',
@@ -3253,15 +3253,15 @@ function CarView({ event }: { event: ZeroLeg }) {
   useEffect(() => {
     const session = captureAuthSession();
     let open = true;
-    const restore = () => getParkingPosition().then((payload: any) => {
-      if (!open || marked.current || !session.isCurrent()) return;
+    const restore = async () => { if (touched.current !== 'changed') await getParkingPosition().then((payload: any) => {
+      if (!open || touched.current === 'changed' || !session.isCurrent()) return;
       const cloud = payload?.position;
       if (!cloud || !Number.isFinite(Number(cloud.lat)) || !Number.isFinite(Number(cloud.lng))) return;
       const restored: ParkingPosition = { ...cloud, lat: Number(cloud.lat), lng: Number(cloud.lng), savedAt: cloud.savedAt || new Date().toISOString(), localOnly: Boolean(payload.localOnly) };
       saveCarParkingPosition(restored);
       setParking(restored);
-      setDetails({ level: restored.level || '', spot: restored.spot || '', reference: restored.reference || restored.label || '', notes: restored.notes || '' });
-    }).catch(() => undefined);
+      if (!touched.current) setDetails({ level: restored.level || '', spot: restored.spot || '', reference: restored.reference || restored.label || '', notes: restored.notes || '' });
+    }).catch(() => undefined); };
     void restore();
     // Opened before the server said whose session it is: the account's own car arrives later.
     const stop = whenAccountConfirmed(ownerSettled(), () => open && session.isCurrent(), () => void restore());
@@ -3270,7 +3270,8 @@ function CarView({ event }: { event: ZeroLeg }) {
 
   async function markCar() {
     const session = captureAuthSession();
-    marked.current = true; // a late answer never replaces what is being marked now
+    const before = touched.current;
+    touched.current = 'changed';
     setBusy(true);
     try {
       const position = await getCurrentGeoPosition();
@@ -3284,6 +3285,7 @@ function CarView({ event }: { event: ZeroLeg }) {
       setParking(next);
       toast.success(next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
     } catch (error) {
+      touched.current = before;
       toast.error(error instanceof Error ? error.message : 'Não consegui marcar a posição.');
     } finally {
       setBusy(false);
@@ -3300,6 +3302,7 @@ function CarView({ event }: { event: ZeroLeg }) {
     }
   }
   async function resetCar() {
+    touched.current = 'changed';
     clearCarParkingPosition();
     setParking(null);
     await deleteParkingPosition().catch(() => undefined);
@@ -3324,7 +3327,7 @@ function CarView({ event }: { event: ZeroLeg }) {
   const destination = parking ? coordsLabel(parking.lat, parking.lng) : '';
   const mapUrl = parking ? (routeOrigin ? buildGoogleMapsEmbedDirectionsUrl(routeOrigin, destination, 'walking') : buildGoogleMapsEmbedSearchUrl(destination)) : '';
   return <><Brand back/><section className="cz-panel-head"><h1>Meu carro</h1><p>Marque a vaga, guarde os detalhes e volte a pé pelo mapa interno do CrewCheck.</p></section><section className="cz-car-grid cz-parking-grid">
-    <article className="cz-car-card cz-parking-editor"><header><span className="cz-card-icon"><Car/></span><div><small>MARCAÇÃO DE ESTACIONAMENTO</small><h2>{parking ? 'Carro marcado' : 'Onde você estacionou?'}</h2><p>{parking ? `Marcado em ${savedDate}${parking.localOnly ? ' · salvo localmente' : ' · sincronizado'}` : 'Preencha os detalhes e use sua localização atual.'}</p></div></header><div className="cz-parking-form"><label><span>Nível / piso</span><input value={details.level} onChange={(e) => setDetails({ ...details, level: e.target.value })} placeholder="Ex.: G2"/></label><label><span>Vaga</span><input value={details.spot} onChange={(e) => setDetails({ ...details, spot: e.target.value })} placeholder="Ex.: B-214"/></label><label className="wide"><span>Ponto de referência</span><input value={details.reference} onChange={(e) => setDetails({ ...details, reference: e.target.value })} placeholder="Ex.: próximo ao elevador azul"/></label><label className="wide"><span>Observações</span><textarea value={details.notes} onChange={(e) => setDetails({ ...details, notes: e.target.value })} placeholder="Setor, entrada, foto mental ou outra indicação" rows={3}/></label></div><div className="cz-tool-actions cz-parking-primary-actions"><button className="primary" onClick={markCar} disabled={busy}><LocateFixed/> {busy ? 'Obtendo localização…' : parking ? 'Atualizar marcação' : 'Marcar localização do carro'}</button>{parking && <button className="danger" onClick={resetCar}><Trash2/> Apagar marcação</button>}</div></article>
+    <article className="cz-car-card cz-parking-editor"><header><span className="cz-card-icon"><Car/></span><div><small>MARCAÇÃO DE ESTACIONAMENTO</small><h2>{parking ? 'Carro marcado' : 'Onde você estacionou?'}</h2><p>{parking ? `Marcado em ${savedDate}${parking.localOnly ? ' · salvo localmente' : ' · sincronizado'}` : 'Preencha os detalhes e use sua localização atual.'}</p></div></header><div className="cz-parking-form" onInput={() => { touched.current ||= 'typed'; }}><label><span>Nível / piso</span><input value={details.level} onChange={(e) => setDetails({ ...details, level: e.target.value })} placeholder="Ex.: G2"/></label><label><span>Vaga</span><input value={details.spot} onChange={(e) => setDetails({ ...details, spot: e.target.value })} placeholder="Ex.: B-214"/></label><label className="wide"><span>Ponto de referência</span><input value={details.reference} onChange={(e) => setDetails({ ...details, reference: e.target.value })} placeholder="Ex.: próximo ao elevador azul"/></label><label className="wide"><span>Observações</span><textarea value={details.notes} onChange={(e) => setDetails({ ...details, notes: e.target.value })} placeholder="Setor, entrada, foto mental ou outra indicação" rows={3}/></label></div><div className="cz-tool-actions cz-parking-primary-actions"><button className="primary" onClick={markCar} disabled={busy}><LocateFixed/> {busy ? 'Obtendo localização…' : parking ? 'Atualizar marcação' : 'Marcar localização do carro'}</button>{parking && <button className="danger" onClick={resetCar}><Trash2/> Apagar marcação</button>}</div></article>
     {parking && <article className="cz-car-card cz-parking-map-card"><header><div><Navigation/><span><small>ROTA A PÉ</small><h2>Voltar ao carro</h2></span></div><strong>{parking.accuracy ? `Precisão ~${Math.round(parking.accuracy)} m` : 'Ponto salvo'}</strong></header><div className="cz-google-map-preview cz-parking-map">{mapUrl ? <iframe title="Rota a pé até o carro" loading="lazy" src={mapUrl} referrerPolicy="no-referrer-when-downgrade"/> : <div className="cz-map-fallback"><MapIcon/><strong>Mapa interno</strong><span>Atualize sua localização para traçar a rota a pé.</span></div>}</div><div className="cz-parking-data"><span><b>Nível</b>{safe(parking.level, 'Não informado')}</span><span><b>Vaga</b>{safe(parking.spot, 'Não informada')}</span><span><b>Referência</b>{safe(parking.reference || parking.label, 'Sem referência')}</span><span><b>Coordenadas</b>{destination}</span></div><div className="cz-tool-actions"><button className="primary" onClick={updateWalkingOrigin}><Navigation/> Atualizar rota a pé</button><button onClick={() => window.open(buildGoogleMapsWalkingDestinationUrl(parking.lat, parking.lng), '_blank', 'noopener,noreferrer')}><MapIcon/> Google Maps</button></div></article>}
     {parking && <article className="cz-car-card cz-parking-share"><Share2/><h2>Compartilhar marcação</h2><p>Envie a localização com vaga e referência para quem você escolher.</p><div className="cz-tool-actions"><button onClick={shareParkingWhatsApp}><Share2/> WhatsApp</button><button onClick={shareParkingTelegram}><Send/> Telegram</button><button onClick={shareParkingNative}><Share2/> Outros apps</button></div></article>}
     <article className="cz-car-card"><ShieldCheck/><h2>Privacidade</h2><p>A marcação é local-first e o CrewCheck não rastreia você em segundo plano. A sincronização usa somente o ponto salvo e os detalhes informados.</p><small>A permissão de localização é solicitada apenas ao marcar ou atualizar a rota.</small></article><article className="cz-car-card"><Plane/><h2>Operação</h2><p>{event.placeholder ? 'Aguardando escala real para integrar aeroporto/hotel.' : `Próxima origem: ${event.origin} · ${city(event.origin)}`}</p><div className="cz-tool-actions"><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'departure' }))}><Car/> Planejador de Saída</button><button onClick={() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'map' }))}><Globe2/> Mapa do mês</button></div></article></section></>;
@@ -5603,8 +5606,8 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
       manual: true,
     };
     const next = [item, ...loadManualPlaces()]; // as stored now: the account may have been proven after this screen opened
+    if (!saveManualPlaces(next)) { toast.error('Não consegui salvar o local neste aparelho.'); return; }
     setManualPlaces(next);
-    saveManualPlaces(next);
     setManualDraft({ name: '', address: '', openingHours: '' });
     setManualOpen(false);
     setSelected(item);
@@ -5613,8 +5616,8 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
 
   function removeManualPlace(place: NearbyPlace) {
     const next = loadManualPlaces().filter((item) => item.id !== place.id);
+    if (!saveManualPlaces(next)) { toast.error('Não consegui atualizar sua lista neste aparelho.'); return; }
     setManualPlaces(next);
-    saveManualPlaces(next);
     if (selected?.id === place.id) setSelected(null);
     toast.success('Local removido da sua lista.');
   }

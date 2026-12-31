@@ -34,7 +34,7 @@ export function confirmedAccountId(): string | null {
  * open its own records without a network, and is worth nothing for any other token or stored user.
  */
 const LINK = 'crewcheck_confirmed_session_v1';
-export const UNPROVEN = 'session:';
+const UNPROVEN = 'session:';
 /** One-way mark of a token: enough to tell sessions apart, useless to sign in. */
 function sessionLabel(token: string): string {
   let a = 0xdeadbeef, b = 0x41c6ce57;
@@ -44,16 +44,19 @@ function sessionLabel(token: string): string {
   return UNPROVEN + (b >>> 0).toString(36) + '-' + (a >>> 0).toString(36);
 }
 
-/** What this very token saved before being proven passes to its account. */
+/** What this very token saved before being proven passes to its account. What other tokens left unproven can no longer be read: it is erased. */
 function adoptRecords(label: string, id: string): void {
-  const quoted = JSON.stringify(label), own = JSON.stringify(id);
+  // Some records keep their own key, a JSON text, inside the value: there the quotes are escaped.
+  const forms = (text: string) => { const quoted = JSON.stringify(text); return [JSON.stringify(quoted).slice(1, -1), quoted]; };
+  const from = forms(label), to = forms(id), rename = (text: string) => from.reduce((result, form, index) => result.replaceAll(form, to[index]), text);
   for (const key of [...Array(localStorage.length)].map((_, index) => localStorage.key(index) || '').filter(name => name.startsWith('crewcheck'))) {
-    const value = localStorage.getItem(key) || '';
-    if (!key.includes(quoted) && !value.includes(quoted) && value !== label) continue;
     // A full device keeps the label, which this session still reads.
     try {
-      localStorage.setItem(key.replace(quoted, own), value === label ? id : value.replace(quoted, own));
-      if (key.includes(quoted)) localStorage.removeItem(key);
+      if ((key.includes('["' + UNPROVEN) || key.includes(encodeURIComponent(UNPROVEN))) && !key.includes(from[1]) && !key.endsWith(encodeURIComponent(label))) { localStorage.removeItem(key); continue; }
+      const value = localStorage.getItem(key) || '', name = rename(key), next = value === label ? id : rename(value);
+      if (name === key && next === value) continue;
+      localStorage.setItem(name, next);
+      if (name !== key) localStorage.removeItem(key);
     } catch {}
   }
 }

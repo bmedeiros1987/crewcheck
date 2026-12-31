@@ -129,19 +129,23 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
   try {
     const forms = ownerForms(owner, typeof email === 'string' ? email : '');
     const name = owner.trim().toLowerCase();
+    // 'session:' labels what a token saved before the server proved it. It leaves too, unless someone else already signed in:
+    // then it may be theirs, and the leftovers are erased when their account is proven.
+    let next = '';
+    try { next = storage.getItem('crewcheck_auth_token') ? String(JSON.parse(storage.getItem('crewcheck_auth_user') || 'null')?.id ?? '').trim().toLowerCase() : ''; } catch {}
+    const unproven = !next || next === name;
     for (const [record, ...paired] of OWNED_VALUES) {
       let saved = '';
       const raw = storage.getItem(record) || '';
       try { saved = record === MANUAL_ORIGIN_OWNER ? raw : ownerIn(JSON.parse(raw || 'null')); } catch {}
       saved = saved.trim().toLowerCase();
-      // 'session:' is the label of a token the server never proved: only the session being closed could read it.
-      if (saved !== name && !saved.startsWith('session:')) continue;
+      if (saved !== name && !(unproven && saved.startsWith('session:'))) continue;
       for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
     }
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key) keys.push(key); }
     for (const key of keys) {
-      const kind = UNPROVEN_KEY.test(key) ? 'deleted' : classify(key, forms);
+      const kind = unproven && UNPROVEN_KEY.test(key) ? 'deleted' : classify(key, forms);
       if (kind === 'unproven') unidentified = true;
       if (kind !== 'deleted') continue;
       try { storage.removeItem(key); if (storage.getItem(key) !== null) cleared = false; } catch { cleared = false; }

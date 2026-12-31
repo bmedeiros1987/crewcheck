@@ -134,7 +134,9 @@ try {
     await page.evaluate(() => localStorage.removeItem('crewcheck_confirmed_session_v1')); await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Hotel of A|Typed by A/);
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.getByText('Hotel of A').first().waitFor();
     state.offline = true; await page.evaluate(() => localStorage.removeItem('crewcheck_confirmed_session_v1')); await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await car(), /Spot of A/);
+    await page.locator('.cz-parking-form input').first().fill('Typed level');
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => (document.body.innerText + [...document.querySelectorAll('input,textarea')].map(field => field.value).join(' ')).includes('Spot of A'));
+    assert.equal(await page.locator('.cz-parking-form input').first().inputValue(), 'Typed level', 'what is being typed is not replaced');
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 2);
