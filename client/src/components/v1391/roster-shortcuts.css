@@ -225,4 +225,12 @@ html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"]
     padding-inline-end: 56px !important;
   }
 }
+/* A tall heading or unconfirmed entries can push the first day beyond
+   the initial render window. Give the first card a stable position from
+   first paint while the rest of the month keeps its deferred layout. */
+@media screen {
+  .cc-roster-days-v1397 > .cc-roster-day-v1397:first-child {
+    content-visibility: visible;
+  }
+}
 @media print { .cc-roster-shortcuts { display:none; } }
