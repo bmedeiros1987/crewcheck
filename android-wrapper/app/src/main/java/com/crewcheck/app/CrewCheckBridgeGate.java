@@ -67,8 +67,11 @@ public final class CrewCheckBridgeGate {
             for(String signature:object.getValue().keySet())names.put(signature.substring(0,signature.indexOf('/')));
             shape.put(object.getKey(),names);
         }
+        // Plain comparisons only: nothing here may depend on functions the page can replace.
+        StringBuilder official=new StringBuilder("false");
+        for(String origin:origins)official.append("||location.origin===").append(JSONObject.quote(origin));
         return "(function(){'use strict';"
-            +"if(window!==window.top||"+new JSONArray(origins)+".indexOf(location.origin)<0)return;"
+            +"if(window!==window.top||!("+official+"))return;"
             +"var key="+JSONObject.quote(key)+",shape="+shape+";"
             +"function method(object,name){return function(){"
             +"var out=window."+NAME+".call(key,object,name,JSON.stringify(Array.prototype.slice.call(arguments)));"

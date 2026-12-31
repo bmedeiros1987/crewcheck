@@ -97,8 +97,12 @@ public class BridgeGateEmulatorTest {
         open(false,OFFICIAL,"");js(script);js(script);
         assertEquals("true",js("AndroidCrewCheckBilling.isReady()"));
         main(()->web.destroy());
-        open(false,"https://example.com/","");js(script);
+        open(false,"https://example.com/","<script>Array.prototype.indexOf=function(){return 0;};</script>");js(script);
         assertEquals("\"undefined\"",js("typeof AndroidCrewCheckBilling"));
+        assertTrue(CrewCheckGuardedWebView.official("https://crewcheck.online?app=1"));
+        assertTrue(CrewCheckGuardedWebView.official("https://crewcheck.online/painel#x"));
+        for(String other:new String[]{null,"https://crewcheck.online.example.com/","https://crewcheck.online@example.com/","https://crewcheck.online:444/","http://crewcheck.online/","about:blank"})
+            assertFalse(String.valueOf(other),CrewCheckGuardedWebView.official(other));
     }
     private CrewCheckBridgeGate raw;
 

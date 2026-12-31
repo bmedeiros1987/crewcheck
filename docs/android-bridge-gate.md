@@ -23,8 +23,11 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
 - A chave existe só no script instalado no quadro principal dos endereços oficiais (`crewcheck.online`,
   `www.crewcheck.online`, `crewcheck.onrender.com`, sempre em https). Ele recria os mesmos nomes e métodos
   síncronos, então o site não muda.
-- Em WebView antigo, sem script no início do documento, o mesmo script entra quando a página abre. Ali a ponte
-  pode chegar um pouco depois, mas nunca fica exposta.
+- Em WebView antigo, sem script no início do documento, o mesmo script entra quando a página abre. A chave
+  só é enviada se o endereço atual for oficial. **Limite aceito:** nesses aparelhos a ponte pode chegar depois do
+  primeiro código do site, e partes que a procuram uma única vez (aviso de atualização da Play, atualização web)
+  podem não encontrá-la até reabrir. O site já é compilado para Chrome 107 ou mais novo; falta confirmar em aparelho
+  se algum WebView que o abre cai nesse caso.
 
 ## O que fica de fora
 

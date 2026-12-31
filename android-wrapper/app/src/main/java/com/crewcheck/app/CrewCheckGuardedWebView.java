@@ -34,7 +34,12 @@ public final class CrewCheckGuardedWebView extends WebView {
         if(installed!=null)installed.remove();
         installed=WebViewCompat.addDocumentStartJavaScript(this,script(),new HashSet<>(ORIGINS));
     }
-    /** An old WebView has no document-start script. evaluateJavascript only ever runs in the main frame, and the
-     * script checks the address itself, so the bridge arrives slightly later there but is never exposed. */
-    void installLate(){if(!atDocumentStart)evaluateJavascript(script(),null);}
+    static boolean official(String url){
+        if(url==null)return false;
+        for(String origin:ORIGINS)if(url.equals(origin)||url.startsWith(origin+"/")||url.startsWith(origin+"?")||url.startsWith(origin+"#"))return true;
+        return false;
+    }
+    /** An old WebView has no document-start script. evaluateJavascript only ever runs in the main frame, and the key
+     * is sent only when the current page is official, so the bridge may arrive slightly later but is never exposed. */
+    void installLate(){if(!atDocumentStart&&official(getUrl()))evaluateJavascript(script(),null);}
 }
