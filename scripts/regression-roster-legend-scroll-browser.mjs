@@ -22,7 +22,7 @@ try {
   const page=await context.newPage();await page.goto(origin);await page.locator('.cc-home-roster-list>[data-roster-event-id]').first().waitFor();
   await page.addStyleTag({content:'html body #root .cz-app[data-version] .cc-roster-filter-options :is(button,button span,button b){font-family:"DejaVu Sans"!important}'});
   await page.evaluate(()=>window.__setSurface('roster'));await page.getByRole('button',{name:'Exibir opções da escala',exact:true}).click();
-  const list=page.locator('[data-roster-layout-choice="list"]');await list.focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:'Restaurar padrão',exact:true}).click();await page.getByRole('button',{name:'Ver escala',exact:true}).click();
+  const list=page.locator('[data-roster-layout-choice="list"]');await list.focus();await page.keyboard.press('Enter');await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});await page.getByRole('button',{name:'Exibir opções da escala',exact:true}).click();await page.getByRole('button',{name:'Restaurar padrão',exact:true}).click();await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});
   const legend=page.locator('.cc-roster-filter');await legend.scrollIntoViewIfNeeded();await legend.locator('summary').focus();await page.keyboard.press('Enter');
   const strip=page.locator('.cc-roster-filter-options'),last=strip.locator('button').last();
   await strip.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'instant'}));await page.screenshot({path:path.join(out,`${width}-${theme}-${scale}-before-reset.png`)});

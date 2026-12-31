@@ -64,7 +64,7 @@ try {
   });
   await page.getByRole('button',{name:'Exibir opções da escala',exact:true}).click();
   await page.locator('[data-roster-layout-choice="list"]').click();
-  await page.getByRole('button',{name:'Ver escala',exact:true}).click();
+  await page.locator('.cc-roster-options-dialog').waitFor({state:'hidden'});
   const list=page.locator('.cc-roster-days-v1397[data-roster-layout="list"]');await list.waitFor();
   assert.equal(await list.locator('button[aria-haspopup="dialog"]').count(),cases.length);
   assert.equal(await list.locator('.cc-roster-flight-grid-v1397,.cc-roster-event-finance-v1397,.cc-roster-actions-v1397').count(),0);
