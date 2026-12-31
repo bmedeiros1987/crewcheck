@@ -4,19 +4,18 @@ The existing message-bound inline menu now groups queries in two columns:
 
 | | |
 | --- | --- |
-| Programação | Pernoite |
-| Transporte | Financeiro |
-| Diárias | Regulamentação |
-| Mais | Emergência |
-| Atualizar | |
+| Status | Programação |
+| Pernoite | Saída |
+| Diárias | Mais |
+| Emergência | |
 
-Programação opens Hoje, Amanhã, Próxima, Escala, Radar and Portão. Pernoite reuses the existing saved-history reader and the existing app instructions for hotel/room registration; buttons explicitly say “no app”. Transporte opens the existing Saída handler. Regulamentação opens the existing factual review and its Fundamento pages. Mais opens weather and wellness. Every submenu has Voltar and Início. Legacy typed settings remain with their existing handler; this menu does not introduce its persistent reply keyboard. The greeting omits numeric identifiers and no longer puts a financial disclaimer ahead of the choices.
+The root keeps only the daily questions. Status opens the private panel. Programação opens Hoje, Amanhã, Próxima, Escala, Radar and Portão. Pernoite reuses the existing saved-history reader and the existing app instructions for hotel/room registration; buttons explicitly say “no app”. Saída calls the existing handler directly. Mais opens Meteorologia, Bem-estar, Regulamentação, Financeiro and Atualizar. Submenus whose parent is the root show only Início; deeper submenus keep Voltar and Início. Legacy typed settings remain with their existing handler; this menu does not introduce its persistent reply keyboard. The greeting omits numeric identifiers and no longer puts a financial disclaimer ahead of the choices.
 
 Queries call the existing reply producer directly with the validated profile and current conversation snapshot. No synthetic incoming update, invisible slash text, new financial calculator, new hotel selector or new transport catalogue is introduced. Flight/airport prompts retain their delivered-message correlation and Cancelar. Useful query results are retained when navigating away; only consumed controls are cleared.
 
 Atualizar rereads the existing conversation snapshot and revalidates the owner before rotating the menu. It does not import a roster, sync IndexedDB, start a financial job, contact a provider or schedule notifications. Financeiro and Diárias show short unavailable states, with the reason under Detalhes and the existing authenticated web destination as a fallback. Neither claims that financial data are integrated into Telegram.
 
-Existing opaque, bounded, single-use tickets remain tied to owner, chat, allowed actions and expiry. Each callback revalidates private-chat identity; account changes around snapshot/producer awaits suppress former-owner output. Navigation edits retain the existing uncertainty fallback and retire superseded tickets. Callback values contain no account/roster identifiers and remain below Telegram's 64-byte limit. See the official [InlineKeyboardButton](https://core.telegram.org/bots/api#inlinekeyboardbutton) and [answerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery) contracts.
+Opaque, bounded, single-use tickets remain tied to owner, chat, allowed actions and expiry. Tickets live in memory, so they used to die after 15 minutes or any restart (frequent on the Render free plan) and every old button answered “Este menu expirou”. Now a v1 button whose ticket is gone recovers as a fresh request from the verified owner of the private chat when its action is read-only navigation or a query (pages, Status, Atualizar, Reiniciar, Diárias/Financeiro, Revisar escala, existing commands, and opening a flight/airport question). Cancelar, Emergência, Fundamento pagination and answers to guided questions stay bound to their original ticket and still expire. A live ticket owned by another account is still rejected. Each callback revalidates private-chat identity; account changes around snapshot/producer awaits suppress former-owner output. Navigation edits retain the existing uncertainty fallback and retire superseded tickets. Callback values contain no account/roster identifiers and remain below Telegram's 64-byte limit. See the official [InlineKeyboardButton](https://core.telegram.org/bots/api#inlinekeyboardbutton) and [answerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery) contracts.
 
 ## Ownership and source limits
 

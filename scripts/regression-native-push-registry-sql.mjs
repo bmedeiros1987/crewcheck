@@ -20,7 +20,7 @@ assert(['127.0.0.1','localhost'].includes(url.hostname),'no production/external 
 assert(/^\/crewcheck_native_fixture_[a-z0-9_]+$/.test(url.pathname),'dedicated test database only');
 assert.equal(decodeURIComponent(url.username),'native_fixture','dedicated synthetic user only');
 }
-// Read-only #1218 source snapshot, never copied into product/runtime modules.
+// Exact candidate client source snapshot; byte verification before execution.
 const clientSourcePath=process.env.NATIVE_CLIENT_PROTOCOL_SOURCE,clientManifestPath=process.env.NATIVE_CLIENT_PROTOCOL_MANIFEST;
 assert(clientSourcePath&&path.isAbsolute(clientSourcePath)&&clientManifestPath&&path.isAbsolute(clientManifestPath),'verified pinned client snapshot required');
 const clientSource=fs.readFileSync(clientSourcePath),clientManifest=JSON.parse(fs.readFileSync(clientManifestPath,'utf8'));
@@ -258,7 +258,7 @@ try {
  const clientIdentities=clientOwners.map(owner=>({ownerId:owner.ownerId,session:signClient(owner)}));
  const clientHost=createNativeRegistryExistingIdentityHandler({enabled:true,identify:identifyClient,admitIngress:()=>true,admitRequest:()=>true,allowedOrigin:hostOptions.allowedOrigin,protectionProvider:()=>protection});
  const journal=new Map(),locks=new Map(),clientRequests=[];let currentClient=clientIdentities[0],clientSeq=0,loseClientAck=false,failClientRevoke=false;
- const snapshot=(owner=currentClient,overrides={})=>({enabled:true,ownerId:owner.ownerId,installationId:'synthetic-client-install',generation:'1',tokenRevision:'1',token:'SYNTHETIC_CLIENT_FCM_TOKEN_NOT_REAL_A',...overrides});
+ const snapshot=(owner=currentClient,overrides={})=>({enabled:true,ownerId:owner.ownerId,installationId:'synthetic-client-install',generation:'1',tokenRevision:'1',token:'SYNTHETIC_CLIENT_FCM_TOKEN_NOT_REAL_A',tokenDirty:false,rotationRevision:'1',retiredOwnerId:'',...overrides});
  const requestClient=async(identity,method,installationId,body)=>{
    clientRequests.push({ownerId:identity.ownerId,method,action:body?.action,mutationId:body?.mutationId});
    if(failClientRevoke&&body?.action==='revoke')throw Error('SYNTHETIC_REVOKE_TRANSPORT_UNAVAILABLE');
@@ -269,7 +269,7 @@ try {
    if(loseClientAck&&method==='POST'){loseClientAck=false;throw Error('SYNTHETIC_CLIENT_ACK_LOST');}
    return res.value;
  };
- const makeClient=()=>createAndroidRegistryProtocol({current:identity=>currentClient?.ownerId===identity.ownerId&&currentClient?.session===identity.session,
+ const makeClient=()=>createAndroidRegistryProtocol({current:identity=>currentClient?.ownerId===identity.ownerId&&currentClient?.session===identity.session,currentNative:()=>true,
    lock:async(id,run)=>{const prior=locks.get(id)||Promise.resolve();let release;const gate=new Promise(resolve=>release=resolve),queued=prior.then(()=>gate);locks.set(id,queued);await prior;try{return await run();}finally{release();if(locks.get(id)===queued)locks.delete(id);}},
    journal:{read:key=>journal.get(key)||null,write:(key,value)=>journal.set(key,structuredClone(value)),remove:key=>journal.delete(key)},mutationId:()=> 'synthetic-client-operation-'+(++clientSeq),request:requestClient});
  let client=makeClient();const clientSnapshot=snapshot();
@@ -296,9 +296,17 @@ try {
  assertCheck(uncertainPosts[0].mutationId===uncertainPosts[1].mutationId,'real client preserves exact mutation ID during uncertainty');
  await client.revoke(uncertainSnapshot,currentClient);
  assertCheck(!(await readNativeProtocolInstallation(platformBridge.registryDb,clientOwners[0],clientSnapshot.installationId)).registered,'real client revocation commits tombstone');
+ // No token or POST ever admitted: authenticated empty GET plus absent
+ // journal must clear the retirement intent without fabricating revision one.
+ const pendingToken=snapshot(currentClient,{installationId:'synthetic-pending-token-install',generation:'2',tokenRevision:'0',token:'',tokenDirty:true});
+ const pendingBefore=clientRequests.filter(r=>r.method==='POST').length;
+ client.beginRetirement(pendingToken,currentClient);
+ assertCheck((await client.revoke(pendingToken,currentClient)).revoked,'token-pending retirement uses empty GET without phantom mutation');
+ client.finishRetirement(pendingToken,currentClient);
+ assertCheck(clientRequests.filter(r=>r.method==='POST').length===pendingBefore&&journal.size===0,'no revision created before any token or durable admission');
  // Actual lifecycle must retain the captured old session while revoke is held.
  const lifecycleProtocol=makeClient(),sessionChanges=[];let nativeGeneration=1,nativeSnapshot=snapshot(currentClient,{installationId:'synthetic-lifecycle-install',ownerId:'',token:'SYNTHETIC_CLIENT_FCM_TOKEN_NOT_REAL_LIFE_A'});
- const lifecycle=createAndroidPushLifecycle({target:new EventTarget(),identity:()=>currentClient,host:()=>({nativePushStatus:()=>JSON.stringify(nativeSnapshot),setNativePushSession:ownerId=>{sessionChanges.push(ownerId);nativeSnapshot={...nativeSnapshot,ownerId,generation:String(++nativeGeneration),token:ownerId?'SYNTHETIC_CLIENT_FCM_TOKEN_NOT_REAL_LIFE_'+ownerId:undefined};return true;},requestNativePushToken:()=>true}),register:(s,i,c)=>lifecycleProtocol.register(s,i,c),revoke:async(s,i)=>{await lifecycleProtocol.revoke(s,i);}});
+ const lifecycle=createAndroidPushLifecycle({target:new EventTarget(),identity:()=>currentClient,host:()=>({nativePushStatus:()=>JSON.stringify(nativeSnapshot),setNativePushSession:ownerId=>{sessionChanges.push(ownerId);if (!ownerId && nativeSnapshot.ownerId) nativeSnapshot={...nativeSnapshot,retiredOwnerId:nativeSnapshot.ownerId,retiredGeneration:nativeSnapshot.generation,retiredTokenRevision:nativeSnapshot.tokenRevision};nativeSnapshot={...nativeSnapshot,ownerId,generation:String(++nativeGeneration),token:ownerId?'SYNTHETIC_CLIENT_FCM_TOKEN_NOT_REAL_LIFE_'+ownerId:undefined};return true;},requestNativePushToken:()=>true,acknowledgeNativePushRetirement:()=>{nativeSnapshot={...nativeSnapshot,retiredOwnerId:''};return true;}}),beginRetirement:lifecycleProtocol.beginRetirement,finishRetirement:lifecycleProtocol.finishRetirement,recoverRetirement:lifecycleProtocol.recoverRetirement,canActivate:lifecycleProtocol.canActivate,resume:lifecycleProtocol.resume,register:(s,i,c)=>lifecycleProtocol.register(s,i,c),revoke:async(s,i)=>{await lifecycleProtocol.revoke(s,i);}});
  assertCheck(await lifecycle.activate(false)==='disabled','actual lifecycle requires explicit user action');
  assertCheck(await lifecycle.activate(true)==='registered','actual lifecycle reaches real registry through authenticated composition');
  failClientRevoke=true;assertCheck(await lifecycle.revoke()===false,'failed revoke remains unconfirmed');

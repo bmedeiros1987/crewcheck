@@ -70,6 +70,8 @@ jobs:
           node scripts/regression-notification-scheduler-heartbeat-health.mjs
           node scripts/regression-asaas-webhook-inbox.mjs
           node scripts/regression-asaas-webhook-http.mjs
+          node --test scripts/tests/asaas-check.test.mjs
+          node --test scripts/tests/crewcierge-roster-preview.test.mjs
           node scripts/regression-asaas-webhook-mysql.mjs
           node scripts/regression-escala-contact-mysql.mjs
           node scripts/regression-platform-entitlement.mjs
@@ -138,6 +140,9 @@ jobs:
           node scripts/regression-wakeup-selection-react.mjs
           node scripts/regression-bids-alert-preferences-browser.mjs
           node scripts/regression-routine-passive-browser.mjs
+          node scripts/regression-routine-preferences-browser.mjs
+          node scripts/regression-wellhub-search-timeout.mjs
+          node scripts/regression-gym-search-intent.mjs
           node scripts/regression-web-push-worker-browser.mjs
           node scripts/regression-web-push-device-browser.mjs
           node scripts/regression-escala-contact-dom.mjs
@@ -148,7 +153,9 @@ jobs:
       - name: Verify built Notifications navigation with synthetic accounts
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
-        run: node scripts/regression-whatsapp-link-navigation-browser.cjs
+        run: |
+          node scripts/regression-whatsapp-link-navigation-browser.cjs
+          node --test scripts/regression-crewcierge-web-preview.mjs
       - name: Verify spoken wakeup choice does not revive across editor/session/source changes
         env:
           MENU_PLAYWRIGHT_PACKAGE: ${{ runner.temp }}/emergency-browser/package.json
@@ -167,6 +174,10 @@ jobs:
           node scripts/regression-wakeup-selection-react.mjs
           node scripts/regression-bids-alert-preferences-browser.mjs
           node scripts/regression-routine-passive-browser.mjs
+          node scripts/regression-routine-preferences-browser.mjs --shipping-css
+          node scripts/regression-gym-search-app-browser.mjs
+          node scripts/regression-wellhub-search-timeout.mjs
+          node scripts/regression-gym-search-intent.mjs
           node scripts/regression-web-push-worker-browser.mjs
           node scripts/regression-web-push-device-browser.mjs
           node scripts/regression-escala-contact-dom.mjs
@@ -198,6 +209,8 @@ jobs:
         run: node scripts/regression-dependency-dev-security.mjs
       - name: Audit all dependencies including development and iOS
         run: npm audit --audit-level=high --loglevel=http 2>&1 | tee "$RUNNER_TEMP/npm-audit-all.log"
+      - name: Validate real Capacitor template add and sync in isolated fixture
+        run: node scripts/regression-capacitor-native-template.mjs
       - name: Validate notification safety with fictional recipients before preparation
         run: |
           node scripts/regression-bids-delivery.mjs
@@ -243,8 +256,12 @@ jobs:
         run: |
           node scripts/regression-escala-contact.mjs
           node scripts/regression-escala-contact-preparation.mjs
+      - name: Validate the printed roster clock and long duties before preparation
+        run: node --test scripts/regression-roster-clock-basis.mjs scripts/regression-long-same-day-duty-alert.mjs
       - name: Prepare current CrewCheck sources
         run: node scripts/v139/apply.mjs 2>&1 | tee "$RUNNER_TEMP/crewcheck-prepare.log"
+      - name: Validate the printed roster clock and long duties after preparation
+        run: node --test scripts/regression-roster-clock-basis.mjs scripts/regression-long-same-day-duty-alert.mjs
       - name: Validate central Escala contact after preparation
         run: |
           node scripts/regression-escala-contact.mjs
@@ -311,6 +328,16 @@ jobs:
         # Use the shipping build, including pinned public OCR assets, before the
         # existing no-egress build/start smoke. Never relax the smoke's network guard.
         run: npm run build 2>&1 | tee "$RUNNER_TEMP/vite-build.log"
+      - name: Validate that a repeated flight is paid once
+        run: node scripts/regression-salary-repeated-flight.mjs
+      - name: Validate national holidays in salary and calendar
+        run: node scripts/regression-national-holidays.mjs
+      - name: Validate repeated colleague invitations
+        run: node scripts/regression-peer-connection.mjs
+      - name: Validate month map cities and routes
+        run: node scripts/regression-month-map.mjs
+      - name: Validate vacation and day-off names in the calendar
+        run: node scripts/regression-calendar-vacation-name.mjs
       - name: Validate SOS after source preparation
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Smoke configured Render build and start without credentials or egress

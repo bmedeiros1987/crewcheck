@@ -87,6 +87,7 @@ jobs:
           node scripts/regression-financial-canonical-ui.cjs
           node scripts/regression-financial-fx-open-client.cjs
           node scripts/regression-financial-estimate-visible-ui.cjs after
+          FINANCIAL_ESTIMATE_THEME=dark node scripts/regression-financial-estimate-visible-ui.cjs after
       - uses: actions/upload-artifact@v4
         if: always()
         with:

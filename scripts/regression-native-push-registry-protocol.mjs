@@ -172,7 +172,7 @@ for(const overrides of [{admitRequest:()=>false},{isIdentityCurrent:undefined},{
 }
 const commonSource=fs.readFileSync(new URL('../server/v139/common.mjs',import.meta.url),'utf8');
 const commonAst=createRequire(import.meta.url)('@babel/parser').parse(commonSource,{sourceType:'module'});
-const commonFunctions=['secureCompare','safeEmail','verifyJwt','requestToken','requireExistingIdentity'].map(name=>{
+const commonFunctions=['secureCompare','safeEmail','verifyJwt','requestToken','hasMainSessionClaims','matchesSessionProfile','currentSessionProfile','requireExistingIdentity'].map(name=>{
  const n=commonAst.program.body.map(n=>n.type==='ExportNamedDeclaration'?n.declaration:n).find(n=>n?.type==='FunctionDeclaration'&&n.id.name===name);assert(n);return commonSource.slice(n.start,n.end);
 }).join('\n');
 function existingIdentityFixture({claims={},profilePatch={},clock=()=>Date.now(),failRead=false,changeAt=Infinity,keyUnavailable=false,changeDbAt=Infinity}={}){

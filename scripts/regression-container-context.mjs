@@ -24,7 +24,7 @@ const canaries = ['.env', '.env.production', 'client/.env.local', 'server/.env',
   'artifacts/report.json', 'scripts/artifacts/x.json', 'node_modules/leak/index.js', 'client/node_modules/leak.js', 'dist/index.html', 'scripts/dist/leak.js',
   'npm-debug.log', 'server/debug.log', 'test-results/x.json', 'docs/.env', 'docs/.crewcheck-runtime-patch.json', '.github/local.yml', 'android-wrapper/local.properties',
   'android-wrapper/app/google-services.json', 'android-wrapper/app/build/outputs/leak.apk', 'android-wrapper/.gradle/leak.bin', 'android-wrapper/keystore.properties.jks'];
-const required = ['package.json', 'package-lock.json', 'server.mjs', 'vite.config.ts', 'client/index.html', 'scripts/v139/apply.mjs', 'server/mysql-verified-tls.mjs',
+const required = ['package.json', 'package-lock.json', 'vendor/plist-buffer/package.json', 'vendor/plist-buffer/index.cjs', 'server.mjs', 'vite.config.ts', 'client/index.html', 'scripts/v139/apply.mjs', 'server/mysql-verified-tls.mjs',
   'server/certs/crewcheck-aiven-project-ca.pem', 'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java', 'android-wrapper/gradle.properties', 'docs/google-oauth-verification-kit-2026.md', '.env.example'];
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-context-'));

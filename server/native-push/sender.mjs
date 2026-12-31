@@ -4,7 +4,9 @@ export const NATIVE_SENDER_ENABLED = false;
 const FCM_SEND_URL = `https://fcm.googleapis.com/v1/projects/${NATIVE_PROJECT}/messages:send`;
 const MESSAGE_NAME_PREFIX = `projects/${NATIVE_PROJECT}/messages/`;
 const DEFINITE_REJECTIONS = new Set([400, 401, 403, 404]);
-const result = state => ({ enabled: state !== 'disabled', state, providerAccepted: state === 'accepted_unconfirmed', received: null });
+const result = state => ({ enabled: state !== 'disabled', state, providerAccepted: state === 'accepted_unconfirmed', received: null, ...(state === 'credentials_unavailable' ? { beforeSend: true } : {}) });
+const unregistered = body => body?.error?.code === 404 && Array.isArray(body.error.details)
+  && body.error.details.some(detail => detail?.['@type'] === 'type.googleapis.com/google.firebase.fcm.v1.FcmError' && detail.errorCode === 'UNREGISTERED');
 
 function validDelivery(delivery, id) {
   return delivery?.id === id && delivery.project === NATIVE_PROJECT && delivery.package === NATIVE_PACKAGE
@@ -81,7 +83,17 @@ export function createNativePushSender({ enabled = NATIVE_SENDER_ENABLED, withAu
               } }),
             });
           }, signal);
-          if (DEFINITE_REJECTIONS.has(response?.status)) return (outcome = result('rejected'));
+          if (DEFINITE_REJECTIONS.has(response?.status)) {
+            // Only an explicit FCM UNREGISTERED detail proves this token is
+            // dead. A generic 404 (wrong project/path) or 400 (bad payload)
+            // must not revoke an otherwise valid installation.
+            if (response.status === 404) {
+              let body;
+              try { body = await withinDeadline(() => response.json(),signal); } catch { /* definite HTTP rejection, unknown cause */ }
+              if (unregistered(body)) return (outcome = {...result('rejected'),tokenInvalid:true});
+            }
+            return (outcome = result('rejected'));
+          }
           if (response?.status === 200) {
             const body = await withinDeadline(() => response.json(), signal);
             const name = body?.name;

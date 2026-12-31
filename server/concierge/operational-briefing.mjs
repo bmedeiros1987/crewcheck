@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { buildCanonicalRosterEvents, normalizeRosterDays } from './generated/canonicalRoster.mjs';
+import { startInBrasiliaClock } from './generated/rosterClockBasis.mjs';
 import { publication, observePublication, readReview } from './generated/rosterPublicationReview.mjs';
 import { projectConciergeJourneyPrograms } from './journey-programs.mjs';
 import { evaluateCriticalWeatherDelivery } from '../weather/critical-observation.mjs';
@@ -120,7 +121,9 @@ export function buildOperationalBriefingPreview({ authority, roster, now, previo
     const first = selected[0];
     // Arrival/departure fallbacks remain visible as planned times, never as a
     // published presentation or confirmed end of duty.
-    const presentationConfirmed = first?.sourceConfidence === 'alta' && first.presentation !== first.departure;
+    const presentationConfirmed = first?.sourceConfidence === 'alta' && first.presentation !== first.departure
+      // A notice is scheduled from this instant, so the source clock must prove it.
+      && startInBrasiliaClock(first);
     const presentationAt = presentationConfirmed ? program.start.toISOString() : null;
     const duty = { journeyId: program.journeyId, eventIds: [...program.canonicalEventIds], presentationAt,
       plannedEndAt: program.end.toISOString(), endKind: program.endKind,

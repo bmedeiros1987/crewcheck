@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
-// Unmounted primitives only. No server route, scheduler or environment activation.
+// Enrollment and delivery primitives stay unmounted and OFF. Only the
+// deletion-only helper joins the existing canonical account erasure transaction.
 export const NATIVE_REGISTRY_ENABLED = false;
 export const NATIVE_PROJECT = 'api-project-627296893301';
 export const NATIVE_PACKAGE = 'com.crewcheck.app';
@@ -8,9 +9,7 @@ export const NATIVE_PACKAGE = 'com.crewcheck.app';
 // connection until a registry operation starts and never chooses a DB or key.
 // Only this module's fixed SQL is translated; canonical deletion receives the
 // original platform client on the same transaction, not another pool/connection.
-export function createNativeRegistryPlatformAdapter(platformDb) {
-  if (platformDb?.dialect !== 'mysql' || typeof platformDb.connect !== 'function') fail('NATIVE_PLATFORM_DB_REQUIRED',503);
-  const statements = new Set([
+const NATIVE_PLATFORM_STATEMENTS = new Set([
     'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES(?,?,NOW(3)) ON DUPLICATE KEY UPDATE state_key=state_key',
     'SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE',
     'UPDATE crewcheck_telegram_state SET payload=?,updated_at=NOW(3) WHERE state_key=?',
@@ -18,6 +17,18 @@ export function createNativeRegistryPlatformAdapter(platformDb) {
     'DELETE FROM crewcheck_telegram_state WHERE state_key=?',
     'SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',
   ]);
+// The platform bridge and the deletion-only borrowed transaction share the
+// exact same fixed statement set. SQL cannot be supplied by the request.
+async function queryPlatformNativeStatement(client,sql,params=[]) {
+  if(!NATIVE_PLATFORM_STATEMENTS.has(sql)||!Array.isArray(params))fail('NATIVE_PLATFORM_SQL_INVALID',503);
+  let count=0;const prepared=sql.replace(/\?/g,()=>'$'+(++count));
+  if(count!==params.length)fail('NATIVE_PLATFORM_SQL_INVALID',503);
+  const result=await client.query(prepared,params);
+  if(!result||!Array.isArray(result.rows))fail('NATIVE_PLATFORM_RESULT_INVALID',503);
+  return [result.rows];
+}
+export function createNativeRegistryPlatformAdapter(platformDb) {
+  if (platformDb?.dialect !== 'mysql' || typeof platformDb.connect !== 'function') fail('NATIVE_PLATFORM_DB_REQUIRED',503);
   const owned = new WeakMap();
   const registryDb = {async getConnection() {
     const client = await platformDb.connect();
@@ -30,12 +41,7 @@ export function createNativeRegistryPlatformAdapter(platformDb) {
       async beginTransaction(){live();if(state.active)fail('NATIVE_PLATFORM_TRANSACTION_INVALID',503);try{await client.query('BEGIN');state.active=true;}catch(error){state.mustDiscard=true;throw error;}},
       async query(sql,params=[]) {
         live();if(!state.active)fail('NATIVE_PLATFORM_TRANSACTION_REQUIRED',503);
-        if(!statements.has(sql)||!Array.isArray(params))fail('NATIVE_PLATFORM_SQL_INVALID',503);
-        let count=0;const prepared=sql.replace(/\?/g,()=>'$'+(++count));
-        if(count!==params.length)fail('NATIVE_PLATFORM_SQL_INVALID',503);
-        const result=await client.query(prepared,params);
-        if(!result||!Array.isArray(result.rows))fail('NATIVE_PLATFORM_RESULT_INVALID',503);
-        return [result.rows];
+        return queryPlatformNativeStatement(client,sql,params);
       },
       async commit(){live();if(!state.active)fail('NATIVE_PLATFORM_TRANSACTION_REQUIRED',503);await client.query('COMMIT');state.active=false;},
       async rollback(){live();try{await client.query('ROLLBACK');state.active=false;}catch(error){state.mustDiscard=true;throw error;}},
@@ -189,6 +195,18 @@ export async function withNativeDeliveryState(db, {identity, installationId, eve
     const result = await work({binding,job,allowCreate,readSourceState: key => readLockedState(connection,key),async save(value) {
       if (job === null && !allowCreate) fail('NATIVE_INVALID_DELIVERY_STATE',503);
       await write(connection,jobKey,value);
+    },async retireUnregisteredToken(token,now) {
+      // Called only with a positively identified provider UNREGISTERED outcome
+      // while the exact binding and token claim remain locked. Recheck the
+      // digest; no caller can retire a newly rotated or other owner's token.
+      if (!binding?.active || typeof token !== 'string' || digest(token) !== binding.tokenHash
+        || !Number.isSafeInteger(now) || !Number.isFinite(new Date(now).getTime())) fail('NATIVE_TOKEN_CLAIM_CHANGED');
+      await verifyActiveClaim(connection,bindingKey,binding);
+      await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[tokenKey(binding.tokenHash)]);
+      await write(connection,bindingKey,{...binding,revision:binding.revision+1,active:false,tokenHash:null,sealedToken:null,
+        updatedAt:new Date(now).toISOString()});
+      // No automatic reconsent or re-registration; fresh owner consent and
+      // an advanced generation are required by the existing mutation plan.
     },openToken(protection) {
       if (!binding?.active || typeof protection?.open !== 'function') fail('NATIVE_PROTECTION_REQUIRED',503);
       try {
@@ -255,38 +273,71 @@ export async function nativeRegistryHost() {
   return {enabled:NATIVE_REGISTRY_ENABLED,configured:false,registryConfirmed:false,received:null};
 }
 
-// Future integration must supply the existing canonical deletion implementation
-// on this SAME SQL connection. This helper is not mounted and replaces no current
-// account deletion behavior. It refuses to ACK if the canonical profile remains.
+// The caller owns BEGIN/COMMIT/ROLLBACK/release. Revalidate the immutable
+// account generation on the same already-open transaction before deleting
+// only that generation's native bindings, claims and delivery/dedup rows.
+// Registration, rotation, revoke and each delivery phase use this same first
+// lock; a stale worker cannot recreate a deleted generation's namespace.
+async function eraseNativeRegistryOnTransaction(connection,identity) {
+  identityChecked(identity);
+  await lockIdentity(connection,identity);
+  const prefix = bindingPrefix(identity);
+  const [rows] = await connection.query('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',[prefix+'%']);
+  const records = rows.map(row => {
+    const record = parse(row.payload);
+    if (!record || !id(record.installationId)) fail('NATIVE_REGISTRY_STATE_INVALID',503);
+    storedBindingChecked(record,{identity,installationId:record.installationId});
+    if (row.state_key !== nativeBindingKey(identity,record.installationId)) fail('NATIVE_REGISTRY_STATE_INVALID',503);
+    return {key:row.state_key,record};
+  });
+  const hashes = new Map();
+  for (const entry of records) {
+    if (!entry.record.active) continue; // validated tombstones have no token
+    const hash = entry.record.tokenHash;
+    if (hashes.has(hash)) fail('NATIVE_TOKEN_CLAIM_CHANGED');
+    hashes.set(hash,entry);
+  }
+  // Never create a claim placeholder during deletion, and never delete a
+  // different binding's (or another generation's) claim even if corrupted.
+  for (const hash of [...hashes.keys()].sort()) {
+    const entry = hashes.get(hash), key = tokenKey(hash);
+    const claim = await readLockedState(connection,key); claimChecked(claim);
+    if (!claim?.active || claim.bindingKey !== entry.key || claim.revision !== entry.record.revision)
+      fail('NATIVE_TOKEN_CLAIM_CHANGED');
+  }
+  const outbox = deliveryPrefix(identity);
+  const [deliveries] = await connection.query('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',[outbox+'%']);
+  for (const {state_key} of deliveries) {
+    if (typeof state_key !== 'string' || !state_key.startsWith(outbox)
+        || !/^[a-f0-9]{64}$/.test(state_key.slice(outbox.length))) fail('NATIVE_REGISTRY_STATE_INVALID',503);
+  }
+  for (const hash of [...hashes.keys()].sort()) await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[tokenKey(hash)]);
+  for (const {key} of records) await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[key]);
+  for (const {state_key} of deliveries) await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[state_key]);
+  return records.length;
+}
+
+// The platform account-deletion route already owns its MySQL transaction.
+// Borrow only that client; no connect, begin, commit, release, enrollment,
+// protection or delivery operation is exposed by this deletion-only adapter.
+// This erasure is not controlled by the native registration/sender OFF flags.
+export async function eraseNativeRegistryInPlatformTransaction(client,identity) {
+  if(typeof client?.query!=='function')fail('NATIVE_PLATFORM_CONNECTION_INVALID',503);
+  return eraseNativeRegistryOnTransaction({query:(sql,params)=>queryPlatformNativeStatement(client,sql,params)},identity);
+}
+
+// Test/standalone composition with an existing canonical SQL deletion callback.
+// It owns the whole transaction itself; never nest it in the platform route.
 export async function deleteNativeAccountWithRegistry(db, identity, deleteCanonicalAccount) {
   identityChecked(identity);
   if (typeof deleteCanonicalAccount !== 'function') fail('NATIVE_DELETION_CALLBACK_REQUIRED',503);
   const connection = await db.getConnection();
   try {
-    await connection.beginTransaction(); await lockIdentity(connection,identity);
-    const [rows] = await connection.query('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',[bindingPrefix(identity)+'%']);
-    const records = rows.map(row => {
-      const record = parse(row.payload);
-      if (!record) fail('NATIVE_REGISTRY_STATE_INVALID',503);
-      storedBindingChecked(record,{identity,installationId:record.installationId});
-      return {key:row.state_key,record};
-    });
-    for (const tokenHash of [...new Set(records.map(x=>x.record.tokenHash).filter(Boolean))].sort()) {
-      const key = tokenKey(tokenHash), claim = await lockState(connection,key); claimChecked(claim);
-      if (claim?.active && !records.some(x=>x.key===claim.bindingKey)) fail('NATIVE_TOKEN_CLAIM_CHANGED');
-      await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[key]);
-    }
-    for (const {key} of records) await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[key]);
-    const outbox = deliveryPrefix(identity);
-    const [deliveries] = await connection.query('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',[outbox+'%']);
-    for (const {state_key} of deliveries) {
-      if (typeof state_key !== 'string' || !state_key.startsWith(outbox)
-        || !/^[a-f0-9]{64}$/.test(state_key.slice(outbox.length))) fail('NATIVE_REGISTRY_STATE_INVALID',503);
-      await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[state_key]);
-    }
+    await connection.beginTransaction();
+    const registryDeleted=await eraseNativeRegistryOnTransaction(connection,identity);
     await deleteCanonicalAccount(connection);
     const [remaining] = await connection.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=? FOR UPDATE',[identity.email]);
     if (remaining.length) fail('NATIVE_ACCOUNT_DELETION_NOT_CONFIRMED',503);
-    await connection.commit(); return {registryDeleted:records.length,registryConfirmed:true,received:null};
+    await connection.commit(); return {registryDeleted,registryConfirmed:true,received:null};
   } catch(error) { await connection.rollback(); throw error; } finally { connection.release(); }
 }

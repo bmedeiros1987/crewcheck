@@ -73,7 +73,7 @@ next = replaceOnce(
 next = replaceOnce(
   next,
   `    const [lockedProfiles] = await connection.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const [lockedAccounts] = await connection.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    if (!lockedProfiles[0] && !lockedAccounts[0]) {\n      await connection.rollback();\n      return sendJson(res, 200, generic);\n    }`,
-  `    const [lockedProfiles] = await connection.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const [lockedAccounts] = await connection.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    if (!lockedProfiles[0] && !lockedAccounts[0] && !legacyBridgeEligible) {\n      await connection.rollback();\n      return sendJson(res, 200, generic);\n    }`,
+  `    const [lockedProfiles] = await connection.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const [lockedAccounts] = await connection.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const lockedLegacyEligible = !lockedProfiles[0] && !lockedAccounts[0] && !isAdminEmail(email) && await legacyIdentityExists(connection, email);\n    if (!lockedProfiles[0] && !lockedAccounts[0] && !lockedLegacyEligible) {\n      await connection.rollback();\n      return sendJson(res, 200, generic);\n    }`,
   'requestReset transactional identity gate',
 );
 
@@ -81,7 +81,7 @@ next = replaceOnce(
 next = replaceOnce(
   next,
   `    const [lockedProfiles] = await connection.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const [lockedAccounts] = await connection.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    if (!lockedProfiles[0] && !lockedAccounts[0]) {\n      await connection.rollback();\n      return sendJson(res, 400, { ok: false, message: 'Código inválido ou expirado. Solicite outro.' });\n    }`,
-  `    const [lockedProfiles] = await connection.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const [lockedAccounts] = await connection.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const legacyBridgeEligible = !lockedProfiles[0] && !lockedAccounts[0] && await legacyIdentityExists(db, email);\n    if (!lockedProfiles[0] && !lockedAccounts[0] && !legacyBridgeEligible) {\n      await connection.rollback();\n      return sendJson(res, 400, { ok: false, message: 'Código inválido ou expirado. Solicite outro.' });\n    }`,
+  `    const [lockedProfiles] = await connection.query('SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const [lockedAccounts] = await connection.query('SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE', [email]);\n    const legacyBridgeEligible = !lockedProfiles[0] && !lockedAccounts[0] && await legacyIdentityExists(connection, email);\n    if (!lockedProfiles[0] && !lockedAccounts[0] && !legacyBridgeEligible) {\n      await connection.rollback();\n      return sendJson(res, 400, { ok: false, message: 'Código inválido ou expirado. Solicite outro.' });\n    }`,
   'resetPassword transactional identity gate',
 );
 

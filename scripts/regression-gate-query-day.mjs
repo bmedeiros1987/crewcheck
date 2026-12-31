@@ -1,3 +1,4 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
 import {loadRadarReadAdmission} from './fixtures/load-radar-read-admission.mjs';
 // Actual client request + actual server race/handler; all transports fictional.
 import assert from 'node:assert/strict';
@@ -41,6 +42,7 @@ const server=vm.createContext({...policy,...radarEvidence,buildCanonicalRosterEv
  conciergeApplyRadar:()=>{},conciergeSaveSnapshotAsync:async()=>{exports++;},sendJson:(_r,_s,data)=>data});
 const before=process.argv.includes('--before');
 
+  installSyntheticRadarConciergeFence(server);
 vm.runInContext(functions(before?'/tmp/crewcheck-gate-cost-before-server.mjs':'server.mjs',['runRadarRace','handleRadar']),server);
 const request=(extra={})=>new URL('https://fixture.invalid/api/radar-flight?'+new URLSearchParams({flight:'LA100',origin:'GRU',destination:'REC',departureDate:date,scheduledDepartureUtc:identity.scheduledDepartureUtc,...extra}));
 now=Date.parse('2032-10-14T02:59:59Z');
@@ -51,7 +53,7 @@ now+=1000;const allowed=await server.handleRadar({}, {}, request());assert(serve
 serverCalls=0;exports=0;now=Date.parse('2032-10-14T12:00:00Z');const waiting=[];
 for(const name of ['providerFlightAware','providerCustom','providerAviationstack','providerAirLabs','providerAeroDataBox']) server[name]=()=>{serverCalls++;return new Promise(resolve=>waiting.push(resolve));};
 const late=server.handleRadar({}, {}, request());
-for(let i=0;i<8;i++)await Promise.resolve();assert(waiting.length>0);
+for(let i=0;i<100&&!waiting.length;i++)await Promise.resolve();assert(waiting.length>0);
 now=Date.parse('2032-10-15T03:00:00Z');waiting.forEach(resolve=>resolve({ok:true,gate:'late-46'}));
 assert.equal((await late).queryReason,'response-context-expired');assert.equal(exports,0);
 serverCalls=0;await server.runRadarRace({raw:'LA100',gateQueryEvidence:null,ciriumRadarOptions:{enabled:true}},'GRU','REC');assert.equal(serverCalls,0,'missing evidence cannot reach Cirium injection');

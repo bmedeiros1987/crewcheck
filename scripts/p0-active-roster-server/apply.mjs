@@ -20,7 +20,7 @@ if (!source.includes(marker)) {
 
   const beginAnchor = "    await client.query('BEGIN');\n    await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);";
   if (!save.includes(beginAnchor)) throw new Error('[p0-active-roster-server] transação de ativação não localizada.');
-  save = save.replace(beginAnchor, `    await client.query('BEGIN');\n    ${marker}\n    // Serializa importações concorrentes da mesma conta antes de trocar a escala ativa.\n    await client.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);\n    await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);`);
+  save = save.replace(beginAnchor, `    await client.query('BEGIN');\n    ${marker}\n    // Serializa importações concorrentes da mesma conta antes de trocar a escala ativa.\n    const lockedProfile = await client.query('SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);\n    if (!context.profile?.public_id || String(lockedProfile.rows[0]?.public_id || '') !== String(context.profile.public_id)) throw revokedPlatformSession();\n    await client.query('UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1', [context.identity.email]);`);
 
   const commitAnchor = "    await client.query('COMMIT');\n    return { saved: saved.rows[0], full: full.rows[0] };";
   if (!save.includes(commitAnchor)) throw new Error('[p0-active-roster-server] commit da escala não localizado.');
@@ -32,8 +32,9 @@ if (!source.includes(marker)) {
 // Os dois endpoints de leitura precisam expor a mesma identidade estável e o mesmo snapshot.
 {
   const block = functionBlock(source, 'async function handleRosterActive(', '\nasync function handleStays(');
-  const canonicalHandler = `async function handleRosterActive(req, res) {\n  const context = await requireMain(req, res);\n  if (!context) return;\n  const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1', [context.identity.email]);\n  const row = result.rows[0] || null;\n  return sendJson(res, 200, {\n    ok: true,\n    roster: rosterSummary(row),\n    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,\n    databasePrimary: true,\n  });\n}\n`;
-  if (!block.value.includes('roster: rosterSummary(row)') || !block.value.includes('data: row ?')) {
+  const canonicalHandler = `async function handleRosterActive(req, res) {\n  const context = await requireMain(req, res);\n  if (!context) return;\n  const row = await activeRosterForSession(context);\n  return sendJson(res, 200, {\n    ok: true,\n    roster: rosterSummary(row),\n    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,\n    databasePrimary: true,\n  });\n}\n`;
+  if (!source.includes('async function activeRosterForSession(context)')) throw new Error('[p0-active-roster-server] fence de geração da escala ativa ausente.');
+  if (!block.value.includes('await activeRosterForSession(context)') || !block.value.includes('roster: rosterSummary(row)') || !block.value.includes('data: row ?')) {
     source = `${source.slice(0, block.start)}${canonicalHandler}${source.slice(block.end)}`;
   }
 }

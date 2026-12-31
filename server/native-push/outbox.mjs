@@ -4,6 +4,8 @@ import { isNativeGateEvent, validNativeGateSource, verifyNativeGateEvent } from 
 
 export const NATIVE_DELIVERY_QUEUE_ENABLED = false;
 const BINDING_FIELDS = ['revision', 'consentRevision', 'generation', 'tokenRevision'];
+const PRE_SEND_RETRY_DELAY_MS = 30_000;
+const MAX_PRE_SEND_FAILURES = 3;
 const TERMINAL_RESULTS = new Set(['accepted_unconfirmed', 'rejected', 'expired']);
 const JOB_STATES = new Set(['queued', 'dispatching', 'cancelled', 'uncertain', ...TERMINAL_RESULTS]);
 const queueError = (code, status) => Object.assign(new Error(code), {code, status});
@@ -25,6 +27,8 @@ function checkJob(job) {
     || (job.gateSource !== undefined && (!validNativeGateSource(job.gateSource?.gateSourceKey)
       || !Number.isSafeInteger(job.gateSource.observedAt) || job.gateSource.observedAt <= 0
       || typeof job.gateSource.revision !== 'string' || !/^[a-f0-9]{64}$/.test(job.gateSource.revision)))
+    || (job.preSendFailures !== undefined && (!Number.isSafeInteger(job.preSendFailures) || job.preSendFailures < 1 || job.preSendFailures > MAX_PRE_SEND_FAILURES))
+    || (job.retryAt !== undefined && (!Number.isSafeInteger(job.retryAt) || job.retryAt < job.scheduledAt || job.retryAt > job.expiresAt || !job.preSendFailures))
     || (job.claimId !== null && !validNativeDeliveryId(job.claimId))
     || (job.state === 'queued' && job.claimId !== null)
     || (job.state === 'dispatching' && job.claimId === null)) throw queueError('NATIVE_INVALID_DELIVERY_STATE',503);
@@ -114,7 +118,7 @@ export function createNativeDeliveryQueue({enabled = NATIVE_DELIVERY_QUEUE_ENABL
           if (job?.id !== id || job.state !== 'queued') return null;
           const time = now();
           if (job.expiresAt <= time) { await save({...job,state:'expired'}); return null; }
-          if (job.scheduledAt > time) return null;
+          if (job.scheduledAt > time || (job.retryAt !== undefined && job.retryAt > time)) return null;
           if (!bindingMatches(binding,job)) { await save({...job,state:'cancelled'}); return null; }
           if (job.gateSource || isNativeGateEvent(scope.eventKey)) {
             const status = await dispatchGateStatus(readSourceState, scope, job);
@@ -130,7 +134,7 @@ export function createNativeDeliveryQueue({enabled = NATIVE_DELIVERY_QUEUE_ENABL
 
         // Reacquire authority after the durable claim. The bounded sender runs
         // under the locks so a competing revoke/rotation cannot overtake it.
-        await withNativeDeliveryState(db,scope,async ({binding,job,readSourceState,save,openToken}) => {
+        await withNativeDeliveryState(db,scope,async ({binding,job,readSourceState,save,openToken,retireUnregisteredToken}) => {
           checkJob(job);
           if (job?.id !== id || job.state !== 'dispatching' || job.claimId !== claimId) return;
           const time = now();
@@ -153,9 +157,23 @@ export function createNativeDeliveryQueue({enabled = NATIVE_DELIVERY_QUEUE_ENABL
             outcome = await attempt({id,project:NATIVE_PROJECT,package:NATIVE_PACKAGE,token,
               scheduledAt:job.scheduledAt,expiresAt:job.expiresAt});
           } catch { /* The state remains ineligible when the provider outcome is unknown. */ }
+          // Credentials unavailable before any provider request is distinct
+          // from an ambiguous send. Retry only this explicit zero-send state,
+          // with finite backoff and TTL; never retry unknown/provider rejection.
+          if (outcome?.state === 'credentials_unavailable' && outcome.beforeSend === true
+            && outcome.received === null && outcome.providerAccepted === false) {
+            const preSendFailures = (job.preSendFailures || 0) + 1;
+            const time = now();
+            if (time >= job.expiresAt) await save({...job,state:'expired',preSendFailures});
+            else if (preSendFailures >= MAX_PRE_SEND_FAILURES) await save({...job,state:'rejected',preSendFailures});
+            else await save({...job,state:'queued',claimId:null,preSendFailures,
+              retryAt:Math.min(time+PRE_SEND_RETRY_DELAY_MS,job.expiresAt)});
+            return;
+          }
           const confirmedOutcome = outcome?.received === null && TERMINAL_RESULTS.has(outcome.state)
             && outcome.providerAccepted === (outcome.state === 'accepted_unconfirmed');
           const state = confirmedOutcome ? outcome.state : 'uncertain';
+          if (state === 'rejected' && outcome.tokenInvalid === true) await retireUnregisteredToken(token,now());
           await save({...job,state});
         });
       };

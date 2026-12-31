@@ -86,7 +86,7 @@ html .cz-app .cc-roster-card-heading>svg { color:var(--cc-roster-accent); }
 .cc-roster-view-toolbar button:focus-visible{outline:3px solid #3399bd;outline-offset:3px}
 .cc-roster-view-toolbar button:disabled{opacity:.6;cursor:default}
 /* Enlarged labels choose as many whole controls as fit the dialog, not the viewport. */
-html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-options-dialog .cc-roster-layout-buttons{grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(4.25rem * var(--cc-text-scale,1))),1fr))!important}
+html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-options-dialog .cc-roster-layout-buttons{grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(8rem * var(--cc-text-scale,1))),1fr))!important}
 .cc-roster-direct-period{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.cc-roster-direct-period>button{flex-direction:column;width:auto!important;min-width:48px!important;gap:4px;padding-inline:3px}
 .cc-roster-direct-date{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.cc-roster-direct-date input{min-height:48px;min-width:0;max-width:100%;font:inherit}
 html[data-crew-theme=light] .cc-roster-view-toolbar{background:#f5f8fb;color:#18334a;border-color:#a8bed0}
@@ -117,7 +117,7 @@ html[data-crew-theme=light] .cc-roster-options-dialog,html[data-crew-theme=light
 html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-top-controls.cc-roster-compact-actions{display:flex!important;align-items:flex-start!important;flex-wrap:wrap!important;gap:8px!important}
 html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-compact-actions>.cc-roster-options-trigger{width:auto!important;min-width:48px!important;min-height:48px!important;flex:0 0 auto!important}
 /* Preserve the roster heading at enlarged text; the generic shell used nowrap/low-contrast ink. */
-html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc139-head{min-width:0!important;width:calc(100% - 54px)!important;max-width:100%!important;box-sizing:border-box}
+html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc139-head{min-width:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box}
 html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc139-head h1{white-space:normal!important;overflow-wrap:anywhere!important;max-width:100%!important;height:auto!important;max-height:none!important;overflow:visible!important}
 html[data-crew-theme=dark] body #root .cz-app[data-version] .cc-roster-premium-v1397 :is(.cc139-head h1,.cc-roster-options-trigger){color:#edf4fb!important}
 html[data-crew-theme=dark] body #root .cz-app[data-version] .cc-roster-premium-v1397 :is(.cc139-head p,.cc-roster-period-count){color:#c8d6e3!important;opacity:1!important}

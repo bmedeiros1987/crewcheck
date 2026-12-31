@@ -1,6 +1,8 @@
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue } from './financialIntervalEvidence';
 import { financialJourneyGroupKey } from './financialJourneyGrouping';
-import { rosterOperationalIso } from './compensationPolicy';
+import { mealWindowOccurrences, rosterOperationalIso } from './compensationPolicy';
+import { resolveCrewFunction, readStoredProfileFunction, inferCrewRole } from './actRules';
+import type { CrewRoster } from './pdfParser';
 import { roundCurrencyAmount } from './financialAmounts';
 import { financialActAt, type FinancialActSnapshot } from './financialActApplicability';
 import {financialPresetScope} from './payrollProjectionPeriods';
@@ -53,9 +55,11 @@ export function resolveSharedAllowanceSlot(args: {
   const role=selection?.state==='applicable'?selection.event.role:defaultProfile!.role;
   const reference = resolveLatamAllowanceReference({ role, category: args.category, slot: args.slot, date: args.date });
   if (reference.amountMinor === null || !reference.calculableReference) return pending(reference.reason, reference);
-  return { kind: reference.state === 'resolved_enterprise_reference' ? 'forecast' : 'reference',
+  // International rows come from the ACT table in the currency of the place. They are
+  // forecast like the national ones, so each currency gets its own total, marked as an estimate.
+  return { kind: reference.state === 'resolved_enterprise_reference' || args.category !== 'domestic' ? 'forecast' : 'reference',
     value: reference.amountMinor / 100, currency: reference.currency, source: (defaultProfile?'system_default:':'')+(reference.sourceKind || 'pending'),
-    version: reference.version + ':' + role+(defaultProfile?':system-default-TAM-cabin':''), reason: (defaultProfile?'Padrão de cálculo LATAM Brasil/comissários; vínculo individual não confirmado. ':'')+reference.reason, reference };
+    version: reference.version + ':' + role+(defaultProfile?':system-default-TAM-'+role:''), reason: (defaultProfile?'Padrão de cálculo LATAM Brasil/'+(role==='pilot'?'pilotos':'comissários')+'; vínculo individual não confirmado. ':'')+reference.reason, reference };
 }
 
 /** Reference-only subtotal. Never substitute this for an enterprise forecast total. */
@@ -109,7 +113,7 @@ export function resolveLatamCabinAllowanceJourney<T extends { rateKey: string | 
   const preset=selection?.state==='missing'&&context.history?.events.length===0&&args.roster?financialPresetScope(args.roster,context):null;
   const defaultProfile=preset?.basis==='system_default'&&preset.allowsMonth(args.date.slice(0,7))?preset:null;
   if (selection?.state !== 'applicable'&&!defaultProfile) return pending('contexto financeiro LATAM não confirmado para esta conta/data.');
-  if (selection?.state==='applicable'&&selection.event.role !== 'cabin') return geography; // No extrapolation to pilots/other regimes.
+  if ((selection?.state==='applicable'?selection.event.role:defaultProfile?.role) !== 'cabin') return geography; // No extrapolation to pilots/other regimes.
   const base = String(args.base || '').trim().toUpperCase();
   if (args.classify(base, base, {}).rateKey !== 'domestic') return pending('base nacional não comprovada.');
   const start = (event: any) => Date.parse(event.canonical?.startDateTime || '');
@@ -202,6 +206,65 @@ export function resolveLatamCabinAllowanceJourney<T extends { rateKey: string | 
     return { ...domestic, reason: source + 'Bate-volta na mesma jornada/data BRT, com retorno à base e sem pernoite comprovado; categoria nacional para esta previsão.' };
   }
   return pending('pernoite internacional não comprovado; mudança de dia, hotel ou intervalo inferido não bastam.');
+}
+
+/** The operational criterion is independent of tariff/ACT eligibility. Use the
+ * existing positive LATAM cabin publication scope, with pilot/profile vetoes;
+ * a missing/expired declaration cannot make an owned rate revive the old rule. */
+export function latamCabinBreakfastStartOnly(args: {
+  roster: { airline?: string; rank?: string; base?: string }; date: string; context: FinancialActSnapshot;
+  classify: (origin: string, destination: string, overrides: any) => { rateKey: string | null };
+}): boolean {
+  const { roster, context, date } = args;
+  if (!validAllowanceDay(date) || !['LA','TAM','LATAM'].includes(String(roster.airline || '').trim().toUpperCase())) return false;
+  const base = String(roster.base || '').trim().toUpperCase();
+  if (!base || args.classify(base, base, {}).rateKey !== 'domestic') return false;
+  const publication = resolveCrewFunction(roster.rank);
+  if (publication.role !== 'cabin' || publication.confidence !== 'alta'
+    || resolveCrewFunction(readStoredProfileFunction()).role === 'pilot'
+    || inferCrewRole(roster as CrewRoster).role === 'pilot') return false;
+  if (!context.ownerId || !context.session || !context.isCurrent()) return false;
+  const selection = context.history && context.ownerId === context.history.ownerId && context.isCurrent()
+    ? financialActAt(context.history,date) : null;
+  return !(selection?.event?.active && selection.event.role === 'pilot');
+}
+
+/** A journey's APZ proves a duty boundary, not the beginning of its multi-day
+ * pairing. The prepared official Roster Report reader preserves a literal
+ * `LA1234/DDMMYY/ EQUIPMENT-P` across offsets; AIMS/ticket fallback is commonly
+ * just a flight number. Do not manufacture an identity from that fallback. */
+export function latamCabinBreakfastKeyStart(args: { event: any; start: Date; kind: 'flight' | 'reserve' }): 'outside_window' | 'start' | 'continuation' | 'unknown' {
+  const { event, start, kind } = args;
+  const iso = rosterOperationalIso(start);
+  if (!iso || !mealWindowOccurrences(start,start,'breakfast','roster_brt').length) return 'outside_window';
+  const canon=event.canonical, day=canon?.publishedDay || event.day || {};
+  if (canon?.showPresentation === false || canon?.journeyBoundary === null) return 'continuation';
+  const evidence=day.publishedClockEvidence || day;
+  // Normalization keeps multiple source records; its chosen label cannot mint
+  // pairing certainty when they disagree or were merged from unknown sources.
+  if ((evidence.records || [evidence]).length !== 1) return 'unknown';
+  const code=String(day.pairingCode || '').trim().toUpperCase();
+  if (event.day?.pairingCode && String(event.day.pairingCode).trim().toUpperCase() !== code) return 'unknown';
+  const match=/^(LA\d{3,4}|ASB|RES|RESERVA|RSV)[-/](\d{2})(\d{2})(\d{2})\/\s*([A-Z0-9][A-Z0-9-]{0,40})$/.exec(code);
+  if (!match) return 'unknown';
+  const [, initialFlight, dd, mm, yy]=match, keyDate=`20${yy}-${mm}-${dd}`;
+  if (!validAllowanceDay(keyDate)) return 'unknown';
+  if (kind==='flight' ? !initialFlight.startsWith('LA') : !/^(ASB|RES|RESERVA|RSV)$/.test(initialFlight)) return 'unknown';
+  if (keyDate < iso) return 'continuation';
+  if (keyDate !== iso || /^\s*<==/.test(String(day.rawText || ''))) return 'unknown';
+  if (canon?.showPresentation !== true || !canon.journeyBoundary) return 'unknown';
+  if (kind==='flight') {
+    const flight=String(event.flightNumber || canon.leg?.flightNumber || '').trim().toUpperCase();
+    if (canon.kind==='flight' && Number.isInteger(canon.legIndex) && canon.legIndex>0
+      && String(day.legs?.[0]?.flightNumber || '').trim().toUpperCase()===initialFlight
+      && String(day.legs?.[canon.legIndex]?.flightNumber || '').trim().toUpperCase()===flight) return 'continuation';
+    if (canon.kind !== 'flight' || canon.legIndex !== 0 || flight !== initialFlight) return 'unknown';
+    if (day.legs?.length && String(day.legs[0]?.flightNumber || '').trim().toUpperCase() !== initialFlight) return 'unknown';
+    const leg=evidence.legs?.[0] || canon.leg;
+    const explicitLegReport=/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\(\+\d+\))?$/.test(String(leg?.presentationTime || '')) && leg.presentationTime !== leg.departureTime;
+    if (evidence.dutyReportSource!=='published' && !explicitLegReport) return 'unknown';
+  } else if (canon.kind !== 'duty' || !/^(ASB|RES|RESERVA|RSV)$/.test(String(day.type || '').trim().toUpperCase()) || evidence.dutyReportSource!=='published') return 'unknown';
+  return 'start';
 }
 
 /** Observed company statement + user confirmation, not a universal duty rule.

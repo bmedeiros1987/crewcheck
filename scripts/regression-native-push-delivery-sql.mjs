@@ -4,7 +4,7 @@ import mysql from 'mysql2/promise';
 import { createNativeDeliveryQueue } from '../server/native-push/outbox.mjs';
 import { nativeGateEvent } from '../server/native-push/gate-source.mjs';
 import { createNativePushSender } from '../server/native-push/sender.mjs';
-import { createNativeRegistryPlatformAdapter, deleteNativeAccountWithRegistry, mutateNativeInstallation, NATIVE_PACKAGE, NATIVE_PROJECT } from '../server/native-push/registry.mjs';
+import { createNativeRegistryPlatformAdapter, deleteNativeAccountWithRegistry, eraseNativeRegistryInPlatformTransaction, nativeBindingKey, mutateNativeInstallation, readNativeInstallation, NATIVE_PACKAGE, NATIVE_PROJECT } from '../server/native-push/registry.mjs';
 import { mysqlAdapter } from '../server/mysql-platform-adapter.mjs';
 
 const fixtureUrl = process.env.NATIVE_PUSH_TEST_MYSQL_URL;
@@ -174,6 +174,179 @@ try {
   await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[erased.identity.email,'delivery-owner-recreated']);
   await assert.rejects(queue.authorityFor(erased)(erasedJob.id,noSend),{code:'NATIVE_SESSION_REVOKED'});
   assert.equal(unexpected,0,'no rejected, stale or already claimed job reached the callback');
+
+  // Production-route composition borrows the existing canonical transaction;
+  // the registry must not acquire a second connection or commit the erasure.
+  const routeErase = await register('account-route-erase');
+  const routeJob = await queue.enqueue(routeErase,timing);
+  const routeBinding=nativeBindingKey(routeErase.identity,routeErase.installationId);
+  const routeTokenKey='crewcheck-native-push:token:'+crypto.createHash('sha256').update(token('account-route-erase')).digest('hex');
+  const routePrefix='crewcheck-native-push:outbox:'+crypto.createHash('sha256').update(routeErase.identity.ownerId).digest('hex')+':';
+  const platformDb=mysqlAdapter(pool);
+  const routeState=async client=> {
+    const result=await client.query('SELECT state_key FROM crewcheck_telegram_state WHERE state_key IN ($1,$2) OR state_key LIKE $3 ORDER BY state_key',[routeBinding,routeTokenKey,routePrefix+'%']);
+    return result.rows.map(row=>row.state_key);
+  };
+  const beforeRouteState=await routeState(platformDb);
+  assert.equal(beforeRouteState.length,3);
+  const ownClaim=(await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[routeTokenKey]))[0][0].payload;
+  const peerBinding=nativeBindingKey(left.identity,left.installationId);
+  const mutateClaim=payload=>pool.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',[JSON.stringify(payload),routeTokenKey]);
+  for (const corruption of [
+    {schema:1,bindingKey:peerBinding,active:true,revision:1},
+    {schema:1,bindingKey:routeBinding,active:true,revision:2},
+    {schema:1,bindingKey:routeBinding,active:false,revision:1},
+  ]) {
+    await mutateClaim(corruption);
+    const connection=await platformDb.connect();
+    try {
+      await connection.query('BEGIN');
+      await assert.rejects(eraseNativeRegistryInPlatformTransaction(connection,routeErase.identity),{code:'NATIVE_TOKEN_CLAIM_CHANGED'});
+      assert.deepEqual(await routeState(connection),beforeRouteState,'foreign/stale claim protects all rows');
+      await connection.query('ROLLBACK');
+    } finally {connection.release();}
+    await pool.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',[ownClaim,routeTokenKey]);
+  }
+  const originalBinding=(await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[routeBinding]))[0][0].payload;
+  const malformedBinding=routeBinding.replace(/[a-f0-9]{64}$/,'0'.repeat(64));
+  assert.notEqual(malformedBinding,routeBinding);
+  await pool.query('INSERT INTO crewcheck_telegram_state(state_key,payload,updated_at) VALUES(?,?,NOW(3))',[malformedBinding,originalBinding]);
+  const malformedConnection=await platformDb.connect();
+  try {
+    await malformedConnection.query('BEGIN');
+    await assert.rejects(eraseNativeRegistryInPlatformTransaction(malformedConnection,routeErase.identity),{code:'NATIVE_REGISTRY_STATE_INVALID'});
+    assert.deepEqual(await routeState(malformedConnection),beforeRouteState);
+    await malformedConnection.query('ROLLBACK');
+  } finally {malformedConnection.release();}
+  await pool.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[malformedBinding]);
+  // Simulate later canonical SQL failure: no registry COMMIT/independent lock.
+  let transaction=await platformDb.connect();
+  try {
+    await transaction.query('BEGIN');
+    await transaction.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE',[routeErase.identity.email]);
+    assert.equal(await eraseNativeRegistryInPlatformTransaction(transaction,routeErase.identity),1);
+    assert.deepEqual(await routeState(transaction),[]);
+    await transaction.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[routeErase.identity.email]);
+    await transaction.query('ROLLBACK');
+  } finally {transaction.release();}
+  assert.deepEqual(await routeState(platformDb),beforeRouteState);
+  assert.equal((await queue.enqueue(routeErase,timing)).id,routeJob.id,'rollback restores native queue and canonical profile');
+  assert.equal((await readNativeInstallation(registryDb,routeErase.identity,routeErase.installationId)).active,true);
+  // Competing native register/revoke/read/enqueue/dispatch admitted before
+  // deletion waits on the same profile lock, then cannot recreate old state.
+  transaction=await platformDb.connect();
+  let pending;
+  try {
+    await transaction.query('BEGIN');
+    await transaction.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE',[routeErase.identity.email]);
+    assert.equal(await eraseNativeRegistryInPlatformTransaction(transaction,routeErase.identity),1);
+    let entrants=0,notify;
+    const entered=new Promise(resolve=>{notify=resolve;});
+    const observe={async getConnection(){
+      const c=await registryDb.getConnection();
+      return {...c,query(sql,params){
+        const result=c.query(sql,params);
+        if(sql.startsWith('SELECT public_id FROM crewcheck_platform_profiles') && ++entrants===5)notify();
+        return result;
+      }};
+    }};
+    const observedQueue=createNativeDeliveryQueue({...settings,db:observe});
+    const staleRegister=()=>mutateNativeInstallation(observe,{identity:routeErase.identity,installationId:routeErase.installationId,
+      mutationId:'late-register-fixture',project:NATIVE_PROJECT,package:NATIVE_PACKAGE,action:'register',generation:2,tokenRevision:1,
+      expectedRevision:1,expectedConsentRevision:1,consent:true,token:token('account-route-erase')},{protection,now:NOW});
+    pending=Promise.allSettled([staleRegister(),edit(routeErase,'revoke',observe),readNativeInstallation(observe,routeErase.identity,routeErase.installationId),
+      observedQueue.enqueue(routeErase,timing),observedQueue.authorityFor(routeErase)(routeJob.id,noSend)]);
+    await Promise.race([entered,pending.then(()=>{throw Error('competing native operations did not reach profile lock');})]);
+    assert.equal(await Promise.race([pending.then(()=>false),new Promise(resolve=>setTimeout(()=>resolve(true),40))]),true);
+    await transaction.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[routeErase.identity.email]);
+    await transaction.query('COMMIT');
+  } catch(error) { await transaction.query('ROLLBACK');throw error; }
+  finally {transaction.release();}
+  const settled=await pending;
+  assert(settled.every(item=>item.status==='rejected'&&item.reason.code==='NATIVE_SESSION_REVOKED'));
+  assert.deepEqual(await routeState(platformDb),[]);
+  const successor={ownerId:'delivery-owner-route-successor',email:routeErase.identity.email};
+  await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[successor.email,successor.ownerId]);
+  await assert.rejects(readNativeInstallation(registryDb,routeErase.identity,routeErase.installationId),{code:'NATIVE_SESSION_REVOKED'});
+  await assert.rejects(queue.authorityFor(routeErase)(routeJob.id,noSend),{code:'NATIVE_SESSION_REVOKED'});
+  const successorScope={...routeErase,identity:successor};
+  await mutateNativeInstallation(registryDb,{identity:successor,installationId:routeErase.installationId,mutationId:'successor-register-fixture',
+      project:NATIVE_PROJECT,package:NATIVE_PACKAGE,action:'register',generation:1,tokenRevision:1,expectedRevision:0,
+      expectedConsentRevision:0,consent:true,token:token('account-route-erase')},{protection,now:NOW});
+  assert.equal((await readNativeInstallation(registryDb,successor,routeErase.installationId)).active,true);
+  assert.notEqual((await queue.enqueue(successorScope,timing)).id,routeJob.id,'same email successor receives independent dedupe namespace');
+  assert.equal((await queue.enqueue(left,timing)).id,crossAccount[0].id,'peer queue untouched');
+  assert.equal(unexpected,0);
+  const oldClient=await platformDb.connect();
+  try {
+    await oldClient.query('BEGIN');
+    await assert.rejects(eraseNativeRegistryInPlatformTransaction(oldClient,routeErase.identity),{code:'NATIVE_SESSION_REVOKED'});
+    await oldClient.query('ROLLBACK');
+  } finally {oldClient.release();}
+  assert.equal((await readNativeInstallation(registryDb,successor,routeErase.installationId)).active,true);
+  // Inverse race: a started dispatch owns the lock until its bounded
+  // synthetic callback finishes. Erasure waits and then removes the result;
+  // it does not assert a cancellation of an already accepted provider call.
+  const inverse=await register('route-erase-after-dispatch');
+  const inverseJob=await queue.enqueue(inverse,timing);
+  let notifyTransport,releaseInverse,notifyErase;
+  const atTransport=new Promise(resolve=>{notifyTransport=resolve;});
+  const inverseHold=new Promise(resolve=>{releaseInverse=resolve;});
+  const atEraseLock=new Promise(resolve=>{notifyErase=resolve;});
+  const inFlight=sender(queue,inverse,async()=>{notifyTransport();await inverseHold;})(inverseJob.id);
+  await Promise.race([atTransport,inFlight.then(()=>{throw Error('fixture did not reach bounded simulated dispatch');})]);
+  const inverseErase=(async()=>{
+    const conn=await platformDb.connect();
+    try {
+      await conn.query('BEGIN');
+      const lock=conn.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE',[inverse.identity.email]);
+      notifyErase();
+      await lock;
+      assert.equal(await eraseNativeRegistryInPlatformTransaction(conn,inverse.identity),1);
+      await conn.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[inverse.identity.email]);
+      await conn.query('COMMIT');
+    } catch(error) {await conn.query('ROLLBACK');throw error;}
+    finally {conn.release();}
+  })();
+  try {
+    await Promise.race([atEraseLock,inverseErase.then(()=>{throw Error('fixture did not reach generation lock');})]);
+    assert.equal(await Promise.race([inverseErase.then(()=>false),new Promise(resolve=>setTimeout(()=>resolve(true),40))]),true);
+  } finally {releaseInverse();}
+  assert.equal((await inFlight).state,'accepted_unconfirmed');
+  await inverseErase;
+  await assert.rejects(queue.enqueue(inverse,timing),{code:'NATIVE_SESSION_REVOKED'});
+  console.log('PASS borrowed canonical account transaction: malformed/foreign claim, rollback, five late operations, inverse dispatch lock, same-email successor and peer isolation; simulated provider only');
+
+  // Real SQL CAS for an exact provider-invalidated token. No real request.
+  const dead = await register('unregistered-token');
+  const deadJob = await queue.enqueue(dead,timing);
+  let policyRequests=0;
+  const deadSend=createNativePushSender({enabled:true,withAuthorizedDelivery:queue.authorityFor(dead),
+    clock:()=>NOW,getAccessToken:async()=> 'synthetic.oauth-token',request:async()=>{
+      policyRequests++;
+      return {status:404,json:async()=>({error:{code:404,details:[{'@type':'type.googleapis.com/google.firebase.fcm.v1.FcmError',errorCode:'UNREGISTERED'}]}})};
+    }});
+  assert.equal((await deadSend(deadJob.id)).tokenInvalid,true);
+  const retired=await readNativeInstallation(registryDb,dead.identity,dead.installationId);
+  assert.equal(retired.active,false);assert.equal(retired.revision,2);assert.equal(retired.consentRevision,1);
+  assert.equal((await queue.enqueue({...dead,eventKey:'fixture-no-dead-token'},timing)).state,'blocked');
+  assert.equal(policyRequests,1);
+
+  const retry=await register('before-send-retry');
+  let retryNow=NOW;
+  const retryQueue=createNativeDeliveryQueue({...settings,clock:()=>retryNow});
+  const retryTiming={scheduledAt:NOW,expiresAt:NOW+120_000};
+  const retryJob=await retryQueue.enqueue(retry,retryTiming);
+  let authAttempts=0,transportAttempts=0;
+  const retrySend=createNativePushSender({enabled:true,withAuthorizedDelivery:retryQueue.authorityFor(retry),
+    clock:()=>retryNow,getAccessToken:async()=>{authAttempts++;throw Error('fixture OAuth unavailable before request');},
+    request:async()=>{transportAttempts++;return forbidden();}});
+  assert.equal((await retrySend(retryJob.id)).state,'credentials_unavailable');
+  assert.equal((await retrySend(retryJob.id)).state,'blocked');
+  retryNow=NOW+30_000;assert.equal((await retrySend(retryJob.id)).state,'credentials_unavailable');
+  retryNow=NOW+60_000;assert.equal((await retrySend(retryJob.id)).state,'credentials_unavailable');
+  assert.equal((await retryQueue.enqueue(retry,retryTiming)).state,'rejected');
+  assert.equal(authAttempts,3);assert.equal(transportAttempts,0);
 
   // Exercise the real canonical source validator + SQL queue + sender. Only
   // the source storage and provider transport are supplied by the fixture.

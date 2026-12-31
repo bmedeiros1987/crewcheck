@@ -1,4 +1,4 @@
-import { FinancialLedgerError, publicFinancialReceipt } from './financial-ledger.mjs';
+import { FinancialLedgerError, ledgerOwner, publicFinancialReceipt } from './financial-ledger.mjs';
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
 const conflict = () => { throw new FinancialLedgerError('FINANCIAL_IDEMPOTENCY_CONFLICT', 409); };
 function replay(row, write) {
@@ -7,24 +7,47 @@ function replay(row, write) {
 }
 // Uses the existing MySQL adapter. No roster joins/FKs, deletes, updates of
 // revisions, auto-DDL, rate recalculation or automatic payment confirmation.
-export function createFinancialSqlStore(db) {
+export function createFinancialSqlStore(db, identity) {
+  const owner = ledgerOwner(identity), generation = identity.publicId;
+  const denied = () => new FinancialLedgerError('FINANCIAL_OWNER_REQUIRED', 403);
+  if (typeof generation !== 'string' || !generation.trim()) throw denied();
+  const requireOwner = value => { if (value !== owner) throw denied(); };
+  const lockProfile = async c => {
+    const profile = await c.query('SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [owner]);
+    if (profile.rows.length !== 1 || profile.rows[0].public_id !== generation) throw denied();
+  };
+  async function lockedRead(read) {
+    const c = await db.connect();
+    let began = false;
+    try {
+      await c.query('BEGIN'); began = true;
+      await lockProfile(c);
+      const result = await read(c);
+      await c.query('COMMIT'); began = false;
+      return result;
+    } catch (error) {
+      if (began) { try { await c.query('ROLLBACK'); } catch { c.discard?.(); } }
+      throw error;
+    } finally { c.release(); }
+  }
   return {
     async list(ownerId) {
-      const profile = await db.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [ownerId]);
-      if (profile.rows.length !== 1) throw new FinancialLedgerError('FINANCIAL_OWNER_REQUIRED', 403);
-      const rows = await db.query('SELECT snapshot FROM crewcheck_financial_revisions WHERE owner_id=$1 ORDER BY entry_id,revision LIMIT 10001', [ownerId]);
-      if (rows.rows.length > 10000) throw new FinancialLedgerError('FINANCIAL_HISTORY_LIMIT', 503);
-      return rows.rows.map(row => parse(row.snapshot).record);
+      requireOwner(ownerId);
+      return lockedRead(async c => {
+        const rows = await c.query('SELECT snapshot FROM crewcheck_financial_revisions WHERE owner_id=$1 ORDER BY entry_id,revision LIMIT 10001', [ownerId]);
+        if (rows.rows.length > 10000) throw new FinancialLedgerError('FINANCIAL_HISTORY_LIMIT', 503);
+        return rows.rows.map(row => parse(row.snapshot).record);
+      });
     },
     async append(write, validateTransition) {
+      requireOwner(write.ownerId);
       const c = await db.connect();
       let began = false;
       try {
         await c.query('BEGIN'); began = true;
         // Same first lock as account erasure: a deleted account cannot append
         // with a previously issued token or race new records past erasure.
-        const profile = await c.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [write.ownerId]);
-        if (profile.rows.length !== 1) throw new FinancialLedgerError('FINANCIAL_OWNER_REQUIRED', 403);
+        await lockProfile(c);
         // The stable head serializes revisions for one owner/logical entry.
         await c.query('INSERT INTO crewcheck_financial_heads(owner_id,entry_id,latest_revision) VALUES($1,$2,0) ON DUPLICATE KEY UPDATE entry_id=entry_id', [write.ownerId, write.entryId]);
         const heads = await c.query('SELECT latest_revision FROM crewcheck_financial_heads WHERE owner_id=$1 AND entry_id=$2 FOR UPDATE', [write.ownerId, write.entryId]);
@@ -46,13 +69,24 @@ export function createFinancialSqlStore(db) {
         await c.query('COMMIT'); began = false;
         return receipt;
       } catch (error) {
-        if (began) { try { await c.query('ROLLBACK'); } catch { c.discard?.(); } }
+        if (began) { try { await c.query('ROLLBACK'); began = false; } catch { c.discard?.(); throw error; } }
         // A simultaneous reuse of an owner idempotency key in another scope
         // rolls back fully. Only identical committed input may be replayed.
         if (error?.code === 'ER_DUP_ENTRY') {
-          const old = await c.query('SELECT request_hash,receipt FROM crewcheck_financial_revisions WHERE owner_id=$1 AND idempotency_key=$2', [write.ownerId, write.idempotencyKey]);
-          if (old.rows.length) return replay(old.rows[0], write);
-          throw new FinancialLedgerError('FINANCIAL_REVISION_CONFLICT', 409);
+          // Rollback released the generation lock. Reacquire it before
+          // reading a receipt, even if the email has since been recreated.
+          await c.query('BEGIN'); began = true;
+          try {
+            await lockProfile(c);
+            const old = await c.query('SELECT request_hash,receipt FROM crewcheck_financial_revisions WHERE owner_id=$1 AND idempotency_key=$2', [write.ownerId, write.idempotencyKey]);
+            if (!old.rows.length) throw new FinancialLedgerError('FINANCIAL_REVISION_CONFLICT', 409);
+            const receipt = replay(old.rows[0], write);
+            await c.query('COMMIT'); began = false;
+            return receipt;
+          } catch (replayError) {
+            if (began) { try { await c.query('ROLLBACK'); } catch { c.discard?.(); } }
+            throw replayError;
+          }
         }
         throw error;
       } finally { c.release(); }

@@ -1,11 +1,14 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import {hasMainSessionClaims,matchesSessionProfile} from '../server/v139/common.mjs';
 import {resolveOwnedGatePublication} from '../server/radar-publication-authority.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as gatePolicy from '../shared/gate-query-day.mjs';
+import { airportTimeZone } from '../shared/airport-timezones.mjs';
 import * as radarEvidence from '../shared/radar-field-evidence.mjs';
 import { prepareConciergeCanonicalBridge } from './p1-concierge-journey/bridge.mjs';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +26,7 @@ const canonicalRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-cirium-ca
 let buildCanonicalRosterEvents;
 try {
   fs.cpSync('client/src/lib', path.join(canonicalRoot, 'client/src/lib'), { recursive: true });
+  fs.cpSync('shared', path.join(canonicalRoot, 'shared'), { recursive: true });
   prepareConciergeCanonicalBridge(canonicalRoot);
   ({ buildCanonicalRosterEvents } = await import(pathToFileURL(path.join(canonicalRoot, 'server/concierge/generated/canonicalRoster.mjs')).href));
 } finally { fs.rmSync(canonicalRoot, { recursive: true, force: true }); }
@@ -63,18 +67,18 @@ function harness(text, forbidLegacy = false, overrides = {}) {
   let account='fictional@example.invalid';
   const roster = structuredClone(overrides.roster || (forbidLegacy ? ciriumRoster : legacyRoster));
   const now = overrides.now ?? Date.parse(forbidLegacy ? '2026-11-01T04:00:00Z' : '2026-10-12T00:00:00Z');
-  const sandbox = { resolveOwnedGatePublication, ...injection, ...gatePolicy, ...radarEvidence, buildCanonicalRosterEvents,
+  const sandbox = { resolveOwnedGatePublication, hasMainSessionClaims, matchesSessionProfile, ...injection, ...gatePolicy, ...radarEvidence, buildCanonicalRosterEvents,
     gateQueryDay: (identity, instant) => gatePolicy.gateQueryDay(identity, instant ?? now), radarHealth: new Map(), console, setTimeout, clearTimeout, URL,
     Date: class extends Date { static now() { return now; } },
     process: { env: new Proxy({}, { get() { counters.env++; if (forbidLegacy) throw Error('Synthetic path read env'); return undefined; } }) },
     fetch() { counters.fetch++; throw Error('Network forbidden'); },
     telegramRequestUser() { counters.auth++; return { email: account, authenticated: true }; },
     requestToken() { return 'synthetic-only'; },
-    verifyJwt() { platformReads.jwt++; return {email:'fictional@example.invalid'}; },
+    verifyJwt() { platformReads.jwt++; return {email:'fictional@example.invalid',sub:'owner-A',iss:'crewcheck',aud:'crewcheck-web',exp:4102444800}; },
     safeEmail(value) { return String(value || '').trim().toLowerCase(); },
     async pool() { return {query:async(sql,values)=>{
       platformReads.db++; assert.equal(sql.startsWith('SELECT '),true);
-      assert.ok(sql.includes('WHERE owner_email=$1')); assert.deepEqual(Array.from(values),['fictional@example.invalid']);
+      assert.ok(sql.includes('WHERE r.owner_email=$1')); assert.deepEqual(Array.from(values),['fictional@example.invalid','owner-A']);
       return {rows:[]};
     }}; },
     telegramAppRequestAllowed() { return true; }, conciergeSafeKey(value) { return value; },
@@ -83,7 +87,7 @@ function harness(text, forbidLegacy = false, overrides = {}) {
     async conciergeSaveSnapshotAsync() { counters.save++; } };
   const scope = text.slice(text.indexOf('function sendJson('), text.indexOf('function mapsServerKey('));
   assert.ok(scope.includes('async function handleRadar('));
-  vm.createContext(sandbox); vm.runInContext(ownedLoader,sandbox); vm.runInContext(scope, sandbox);
+  vm.createContext(sandbox); installSyntheticRadarConciergeFence(sandbox); vm.runInContext(ownedLoader,sandbox); vm.runInContext(scope, sandbox);
   vm.runInContext(`for (const name of ['providerFlightAware','providerCustom','providerAviationstack','providerAirLabs','providerAeroDataBox']) {
     globalThis[name] = async () => { legacyHit(); return name === 'providerCustom' ? legacyRow : null; };
   }`, Object.assign(sandbox, { legacyHit() { counters.provider++; if (forbidLegacy) throw Error('Synthetic path reached fallback'); },
@@ -136,7 +140,7 @@ assert.equal(body.provenance.occurrenceKey, body.occurrenceKey);
 for (const field of Object.values(body.provenance.fields)) assert.equal(field.occurrenceKey, body.occurrenceKey);
 assert.equal(body.provenance.fields.departureGate.provider, 'cirium-sky');
 assert.deepEqual(synthetic.platformReads,{jwt:0,db:0});
-assert.deepEqual(synthetic.counters, { provider: 0, auth: 4, load: 1, apply: 0, save: 0, env: 0, fetch: 0 });
+assert.deepEqual(synthetic.counters, { provider: 0, auth: 17, load: 2, apply: 0, save: 0, env: 0, fetch: 0 });
 assert.deepEqual(synthetic.roster, ciriumRoster, 'Cirium cannot mutate the authorized published roster');
 const delayedRow=structuredClone(row);
 delayedRow.operationalTimes.estimatedGateDeparture={dateUtc:'2026-11-01T07:30:00Z'};
@@ -158,19 +162,24 @@ for (const [expected, sourceFn] of [['no_data', async () => ({ state: 'available
   ['not_configured', undefined], ['timeout', async () => ({ state: 'timeout' })]]) {
   const h = harness(source, true); const response = await h.call(url, { cirium: { enabled: true, source: sourceFn } });
   assert.equal(response.providerState, expected); assert.equal(response.ok, false); assert.equal(response.exportedToConcierge, false);
-  assert.equal(h.counters.auth, 4); assert.deepEqual(h.platformReads,{jwt:0,db:0}); assert.equal(h.counters.load, 1);
+  assert.equal(h.counters.auth, 17); assert.deepEqual(h.platformReads,{jwt:0,db:0}); assert.equal(h.counters.load, 2);
   assert.deepEqual(h.roster, ciriumRoster);
   assert.equal(h.counters.apply + h.counters.save + h.counters.provider + h.counters.env + h.counters.fetch, 0);
 }
 // These are cost/authority guards, independent of the adapter's invalid_request
 // assertions above. Reuse the real resolver; never stub an allowed occurrence.
+// The "unknown origin" case needs an airport with no reviewed operational zone. JFK
+// served that role until it was reviewed on 2026-11-08; fail here, by name, if this
+// airport is ever reviewed too, instead of letting the allowed occurrence reach a stub.
+const UNREVIEWED_ORIGIN = 'ANC';
+assert.equal(airportTimeZone(UNREVIEWED_ORIGIN), '', `${UNREVIEWED_ORIGIN} gained a reviewed zone; pick another unreviewed airport for this fixture`);
 for (const [name, changes, overrides, expectedAuth, expectedDb, expectedReason] of [
-  ['unpublished', { flight: 'AA124' }, {},6,1,'occurrence-unverified'],
-  ['unknown origin', { origin: 'JFK', originTimeZone: 'America/New_York' }, {
-    roster: { ...ciriumRoster, days: [{ ...ciriumRoster.days[0], legs: [{ ...ciriumRoster.days[0].legs[0], origin: 'JFK' }] }] },
-  },6,1,'occurrence-unverified'],
-  ['previous origin day', {}, { now: Date.parse('2026-11-01T02:59:59Z') },4,0,'outside-published-flight-day'],
-  ['missing canonical instant', { scheduledDepartureUtc: '' }, {},6,1,'occurrence-unverified'],
+  ['unpublished', { flight: 'AA124' }, {},11,1,'occurrence-unverified'],
+  ['unknown origin', { origin: UNREVIEWED_ORIGIN, originTimeZone: 'America/Anchorage' }, {
+    roster: { ...ciriumRoster, days: [{ ...ciriumRoster.days[0], legs: [{ ...ciriumRoster.days[0].legs[0], origin: UNREVIEWED_ORIGIN }] }] },
+  },11,1,'occurrence-unverified'],
+  ['previous origin day', {}, { now: Date.parse('2026-11-01T02:59:59Z') },7,0,'outside-published-flight-day'],
+  ['missing canonical instant', { scheduledDepartureUtc: '' }, {},11,1,'occurrence-unverified'],
 ]) {
   const guarded = harness(source, true, overrides);
   const denied = new URL(url);
@@ -195,7 +204,7 @@ const changedReply=await changedAccount.call(url,{cirium:{enabled:true,source:()
 assert.equal(changedAccount.status,200);assert.equal(changedReply.queryReason,'account-unverified');
 assert.equal(changedReply.ok,false);assert.equal(changedReply.exportedToConcierge,false);assert.equal(changedSourceCalls,0);
 assert.deepEqual(changedAccount.platformReads,{jwt:0,db:0});
-assert.deepEqual(changedAccount.counters,{provider:0,auth:4,load:1,apply:0,save:0,env:0,fetch:0});
+assert.deepEqual(changedAccount.counters,{provider:0,auth:5,load:1,apply:0,save:0,env:0,fetch:0});
 // Actual handler -> race -> Sky transport -> pure adapter/provenance -> public response.
 // Only an explicit code capability can select this path; HTTP parameters cannot.
 const skyNow = Date.parse(row.lastUpdatedDate);
@@ -216,7 +225,7 @@ assert.equal(skyBody.scheduledDepartureUtc, body.scheduledDepartureUtc);
 assert.equal(skyBody.gate, 'A12'); assert.equal(skyBody.occurrenceKey, body.occurrenceKey);
 assert.deepEqual(skyBody.provenance, body.provenance); assert.equal(skyBody.exportedToConcierge, false);
 assert.deepEqual(skyHarness.platformReads,{jwt:0,db:0});
-assert.deepEqual(skyHarness.counters, { provider: 0, auth: 4, load: 1, apply: 0, save: 0, env: 0, fetch: 0 });
+assert.deepEqual(skyHarness.counters, { provider: 0, auth: 17, load: 2, apply: 0, save: 0, env: 0, fetch: 0 });
 assert.ok(!JSON.stringify(skyBody).includes('OFFLINE_FAKE_SECRET'));
 // The real evaluator must reject the original impossible offset through both transports.
 for(const [offset,minutes] of [['+14:01',841],['+15:00',900],['-15:00',-900]]) {

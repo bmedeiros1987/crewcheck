@@ -36,7 +36,7 @@ for(const [code,reason]of [['AUTH_REQUIRED','session_expired'],['INVALID_CREDENT
 // Execute the real server handler: database failure must finish with503, not hang/leak.
 for(const mode of ['database','invalid-token','unavailable-verifier']){
  let result,queries=0;const errors=[];
- const handler=realServerMe({requestToken:()=> 'SYNTHETIC_TOKEN',verifyJwt:()=>{if(mode==='invalid-token')throw{status:401,message:'Invalid token'};if(mode==='unavailable-verifier')throw{status:503,message:'Unavailable'};return{email:syntheticUser.email};},safeEmail:value=>String(value||'').toLowerCase(),sendJson:(_res,status,body)=>{result={status,body};return result;},console:{error:(...args)=>errors.push(args)}});
+ const handler=realServerMe({requestToken:()=> 'SYNTHETIC_TOKEN',verifyJwt:()=>{if(mode==='invalid-token')throw{status:401,message:'Invalid token'};if(mode==='unavailable-verifier')throw{status:503,message:'Unavailable'};return{email:syntheticUser.email,sub:syntheticUser.id,iss:'crewcheck',aud:'crewcheck-web',exp:Math.floor(Date.now()/1000)+60};},safeEmail:value=>String(value||'').toLowerCase(),sendJson:(_res,status,body)=>{result={status,body};return result;},console:{error:(...args)=>errors.push(args)}});
  await handler({}, {}, {query:async()=>{queries++;throw Object.assign(new Error('SYNTHETIC_PRIVATE_DB_DETAIL'),{code:'SYNTHETIC_DB_FAILURE'});}});
  assert.equal(result.status,mode==='invalid-token'?401:503);assert.equal(result.body.authenticated,false);
  if(mode==='database'){assert.equal(queries,1);assert.equal(result.body.code,'BACKEND_UNAVAILABLE');assert(!JSON.stringify(result.body).includes('SYNTHETIC_PRIVATE_DB_DETAIL'));assert.equal(errors.length,1);}else assert.equal(queries,0);checks++;

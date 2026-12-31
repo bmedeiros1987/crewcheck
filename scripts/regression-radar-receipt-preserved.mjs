@@ -91,3 +91,17 @@ now=at('09:00');const anchorOnly={...client.saveRadarSnapshot(event,payload()),u
 store.set(gate.radarSnapshotStorageKey(event),JSON.stringify(anchorOnly));
 assert.equal(gate.resolveNextFlightGate({event,radar:gate.readCachedRadarForFlight(storage,event,now),now}).automaticFieldValidUntilEpochMs.gate,at('09:20'));
 console.log('PASS Radar receipt preserved: actual saveRadarSnapshot → cache → resolveNextFlightGate/Home card and pre-existing caches through the reader and NextFlight card anchor the reported gate on the original source receipt (08:00 → until 08:30), never the phone save time, and never as an observation');
+
+// OAG snapshot time is not proof of gate, but caps reported value lifetime.
+// Display source/cache on phone and Watch without refreshing the original receipt.
+now=at('08:04');
+const oag=client.saveRadarSnapshot(event,payload({provider:'oag',radarRouting:'oag-airlabs-v1',cached:true,sourceStatusUpdatedAt:'2032-10-14T07:50:00Z'}));
+info=resolve('08:19');
+assert.equal(info.gateSource,'reported');assert.equal(info.reportedProvider,'OAG');assert.equal(info.reportedCached,true);
+assert.equal(info.automaticFieldValidUntilEpochMs.gate,at('08:20'));
+assert.match(gate.watchGateNote(info),/OAG.*cache.*recebido 05:00 BRT/);
+assert.equal(resolve('08:21').gate,'','OAG snapshot expired even when receipt is still fresh');
+now=at('08:04');client.saveRadarSnapshot(event,payload({provider:'oag',sourceStatusUpdatedAt:'2032-10-14T08:01:00Z'}));
+assert.equal(resolve('08:05').gate,'','future relative to receipt is not acceptable');
+assert.equal(notices.length,0);assert.equal(pulses.length,0);
+console.log('PASS OAG source, cache and expiration across phone/Watch, no gate-change notification');

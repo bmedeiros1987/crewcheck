@@ -246,3 +246,67 @@ no permission change or alternate connection was attempted. The fixture was
 stopped. Actual disposable SQL coverage remains required from the exact candidate
 CI workflow before integration. Neither these tests nor that CI enable FCM or
 prove receipt on a device.
+
+### V3 review-only lifecycle counterproofs (no enablement)
+
+This cumulative candidate leaves native, client registry, queue and sender flags
+OFF. The installation-wide FCM `onNewToken` callback is a dirty hint only; its
+raw token is never adopted. A foreground SDK read captures installation,
+owner, generation, token revision and dirty-hint revision; only a matching
+completion may advance token state. The client checks the matching native
+snapshot again under its registry lock and after response. A response to an
+outdated scope is not a delivery acknowledgement.
+
+A reopened process restores existing consent only from a positive authenticated
+GET for the same installation/generation, with no ambiguous mutation or
+retirement journal. It requests a fresh SDK token only after that proof or an
+explicit current enrollment choice; a new account never inherits another
+owner's consent. A same-version active proof is not a new registration.
+
+Logout writes metadata-only retirement intent before a synchronous native
+tombstone. The native store retains retired owner/generation/token revision
+(including zero while token is still pending), blocks a new scope, and clears
+only upon matching reconciliation and acknowledgement. No token or bearer is
+persisted by this new web journal. Revision zero with an empty owner registry
+and no pending mutation confirms no enrollment without a phantom POST. Unknown
+commit or revocation retains the gate; a restarted client requires the retired
+owner's authenticated scope to reconcile. A failed native storage operation
+blocks request admission within the process.
+
+These are synthetic, dormant state-machine contracts. The existing JS interface
+is not independently authenticated per frame, and the retirement acknowledgement
+currently relies on the same trusted client bridge that reads the registry.
+Neither this nor a native owner hint authorizes delivery. Before activation:
+trusted exact-origin/top-frame bridge plus independently verified current server
+account generation, durable owner-bound revocation and delivery lease, real
+MySQL and Android/WebView/browser/physical validation, SDK initialization and
+manifest review, and explicit consent/revocation UI. Simultaneous native/web
+storage loss, lost account credentials before retirement can reconcile, and
+process death around failed persistence remain fail-closed release scenarios,
+not proven real-device recovery. The inherited #1222 MCC content-guard bypass
+must be corrected separately before any composition may pass a release review.
+The SQL workflow now pins the actual candidate merge SHA (not the old #1218 source) and validates the captured client blob/hash before raw/prepared SQL. The SQL fixture includes an explicit token-pending retirement case; real execution remains pending.
+No registration, provider API request, credential acquisition, remote
+notification, permission prompt, or store publication was performed.
+
+### Canonical account deletion composition (generation-fenced follow-up)
+
+The account-deletion integration supersedes the earlier **unmounted erasure**
+status above, without mounting registration or sending. The existing authenticated
+account deletion owns its MySQL transaction and locks the profile's immutable
+generation before invoking `eraseNativeRegistryInPlatformTransaction`. It
+borrows exactly that client and rechecks the profile lock, then validates binding
+keys and active token claims (binding, revision, unique digest) before deleting
+only that generation's binding, claim, and delivery/dedup state. Legacy
+notification erasure remains separate. An unavailable/malformed state or foreign
+claim fails closed before any billing cancellation. Native changes commit or roll
+back with the canonical SQL deletion; no new connection, autonomous commit,
+credential, registration route, provider request, or activation flag is involved.
+The standalone deletion callback still uses the same shared cleanup implementation.
+
+The extracted route regression models native records, malformed/foreign
+reference rejection, post-cleanup canonical rollback, and peer preservation.
+The disposable MySQL fixture covers the actual borrowed adapter, five competing
+old-generation operations, rollback/recreation, and the inverse dispatch lock;
+only simulated transport is used. CI must establish the real SQL receipt; the
+mocked/local proof does not certify delivery or authorize activation.

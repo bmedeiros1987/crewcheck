@@ -13,14 +13,16 @@ import { pathToFileURL } from 'node:url';
 import { handleBidsCore } from '../server/v139/bidsCore.mjs';
 import { handleBidsAlertPreferences } from '../server/v139/bidsAlertPreferences.mjs';
 import { notifyBidRows, claimBid } from '../server/v139/bidsNotify.mjs';
+import {createCycleJobProof} from '../server/notification-cycle-proof.mjs';
 import { confirmCycle, cycleJobPrefix, cycleStateKey, LEAVE_CYCLE } from '../server/v139/notificationCycles.mjs';
 import { FREE_DAY_SCOPE, mutateFreeDayHeld, readFreeDayHeldState } from '../server/free-day-held.mjs';
 import {sourceQueue} from '../server/free-day-source-queue.mjs';
 import {SOURCE_JOB_SCOPE,sourceJobStateKey} from '../server/free-day-source-job-state.mjs';
 import { SOURCE_SCOPE, voluntarySources, sourceKey } from '../server/free-day-sources.mjs';
 import crypto from 'node:crypto';
-import { dispatchClaimedJob } from '../server/notification-job-safety.mjs';
+import { dispatchClaimedJob, claimDueNotificationJob, safeScheduleJob, safeCancelJob } from '../server/notification-job-safety.mjs';
 import { notificationStateDeletionStatements } from '../server/v139/notificationStateDeletion.mjs';
+import { createManualNotificationOwnerProof, notificationJobProofKey } from '../server/manual-notification-owner-proof.mjs';
 
 // Only the disposable UNIX socket: no DATABASE_URL, TCP, provider or credentials.
 globalThis.fetch = () => { throw new Error('External network forbidden'); };
@@ -49,6 +51,103 @@ try {
   const queue=fs.readFileSync('server/telegram-fast-ack.mjs','utf8');
   await db.query(queue.match(/await db\.query\(`(CREATE TABLE IF NOT EXISTS crewcheck_notification_jobs[\s\S]*?)`\)/)[1]);
   await db.query('INSERT INTO crewcheck_platform_profiles VALUES(?,?,?)',[email,owner,new Date('2020-01-01T00:00:00Z')]);
+  await run('manual notification owner proof: real MySQL claim and binding cutoff; only mock transport',async()=>{
+    const mail='manual-proof@example.test', generation='manual-A', replacement='manual-B';
+    const codeA='cc_aaaaaaaamanual01',codeB='cc_bbbbbbbbmanual02',chat='42424242';
+    const distinctKeys=['link-email:'+mail,'link-chat:'+chat,'link-code:'+codeA,'link-code:'+codeB];
+    const bind=async(ownerId,code)=>{
+      const payload=JSON.stringify({email:mail,ownerGeneration:ownerId,code,chatId:chat});
+      for(const key of ['link-email:'+mail,'link-chat:'+chat,'link-code:'+code]){
+        await db.query('INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES(?,?,NOW(3)) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW(3)',[key,payload]);
+      }
+    };
+    let now=Date.parse('2030-10-11T10:00:00Z'),sends=0;
+    const service=createManualNotificationOwnerProof({db,clock:()=>now});
+    const sender=async({chatId,text,signal})=>{assert.equal(chatId,chat);assert.equal(text,'synthetic only');assert.ok(signal instanceof AbortSignal);sends++;return{accepted:true};};
+    const input=(key,scheduledEpoch=now+1000)=>({jobKey:'wakeup:'+key,scheduledEpoch,channel:'telegram',message:'synthetic only'});
+    const selected=async jobId=>{
+      await db.query("UPDATE crewcheck_notification_jobs SET status='processing',locked_at=NOW(3) WHERE id=? AND status='pending'",[jobId]);
+      const [rows]=await db.query('SELECT id,locked_at FROM crewcheck_notification_jobs WHERE id=?',[jobId]);
+      assert.equal(rows.length,1);assert.ok(rows[0].locked_at instanceof Date);return rows[0];
+    };
+    try{
+      await db.query('INSERT INTO crewcheck_platform_profiles VALUES(?,?,?)',[mail,generation,new Date('2020-01-01T00:00:00Z')]);
+      await bind(generation,codeA);
+      // Real route and claim path: SQL's current instant is used only in this
+      // disposable database to make the synthetic job due immediately. No
+      // real account or provider is involved.
+      const dbNow=Number((await db.query('SELECT ROUND(UNIX_TIMESTAMP(NOW(3))*1000) AS epoch'))[0][0].epoch);
+      let routeClock=dbNow-1000;
+      const route=(body,{cancel=false,dbOverride=db,g=generation}={})=>{
+        let reply;
+        return (cancel?safeCancelJob:safeScheduleJob)({req:{},res:{},identity:()=>({email:mail,id:g,expiresAt:dbNow+60000}),readJson:async()=>body,dbPool:async()=>dbOverride,ensureNotificationTable:async()=>{},clock:()=>routeClock,sendJson:(_r,status,payload)=>reply={status,payload}}).then(()=>reply);
+      };
+      const routeBody={jobKey:'wakeup:route-synthetic',scheduledAt:new Date(dbNow).toISOString(),message:'synthetic only',channel:'telegram',chatId:chat};
+      assert.equal((await route(routeBody)).status,200);
+      const [routeRows]=await db.query('SELECT id,status FROM crewcheck_notification_jobs WHERE email=? AND job_key=?',[mail,routeBody.jobKey]);assert.equal(routeRows.length,1);
+      const routeId=routeRows[0].id;
+      assert.equal((await route({id:routeId,jobKey:'wrong-key'},{cancel:true})).status,409);
+      routeClock=dbNow;
+      const routeClaims=await Promise.all([claimDueNotificationJob(db,{id:routeId}),claimDueNotificationJob(db,{id:routeId})]);
+      assert.equal(routeClaims.filter(Boolean).length,1);const routeLease=routeClaims.find(Boolean);assert.ok(routeLease.locked_at instanceof Date);
+      const routeDispatch=()=>dispatchClaimedJob(db,routeLease,{clock:()=>routeClock,deliverManual:sender,deliver:()=>assert.fail('Legacy dispatch forbidden for route job')});
+      const routeResults=await Promise.all([routeDispatch(),routeDispatch()]);assert.equal(routeResults.filter(result=>result.status==='sent').length,1);assert.equal(sends,1);
+      assert.equal((await routeDispatch()).status,'skipped');assert.equal(sends,1);
+      const oldRoute={...routeBody,jobKey:'wakeup:route-stale',scheduledAt:new Date(dbNow+60000).toISOString()};
+      let changed=false;
+      const staleRouteDb={query:(...args)=>db.query(...args),getConnection:async()=>{if(!changed){changed=true;await db.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',[replacement,mail]);await bind(replacement,codeB);}return db.getConnection();}};
+      assert.equal((await route(oldRoute,{dbOverride:staleRouteDb})).status,401);assert.equal(changed,true);
+      assert.equal((await db.query('SELECT COUNT(*) AS n FROM crewcheck_notification_jobs WHERE email=? AND job_key=?',[mail,oldRoute.jobKey]))[0][0].n,0);
+      await db.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',[generation,mail]);await bind(generation,codeA);
+      sends=0;
+      const firstInput=input('proof-concurrent');
+      const two=await Promise.all([service.schedule({email:mail,generation},firstInput),service.schedule({email:mail,generation},firstInput)]);
+      assert.equal(two[0].jobId,two[1].jobId);assert.equal(two.filter(x=>!x.existing).length,1);
+      assert.equal((await db.query('SELECT COUNT(*) AS n FROM crewcheck_telegram_state WHERE state_key=?',[notificationJobProofKey(two[0].jobId)]))[0][0].n,1);
+      const claim=await selected(two[0].jobId);now=firstInput.scheduledEpoch;
+      const outcomes=await Promise.allSettled([service.dispatchClaim(claim,{dispatch:sender}),service.dispatchClaim(claim,{dispatch:sender})]);
+      assert.equal(sends,1);assert.equal(outcomes.filter(x=>x.status==='fulfilled'&&x.value.status==='sent'&&x.value.received===null).length,1);
+      assert.equal(outcomes.filter(x=>x.status==='rejected').length,1);
+      const [saved]=await db.query('SELECT status,locked_at FROM crewcheck_notification_jobs WHERE id=?',[claim.id]);
+      assert.equal(saved[0].status,'sent');assert.equal(saved[0].locked_at,null);
+
+      // Advance the generation after the durable cutoff commits, before
+      // the adapter may reacquire its final lock. Actual DB, no real recipient.
+      const nextInput=input('proof-recreation');
+      const next=await service.schedule({email:mail,generation},nextInput);
+      const stale=await selected(next.jobId);now=nextInput.scheduledEpoch;
+      let intervened=false;
+      const wrapper={
+        query:(...args)=>db.query(...args),
+        getConnection:async()=>{
+          const c=await db.getConnection();
+          return new Proxy(c,{get(target,key){
+            if(key==='commit')return async()=>{
+              await target.commit();
+              if(!intervened){
+                intervened=true;
+                await db.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',[replacement,mail]);
+                await bind(replacement,codeB);
+              }
+            };
+            const v=target[key];return typeof v==='function'?v.bind(target):v;
+          }});
+        }
+      };
+      const after=createManualNotificationOwnerProof({db:wrapper,clock:()=>now});
+      await assert.rejects(after.dispatchClaim(stale,{dispatch:sender}),/STALE_OWNER_GENERATION/);
+      assert.equal(intervened,true);assert.equal(sends,1);
+      assert.equal((await db.query('SELECT status FROM crewcheck_notification_jobs WHERE id=?',[stale.id]))[0][0].status,'dispatching');
+      await assert.rejects(service.schedule({email:mail,generation},input('stale-owner')),/STALE_OWNER_GENERATION/);
+      await assert.rejects(service.cancel({email:mail,generation:replacement},nextInput.jobKey),/JOB_OWNER_UNPROVEN/);
+    }finally{
+      const [ids]=await db.query('SELECT id FROM crewcheck_notification_jobs WHERE email=?',[mail]);
+      for(const {id} of ids)await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[notificationJobProofKey(id)]);
+      for(const key of distinctKeys)await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[key]);
+      await db.query('DELETE FROM crewcheck_notification_jobs WHERE email=?',[mail]);
+      await db.query('DELETE FROM crewcheck_platform_profiles WHERE email=?',[mail]);
+    }
+  });
   await run('functional profile real SQL CAS, observational GET and stale-owner rollback',async()=>{
     const invoke=async body=>{const res={setHeader(){},writeHead(status){this.status=status},end(value){this.data=JSON.parse(value)}};await handleBidsDefaultWindow({method:body?'POST':'GET',headers:{origin:'https://crewcheck.onrender.com'}},res,new URL('https://crewcheck.onrender.com/api/platform/bids/default-window?targetMonth=2026-10'),{identify:async()=>({db,email,profile:{public_id:owner},payload:{sub:owner}}),read:async()=>body});return res;};
     const before=(await db.query('SELECT * FROM crewcheck_telegram_state'))[0];assert.equal((await invoke()).data.profile,null);assert.deepEqual((await db.query('SELECT * FROM crewcheck_telegram_state'))[0],before);
@@ -186,6 +285,8 @@ try {
     const prefix=cycleJobPrefix(LEAVE_CYCLE), now=new Date();
     for(const channel of ['telegram','telegram-call','phone-call','telegram+phone-call']) await db.query("INSERT INTO crewcheck_notification_jobs(email,job_key,scheduled_at,channel,message,status) VALUES(?,?,?,?,'fictional','pending')",[email,prefix+channel,now,channel]);
     await db.query("INSERT INTO crewcheck_notification_jobs(email,job_key,scheduled_at,channel,message,status) VALUES(?,?,?,'telegram','fictional','pending')",['other@example.test',prefix+'other',now]);
+    const [owned]=await db.query('SELECT *,ROUND(UNIX_TIMESTAMP(scheduled_at)*1000) AS scheduled_epoch FROM crewcheck_notification_jobs WHERE email=? AND LEFT(job_key,?)=?',[email,prefix.length,prefix]);
+    for(const job of owned)await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',[notificationJobProofKey(job.id),JSON.stringify(createCycleJobProof(job,{email,generation:owner},{consentRevision:1,linkCode:'cc_cycle_fixture_1234567'}))]);
     const first=await confirmCycle(db,email,owner,LEAVE_CYCLE);assert.equal(first.cancelled,4);
     const second=await confirmCycle(db,email,owner,LEAVE_CYCLE);assert.equal(second.cancelled,0);assert.equal(first.submittedAt,second.submittedAt);
     assert.equal((await db.query('SELECT status FROM crewcheck_notification_jobs WHERE email=?',['other@example.test']))[0][0].status,'pending');
@@ -196,12 +297,17 @@ try {
   });
   await run('dispatch/confirmation cutoff race never reports an accepted message cancelled',async()=>{
     const prefix=cycleJobPrefix(LEAVE_CYCLE), key=cycleStateKey(email,LEAVE_CYCLE), now=Date.now();
-    await db.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',[JSON.stringify({email,ownerId:owner,cycle:LEAVE_CYCLE,submitted:false,schedulingAllowed:true}),key]);
-    await db.query("INSERT INTO crewcheck_notification_jobs(email,job_key,scheduled_at,channel,chat_id,message,status,locked_at,attempts) VALUES(?,?,?,'telegram','fictional','fictional','processing',NOW(3),1)",[email,prefix+'race',new Date(now)]);
-    const job=(await db.query('SELECT * FROM crewcheck_notification_jobs WHERE job_key=?',[prefix+'race']))[0][0];let sends=0;
-    const [dispatch,confirmation]=await Promise.all([dispatchClaimedJob(db,job,{now,findLink:async()=>({chatId:'fictional'}),deliver:async()=>{sends++;return {ok:true,uncertain:false}}}),confirmCycle(db,email,owner,LEAVE_CYCLE)]);
-    if(sends){assert.equal(dispatch.status,'sent');assert.equal(confirmation.inFlight,true);}else assert(['cancelled','skipped'].includes(dispatch.status));
-    assert.equal((await db.query('SELECT status FROM crewcheck_notification_jobs WHERE id=?',[job.id]))[0][0].status,sends?'sent':'cancelled');
+    const code='cc_cycle_fixture_1234567',chat='42424243';
+    await db.query('UPDATE crewcheck_telegram_state SET payload=? WHERE state_key=?',[JSON.stringify({email,ownerId:owner,cycle:LEAVE_CYCLE,revision:3,submitted:false,schedulingAllowed:true}),key]);
+    const link={email,ownerGeneration:owner,code,chatId:chat,linkedAt:new Date(now-1000).toISOString()};
+    for(const stateKey of ['link-email:'+email,'link-chat:'+chat,'link-code:'+code])await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3)) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW(3)',[stateKey,JSON.stringify(link)]);
+    await db.query("INSERT INTO crewcheck_notification_jobs(email,job_key,scheduled_at,channel,chat_id,message,status,locked_at,attempts) VALUES(?,?,?,'telegram',?,'fictional','processing',NOW(3),1)",[email,prefix+'race',new Date(now),chat]);
+    const job=(await db.query('SELECT *,ROUND(UNIX_TIMESTAMP(scheduled_at)*1000) AS scheduled_epoch FROM crewcheck_notification_jobs WHERE job_key=?',[prefix+'race']))[0][0];let sends=0;
+    await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',[notificationJobProofKey(job.id),JSON.stringify(createCycleJobProof(job,{email,generation:owner},{consentRevision:3,linkCode:code}))]);
+    const [dispatch,confirmation]=await Promise.all([dispatchClaimedJob(db,job,{clock:()=>now,deliverManual:async()=>{sends++;return {accepted:true};}}),confirmCycle(db,email,owner,LEAVE_CYCLE)]);
+    const persisted=(await db.query('SELECT status FROM crewcheck_notification_jobs WHERE id=?',[job.id]))[0][0].status;
+    if(sends){assert.equal(dispatch.status,'sent');assert.equal(confirmation.inFlight,true);assert.equal(persisted,'sent');}
+    else{assert(['cancelled','skipped','held'].includes(dispatch.status));assert(['cancelled','dispatching','held'].includes(persisted));if(persisted==='dispatching')assert.equal(confirmation.inFlight,true);}
   });
   await run('held free-day SQL persists consent/reference, serializes duplicates and revocation, never dispatches',async()=>{
     await db.query('CREATE TABLE IF NOT EXISTS crewcheck_platform_rosters(id VARCHAR(80) PRIMARY KEY,owner_email VARCHAR(190),roster JSON NOT NULL,active BOOLEAN NOT NULL) ENGINE=InnoDB');
@@ -223,7 +329,8 @@ try {
     const [rows]=await db.query('SELECT * FROM crewcheck_notification_jobs WHERE email=? AND job_key=?',[email,held[0].jobKey]);assert.equal(rows.length,1);assert.equal(rows[0].status,'held');assert.equal(rows[0].chat_id,null);
     assert.equal((await db.query("SELECT COUNT(*) AS n FROM crewcheck_notification_jobs WHERE job_key=? AND status='pending'",[held[0].jobKey]))[0][0].n,0);
     await db.query("UPDATE crewcheck_notification_jobs SET status='processing',locked_at=NOW(3) WHERE job_key=?",[held[0].jobKey]);let deliveries=0;
-    assert.equal((await dispatchClaimedJob(db,rows[0],{deliver:async()=>{deliveries++;return{ok:true};}})).status,'cancelled');assert.equal(deliveries,0);
+    const [claimed]=await db.query('SELECT id,locked_at FROM crewcheck_notification_jobs WHERE id=?',[rows[0].id]);
+    assert.equal((await dispatchClaimedJob(db,claimed[0],{deliver:async()=>{deliveries++;return{ok:true};}})).status,'cancelled');assert.equal(deliveries,0);
     const [revocation,replay]=await Promise.allSettled([request('revoke',2),request('prepare',2,{sourceId:'held-source',sequenceDate:'2026-08-12'})]);
     assert.equal(revocation.status,'fulfilled');if(replay.status==='fulfilled')assert.equal(replay.value.status,'cancelled');else assert.equal(replay.reason.code,'CONSENT_REVISION_CHANGED');
     assert.equal((await readFreeDayHeldState(db,user,{now})).consent,false);
@@ -371,7 +478,12 @@ try {
   });
   await run('account deletion removes owned cycle/free-day decisions, tombstones, claims and jobs',async()=>{
     await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['notification-cycle:other',JSON.stringify({email:'other@example.test'})]);
+    await db.query('CREATE TABLE IF NOT EXISTS crewcheck_commute_samples (email VARCHAR(190) NOT NULL)');
+    await db.query('CREATE TABLE IF NOT EXISTS crewcheck_commute_monitors (email VARCHAR(190) NOT NULL)');
+    for(const table of ['crewcheck_commute_samples','crewcheck_commute_monitors']) await db.query('INSERT INTO '+table+' (email) VALUES (?),(?)',[email,'other@example.test']);
+    await db.query('INSERT INTO crewcheck_telegram_state VALUES(?,?,NOW(3))',['commute-monitor-owner:1',JSON.stringify({email})]);
     for(const [sql,args] of notificationStateDeletionStatements(email)) await db.query(sql.replace(/\$1/g,'?'),args);
+    for(const table of ['crewcheck_commute_samples','crewcheck_commute_monitors']) assert.equal((await db.query('SELECT email FROM '+table))[0][0].email,'other@example.test');
     // Existing canonical account deletion already removes ordinary link/profile keys.
     await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN (?,?)',['link-chat:9000012345','link-chat:9000099999']);
     await db.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN (?,?)',[`link-email:${email}`,`profile:${email}`]);

@@ -29,11 +29,20 @@ export function rosterStrictInstant(value: Date | string | undefined): Date | nu
   const date = new Date(String(value));
   return Number.isFinite(date.getTime()) ? date : null;
 }
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+function dayFormatter(timeZone: string) {
+  let formatter = dayFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    dayFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
 export function rosterInstantIso(value: Date | string, operationalTimeZone: string): string | null {
   const date = rosterStrictInstant(value);
   if (!date || !operationalTimeZone) return null;
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: operationalTimeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+    const parts = dayFormatter(operationalTimeZone).formatToParts(date);
     const part = (type: string) => parts.find(p => p.type === type)?.value;
     return `${part('year')}-${part('month')}-${part('day')}`;
   } catch { return null; }

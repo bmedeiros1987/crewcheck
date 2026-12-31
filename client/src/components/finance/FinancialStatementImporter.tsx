@@ -4,6 +4,7 @@ import { useFinancialPrivacy, FinancialPrivacyToggle } from './FinancialPrivacy'
 import OwnerPerDiemConfirmation from './OwnerPerDiemConfirmation';
 import PersonalAllowanceReference from './PersonalAllowanceReference';
 import PayrollDeductionsReview from './PayrollDeductionsReview';
+import SpecialReceiptCard from './SpecialReceiptCard';
 import PrivatePayrollPreview from './PrivatePayrollPreview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, FileSearch, History, ShieldCheck, Upload, X } from 'lucide-react';
@@ -68,6 +69,8 @@ export default function FinancialStatementImporter({ mode, prepared }: { mode: '
     () => rates.filter((item) => mode === 'per_diem' ? item.key.startsWith('per_diem.') : item.key.startsWith('salary.')),
     [rates, mode, authRevision]
   );
+  // Vacation, 13th, PPR and bonus receipts have nothing to adopt: they are only checked.
+  const special = mode === 'payroll' ? result?.payrollExtraction?.special : undefined;
   const payrollTotalsMismatch = mode === 'payroll' && result?.payrollExtraction?.reconciliation === 'mismatch';
   const reviewRates = result ? (mode === 'payroll' && cycleConfirmed ? applyReviewedPayrollCycle(result) : result.rates) : [];
   const label = mode === 'per_diem' ? 'demonstrativo de diárias' : 'demonstrativo de pagamento';
@@ -127,9 +130,10 @@ export default function FinancialStatementImporter({ mode, prepared }: { mode: '
     {error && <div className="finance-learning-notice danger" role="alert"><X size={17}/><span>{privacy.text(error)}</span></div>}
 
     {result && <div className="finance-learning-review" aria-live="polite">
-      <header><div><small>Revisão obrigatória</small><h3>{result.competence || 'Competência não identificada'}</h3></div></header>
+      {!special && <header><div><small>Revisão obrigatória</small><h3>{result.competence || 'Competência não identificada'}</h3></div></header>}
+      {special ? <SpecialReceiptCard extraction={result.payrollExtraction!}/> : <>
       {mode === 'payroll' && result.payrollExtraction && <><PrivatePayrollPreview extraction={result.payrollExtraction}/><PayrollDeductionsReview key={documentFingerprint} extraction={result.payrollExtraction} documentFingerprint={documentFingerprint}/></>}
-      {mode==='per_diem'&&result.allowanceReconciliation&&<details data-allowance-occurrence-reconciliation={result.allowanceReconciliation.state}><summary>Conciliação das ocorrências · {result.allowanceReconciliation.state==='balanced'?'confere':result.allowanceReconciliation.state==='mismatch'?'divergente':'a conferir'}</summary><p>Soma das ocorrências: {result.allowanceReconciliation.sumMinor===null?'Não comprovada':money(result.allowanceReconciliation.sumMinor/100)}. Depósito impresso: {result.allowanceReconciliation.depositedMinor===null?'Não comprovado':money(result.allowanceReconciliation.depositedMinor/100)}. Não confirma recebimento bancário.</p>{result.allowanceReconciliation.rows.map((row,index)=><p key={index}>{row.rubric} · {row.iso} · {money(row.amountMinor/100)}<small>{row.origin==='pdf-physical'?'Página PDF':'Página lógica'} {row.page}, linha {row.line}; data na linha {row.dateLine}.</small></p>)}{result.allowanceReconciliation.issues.map(issue=><p key={issue}>{issue}</p>)}</details>}
+      {mode==='per_diem'&&result.allowanceReconciliation&&<details data-allowance-occurrence-reconciliation={result.allowanceReconciliation.state}><summary>Conciliação das ocorrências · {result.allowanceReconciliation.state==='balanced'?'confere':result.allowanceReconciliation.state==='mismatch'?'divergente':'a conferir'}</summary><p>Soma das ocorrências: {result.allowanceReconciliation.sumMinor===null?'Não comprovada':money(result.allowanceReconciliation.sumMinor/100)}. Depósito impresso: {result.allowanceReconciliation.depositedMinor===null?'Não comprovado':money(result.allowanceReconciliation.depositedMinor/100)}. Não confirma recebimento bancário.</p>{result.allowanceReconciliation.rows.map((row,index)=><p key={index}>{row.rubric} · Data registrada no demonstrativo {row.iso} · {money(row.amountMinor/100)}<small>{row.origin==='pdf-physical'?'Página PDF':'Página lógica'} {row.page}, linha {row.line}; data na linha {row.dateLine}.</small></p>)}{result.allowanceReconciliation.issues.map(issue=><p key={issue}>{issue}</p>)}</details>}
       {mode === 'payroll' && <small data-payroll-dsr-review>{result.payrollDsrDraft ? `DSR · ${result.payrollDsrDraft.regime === 'NB' ? '22/8' : '21/9'} · holerite conciliado` : 'DSR · evidência pendente'}</small>}
       {result.warnings.map((warning) => <div className="finance-learning-notice warning" key={warning}>{privacy.text(warning)}</div>)}
       <div className="finance-learning-table-wrap"><table><thead><tr><th>Rubrica</th><th>Valor encontrado</th><th>Vigência</th><th>Confiança</th></tr></thead><tbody>
@@ -139,7 +143,8 @@ export default function FinancialStatementImporter({ mode, prepared }: { mode: '
       <label><input type="checkbox" checked={sourceConfirmed} onChange={event => setSourceConfirmed(event.target.checked)}/> Conferi que o documento pertence a esta conta e que as tarifas e o período estão corretos.</label>
       {mode === 'payroll' && <label><input type="checkbox" checked={cycleConfirmed} onChange={event => setCycleConfirmed(event.target.checked)}/> Confirmo para esta conta: fixos do mês da folha, variáveis do mês anterior e crédito esperado no mês seguinte. Orientação empresarial fornecida pelo usuário; a data exata depende do calendário/documento.</label>}
       <p>Confirmar tarifa não confirma recebimento bancário. A aplicação fica limitada ao período do documento nesta conta.</p>
-      <div className="finance-learning-actions"><button type="button" onClick={() => setResult(null)}><X size={16}/>Descartar</button><button type="button" className="primary" disabled={payrollTotalsMismatch || !sourceConfirmed || (mode === 'payroll' && !cycleConfirmed) || !result.rates.length || result.warnings.some((item) => item.includes('obrigatória'))} onClick={confirm}><Check size={16}/>Confirmar valores</button></div>
+      </>}
+      <div className="finance-learning-actions"><button type="button" onClick={() => setResult(null)}><X size={16}/>Descartar</button>{!special && <button type="button" className="primary" disabled={payrollTotalsMismatch || !sourceConfirmed || (mode === 'payroll' && !cycleConfirmed) || !result.rates.length || result.warnings.some((item) => item.includes('obrigatória'))} onClick={confirm}><Check size={16}/>Confirmar valores</button>}</div>
     </div>}
 
     {mode === 'per_diem' && prepared && <PersonalAllowanceReference onSaved={() => setRates(readConfirmedFinancialRates())}/>}

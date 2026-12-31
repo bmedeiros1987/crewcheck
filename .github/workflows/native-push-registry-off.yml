@@ -3,11 +3,16 @@ on:
   pull_request:
     paths:
       - 'server/native-push/**'
+      - 'client/src/lib/androidPushLifecycle.ts'
+      - 'client/src/lib/androidPushHost.ts'
+      - 'scripts/regression-android-native-*.mjs'
       - 'server/mysql-platform-adapter.mjs'
       - 'server/platform.mjs'
       - 'server/v139/common.mjs'
       - 'scripts/regression-native-push-registry*.mjs'
       - 'scripts/regression-native-push-dispatch.mjs'
+      - 'scripts/regression-native-push-outbox-policy.mjs'
+      - 'scripts/regression-native-push-composed-off.mjs'
       - 'scripts/regression-native-push-delivery-sql.mjs'
       - '.github/workflows/native-push-registry-off.yml'
 permissions:
@@ -31,11 +36,11 @@ jobs:
           --health-timeout=5s
           --health-retries=12
     env:
-      NATIVE_CLIENT_PROTOCOL_REF: '56bd1f061207c815a4dac8095c7fe1eaea42b13d'
+      NATIVE_CLIENT_PROTOCOL_REF: ${{ github.sha }}
       NATIVE_PUSH_SQL_DISPOSABLE: '1'
       NATIVE_PUSH_TEST_MYSQL_URL: mysql://native_fixture:synthetic_native_only@127.0.0.1:3306/crewcheck_native_fixture_test
     steps:
-      - name: Read pinned client contract without integrating its branch
+      - name: Read exact candidate client contract without executing it
         uses: actions/checkout@v6
         with:
           ref: ${{ env.NATIVE_CLIENT_PROTOCOL_REF }}
@@ -61,6 +66,7 @@ jobs:
           PY
       - uses: actions/checkout@v6
         with:
+          ref: ${{ env.NATIVE_CLIENT_PROTOCOL_REF }}
           persist-credentials: false
       - name: Preserve complete candidate checkout after source-only read
         run: git sparse-checkout disable
@@ -79,18 +85,20 @@ jobs:
           fi
       - name: Raw native registry and actual disposable SQL
         run: |
-          env -i PATH="$PATH" node --import ./scripts/ci/experiment-loopback-only.mjs --test scripts/regression-native-push-dispatch.mjs
+          env -i PATH="$PATH" node --import ./scripts/ci/experiment-loopback-only.mjs --test scripts/regression-native-push-dispatch.mjs scripts/regression-native-push-outbox-policy.mjs scripts/regression-native-push-composed-off.mjs
           node scripts/regression-native-push-registry.mjs
           node scripts/regression-native-push-registry-protocol.mjs
+          env -i PATH="$PATH" node --import ./scripts/ci/experiment-loopback-only.mjs scripts/regression-android-native-push-off.mjs
           node scripts/regression-native-push-registry-sql.mjs
           node scripts/regression-native-push-delivery-sql.mjs
       - name: Preserve canonical preparation
         run: node scripts/v139/apply.mjs
       - name: Prepared native registry and actual disposable SQL
         run: |
-          env -i PATH="$PATH" node --import ./scripts/ci/experiment-loopback-only.mjs --test scripts/regression-native-push-dispatch.mjs
+          env -i PATH="$PATH" node --import ./scripts/ci/experiment-loopback-only.mjs --test scripts/regression-native-push-dispatch.mjs scripts/regression-native-push-outbox-policy.mjs scripts/regression-native-push-composed-off.mjs
           node scripts/regression-native-push-registry.mjs
           node scripts/regression-native-push-registry-protocol.mjs
+          env -i PATH="$PATH" node --import ./scripts/ci/experiment-loopback-only.mjs scripts/regression-android-native-push-off.mjs
           node scripts/regression-native-push-registry-sql.mjs
           node scripts/regression-native-push-delivery-sql.mjs
       - uses: actions/upload-artifact@v4

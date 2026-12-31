@@ -1,14 +1,11 @@
+import { loadClientModules } from './lib/ts-module-harness.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import vm from 'node:vm';
 import ts from 'typescript';
 // Exercise the same checked-in TypeScript module imported by production React.
 const projector = ts.transpileModule(fs.readFileSync('client/src/lib/publishedSequence.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const {sequenceEvidence} = await import('data:text/javascript;base64,' + Buffer.from(projector).toString('base64'));
-const compile = source => ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-const continuity={},canonical={};
-vm.runInNewContext(compile(fs.readFileSync('client/src/lib/rosterContinuity.ts','utf8')),{exports:continuity});
-vm.runInNewContext(compile(fs.readFileSync('client/src/lib/canonicalRoster.ts','utf8')),{exports:canonical,require:()=>continuity});
+const modules=loadClientModules({files:['client/src/lib/canonicalRoster.ts'],prefix:'synthetic-standby-'}),canonical=modules.load('canonicalRoster');modules.cleanup();
 const day=(type,report,debrief)=>({date:'09/10/2030',type,pairingCode:type,dutyReport:report,dutyDebrief:debrief,legs:[],base:'BSB',dutyHours:null,flyingHours:null,isNextDay:false,hotel:null});
 const roster={crewName:'Synthetic',crewId:'fixture',base:'BSB',rank:'CCM',month:10,year:2030,days:[day('HSB','02:00','02:40'),day('ASB','02:40','04:00')]};
 const events=canonical.buildCanonicalRosterEvents(roster);

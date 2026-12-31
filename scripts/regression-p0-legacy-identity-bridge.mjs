@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -148,12 +149,12 @@ assert.ok(
   'gate inicial deve continuar retornando a MESMA resposta genérica quando não elegível',
 );
 assert.ok(
-  requestResetSrc.includes('if (!lockedProfiles[0] && !lockedAccounts[0] && !legacyBridgeEligible) {'),
+  requestResetSrc.includes('const lockedLegacyEligible = !lockedProfiles[0] && !lockedAccounts[0] && !isAdminEmail(email) && await legacyIdentityExists(connection, email);') && requestResetSrc.includes('if (!lockedProfiles[0] && !lockedAccounts[0] && !lockedLegacyEligible) {'),
   'gate transacional (sob FOR UPDATE) deve considerar legacyBridgeEligible antes de decidir emitir o código',
 );
 
 assert.ok(
-  resetPasswordSrc.includes('const legacyBridgeEligible = !lockedProfiles[0] && !lockedAccounts[0] && await legacyIdentityExists(db, email);'),
+  resetPasswordSrc.includes('const legacyBridgeEligible = !lockedProfiles[0] && !lockedAccounts[0] && await legacyIdentityExists(connection, email);'),
   'gate de consumo deve computar legacyBridgeEligible sob o mesmo lock transacional dos profiles/accounts',
 );
 assert.ok(
@@ -171,8 +172,8 @@ assert.doesNotMatch(
   'resetPassword() não pode mais usar resetHash()/reset.code_hash para decidir autenticação - isso reintroduziria a tabela antiga como fonte de verdade',
 );
 assert.ok(
-  resetPasswordSrc.includes("await consumeAuthArtifact(db, { purpose: 'password_reset', email, code, connection })"),
-  "resetPassword() deve consumir o artifact canônico via consumeAuthArtifact(db, { purpose: 'password_reset', email, code, connection }), passando sua própria conexão/transação",
+  resetPasswordSrc.includes("await consumeAuthArtifact(db, { purpose: 'password_reset', email, code, resetScope, connection })"),
+  "resetPassword() deve consumir o artifact canônico via consumeAuthArtifact(db, { purpose: 'password_reset', email, code, resetScope, connection }), passando sua própria conexão/transação",
 );
 
 // --- Regra 3: só materializa o profile DEPOIS do consumo do artifact canônico, e
@@ -191,8 +192,8 @@ assert.ok(
   'profile só deve ser materializado quando ainda não existir sob o mesmo lock - nunca duplicado',
 );
 assert.ok(
-  resetPasswordSrc.includes('if (!consumed.ok) {\n      await connection.rollback();\n      return sendJson(res, 400, { ok: false, message: \'Código inválido ou expirado. Solicite outro.\' });\n    }'),
-  'falha no consumo do artifact deve fazer rollback e retornar a MESMA mensagem pública de sempre - sem novo formato de resposta e sem fallback',
+  resetPasswordSrc.includes('if (!consumed.ok) {\n      // No identity writes have happened yet; persist a failed-code attempt.\n      // Rolling back here would let the HTTP caller bypass the five-attempt cap.\n      await connection.commit();\n      return sendJson(res, 400, { ok: false, message: \'Código inválido ou expirado. Solicite outro.\' });\n    }'),
+  'falha no consumo deve persistir a tentativa, sem escrita de identidade, e retornar a MESMA mensagem pública de sempre - sem novo formato de resposta e sem fallback',
 );
 
 // must_change_password=0 preservado - a senha definida na recuperação já é a senha
@@ -208,8 +209,8 @@ assert.ok(
 // a troca de fonte de verdade não enfraquece a trava transacional, só move ONDE
 // ela mora.
 for (const lock of [
-  "SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE",
-  "SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE",
+  "SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE",
+  "SELECT email,password_hash,password_salt FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE",
 ]) assert.ok(resetPasswordSrc.includes(lock), `trava transacional ausente em resetPassword(): ${lock}`);
 assert.ok(
   consumeAuthArtifactSrc.includes('FROM crewcheck_platform_auth_artifacts WHERE') && consumeAuthArtifactSrc.includes('FOR UPDATE'),
@@ -232,12 +233,12 @@ assert.ok(consumeAuthArtifactSrc.includes('const connection = providedConnection
 for (const guarded of [
   'if (ownsConnection) await connection.beginTransaction();',
   'if (ownsConnection) await connection.rollback();',
-  'if (ownsConnection) connection.release();',
+  'if (ownsConnection && !discard) connection.release();',
 ]) {
   assert.ok(consumeAuthArtifactSrc.includes(guarded), `consumeAuthArtifact() deve guardar "${guarded}" - nunca gerenciar a transação/conexão quando recebe uma conexão externa`);
 }
 assert.ok(
-  consumeAuthArtifactSrc.includes('if (ownsConnection) { try { await connection.rollback(); } catch {} }'),
+  consumeAuthArtifactSrc.includes('if (ownsConnection) {\n      try { await connection.rollback(); }\n      catch { discard = true; connection.destroy(); }'),
   'o rollback no catch também deve ser guardado por ownsConnection',
 );
 const commitGuardCount = (consumeAuthArtifactSrc.match(/if \(ownsConnection\) await connection\.commit\(\);/g) || []).length;
@@ -295,6 +296,7 @@ const resolveCollationSrc = extractFunction('resolveCommonCollation');
 const collateEqSrc = extractFunction('collateEq');
 const authArtifactPurposesSrc = extractConst('AUTH_ARTIFACT_PURPOSES');
 const authArtifactHashSrc = extractFunction('authArtifactHash');
+const resetArtifactIdentityScopeSrc = extractFunction('resetArtifactIdentityScope');
 const authArtifactCodeHashSrc = extractFunction('authArtifactCodeHash');
 const issueAuthArtifactSrc = extractFunction('issueAuthArtifact');
 const resetHashSrc = extractFunction('resetHash');
@@ -322,6 +324,7 @@ ${collateEqSrc}
 ${legacyIdentityExistsSrc}
 ${authArtifactPurposesSrc}
 ${authArtifactHashSrc}
+${resetArtifactIdentityScopeSrc}
 ${authArtifactCodeHashSrc}
 ${issueAuthArtifactSrc}
 ${consumeAuthArtifactSrc}
@@ -335,11 +338,15 @@ ${crewFunctionsSrc}
 ${normalizeCrewFunctionSrc}
 ${ensureCrewFunctionTableSrc}
 ${enrichCrewFunctionSrc}
+${extractFunction('readCrewFunction')}
+${extractFunction('withCredentialTransaction')}
+${extractFunction('credentialResult')}
+${extractFunction('credentialUnavailable')}
 ${requestResetSrc}
 ${resetPasswordSrc}
 ${loginSrc}
 
-export { legacyIdentityExists, requestReset, resetPassword, login, passwordDigest, consumeAuthArtifact };
+export { legacyIdentityExists, requestReset, resetPassword, login, passwordDigest, issueAuthArtifact, consumeAuthArtifact, authArtifactCodeHash, resetArtifactIdentityScope, authArtifactHash };
 
 // --- Stand-ins fiéis para common.mjs/delivery.mjs (mesma convenção do resto da
 // suíte - nunca importa o módulo real, para não arrastar dbPool/mysql2). ----------
@@ -392,8 +399,7 @@ async function ensureProfile(dbLike, email, name = '') {
   state.calls.push({ sql: '__MOCK_ENSURE_PROFILE_INSERT__', params: [email] });
   return row;
 }
-async function userFromAccount(dbLike, email, mustChangePassword = false) {
-  const profile = await ensureProfile(dbLike, email);
+function userFromProfile(profile, email, mustChangePassword = false) {
   const admin = isAdminEmail(email);
   const plan = admin ? 'premium_unlimited' : String(profile.plan || 'free');
   return {
@@ -481,6 +487,10 @@ export function makeDb({
       const count = legacyEmails.filter((e) => safeEmail(e) === safeEmail(target)).length;
       return [[{ variantCount: count }]];
     }
+    if (sql.includes('SELECT * FROM crewcheck_platform_profiles WHERE email=?') || sql.includes('SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=?')) {
+      const row=state.profiles.get(params[0]);
+      return [row ? [row] : []];
+    }
     if (sql.includes('SELECT email FROM crewcheck_platform_profiles WHERE email=?')) {
       const row = state.profiles.get(params[0]);
       return [row ? [{ email: row.email }] : []];
@@ -561,7 +571,7 @@ export function makeDb({
       state.accounts.set(email, { email, password_hash: hash, password_salt: salt, must_change_password: 0 });
       return [{}];
     }
-    if (sql.includes('SELECT * FROM crewcheck_platform_accounts WHERE email=?')) {
+    if (sql.includes('SELECT * FROM crewcheck_platform_accounts WHERE email=?') || sql.includes('SELECT email,password_hash,password_salt FROM crewcheck_platform_accounts WHERE email=?')) {
       const row = state.accounts.get(params[0]);
       return [row ? [row] : []];
     }
@@ -663,6 +673,52 @@ export function makeDb({
     'crewcheck_platform_accounts.email': { charset: 'utf8mb4', collation: 'utf8mb4_unicode_ci' },
     'crewcheck_platform_profiles.email': { charset: 'utf8mb4', collation: 'utf8mb4_unicode_ci' },
   };
+  // Faults in the pool-owned transaction must never return a dirty connection.
+  for (const rollbackFails of [true, false]) {
+    for (const operation of ['request', 'reset', 'issue', 'consume']) {
+      const email = 'rollback-pool@example.com';
+      const db = mod.makeDb({ seedProfiles: [{ email, public_id: 'pub-rollback' }], collations });
+      const events = [];
+      const queryError = new Error('synthetic query failure');
+      db.getConnection = async () => ({
+        async beginTransaction() { events.push('begin'); },
+        async query() { events.push('query'); throw queryError; },
+        async rollback() { events.push('rollback'); if (rollbackFails) throw new Error('synthetic rollback failure'); },
+        release() { events.push('release'); },
+        destroy() { events.push('destroy'); },
+      });
+      const run = {
+        request: () => callRequestReset(db, email),
+        reset: () => callResetPassword(db, email, '123456', 'SyntheticPassword1'),
+        issue: () => mod.issueAuthArtifact(db, { email, purpose: 'email_verification' }),
+        consume: () => mod.consumeAuthArtifact(db, { email, code: '123456', purpose: 'email_verification' }),
+      }[operation];
+      await assert.rejects(run, (error) => error === queryError);
+      assert.deepEqual(events, ['begin', 'query', 'rollback', rollbackFails ? 'destroy' : 'release'], operation + ': never release after failed rollback');
+    }
+  }
+  // Shared connections remain entirely the responsibility of the caller.
+  for (const operation of ['issue', 'consume']) {
+    const email = 'rollback-shared@example.com';
+    const events = [];
+    const queryError = new Error('synthetic shared-query failure');
+    const connection = {
+      async beginTransaction() { events.push('begin'); },
+      async query() { events.push('query'); throw queryError; },
+      async rollback() { events.push('rollback'); },
+      async commit() { events.push('commit'); },
+      release() { events.push('release'); },
+      destroy() { events.push('destroy'); },
+    };
+    const db = { getConnection() { throw new Error('unexpected pool access'); } };
+    const scope = mod.resetArtifactIdentityScope({ public_id: 'pub-shared' }, null, false);
+    await assert.rejects(() => operation === 'issue'
+      ? mod.issueAuthArtifact(db, { email, purpose: 'password_reset', resetScope: scope, connection })
+      : mod.consumeAuthArtifact(db, { email, code: '123456', purpose: 'password_reset', resetScope: scope, connection }),
+      (error) => error === queryError);
+    assert.deepEqual(events, ['query']);
+  }
+
   const allRuntimeCalls = [];
   const trackDb = (db) => { const origPush = db.calls.push.bind(db.calls); db.calls.push = (...args) => { allRuntimeCalls.push(...args); return origPush(...args); }; return db; };
 
@@ -736,15 +792,72 @@ export function makeDb({
     assert.ok(artifact.used_at, 'crewcheck_platform_auth_artifacts.used_at deve ser preenchido no sucesso - essa é agora a fonte canônica de consumo');
   }
 
+  // A code is authority for the issued identity, not any future owner of the email.
+  {
+    const target = 'generation-replaced@example.com';
+    const db = mod.makeDb({ collations,
+      seedProfiles: [{ email: target, public_id: 'generation-old', display_name: 'Old' }],
+      seedAccounts: [{ email: target, password_hash: 'a'.repeat(128), password_salt: 'b'.repeat(32) }],
+    });
+    const code = await issueCodeFor(db, target);
+    db.state.profiles.set(target, { email: target, public_id: 'generation-new', display_name: 'New' });
+    const replacement = { email: target, password_hash: 'c'.repeat(128), password_salt: 'd'.repeat(32), must_change_password: 0 };
+    db.state.accounts.set(target, replacement);
+    const refused = await callResetPassword(db, target, code, 'NewOwnerPassword123');
+    assert.equal(refused.status, 400, 'code issued to previous profile generation must not reset replacement');
+    assert.deepEqual(db.state.accounts.get(target), replacement);
+  }
+  {
+    const target = 'legacy-becomes-modern@example.com';
+    const db = mod.makeDb({ collations, legacyEmails: [target] });
+    const code = await issueCodeFor(db, target);
+    db.state.profiles.set(target, { email: target, public_id: 'newly-registered', display_name: 'New' });
+    const registered = { email: target, password_hash: 'c'.repeat(128), password_salt: 'd'.repeat(32), must_change_password: 0 };
+    db.state.accounts.set(target, registered);
+    const refused = await callResetPassword(db, target, code, 'NewOwnerPassword123');
+    assert.equal(refused.status, 400, 'legacy-only code cannot reset subsequently registered account');
+    assert.deepEqual(db.state.accounts.get(target), registered);
+  }
+
+  {
+    const target = 'credential-replaced@example.com';
+    const profile = { email: target, public_id: 'unchanged-profile' };
+    const oldAccount = { email: target, password_hash: 'a'.repeat(128), password_salt: 'b'.repeat(32) };
+    const db = mod.makeDb({ collations, seedProfiles: [profile], seedAccounts: [oldAccount] });
+    const code = await issueCodeFor(db, target);
+    const freshAccount = { email: target, password_hash: 'c'.repeat(128), password_salt: 'd'.repeat(32), must_change_password: 0 };
+    db.state.accounts.set(target, freshAccount);
+    assert.equal((await callResetPassword(db, target, code, 'ReplacedCredential123')).status, 400);
+    assert.deepEqual(db.state.accounts.get(target), freshAccount);
+    db.state.authArtifacts[0].created_at = new Date(Date.now() - 2000);
+    const freshCode = await issueCodeFor(db, target);
+    assert.equal((await callResetPassword(db, target, freshCode, 'FreshRecovery123')).status, 200);
+  }
+  {
+    const target = 'orphan-account@example.com';
+    const account = { email: target, password_hash: 'a'.repeat(128), password_salt: 'b'.repeat(32) };
+    const db = mod.makeDb({ collations, seedAccounts: [account] });
+    const code = await issueCodeFor(db, target);
+    assert.equal((await callResetPassword(db, target, code, 'OrphanRecovery123')).status, 200);
+    assert.equal(db.state.profiles.size, 1);
+  }
+  {
+    // Existing pre-upgrade reset codes must expire without a scope fallback.
+    const target = 'unscoped-code@example.com';
+    const db = mod.makeDb({ collations, legacyEmails: [target] });
+    const code = await issueCodeFor(db, target);
+    const hmac = value => createHmac('sha256', 'test-secret-fixed-for-regression').update(value).digest('hex');
+    db.state.authArtifacts[0].code_hash = hmac('auth-artifact-code|password_reset|' + target + '|' + code);
+    assert.equal((await callResetPassword(db, target, code, 'OldFormatReset123')).status, 400);
+    assert.equal(db.state.accounts.size, 0);
+    assert.equal(mod.authArtifactCodeHash('email_verification', target, code), hmac('auth-artifact-code|email_verification|' + target + '|' + code));
+    assert.equal(mod.authArtifactHash('email_verification', 'synthetic-token'), hmac('auth-artifact|email_verification|synthetic-token'));
+    const scope = mod.resetArtifactIdentityScope(null, null, true);
+    assert.equal((await mod.consumeAuthArtifact(db, { purpose: 'password_reset', email: target, token: 'synthetic-token', resetScope: scope, connection: await db.getConnection() })).ok, false);
+  }
+
   // ---------------------------------------------------------------------------
-  // 3b) código errado incrementa attempts em crewcheck_platform_auth_artifacts.
-  // Isso é verdade para consumeAuthArtifact() standalone (conexão própria, contrato
-  // inalterado). Via resetPassword() especificamente, o incremento acontece dentro
-  // da MESMA transação compartilhada que é revertida por inteiro em qualquer falha
-  // (regra explícita do pedido: "se falhar, rollback"), então esse incremento é
-  // desfeito junto com o resto - trade-off direto e intencional das regras 2/3
-  // pedidas (consumeAuthArtifact nunca commita sozinho quando recebe uma conexão),
-  // não uma lacuna deste patch. Documentado aqui, não escondido.
+  // 3b) Password-reset standalone is refused, and the HTTP route persists each attempt.
   // ---------------------------------------------------------------------------
   {
     const target = 'attempts-standalone@example.com';
@@ -754,20 +867,20 @@ export function makeDb({
 
     const standalone = await mod.consumeAuthArtifact(db, { purpose: 'password_reset', email: target, code: wrongCode });
     assert.equal(standalone.ok, false);
-    assert.equal(db.state.authArtifacts.find((a) => a.email === target).attempts, 1, 'consumeAuthArtifact() chamado standalone (conexão própria) deve persistir o incremento de attempts em código errado - contrato inalterado para qualquer chamador que não compartilhe conexão');
+    assert.equal(db.state.authArtifacts.find((a) => a.email === target).attempts, 0, 'standalone password reset lacks identity authority and must not touch artifacts');
+    assert.equal((await mod.consumeAuthArtifact(db, { purpose: 'password_reset', email: target, code })).ok, false);
     assert.equal(db.state.authArtifacts.find((a) => a.email === target).used_at, null);
 
     const viaResetPassword = await callResetPassword(db, target, wrongCode, 'SenhaQualquerAqui1');
     assert.equal(viaResetPassword.status, 400);
-    // Rollback substitui os objetos em memória pelo snapshot restaurado - qualquer
-    // referência obtida ANTES do rollback fica obsoleta, exatamente como uma leitura
-    // real do banco feita antes de um ROLLBACK real não reflete o estado revertido.
-    // Por isso a releitura é obrigatória aqui, não um detalhe incidental do teste.
-    assert.equal(
-      db.state.authArtifacts.find((a) => a.email === target).attempts,
-      1,
-      'via resetPassword() o incremento feito DENTRO da transação compartilhada é desfeito pelo rollback total em qualquer falha (regra 3 do pedido) - não sobe além do que já tinha sido persistido pela chamada standalone acima',
-    );
+    assert.equal(db.state.authArtifacts.find((a) => a.email === target).attempts, 1);
+    for (let i = 0; i < 4; i++) {
+      assert.equal((await callResetPassword(db, target, wrongCode, 'SenhaQualquerAqui1')).status, 400);
+    }
+    assert.equal(db.state.authArtifacts.find((a) => a.email === target).attempts, 5);
+    assert.equal((await callResetPassword(db, target, code, 'SenhaValidaMasBloqueada1')).status, 400);
+    assert.equal(db.state.profiles.size, 0);
+    assert.equal(db.state.accounts.size, 0);
   }
 
   // ---------------------------------------------------------------------------
@@ -954,7 +1067,7 @@ export function makeDb({
     }
   }
 
-  console.log('[p0-legacy-identity-bridge] OK — harness dinâmico prova: emissão sem criação prematura; código inválido/expirado sem writes; código emitido por requestReset() é aceito por resetPassword() via consumeAuthArtifact() (não mais resetHash()/password_resets); auth_artifacts.used_at preenchido no sucesso; código errado incrementa attempts (standalone) e o incremento é revertido junto com o rollback total via resetPassword(); falha simulada depois do consume reverte tudo e deixa o código utilizável de novo; single-use; concorrência real via mutex por e-mail deixa no máximo 1 identidade final; dois logins consecutivos pós-recuperação funcionam sem repedir troca; identidade atual/profile-only/ambíguo/desconhecido continuam corretos; nenhuma query tocou tabelas de roster.');
+  console.log('[p0-legacy-identity-bridge] OK — harness dinâmico prova: emissão sem criação prematura; código inválido/expirado sem writes; código emitido por requestReset() é aceito por resetPassword() via consumeAuthArtifact() (não mais resetHash()/password_resets); auth_artifacts.used_at preenchido no sucesso; reset standalone negado; código errado incrementa attempts via resetPassword, bloqueando após cinco; generation replacement e cadastro após legado negados; falha simulada depois do consume reverte tudo e deixa o código utilizável de novo; single-use; concorrência real via mutex por e-mail deixa no máximo 1 identidade final; dois logins consecutivos pós-recuperação funcionam sem repedir troca; identidade atual/profile-only/ambíguo/desconhecido continuam corretos; nenhuma query tocou tabelas de roster.');
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { queryUpcomingFinancialForecast as query } from '../shared/financialUpcoming.mjs';
 import { createFinancialLedgerHandler, FINANCIAL_UPCOMING_PATH } from '../server/financial-ledger-route.mjs';
-const identity = { authenticated: true, role: 'owner', ownerId: 'a@example.invalid' };
+const identity = { authenticated: true, role: 'owner', ownerId: 'a@example.invalid', publicId:'a@example.invalid:gen1' };
 const now = new Date('2032-12-20T12:00:00Z');
 const record = (id, fields = {}) => ({ id: id.toString(16).padStart(64, '0'), ownerId: identity.ownerId,
   revision: 1, category: 'allowance', aggregationLevel: 'item', periodStart: '2032-12-01', periodEnd: '2032-12-01',

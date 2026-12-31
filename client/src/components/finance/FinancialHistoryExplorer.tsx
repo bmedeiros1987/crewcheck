@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { getStoredUser, getToken } from '@/lib/authClient';
 import { financialRateOwner } from '@/lib/financialStatementLearning';
-import { listSavedRosters, openSavedRoster, financialRosterCrewIdentity, type SavedRosterSummary } from '@/lib/databaseClient';
+import { isMonthlyFinancialSettingsKey } from '@/lib/financialMonthlySettings';
+import { financialRosterCrewIdentity, type SavedRosterSummary } from '@/lib/databaseClient';
+import { listFinancialHistory, openFinancialHistory, syncFinancialArchive } from '@/lib/financialHistorySources';
 import type { CrewRoster } from '@/lib/pdfParser';
 import { financialMonths, financialRange, latestFinancialPeriods, validFinancialDay, allowanceSourceRange, type FinancialRange } from '@/lib/financialHistoryPeriods';
 import { financialComparisonPeriods } from '@/lib/financialComparisonPeriods';
@@ -60,11 +62,12 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
       if(event.storageArea!==localStorage)return;
       const owner=financialRateOwner();if(!owner)return;
       const scope=encodeURIComponent(owner);
+      if(mode==='salary'&&isMonthlyFinancialSettingsKey(event.key,owner)){refresh();return;}
       if(event.key===`crewcheck_financial_learned_rates_v2:${scope}`||event.key===`crewcheck_personal_allowance_reference_v1:${scope}`||event.key?.startsWith(`crewcheck_financial_settings_v1:${scope}:`))refresh();
     };
     window.addEventListener('crewcheck:financial-config-changed',refresh);window.addEventListener('storage',storage);
     return()=>{window.removeEventListener('crewcheck:financial-config-changed',refresh);window.removeEventListener('storage',storage);};
-  },[]);
+  },[mode]);
   useEffect(()=>{
     const changed=()=>{epoch.current++;fetching.current.clear();setLoaded([]);setInventory([]);setConflicts([]);setCoverageReady(false);setRecovery(value=>({...value,source:false,inventory:false}));setNotice('Sessão alterada; histórico financeiro atualizado.');setAuthRevision(value=>value+1);};
     window.addEventListener('crewcheck:auth-changed',changed);window.addEventListener('crewcheck:auth-expired',changed);
@@ -76,13 +79,14 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
     if(!owner||!crew)return;
     setBusy(true);setNotice('');
     let localFallback=false;
-    listSavedRosters(72,false,{preserveRevisions:true,onUnavailable:()=>{localFallback=true;}}).then(items=>{
+    listFinancialHistory(crew,()=>{localFallback=true;}).then(({items,limited})=>{
       if(version!==epoch.current||session()!==owner)return;
       const latest=latestFinancialPeriods(items,crew,financialRosterCrewIdentity);setInventory(latest.items);setConflicts(latest.conflicts);setCoverageReady(true);
       if(localFallback){setRecovery(value=>({...value,inventory:true}));setNotice('Histórico remoto indisponível; consulta baseada nas fontes locais disponíveis.');}
-      if(!localFallback&&items.length>=72)setNotice('Histórico limitado às 72 escalas retornadas; não representa todos os períodos da conta.');
+      if(!localFallback&&limited)setNotice('Histórico limitado às 72 escalas retornadas; não representa todos os períodos da conta.');
     }).catch(()=>{if(version===epoch.current&&session()===owner){setRecovery(value=>({...value,inventory:true}));setNotice('Não foi possível consultar outros meses. A escala selecionada continua disponível.');}})
       .finally(()=>{if(version===epoch.current&&session()===owner)setBusy(false);});
+    syncFinancialArchive().then(changed=>{if(changed&&version===epoch.current&&session()===owner)setAuthRevision(value=>value+1);}).catch(()=>{});
   },[owner,crew,initialMonth,roster,authRevision]);
   useEffect(()=>{
     if(!owner||!crew)return;
@@ -98,7 +102,7 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
     for(const {item,token} of attempts)fetching.current.set(item.id,token);
     setBusy(true);
     // Read-only history lookup: never activates, saves or changes the selected roster.
-    Promise.allSettled(requests.map(async item=>({roster:(await openSavedRoster(item.id,item)).roster,source:item.sourceFileName || 'Histórico da escala'}))).then(results=>{
+    Promise.allSettled(requests.map(async item=>({roster:await openFinancialHistory(item),source:item.sourceFileName || 'Histórico da escala'}))).then(results=>{
       if(version!==epoch.current||session()!==owner)return;
       const accepted=results.flatMap((result,index)=>{
         const {item,token}=attempts[index];if(fetching.current.get(item.id)!==token)return [];
@@ -131,14 +135,14 @@ export default function FinancialHistoryExplorer<S>({ roster, calculate, metric,
   const max=numeric.length>=2?Math.max(...numeric.map(item=>item.values[displayedCurrency])):null;
   const controls=<>
     <section className="cc-roster-period-v1399 cc-financial-period" aria-label="Período financeiro">
-      <label><CalendarDays aria-hidden="true"/><span>Competência de referência</span><select aria-label="Competência de referência" value={month} onChange={event=>{setMonth(event.target.value);setDay(event.target.value+'-01');}}>{months.map(value=><option key={value} value={value}>{label(value)}</option>)}</select></label>
-      <label><span>Filtro</span><select aria-label="Filtro financeiro" value={kind} onChange={event=>setKind(event.target.value as FinancialRange['kind'])}><option value="week">Semana</option><option value="month">Mês</option><option value="year">Ano</option><option value="custom">Período personalizado</option></select></label>
+      <label><CalendarDays aria-hidden="true"/><span>Referência</span><select aria-label="Competência de referência" value={month} onChange={event=>{setMonth(event.target.value);setDay(event.target.value+'-01');}}>{months.map(value=><option key={value} value={value}>{label(value)}</option>)}</select></label>
+      <label><span>Período</span><select aria-label="Filtro financeiro" value={kind} onChange={event=>setKind(event.target.value as FinancialRange['kind'])}><option value="week">Semana</option><option value="month">Mês</option><option value="year">Ano</option><option value="custom">Período personalizado</option></select></label>
       {screen==='charts'&&<label>Comparar por<select aria-label="Agrupamento do gráfico" value={comparison} onChange={event=>setComparison(event.target.value as 'month'|'week')}><option value="month">Mês</option>{mode==='allowance'&&periodMetric&&<option value="week">Semana</option>}</select></label>}
     </section>
     <section className="cc-roster-zoom cc-financial-range" aria-label="Datas financeiras" data-financial-content-ready={busy?'false':'true'}>
       {kind==='week'&&<label>Dia da semana de trabalho<input type="date" aria-label="Dia da semana de trabalho" value={day} onChange={event=>setDay(event.target.value)}/></label>}
       {kind==='custom'&&<><label>Início<input type="date" aria-label="Início financeiro" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>Fim<input type="date" aria-label="Fim financeiro" value={to} onChange={event=>setTo(event.target.value)}/></label></>}
-      <p role="status">{range.valid?`Trabalho: ${range.start} até ${range.end}. `:'Informe um intervalo válido.'}{busy?' Consultando histórico…':''}</p>
+      <p role="status">{range.valid?`Período: ${range.start.split('-').reverse().join('/')} a ${range.end.split('-').reverse().join('/')}. `:'Informe um intervalo válido.'}{busy?' Consultando histórico…':''}</p>
       {missing.length>0&&<p>Sem escala para {missing.join(', ')}. Total do intervalo indisponível.</p>}
       {(recovery.source||recovery.inventory)&&<button type="button" className="cc-financial-retry" disabled={busy} onClick={retryHistory}>Tentar leitura novamente</button>}
       {(notice||conflicts.length>0)&&<p>{notice} {conflicts.length>0?'Revisões ambíguas em '+conflicts.join(', ')+': não somadas.':''}</p>}

@@ -58,9 +58,93 @@
         } catch (error) {}
       })();
     </script>
+    <!-- cc-cabin-styles --><!-- cc-cabin-styles-end -->
   </head>
   <body>
+    <main id="cc-pre-react-shell" class="cc1270-loader cc-startup-shell" aria-label="CrewCheck">
+      <div class="cc1270-loader-card">
+        <div class="cc-cabin" data-scene="startup">
+          <div class="cc-pane" aria-hidden="true">
+            <div class="cc-horizon">
+              <div class="cc-sunlight"></div>
+              <i class="cc-winter-stars"></i>
+              <i class="cc-salute"></i><i class="cc-salute small"></i>
+              <!-- cc-sky --><!-- cc-sky-end -->
+              <div class="cc-reflections"></div>
+              <div class="cc-shade"></div>
+            </div>
+          </div>
+          <div class="cc-window-mark">
+            <img class="cc1270-loader-brand" alt="CrewCheck" width="96" height="96" decoding="async" fetchpriority="high">
+            <strong aria-hidden="true">CrewCheck</strong>
+          </div>
+        </div>
+        <div id="cc-opening-status"></div>
+        <div class="cc-startup-progress cc-first-progress"><p role="status">Abrindo CrewCheck…</p>
+          <div class="cc-startup-track" aria-hidden="true"><span></span></div>
+        </div>
+      </div>
+    </main>
     <div id="root"></div>
+    <script id="cc-first-paint">
+      (function () {
+        /* cc-civil-date *//* cc-civil-date-end */
+        const shell = document.getElementById('cc-pre-react-shell');
+        // Unprepared development HTML can fall back to the component directly.
+        if (!document.getElementById('cc-first-style')) { shell.remove(); return; }
+        const root = document.getElementById('root');
+        root.appendChild(document.createComment('initial mount'));
+        const slot = document.getElementById('cc-opening-status');
+        const cabin = shell.querySelector('.cc-cabin');
+        const brand = cabin.querySelector('img');
+        const preload = document.querySelector('link[rel="preload"][as="image"][href*="crewcheck-icon-v2.png"]');
+        cabin.dataset.light = typeof cabinLight === 'function' ? cabinLight() : 'day';
+        const opening = /* cc-open-copy */{}/* cc-open-copy-end */;
+        let saved;
+        try { saved = localStorage.getItem('crewcheck_language'); } catch {}
+        for (const language of [saved, navigator.language, ...(navigator.languages || [])]) {
+          const code = String(language || '').toLowerCase().split(/[-_]/)[0];
+          if (!Object.prototype.hasOwnProperty.call(opening, code)) continue;
+          shell.querySelector('[role="status"]').textContent = opening[code] + '…';
+          break;
+        }
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+        const settle = () => { delete cabin.dataset.lift; };
+        const hide = () => { if (document.hidden) settle(); };
+        if (!document.hidden && !reduce.matches && !navigator.connection?.saveData) cabin.dataset.lift = 'true';
+        document.addEventListener('visibilitychange', hide);
+        window.addEventListener('pagehide', settle);
+        reduce.addEventListener?.('change', settle);
+        // React commits a status portal only during actual access checks.
+        // Mutation records are delivered together before paint, including
+        // the removal and replacement of that portal during the terms check.
+        const observer = new MutationObserver(() => {
+          if (slot.firstElementChild) {
+            shell.id = 'cc-opening';
+            shell.querySelector('.cc-first-progress')?.remove();
+            return;
+          }
+          observer.disconnect();
+          document.removeEventListener('visibilitychange', hide);
+          window.removeEventListener('pagehide', settle);
+          reduce.removeEventListener?.('change', settle);
+          shell.remove();
+        });
+        observer.observe(root, {childList:true});
+        observer.observe(slot, {childList:true});
+        if (preload) {
+          brand.onload = () => {
+            const reveal = () => {
+              if (brand.isConnected && brand.complete && brand.naturalWidth && brand.currentSrc === preload.href)
+                brand.dataset.logoReady = 'true';
+            };
+            if (brand.decode) brand.decode().then(reveal, () => {});
+            else reveal();
+          };
+          brand.src = preload.href;
+        }
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

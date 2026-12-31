@@ -11,7 +11,7 @@ const JOB = Object.freeze({id: ID, token: 'synthetic-registration-value-001', pr
 const providerResult = (status = 200, name = `projects/${NATIVE_PROJECT}/messages/fixture-response-001`) => ({
   status, json: async () => ({name, ignored: 'fixture-private-provider-content'}),
 });
-const expected = state => ({enabled: state !== 'disabled', state, providerAccepted: state === 'accepted_unconfirmed', received: null});
+const expected = state => ({enabled: state !== 'disabled', state, providerAccepted: state === 'accepted_unconfirmed', received: null, ...(state === 'credentials_unavailable' ? {beforeSend:true} : {})});
 const poison = () => { throw new Error('Unexpected I/O'); };
 function fixture(overrides = {}) {
   const calls = [];
@@ -165,4 +165,17 @@ test('mounted v139 Android registry answers OFF only at the exact path and leave
   assert.equal(await handleV139Route({...req, method: 'GET'}, res, url), true);
   assert.equal(response.status, 503);
   assert.equal(await handleV139Route(req, {writeHead: poison, end: poison}, new URL(url.href + '-extra')), false);
+});
+
+test('only typed FCM UNREGISTERED 404 invalidates a token, never a generic HTTP error', async()=>{
+  const detail={'@type':'type.googleapis.com/google.firebase.fcm.v1.FcmError',errorCode:'UNREGISTERED'};
+  for(const [status,body,invalid] of [
+    [404,{error:{code:404,details:[detail]}},true],
+    [404,{error:{code:404,status:'NOT_FOUND'}},false],
+    [404,{error:{code:404,details:[{errorCode:'UNREGISTERED'}]}},false],
+    [400,{error:{code:400,details:[detail]}},false],
+  ]){
+    const f=fixture({request:async()=>({status,json:async()=>body})});
+    assert.deepEqual(await f.send(ID),invalid?{...expected('rejected'),tokenInvalid:true}:expected('rejected'));
+  }
 });
