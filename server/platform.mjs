@@ -15,6 +15,7 @@ import { mysqlAdapter } from './mysql-platform-adapter.mjs';
 import { amilDocumentaryReferences, AMIL_DOCUMENTARY_NOTICE } from '../shared/amil-documentary-reference.mjs';
 import { amilPlanFamily, amilConfirmedProviders, amilUnknownMessage, AMIL_GUIDE_URL } from '../shared/amil-coverage.mjs';
 import { notificationStateDeletionStatements } from './v139/notificationStateDeletion.mjs';
+import { telegramChatMovedAway, telegramLinkErasureStatement } from './telegram-chat-owner.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { diagnoseCirium, diagnoseCiriumFlight } from './cirium-diagnostic.mjs';
@@ -564,10 +565,16 @@ async function subscriptionStatus(db, profile) {
   };
 }
 
-export async function consumePlatformUsage(reqOrIdentity, kind = 'wakeup_call', amount = 1) {
+// `claim(db, monthKey)` runs in the same transaction as the charge. When it answers false, nothing is charged.
+export async function consumePlatformUsage(reqOrIdentity, kind = 'wakeup_call', amount = 1, { claim = null } = {}) {
   const identity = reqOrIdentity?.headers ? mainIdentity(reqOrIdentity) : reqOrIdentity;
   if (!identity?.email) return { allowed: false, status: 401, message: 'Faça login para usar ligações.' };
-  if (identity.admin) return { allowed: true, admin: true, used: 0, limit: null, remaining: null };
+  const unclaimed = { allowed: false, status: 409, unclaimed: true, message: 'Este pedido já foi usado ou venceu. Nada foi cobrado agora.' };
+  if (identity.admin) {
+    const claimDb = claim && await pool();
+    if (claim && !(claimDb && await claim(claimDb))) return unclaimed;
+    return { allowed: true, admin: true, used: 0, limit: null, remaining: null };
+  }
   const db = await pool();
   if (!db) return { allowed: false, status: 503, message: 'O controle de custos está aguardando o banco. Nenhuma ligação foi cobrada.' };
   const profile = await ensureProfile(db, identity);
@@ -579,6 +586,10 @@ export async function consumePlatformUsage(reqOrIdentity, kind = 'wakeup_call', 
   const client = await db.connect();
   try {
     await client.query('BEGIN');
+    if (claim && !await claim(client, monthKey)) {
+      await client.query('ROLLBACK');
+      return unclaimed;
+    }
     const current = await client.query(
       'SELECT used FROM crewcheck_platform_usage WHERE email=$1 AND month_key=$2 AND usage_kind=$3 FOR UPDATE',
       [identity.email, monthKey, kind],
@@ -1925,7 +1936,10 @@ async function notifyOwnerEmergency(db, visitor, body = {}) {
   const owner = await db.query('SELECT display_name FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [visitor.owner_email]);
   const ownerName = owner.rows[0]?.display_name || 'Tripulante';
   const telegramState = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=$1 LIMIT 1', [`link-email:${visitor.owner_email}`]).catch(() => ({ rows: [] }));
-  const telegramChatId = telegramState.rows[0]?.payload?.chatId || '';
+  const linkedChatId = telegramState.rows[0]?.payload?.chatId || '';
+  // This adapter numbers its placeholders ($1) and returns { rows }.
+  const ownerDb = { query: async (sql, args) => { let index = 0; return [(await db.query(sql.replace(/\?/g, () => `$${++index}`), args)).rows]; } };
+  const telegramChatId = linkedChatId && !await telegramChatMovedAway(ownerDb, visitor.owner_email, linkedChatId).catch(() => true) ? linkedChatId : '';
   const alertText = [
     'ALERTA DE AJUDA — CrewCheck',
     `Visitante: ${visitor.display_name} (${visitor.email})`,
@@ -2500,6 +2514,7 @@ async function handleAccountDeletion(req, res) {
       await deleteIfTableExists(client, sql, params);
     }
     await client.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN ($1,$2,$3,$4)', [`link-email:${context.identity.email}`, `snapshot:${context.identity.email}`, `profile:${context.identity.email}`, `weather-consent:${context.identity.email}`]);
+    await client.query(...telegramLinkErasureStatement(context.identity.email));
     // Perfil médico de emergência, preferências, sessões com localização, alertas e cartões
     // Guardian são dados de saúde do titular: a exclusão da conta precisa alcançá-los.
     for (const [sql, params] of [...accountHealthDeletionStatements(context.identity.email), ...rosterArchiveErasureStatements(context.identity.email)]) {

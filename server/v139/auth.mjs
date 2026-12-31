@@ -285,7 +285,6 @@ async function requestReset(req, res, db) {
   }
   if (!issued) return sendJson(res, 200, generic);
 
-  const link = await telegramLink(db, email);
   const channels = { email: false, telegram: false, telegramCall: false };
   const message = resetMessage(code, minutes);
   if (delivery === 'email' || delivery === 'both') {
@@ -298,13 +297,14 @@ async function requestReset(req, res, db) {
     channels.email = mail.ok;
   }
   if (delivery === 'telegram' || delivery === 'both' || delivery === 'telegram-call') {
-    channels.telegram = (await sendTelegram(link?.chatId, message)).ok;
+    // Read the link only now: the e-mail above takes a while and the chat may have changed accounts.
+    channels.telegram = (await sendTelegram((await telegramLink(db, email))?.chatId, message)).ok;
   }
   if (delivery === 'telegram-call') {
     const usage = await callUsageAllowed(db, email);
     if (usage.allowed) {
       const spoken = `Seu código temporário CrewCheck é ${code.split('').join(', ')}. Repetindo: ${code.split('').join(', ')}.`;
-      const called = await callTelegram(link?.username, spoken);
+      const called = await callTelegram((await telegramLink(db, email))?.username, spoken);
       channels.telegramCall = called.ok;
       if (called.ok) await consumeCallUsage(db, email, usage);
     }

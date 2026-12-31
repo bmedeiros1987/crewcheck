@@ -29,6 +29,8 @@ import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
 import { handleV139Route, handleV139Telegram } from './server/v139/index.mjs';
+import { holdPreviousVersionWeather, isPrivateTelegramChat, moveTelegramChat, releaseLocalTelegramChat, retireStaleTelegramAddresses, telegramChatHolder, telegramChatMovedAway, telegramLinkSuperseded, updateLocalTelegramLink, updateTelegramLinkIfCurrent, withoutWeatherHold } from './server/telegram-chat-owner.mjs';
+import { claimCallConfirmation, finishCallConfirmation, openCallConfirmation, refundCallConfirmation, settleInterruptedCalls } from './server/telegram-call-confirmation.mjs';
 import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } from './server/v1396/infobip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2338,6 +2340,9 @@ async function conciergeDbPool() {
   if (!/^mysql:\/\//i.test(connectionString)) return null;
   if (!conciergeDbPoolPromise) {
     conciergeDbPoolPromise = (async () => {
+      let created = null;
+      // A failure is not remembered: this now runs at startup, and the next call tries again.
+      const unavailable = () => { conciergeDbPoolPromise = null; created?.end().catch(() => {}); return null; };
       try {
         const mysql = await import('mysql2/promise');
         const createPool = mysql.createPool || mysql.default?.createPool;
@@ -2354,13 +2359,14 @@ async function conciergeDbPool() {
           waitForConnections: true,
           ssl: verifiedMysqlTls(parsed.hostname,Number(parsed.port||3306),envAny(['MYSQL_SSL_MODE'])),
         });
+        created = pool;
         await pool.query('SELECT 1');
         const [schema] = await pool.query(
           'SELECT COUNT(*) count FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?',
           ['crewcheck_telegram_state'],
         );
         if (!Number(schema?.[0]?.count || 0)) {
-          if (String(process.env.CREWCHECK_DB_AUTO_MIGRATE || 'false').toLowerCase() !== 'true') return null;
+          if (String(process.env.CREWCHECK_DB_AUTO_MIGRATE || 'false').toLowerCase() !== 'true') return unavailable();
           await pool.query(`CREATE TABLE IF NOT EXISTS crewcheck_telegram_state (
             state_key VARCHAR(255) PRIMARY KEY,
             payload JSON NOT NULL,
@@ -2369,11 +2375,14 @@ async function conciergeDbPool() {
         }
         return pool;
       } catch {
-        return null;
+        return unavailable();
       }
     })();
   }
   return conciergeDbPoolPromise;
+}
+function conciergeDbConfigured() {
+  return /^mysql:\/\//i.test(envAny(['DATABASE_URL', 'CREWCHECK_DATABASE_URL', 'MYSQL_URL']));
 }
 async function conciergeDbPut(key, payload) {
   try {
@@ -2474,13 +2483,27 @@ function telegramProfileForChat(message = {}) {
 }
 async function telegramProfileForChatAsync(message = {}) {
   const cached = telegramProfileForChat(message);
-  if (cached.linked || !cached.chatId) return cached;
-  const persisted = await conciergeDbGet(`link-chat:${cached.chatId}`);
-  if (!persisted?.email) return cached;
-  const data = telegramLinksRead();
-  data.linked[conciergeSafeKey(persisted.email)] = persisted;
-  telegramLinksWrite(data);
+  if (!cached.chatId || !conciergeDbConfigured()) return cached;
+  // The database decides whose chat this is. The local file may be from before the chat changed
+  // accounts, so without a clear answer the chat is treated as not linked.
+  const persisted = await telegramLinkForChat(cached.chatId);
+  if (!persisted?.email) return { ...cached, email: `telegram:${cached.chatId}`, name: message?.from?.first_name || message?.chat?.first_name || 'Tripulante', linked: false, accessKeyHash: '' };
   return { email: conciergeSafeKey(persisted.email), name: persisted.name || cached.name, chatId: cached.chatId, linked: true, accessKeyHash: persisted.accessKeyHash || '' };
+}
+async function telegramLinkForChat(chatId) {
+  if (!isPrivateTelegramChat(chatId)) return conciergeDbGet(`link-chat:${chatId}`);
+  try {
+    const pool = await conciergeDbPool();
+    return pool ? (await telegramChatHolder(pool, chatId)).link : null;
+  } catch { return null; }
+}
+// True when this account must not reach the chat. Without the database there is no proof: refused.
+async function telegramChatBlocked(email, chatId) {
+  if (!conciergeDbConfigured() || !isPrivateTelegramChat(chatId)) return false;
+  try {
+    const pool = await conciergeDbPool();
+    return pool ? await telegramChatMovedAway(pool, email, chatId) : true;
+  } catch { return true; }
 }
 function conciergeSnapshotForProfile(profile = {}) {
   const key = conciergeSafeKey(profile.email || (profile.chatId ? `telegram:${profile.chatId}` : ''));
@@ -3253,13 +3276,33 @@ function telegramLinkedUsernameForEmail(email = '') {
 async function telegramLinkedRecordForEmail(email = '') {
   const key = conciergeSafeKey(email);
   if (!key) return null;
-  const data = telegramLinksRead();
-  if (data.linked?.[key]) return data.linked[key];
+  if (!conciergeDbConfigured()) return telegramLinksRead().linked?.[key] || null;
+  // The database decides. The local file only mirrors it, because another process may have relinked.
   const persisted = await conciergeDbGet(`link-email:${key}`);
-  if (!persisted?.chatId) return null;
-  data.linked[key] = persisted;
+  const record = persisted?.chatId && !await telegramChatBlocked(key, persisted.chatId) ? persisted : null;
+  // Read the file after waiting: another link may have been saved meanwhile.
+  const data = telegramLinksRead();
+  delete data.linked[key];
+  if (record) {
+    if (isPrivateTelegramChat(record.chatId)) releaseLocalTelegramChat(data.linked, {}, record.chatId, key);
+    data.linked[key] = record;
+  }
   telegramLinksWrite(data);
-  return persisted;
+  return record;
+}
+// Saves details of a link that was read before an external call. False when the link changed meanwhile.
+async function saveTelegramLinkDetails(link) {
+  const pool = await conciergeDbPool();
+  const saved = !pool || await updateTelegramLinkIfCurrent(pool, link);
+  const data = telegramLinksRead();
+  if (!saved) {
+    // Drop the outdated local copy, so the next read comes from the database.
+    if (data.linked[link.email]?.code === link.code) { delete data.linked[link.email]; telegramLinksWrite(data); }
+    return false;
+  }
+  if (!updateLocalTelegramLink(data, link)) return Boolean(pool);
+  telegramLinksWrite(data);
+  return true;
 }
 async function telegramLinkedChatIdForEmailAsync(email = '') {
   const record = await telegramLinkedRecordForEmail(email);
@@ -3303,11 +3346,12 @@ async function handleTelegramLinkStatus(req, res, url) {
   const user = telegramRequestUser(req, { email: requestedEmail, conciergeKey: String(url.searchParams.get('conciergeKey') || '') });
   if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, linked: false, message: 'Faça login para consultar o vínculo Telegram.' });
   const email = user.email;
-  const data = telegramLinksRead();
+  const data = conciergeDbConfigured() ? { pending: {}, linked: {} } : telegramLinksRead();
   let linked = null;
   if (code) linked = Object.values(data.linked || {}).find((item) => item && item.code === code) || null;
   if (!linked && email) linked = data.linked?.[email] || null;
   if (!linked && code) linked = await conciergeDbGet(`link-code:${code}`);
+  if (linked?.chatId && await telegramChatBlocked(linked.email, linked.chatId)) linked = null;
   if (!linked && email) linked = await telegramLinkedRecordForEmail(email);
   if (linked && email && conciergeSafeKey(linked.email) !== conciergeSafeKey(email)) linked = null;
   if (linked && !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, linked: false, message: 'Este dispositivo não está autorizado a consultar este vínculo.' });
@@ -3329,7 +3373,7 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
   const code = match[1];
   const chatId = message?.chat?.id;
   if (!chatId) return false;
-  const data = telegramLinksRead();
+  let data = telegramLinksRead();
   const pending = data.pending?.[code] || await conciergeDbGet(`pending:${code}`);
   if (!pending) {
     await sendTelegramMessage(chatId, 'Código de vínculo não localizado ou expirado. Gere um novo vínculo no CrewCheck.');
@@ -3340,7 +3384,7 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
     return true;
   }
   const email = String(pending.email || '').trim().toLowerCase();
-  data.linked[email] = {
+  const link = {
     email,
     name: pending.name || '',
     code,
@@ -3348,15 +3392,32 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
     username: message?.from?.username || message?.chat?.username || '',
     accessKeyHash: pending.accessKeyHash || '',
     linkedAt: new Date().toISOString(),
+    ...(Number(message?.date) > 0 ? { requestedAt: new Date(Number(message.date) * 1000).toISOString(), messageId: Number(message.message_id) || 0 } : {}),
   };
+  // The chat moves to this account: no notice of the previous one may keep arriving here.
+  let moved;
+  try {
+    const pool = await conciergeDbPool();
+    if (pool) moved = await moveTelegramChat(pool, link);
+    else if (conciergeDbConfigured()) throw new Error('database unavailable');
+  } catch {
+    await sendTelegramMessage(chatId, 'Não foi possível concluir o vínculo agora. Nada foi alterado. Tente de novo em instantes.');
+    return true;
+  }
+  // Read the files again after waiting: another link may have been saved meanwhile.
+  data = telegramLinksRead();
+  if (moved === false || (moved === undefined && telegramLinkSuperseded(Object.values(data.linked), link))) {
+    delete data.pending[code];
+    telegramLinksWrite(data);
+    await sendTelegramMessage(chatId, 'Este pedido de vínculo é mais antigo que o vínculo atual. Nada foi alterado. Para trocar de conta, gere um novo vínculo no CrewCheck.');
+    return true;
+  }
+  const rosters = telegramRostersRead();
+  releaseLocalTelegramChat(data.linked, rosters.snapshots, chatId, email);
+  data.linked[email] = link;
   delete data.pending[code];
   telegramLinksWrite(data);
-  await Promise.all([
-    conciergeDbPut(`link-email:${email}`, data.linked[email]),
-    conciergeDbPut(`link-chat:${String(chatId)}`, data.linked[email]),
-    conciergeDbPut(`link-code:${code}`, data.linked[email]),
-    conciergeDbDelete(`pending:${code}`),
-  ]);
+  telegramRostersWrite(rosters);
   await conciergeMergeChatSnapshot({ email, name: pending.name || '', chatId: String(chatId), accessKeyHash: pending.accessKeyHash || '' });
   await sendTelegramMessage(chatId, [
     'Telegram vinculado ao CrewCheck.',
@@ -3689,14 +3750,17 @@ async function handleTelegramWeatherCallback(update = {}) {
   await sendTelegramMessage(chatId, reply, { reply_markup: conciergeWeatherKeyboard(station, type) });
   return true;
 }
-function conciergeCallConfirmationKeyboard() {
+function conciergeCallConfirmationKeyboard(token) {
   return { inline_keyboard: [[
-    { text: '📞 Confirmar ligação', callback_data: 'cc_call:confirm' },
+    { text: '📞 Confirmar ligação', callback_data: `cc_call:confirm:${token}` },
     { text: 'Cancelar', callback_data: 'cc_call:cancel' },
   ]] };
 }
-async function requestConciergeCallConfirmation(chatId) {
-  return sendTelegramMessage(chatId, 'Posso acionar o bot auxiliar de ligação para o seu usuário do Telegram. Isso não é uma chamada nativa do Telegram e pode consumir uma unidade da franquia mensal. Deseja continuar?', { reply_markup: conciergeCallConfirmationKeyboard() });
+async function requestConciergeCallConfirmation(chatId, profile) {
+  let token = '';
+  try { token = await openCallConfirmation(await conciergeDbPool(), { email: String(profile?.email || '').trim().toLowerCase(), chatId }); }
+  catch { return sendTelegramMessage(chatId, 'Não consigo pedir ligações agora. Nada foi cobrado. Tente de novo em instantes.', { reply_markup: conciergeKeyboard }); }
+  return sendTelegramMessage(chatId, 'Posso acionar o bot auxiliar de ligação para o seu usuário do Telegram. Isso não é uma chamada nativa do Telegram e pode consumir uma unidade da franquia mensal. Deseja continuar?', { reply_markup: conciergeCallConfirmationKeyboard(token) });
 }
 async function handleTelegramCallCallback(update = {}) {
   const callback = update?.callback_query;
@@ -3719,13 +3783,20 @@ async function handleTelegramCallCallback(update = {}) {
     await sendTelegramMessage(chatId, 'Para receber a ligação, vincule sua conta do CrewCheck e defina um nome de usuário no Telegram.', { reply_markup: conciergeKeyboard });
     return true;
   }
-  const usage = await consumePlatformUsage({ email, admin }, 'wakeup_call', 1);
+  const token = data.slice('cc_call:confirm:'.length);
+  const usage = await consumePlatformUsage({ email, admin }, 'wakeup_call', 1, { claim: claimCallConfirmation(token, { email, chatId, admin }) })
+    .catch(() => ({ allowed: false, message: 'Não consegui pedir a ligação agora. Nada foi cobrado. Envie /ligacao para tentar de novo.' }));
+  if (usage.unclaimed) {
+    await sendTelegramMessage(chatId, 'Este pedido de ligação já foi usado ou venceu. Nada foi cobrado agora. Envie /ligacao para pedir outra.', { reply_markup: conciergeKeyboard });
+    return true;
+  }
   if (!usage.allowed) {
     await sendTelegramMessage(chatId, usage.message || 'Sua franquia mensal de ligações foi atingida. As mensagens e notas de voz continuam disponíveis.', { reply_markup: conciergeKeyboard });
     return true;
   }
   const result = await sendTelegramVoiceCall(username, 'CrewCheck chamando. Esta é a ligação solicitada pelo Concierge.');
-  if (!result.ok) await refundPlatformUsage({ email, admin }, 'wakeup_call', 1);
+  // If the database refuses this write, settleInterruptedCalls gives the unit back later.
+  try { await (result.ok ? finishCallConfirmation : refundCallConfirmation)(await conciergeDbPool(), token); } catch {}
   await sendTelegramMessage(chatId, result.ok ? 'Ligação solicitada ao bot auxiliar. Atenda a chamada recebida no Telegram.' : `${result.message || 'A ligação não foi aceita agora.'} A franquia não foi consumida.`, { reply_markup: conciergeKeyboard });
   return true;
 }
@@ -3753,7 +3824,7 @@ async function processTelegramUpdate(update = {}) {
     const snapshot = await conciergeLoadSnapshot(profile);
     const normalizedText = normalizeConciergeButtonText(text);
     if (/^\/ligacao(?:@\S+)?\b/i.test(normalizedText)) {
-      await requestConciergeCallConfirmation(chatId);
+      await requestConciergeCallConfirmation(chatId, profile);
     } else {
       await sendTelegramChatAction(chatId, 'typing');
       const reply = await buildTelegramConciergeReply(normalizedText, profile, snapshot);
@@ -3900,6 +3971,7 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
     if (canary && !selection) { summary.skipped += 1; continue; }
     const snapshot = canary ? selection.snapshot : candidateSnapshot;
     if (!snapshot?.chatId || !snapshot?.roster || snapshot?.preferences?.weatherCriticalAlerts === false) { summary.skipped += 1; continue; }
+    if (!canary && await telegramChatBlocked(snapshot.email || snapshot.key, snapshot.chatId)) { summary.skipped += 1; continue; }
     const candidates = conciergeWeatherCandidates(snapshot, now);
     if (!candidates.length) continue;
     summary.monitored += 1;
@@ -3911,8 +3983,8 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
         summary.reports += 1;
         const stateKey = weatherAlertStateKey(snapshot, candidate);
         const previous = canary
-          ? await canaryLease.readState(stateKey) || {}
-          : await conciergeDbGet(stateKey) || criticalWeatherMonitorMemory.get(stateKey) || {};
+          ? withoutWeatherHold(await canaryLease.readState(stateKey)) || {}
+          : withoutWeatherHold(await conciergeDbGet(stateKey)) || criticalWeatherMonitorMemory.get(stateKey) || {};
         const change = criticalWeatherChange(previous.raw || '', report.raw);
         const delivery = evaluateCriticalWeatherDelivery({ report, station: candidate.station, previous, change, now: observationNow() });
         if (!delivery.accepted) { summary.failures += 1; continue; }
@@ -3943,6 +4015,8 @@ async function runCriticalWeatherMonitorCycle(now = new Date(), observationNow =
       }
     }
     if (messages.length) {
+      // The weather lookups take seconds: the chat may have changed accounts meanwhile.
+      if (await telegramChatBlocked(snapshot.email || snapshot.key, snapshot.chatId)) { summary.skipped += 1; continue; }
       if (canary && (!await canaryLease.isHeld() || !await canary.canDispatch(selection))) { summary.skipped += 1; continue; }
       if (canary) {
         let reserved = true;
@@ -4034,6 +4108,38 @@ async function handleCriticalWeatherMonitorHealth(req, res) {
             ? 'Último ciclo do monitor meteorológico falhou.'
             : 'Monitor meteorológico concluiu o último ciclo normalmente.',
   });
+}
+// During a deploy the previous version keeps running for a while and does not know who holds each chat.
+// Before this server takes requests, and every second for 15 minutes, the addresses that version would
+// still use for the wrong account leave the database.
+// `accounts` and `stateKeys` last for the whole deploy: the previous version may still have an account or flight that has
+// left the database since.
+async function protectFromPreviousTelegramVersion({ accounts, stateKeys } = { accounts: new Set(), stateKeys: new Set() }) {
+  const pool = await conciergeDbPool();
+  if (!pool) throw new Error('database unavailable');
+  const now = Date.now();
+  for (const email of await retireStaleTelegramAddresses(pool)) accounts.add(email);
+  for (const email of accounts) {
+    const snapshot = await conciergeDbGet(`snapshot:${email}`);
+    if (!snapshot?.roster) continue;
+    for (const at of [now, now + 60_000]) for (const candidate of conciergeWeatherCandidates(snapshot, new Date(at))) stateKeys.add(weatherAlertStateKey(snapshot, candidate));
+  }
+  await holdPreviousVersionWeather(pool, stateKeys, now);
+}
+async function startPreviousTelegramVersionGuard({ intervalMs = 1000, durationMs = 15 * 60_000, firstWaitMs = 10_000 } = {}) {
+  if (!conciergeDbConfigured()) return;
+  const until = Date.now() + durationMs, known = { accounts: new Set(), stateKeys: new Set() };
+  let warned = false;
+  const run = async () => {
+    const started = Date.now();
+    try { await protectFromPreviousTelegramVersion(known); }
+    catch (error) { if (!warned) console.warn('[crewcheck:telegram] previous version guard failed:', String(error?.code || error?.name || 'ERROR').slice(0, 60)); warned = true; }
+    // A slow database gets longer pauses.
+    if (Date.now() < until) setTimeout(run, Math.max(intervalMs, (Date.now() - started) * 5)).unref?.();
+  };
+  let timer;
+  await Promise.race([run(), new Promise((resolve) => { timer = setTimeout(resolve, firstWaitMs); })]);
+  clearTimeout(timer);
 }
 function scheduleCriticalWeatherMonitor() {
   const settings = criticalWeatherMonitorSettings();
@@ -4239,8 +4345,9 @@ async function handleAlarmTest(req, res) {
   const results = [];
   if (wantsTelegramMessage) {
     const linkedChatId = await telegramLinkedChatIdForEmailAsync(identity.email);
-    const chatId = String(payload.chatId || linkedChatId || telegramDefaultChatId() || '').trim();
-    results.push({ channel: 'telegram-message', ...(await sendTelegramMessage(chatId, text)) });
+    // The app may still remember the chat of a previous link, so only the current link counts.
+    const chatId = String(linkedChatId || (identity.admin ? payload.chatId || telegramDefaultChatId() : '') || '').trim();
+    results.push({ channel: 'telegram-message', ...(chatId ? await sendTelegramMessage(chatId, text) : { ok: false, message: 'Vincule o Telegram antes de testar.' }) });
   }
   if (wantsTelegramCall) {
     const linkedUsername = await telegramLinkedUsernameForEmailAsync(identity.email);
@@ -4454,6 +4561,12 @@ const handleDownloadRelay = createDownloadRelay({
     return cc1371AuthRequired() ? '' : String(req.socket?.remoteAddress || 'local');
   },
 });
+async function settleInterruptedTelegramCalls() {
+  try { const pool = await conciergeDbPool(); if (pool) await settleInterruptedCalls(pool); } catch {}
+  setTimeout(settleInterruptedTelegramCalls, 60_000).unref?.();
+}
+await startPreviousTelegramVersionGuard();
+settleInterruptedTelegramCalls();
 http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const incomingHost = String(req.headers.host || '').split(':')[0].toLowerCase();

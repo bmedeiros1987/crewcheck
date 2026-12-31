@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import vm from 'node:vm';
 import { weatherMonitorSettings } from '../../server/weather/monitor-readiness.mjs';
+import { withoutWeatherHold } from '../../server/telegram-chat-owner.mjs';
 import { evaluateCriticalWeatherDelivery, WEATHER_OBSERVATION_MAX_AGE_MS } from '../../server/weather/critical-observation.mjs';
 
 // Public official observations retrieved 2026-10-04 17:34Z. No user/account data.
@@ -122,12 +123,12 @@ for (const [name, overrides, reason] of [
 ]) test(`${name} fails closed`, () => assert.equal(evaluate(report(GUSTS, overrides)).reason, reason));
 test('malformed assessment fails closed', () => assert.equal(evaluate(report(), {}, { change: { severity: NaN } }).reason, 'invalid_assessment'));
 
-function cycleHarness({ snapshot, candidates, observation, sendOK = true, initialState = {} } = {}) {
+function cycleHarness({ snapshot, candidates, observation, sendOK = true, initialState = {}, blocked = async () => false } = {}) {
   const sent = [], writes = [], memory = new Map();
   let state = initialState, fetches = 0;
   const states = new Map();
   const context = {
-    Map, Date, evaluateCriticalWeatherDelivery, formatWeatherNoticeDetails,
+    Map, Date, telegramChatBlocked: blocked, withoutWeatherHold, evaluateCriticalWeatherDelivery, formatWeatherNoticeDetails,
     criticalWeatherMonitorSettings: () => weatherMonitorSettings({}),
     criticalWeatherCanaryBlocked: () => false,
     telegramRostersRead: () => ({ snapshots: { test: snapshot ?? { key: 'synthetic', chatId: 'synthetic-chat', roster: {}, preferences: { weatherCriticalAlerts: true } } } }),
@@ -151,6 +152,18 @@ test('real monitor integration: first relevant observation sends once then dedup
   assert.equal((await h.run()).alerts, 0);
   assert.equal(h.sent.length, 1);
   assert.equal(h.state.pendingDelivery, false);
+});
+test('real monitor integration: a chat now linked to another account gets no notice of the previous one', async () => {
+  const snapshot = { key: 'old@example.invalid', email: 'old@example.invalid', chatId: '9000012345', roster: {}, preferences: { weatherCriticalAlerts: true } };
+  const asked = [];
+  const moved = cycleHarness({ snapshot, blocked: async (...args) => { asked.push(args); return true; } });
+  assert.equal((await moved.run()).alerts, 0); assert.equal(moved.sent.length, 0); assert.equal(moved.fetches, 0);
+  assert.deepEqual(asked, [[snapshot.email, snapshot.chatId]]);
+  assert.equal((await cycleHarness({ snapshot }).run()).alerts, 1);
+  // The chat changes accounts while the weather is being fetched.
+  let calls = 0;
+  const during = cycleHarness({ snapshot, blocked: async () => ++calls > 1 });
+  assert.equal((await during.run()).alerts, 0); assert.equal(during.fetches, 1); assert.equal(during.sent.length, 0);
 });
 test('real monitor integration: failed delivery stays pending for existing retry', async () => {
   const h = cycleHarness({ sendOK: false });

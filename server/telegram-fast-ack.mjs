@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { URL } from 'node:url';
 import { dbPool, requestToken, safeEmail, verifyJwt } from './v139/common.mjs';
 import { sendTelegram, callTelegram } from './v139/delivery.mjs';
+import { telegramChatMovedAway } from './telegram-chat-owner.mjs';
 import { handleFreeDayHeld } from './free-day-held.mjs';
 import { handleVoluntarySources } from './free-day-sources.mjs';
 import { handleSourceQueue } from './free-day-source-queue.mjs';
@@ -207,7 +208,8 @@ function parsedJson(value) {
 async function linkedTelegramRecord(db, email) {
   try {
     const [rows] = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? LIMIT 1', [`link-email:${safeEmail(email)}`]);
-    return parsedJson(rows?.[0]?.payload);
+    const link = parsedJson(rows?.[0]?.payload);
+    return await telegramChatMovedAway(db, email, link?.chatId) ? {} : link;
   } catch {
     return {};
   }

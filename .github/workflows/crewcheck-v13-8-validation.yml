@@ -65,6 +65,7 @@ jobs:
           node scripts/android-play/test_release_approval_isolated.mjs || exit $?
           node scripts/android-play/test_release_workflow_off.mjs
           node scripts/regression-telegram-location-callback-scope.mjs
+          node scripts/regression-telegram-chat-previous-account-mysql.mjs
           node scripts/regression-notification-diagnostic.mjs
           node scripts/regression-wake-diagnostic.mjs
           node scripts/regression-notification-scheduler-heartbeat-health.mjs
@@ -89,6 +90,7 @@ jobs:
           node scripts/regression-free-day-observational-get.mjs
           node scripts/regression-notification-mysql.mjs
           node scripts/regression-telegram-location-callback-scope.mjs
+          node scripts/regression-telegram-chat-previous-account-mysql.mjs
           node scripts/regression-notification-diagnostic.mjs
           node scripts/regression-wake-diagnostic.mjs
           node scripts/regression-notification-scheduler-heartbeat-health.mjs

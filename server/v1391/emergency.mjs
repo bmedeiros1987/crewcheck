@@ -15,6 +15,7 @@ import {
   sendJson,
 } from '../v139/common.mjs';
 import { telegramLink, telegramToken } from '../v139/delivery.mjs';
+import { telegramChatHolder, telegramChatMovedAway } from '../telegram-chat-owner.mjs';
 
 const AMIL_NETWORK_SNAPSHOT = (() => {
   try {
@@ -216,20 +217,10 @@ function emergencyKind(value) {
 }
 
 async function profileForChat(db, chatId) {
-  const value = String(chatId || '').trim();
-  if (!value) return null;
-  const [rows] = await db.query(
-    `SELECT state_key,payload FROM crewcheck_telegram_state
-     WHERE state_key=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?
-     ORDER BY updated_at DESC LIMIT 8`,
-    [`link-chat:${value}`, value],
-  );
-  for (const row of rows) {
-    const payload = parseJsonColumn(row.payload, {}) || {};
-    const email = safeEmail(payload.email || payload.ownerEmail || String(row.state_key || '').replace(/^link-email:/, ''));
-    if (email) return { email, payload };
-  }
-  return null;
+  // Only the current holder. Older rows that still mention this chat may belong to another account.
+  const { link } = await telegramChatHolder(db, chatId);
+  const email = safeEmail(link?.email);
+  return email ? { email, payload: link } : null;
 }
 
 async function currentStay(db, email) {
@@ -643,14 +634,16 @@ async function sendAlert(db, identity, input) {
   const message = lines.join('\n');
   const results = [];
   for (const recipient of recipients.values()) {
+    // The contact button must not open a chat that changed accounts while the alerts go out.
+    const contactMoved = requesterContact && await telegramChatMovedAway(db, identity.email, requesterChatId).catch(() => true);
     const replyMarkup = { inline_keyboard: [
       [{ text: '✅ Vou ajudar', callback_data: `cc_emergency_help:${alertId}` }],
       [
-        ...(requesterContact ? [{ text: '💬 Contatar tripulante', url: requesterContact }] : []),
+        ...(requesterContact && !contactMoved ? [{ text: '💬 Contatar tripulante', url: requesterContact }] : []),
         ...(locationUrl ? [{ text: '📍 Ver localização', url: locationUrl }] : []),
       ],
     ].filter((row) => row.length) };
-    const result = await sendTelegramRich(recipient.chatId, message, { reply_markup: replyMarkup });
+    const result = await recipientMoved(db, recipient) ? { ok: false } : await sendTelegramRich(recipient.chatId, message, { reply_markup: replyMarkup });
     results.push({ ...recipient, ok: Boolean(result.ok), uncertain: Boolean(result.uncertain) });
   }
   const successful = results.filter((item) => item.ok);
@@ -678,9 +671,14 @@ async function alertRecipients(db, alertId) {
   return recipients.map((recipient) => ({ ...recipient, chatId: decryptPrivateText(recipient.chatIdCipher) }));
 }
 
+// Colleagues are listed by account. Their chat may have changed accounts since it was read or stored.
+async function recipientMoved(db, recipient) {
+  return ['connection', 'same-hotel'].includes(recipient.source) && telegramChatMovedAway(db, recipient.name, recipient.chatId).catch(() => true);
+}
+
 async function notifyAlertClosed(db, alertId, message) {
   const recipients = await alertRecipients(db, alertId);
-  return Promise.all(recipients.filter((recipient) => recipient.ok || recipient.uncertain !== false).map(async (recipient) => ({ name: recipient.name, ok: recipient.ok === true && (await sendTelegramRich(recipient.chatId, message)).ok === true })));
+  return Promise.all(recipients.filter((recipient) => recipient.ok || recipient.uncertain !== false).map(async (recipient) => ({ name: recipient.name, ok: recipient.ok === true && !await recipientMoved(db, recipient) && (await sendTelegramRich(recipient.chatId, message)).ok === true })));
 }
 
 async function closeAlert(db, email, status = 'cancelled', alertId = '') {

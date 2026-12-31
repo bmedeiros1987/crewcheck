@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { requireExistingIdentity, readBody, sendJson, parseJsonColumn } from '../v139/common.mjs';
 import { readOperationalBriefingPreview } from './operational-briefing-source.mjs';
+import { telegramChatMovedAway } from '../telegram-chat-owner.mjs';
 import { briefingPresentation, briefingTriggerAt } from './briefing-preferences.mjs';
 
 // Enabled by the owner on 2026-12-25. Nobody is enrolled automatically: each person opts in, in
@@ -41,6 +42,7 @@ async function currentContext(c, email, owner, clock) {
   const linkedAt = Date.parse(byEmail.linkedAt);
   if (emailKey(byEmail.email) !== email || emailKey(byChat?.email) !== email || byChat.chatId !== chatId ||
     !byEmail.code || byChat.code !== byEmail.code || byChat.linkedAt !== byEmail.linkedAt || !Number.isFinite(linkedAt) || linkedAt > clock()) throw deny('inconsistent');
+  if (await telegramChatMovedAway(c, email, chatId)) throw deny('inconsistent');
   return { email, owner, chatId, bindingRevision: hash([chatId, byEmail.linkedAt, byEmail.code]) };
 }
 const privateChatId = value => {
@@ -60,6 +62,7 @@ async function bindingRecovery(c, email, clock) {
     const [others] = await c.query("SELECT state_key FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%' AND state_key<>? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=? LIMIT 1", [`link-email:${email}`, chatId]);
     if (others.length) return { action: 'relink' };
   }
+  if (await telegramChatMovedAway(c, email, chatId)) return { action: 'relink' };
   const usable = [forward, reverse].filter(x => x?.code && Number.isFinite(Date.parse(x.linkedAt)) && Date.parse(x.linkedAt) <= clock());
   if (!usable.length) return { action: 'relink' };
   const newest = usable.reduce((a, b) => Date.parse(b.linkedAt) > Date.parse(a.linkedAt) ? b : a);
