@@ -62,10 +62,17 @@ function currentLocationUrl(): Promise<string> {
   });
 }
 
-// A new session of the same person is still the same person.
 function signedInOwner() {
   const user = getToken() ? getStoredUser() : null;
-  return String(user?.id || user?.email || '').toLowerCase();
+  const key = (value: unknown) => String(value || '').trim().toLowerCase();
+  return { id: key(user?.id), email: key(user?.email) };
+}
+
+// A new session of the same person is still the same person, also when the stored user gains its id.
+// Two different ids are always two accounts; the e-mail only decides while one side has no id.
+function isStillSignedIn(owner: ReturnType<typeof signedInOwner>) {
+  const now = signedInOwner();
+  return owner.id && now.id ? owner.id === now.id : Boolean(owner.email) && owner.email === now.email;
 }
 
 // Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.
@@ -75,7 +82,7 @@ function warnUnconfirmedNotice(message: string) {
   const owner = signedInOwner();
   const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'storage'];
   const leave = (event: Event) => {
-    if (event.type === 'storage' && getToken() && owner === signedInOwner()) return;
+    if (event.type === 'storage' && isStillSignedIn(owner)) return;
     toast.dismiss(id);
     for (const name of events) window.removeEventListener(name, leave);
   };
@@ -237,7 +244,7 @@ export default function EmergencyCenterView() {
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
       const unconfirmed = payload.notice?.confirmed === false;
       // The closure cannot be repeated, so the same account must see this even after leaving the screen.
-      if (unconfirmed && (current() || (owner && owner === signedInOwner()))) warnUnconfirmedNotice(payload.message);
+      if (unconfirmed && (current() || isStillSignedIn(owner))) warnUnconfirmedNotice(payload.message);
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);

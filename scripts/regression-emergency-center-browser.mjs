@@ -166,6 +166,29 @@ try {
       await switchAccount('B'); assert.equal(await dismissed(), 1, 'account change in another tab removes contact names');
     }
   }
+  // The stored user gains its id (getMe) while the warning is open or the closure is in flight: same person, same warning.
+  // A different id is another account, even with the same e-mail.
+  const storeUser = user => page.evaluate(user => { localStorage.setItem('crewcheck_auth_user', JSON.stringify(user)); window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_user' })); }, user);
+  const shown = type => page.evaluate(type => (window.toasts || []).filter(item => item.type === type).length, type);
+  for (const [before, after, kept] of [
+    [{ id: null, email: 'a@fixture.invalid' }, { id: '42', email: 'A@fixture.invalid' }, true],
+    [{ id: '42', email: 'a@fixture.invalid' }, { id: '42', email: 'new@fixture.invalid' }, true],
+    [{ id: '42', email: 'a@fixture.invalid' }, { id: '43', email: 'a@fixture.invalid' }, false],
+    [{ id: null, email: 'a@fixture.invalid' }, { id: '43', email: 'b@fixture.invalid' }, false],
+  ]) for (const moment of ['open', 'in flight']) {
+    const label = JSON.stringify([before, after, moment]);
+    accounts.A = [fixtureAlert('id-A', 'Recipient A old')]; await switchAccount('A'); await storeUser(before); await page.reload(); await card('id-A').waitFor();
+    closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
+    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
+    const accepted = expectDialog('id-A', 'Recipient A old', true);
+    await card('id-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending;
+    if (moment === 'in flight') await storeUser(after);
+    const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
+    delayedClose.resume(); await answered; await page.waitForTimeout(50);
+    if (moment === 'open') { assert.equal(await shown('warning'), 1, label); await storeUser(after); }
+    assert.equal(await shown('warning'), moment === 'open' || kept ? 1 : 0, label); assert.equal(await shown('dismiss'), moment === 'open' && !kept ? 1 : 0, label);
+    delayedClose = null; closeNotice = {};
+  }
   // A session whose stored user is missing still gets the warning on the open screen.
   accounts.A = [fixtureAlert('nouser-A', 'Recipient A old')]; await switchAccount('A');
   await page.evaluate(() => localStorage.removeItem('crewcheck_auth_user')); await page.reload(); await card('nouser-A').waitFor();
