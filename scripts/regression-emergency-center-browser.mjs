@@ -218,7 +218,10 @@ try {
   // Another tab signs out and in: it writes the token before the user.
   const otherTab = (key, value) => page.evaluate(([key, value]) => { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); window.dispatchEvent(new StorageEvent('storage', { key })); }, [key, value]);
   await otherTab('crewcheck_auth_token'); await otherTab('crewcheck_auth_user'); await otherTab('crewcheck_auth_token', 'A-again'); assert.equal(await trail(), 'warning dismiss', 'nothing while the person is unknown');
-  await otherTab('crewcheck_auth_user', JSON.stringify({ id: '42', email: 'new@fixture.invalid' })); assert.equal(await trail(), 'warning dismiss warning');
+  await otherTab('crewcheck_auth_user', JSON.stringify({ id: '42', email: 'new@fixture.invalid' })); await page.waitForTimeout(700); assert.equal(await trail(), 'warning dismiss warning');
+  // Session expired (its user stays stored), then another account signs in elsewhere: the names never come back.
+  await otherTab('crewcheck_auth_token'); await otherTab('crewcheck_auth_token', 'B'); assert.equal(await trail(), 'warning dismiss warning dismiss', 'new token beside the previous user shows nothing');
+  await otherTab('crewcheck_auth_user', JSON.stringify({ id: 'B', email: 'b@fixture.invalid' })); await page.waitForTimeout(700); assert.equal(await trail(), 'warning dismiss warning dismiss');
   // A session whose stored user is missing still gets the warning on the open screen.
   accounts.A = [fixtureAlert('nouser-A', 'Recipient A old')]; await switchAccount('A');
   await page.evaluate(() => localStorage.removeItem('crewcheck_auth_user')); await page.reload(); await card('nouser-A').waitFor();

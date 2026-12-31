@@ -85,12 +85,17 @@ function isStillSignedIn(owner: ReturnType<typeof signedInOwner>) {
 function warnUnconfirmedNotice(message: string, owner: ReturnType<typeof signedInOwner>) {
   const events = ['crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage'];
   let shown: string | number | undefined;
-  const stop = () => { for (const name of events) window.removeEventListener(name, sync); };
-  const sync = () => {
+  let stopped = false;
+  const stop = () => { stopped = true; for (const name of events) window.removeEventListener(name, sync); };
+  const sync = (event?: Event) => {
+    if (stopped) return;
     const now = signedInOwner();
     if (isStillSignedIn(owner)) {
       owner = { token: now.token, id: now.id || owner.id, email: now.email || owner.email };
-      if (shown === undefined) {
+      if (shown === undefined && event?.type === 'storage') {
+        // Another tab may be signing in someone else: its token arrives before its user. Look again once both are stored.
+        window.setTimeout(sync, 500);
+      } else if (shown === undefined) {
         const id = toast.warning(message, { duration: Infinity, closeButton: true, onDismiss: () => { if (shown === id) stop(); } });
         shown = id;
       }
