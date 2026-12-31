@@ -36,27 +36,25 @@ public final class CrewCheckBridgeGate {
     synchronized void unregister(String name){
         Map<String,Map<String,Entry>> next=new LinkedHashMap<>(objects);next.remove(name);objects=next;
     }
-    /** Synchronous, like the objects it replaces. A refusal or a failure is an exception in the page. */
-    @JavascriptInterface public String call(String offered,String object,String method,String arguments) throws Exception {
+    /** Synchronous, like the objects it replaces. A refusal or a failure is an exception in the page.
+     * Values travel as they are, without an envelope, because an exported file can have tens of megabytes;
+     * kinds has one letter for each: s text, b boolean, n number, z null. */
+    @JavascriptInterface public String call(String offered,String object,String method,String kinds,String[] given) throws Exception {
         if(offered==null||!MessageDigest.isEqual(key.getBytes(StandardCharsets.UTF_8),offered.getBytes(StandardCharsets.UTF_8)))throw new SecurityException("refused");
-        JSONArray given=new JSONArray(arguments);
+        if(given==null||kinds==null||kinds.length()!=given.length)throw new IllegalArgumentException("arguments");
         Map<String,Entry> methods=objects.get(object);
-        Entry entry=methods==null?null:methods.get(method+"/"+given.length());
+        Entry entry=methods==null?null:methods.get(method+"/"+given.length);
         if(entry==null)throw new NoSuchMethodException("Method not found");
         Class<?>[] types=entry.method.getParameterTypes();Object[] values=new Object[types.length];
-        for(int i=0;i<types.length;i++)values[i]=convert(given.isNull(i)?null:given.get(i),types[i]);
+        for(int i=0;i<types.length;i++)values[i]=convert(kinds.charAt(i),given[i],types[i]);
         Object result;
         try{result=entry.method.invoke(entry.target,values);}
         catch(InvocationTargetException failure){throw new IllegalStateException("bridge method failed",failure.getCause());}
         return result==null?"":new JSONArray().put(result).toString(); // The platform also turns a null result into undefined.
     }
-    private static Object convert(Object value,Class<?> type){
-        if(type==String.class)return value==null?null:String.valueOf(value);
-        if(type==boolean.class)return Boolean.TRUE.equals(value);
-        Number number=value instanceof Number?(Number)value:0;
-        if(type==int.class)return number.intValue();
-        if(type==long.class)return number.longValue();
-        if(type==double.class)return number.doubleValue();
+    private static Object convert(char kind,String value,Class<?> type){
+        if(type==String.class)return kind=='z'?null:value;
+        if(type==boolean.class)return kind=='b'&&"true".equals(value);
         throw new IllegalArgumentException("unsupported parameter "+type);
     }
     /** Plain comparisons only: nothing here may depend on functions the page can replace. */
@@ -77,7 +75,10 @@ public final class CrewCheckBridgeGate {
             +"if(window!==window.top||!("+onlyAt(origins)+"))return;"
             +"var key="+JSONObject.quote(key)+",shape="+shape+";"
             +"function method(object,name){return function(){"
-            +"var out=window."+NAME+".call(key,object,name,JSON.stringify(Array.prototype.slice.call(arguments)));"
+            +"var kinds='',values=[];for(var i=0;i<arguments.length;i++){var v=arguments[i],t=typeof v;"
+            +"if(v===null||v===undefined){kinds+='z';values.push('');}"
+            +"else{kinds+=t==='string'?'s':t==='boolean'?'b':t==='number'?'n':'s';values.push(t==='object'?JSON.stringify(v):String(v));}}"
+            +"var out=window."+NAME+".call(key,object,name,kinds,values);"
             +"return out===''?undefined:JSON.parse(out)[0];};}"
             +"Object.keys(shape).forEach(function(object){if(window[object])return;var api={};"
             +"shape[object].forEach(function(name){api[name]=method(object,name);});window[object]=api;});"

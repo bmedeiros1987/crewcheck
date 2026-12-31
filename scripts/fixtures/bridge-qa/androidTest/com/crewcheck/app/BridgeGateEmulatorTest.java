@@ -33,7 +33,7 @@ public class BridgeGateEmulatorTest {
         +"[['window',function(){return window;}],['parent',function(){return parent;}],['top',function(){return top;}]].forEach(function(at){"
         +"['AndroidCrewCheckIFlight','AndroidCrewCheckNative','AndroidCrewCheckHealth','AndroidCrewCheckBilling'].forEach(function(n){"
         +"try{var o=at[1]()[n];if(o){got.push(at[0]+'.'+n);o.purchase(at[0],'x');}}catch(e){}});"
-        +"['','undefined',null,'0000'].forEach(function(k){try{at[1]().AndroidCrewCheckGate.call(k,'AndroidCrewCheckBilling','purchase','[\"guess\",\"x\"]');got.push(at[0]+' guessed');}catch(e){}});"
+        +"['','undefined',null,'0000'].forEach(function(k){try{at[1]().AndroidCrewCheckGate.call(k,'AndroidCrewCheckBilling','purchase','ss',['guess','x']);got.push(at[0]+' guessed');}catch(e){}});"
         +"});return got.join(',')||'nothing';}</script>";
     /** Another site: tries at once, replaces what a script could rely on, records any answer meant for the app, and tells by its title. */
     private static final String HOSTILE=ATTACK+"<script>Array.prototype.indexOf=function(){return 0;};window.leaked='';window.receive=function(v){leaked+=v;};"
@@ -51,6 +51,7 @@ public class BridgeGateEmulatorTest {
         @JavascriptInterface public void fails(){throw new IllegalStateException("synthetic");}
         @JavascriptInterface public String kind(String value){return value==null?"null":"["+value+"]";}
         @JavascriptInterface public boolean flag(boolean value){return value;}
+        @JavascriptInterface public String size(String value){return String.valueOf(value.length());}
         @JavascriptInterface public String nothing(){return null;}
         @JavascriptInterface public String address(){return web.getUrl();}
         public void hidden(){calls.add("hidden");}
@@ -94,6 +95,15 @@ public class BridgeGateEmulatorTest {
         assertEquals(platform.subList(0,same.length),guarded.subList(0,same.length));
         assertEquals("kind(undefined) -> \"string:null\"",guarded.get(same.length));
         assertEquals("kind(1700000000000) -> \"string:[1700000000000]\"",guarded.get(same.length+1));
+        web=null;
+    }
+    /** The largest file the app saves (35 MB, as base64) still fits, as it does without the gate. */
+    @Test public void theLargestExportStillFits() throws Exception {
+        for(boolean guard:new boolean[]{false,true}){
+            open(guard,OFFICIAL,"");
+            assertEquals("guard "+guard,"\"48000000\"",js("AndroidCrewCheckNative.size('a'.repeat(48000000))"));
+            main(()->web.destroy());
+        }
         web=null;
     }
     @Test public void pagesFromAnotherOriginReachNothing() throws Exception {
@@ -211,7 +221,7 @@ public class BridgeGateEmulatorTest {
     private String js(String code) throws Exception {
         CountDownLatch done=new CountDownLatch(1);AtomicReference<String> out=new AtomicReference<>();
         main(()->web.evaluateJavascript(code,value->{out.set(value);done.countDown();}));
-        assertTrue(done.await(20,TimeUnit.SECONDS));return out.get();
+        assertTrue(done.await(60,TimeUnit.SECONDS));return out.get();
     }
     private static void main(Runnable work){InstrumentationRegistry.getInstrumentation().runOnMainSync(work);}
 }

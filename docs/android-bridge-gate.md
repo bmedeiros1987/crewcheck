@@ -75,6 +75,7 @@ sem rede:
 - quadro de outra origem sem acesso pela própria janela, por `parent` ou por `top`;
 - quadro da origem oficial alcançando a ponte por `top`, registrado como limite;
 - oficial, outro site e oficial de novo na mesma tela, com respostas atrasadas, também no caminho de WebView antigo;
+- texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva (35 MB), com e sem a proteção;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
 O emulador não comprova o app físico. Compra, portal e Health Connect reais não são testados.
