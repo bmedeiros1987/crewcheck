@@ -6556,7 +6556,7 @@ export default function Home() {
     <div className="cz-global-header-spacer" aria-hidden="true"/>
     {(view === 'cockpit' || view === 'roster') && <RosterAccountPendingNotice roster={bundle.roster}/>}
     {busy && <div className="cz-busy">
-      {busy === true && <RosterImportScene/>}
+      {busy === true && <RosterImportScene logo="/icons/crewcheck-icon-v2.png"/>}
       <strong role="status">{busy === true ? 'Lendo sua escala' : 'Conferindo sua escala'}</strong>
     </div>}
     {showIntro && <OpeningVideo onDone={() => setShowIntro(false)}/>}

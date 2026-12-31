@@ -90,6 +90,7 @@ async function checkImportWindows(context, browser) {
             await scene.waitFor();
             await page.waitForFunction(()=>window.readAttempts===1);
             await scene.locator('img[data-logo-ready="true"]').waitFor();
+            console.log('Read window',key,width,label);
             assert.equal(await scene.getAttribute('data-light'),key);
             assert.equal(await page.locator('.cz-busy [role="status"]').textContent(),'Lendo sua escala');
             assert.equal(await page.locator('.cc-import-confirm-overlay').count(),0);
@@ -121,6 +122,7 @@ async function checkImportWindows(context, browser) {
             await page.locator('.cz-busy').waitFor({state:'detached'});
             assert.equal(await chosen(),previous,'cancel preserves history');
         }
+        await gallery(browser,out,samples);
         await page.setViewportSize({width:390,height:844});
         await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
         await page.evaluate(()=>{window.holdRead=null;});
@@ -145,9 +147,14 @@ async function checkImportWindows(context, browser) {
             await page.locator('.cz-busy').waitFor({state:'detached'});
         }
         assert.equal(await chosen(),previous);
+        // Local failure cannot leave a spinning window or open confirmation.
+        await page.route(origin+'/api/parse-pdf*', route=>route.fulfill({status:422,contentType:'application/json',body:'{"ok":false}'}));
+        await input.setInputFiles({name:'empty.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(0)});
+        await page.waitForFunction(()=>document.querySelector('input[accept="application/pdf,.pdf"]')?.value==='' && !document.querySelector('.cz-busy'));
+        assert.equal(await page.locator('.cc-import-confirm-overlay').count(),0);
+        assert.equal(await chosen(),previous);
         assert.deepEqual(errors,[]);
         console.log('PASS PDF window: 5 lights, 320-430, text 200%, 160 CSS px, reduced, cancel. Warm change-to-confirm ms',JSON.stringify(timing));
-        await gallery(browser,out,samples);
     } finally { await page.close(); }
 }
 
