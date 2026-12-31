@@ -139,13 +139,14 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
       const raw = storage.getItem(record) || '';
       try { saved = record === MANUAL_ORIGIN_OWNER ? raw : ownerIn(JSON.parse(raw || 'null')); } catch {}
       saved = saved.trim().toLowerCase();
+      if (saved.startsWith('session:') && !unproven) unidentified = true;
       if (saved !== name && !(unproven && saved.startsWith('session:'))) continue;
       for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
     }
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key) keys.push(key); }
     for (const key of keys) {
-      const kind = unproven && UNPROVEN_KEY.test(key) ? 'deleted' : classify(key, forms);
+      const kind = UNPROVEN_KEY.test(key) ? (unproven ? 'deleted' : 'unproven') : classify(key, forms);
       if (kind === 'unproven') unidentified = true;
       if (kind !== 'deleted') continue;
       try { storage.removeItem(key); if (storage.getItem(key) !== null) cleared = false; } catch { cleared = false; }

@@ -128,7 +128,7 @@ try {
     assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('session%3A')).length), 0, 'the waiting list left the device');
     // Proven once, the same session opens its own records without a network.
     await page.evaluate(() => { localStorage.setItem('crewcheck:places-mode', 'layover'); localStorage.setItem('crewcheck:places-location', 'Hotel of A'); localStorage.setItem('crewcheck:places-origin-meta', JSON.stringify({ mode: 'layover', location: 'Hotel of A', selectedAt: new Date().toISOString(), accountId: 'SYNTHETIC-A' }));
-      localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', savedAt: new Date().toISOString() })); });
+      localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', notes: 'Notes of A', savedAt: new Date().toISOString() })); });
     state.offline = true; await page.goto(origin + '/app'); await open(); assert.match(await text(), /Typed by A/); assert.match(await text(), /Hotel of A/); assert.match(await car(), /Spot of A/);
     // A device where this token was never proven: the car and the hotel arrive with the server's answer.
     await page.evaluate(() => localStorage.removeItem('crewcheck_confirmed_session_v1')); await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Hotel of A|Typed by A/);
@@ -136,7 +136,7 @@ try {
     state.offline = true; await page.evaluate(() => localStorage.removeItem('crewcheck_confirmed_session_v1')); await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await car(), /Spot of A/);
     await page.locator('.cz-parking-form input').first().fill('Typed level');
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => (document.body.innerText + [...document.querySelectorAll('input,textarea')].map(field => field.value).join(' ')).includes('Spot of A'));
-    assert.equal(await page.locator('.cz-parking-form input').first().inputValue(), 'Typed level', 'what is being typed is not replaced');
+    assert.equal(await page.locator('.cz-parking-form input').first().inputValue(), 'Typed level', 'what is being typed is not replaced'); assert.equal(await page.locator('.cz-parking-form textarea').inputValue(), 'Notes of A', 'and the other fields arrive');
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 2);

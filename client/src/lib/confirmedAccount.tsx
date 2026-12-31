@@ -44,6 +44,12 @@ function sessionLabel(token: string): string {
   return UNPROVEN + (b >>> 0).toString(36) + '-' + (a >>> 0).toString(36);
 }
 
+/** Records whose owner is in a neighbour key. */
+const PAIRED: Record<string, string[]> = {
+  crewcheck_manual_route_account: ['crewcheck_manual_route_origin'],
+  crewcheck_last_geo_meta: ['crewcheck_last_geo'],
+  'crewcheck:places-origin-meta': ['crewcheck:places-location', 'crewcheck:places-mode'],
+};
 /** What this very token saved before being proven passes to its account. What other tokens left unproven can no longer be read: it is erased. */
 function adoptRecords(label: string, id: string): void {
   // Some records keep their own key, a JSON text, inside the value: there the quotes are escaped.
@@ -53,7 +59,9 @@ function adoptRecords(label: string, id: string): void {
     // A full device keeps the label, which this session still reads.
     try {
       if ((key.includes('["' + UNPROVEN) || key.includes(encodeURIComponent(UNPROVEN))) && !key.includes(from[1]) && !key.endsWith(encodeURIComponent(label))) { localStorage.removeItem(key); continue; }
-      const value = localStorage.getItem(key) || '', name = rename(key), next = value === label ? id : rename(value);
+      const value = localStorage.getItem(key) || '', owner = value.startsWith(UNPROVEN) ? value : /"account(?:Id)?":"(session:[a-z0-9-]+)"/.exec(value)?.[1];
+      if (owner && owner !== label) { for (const gone of [key, ...(PAIRED[key] || [])]) localStorage.removeItem(gone); continue; }
+      const name = rename(key), next = value === label ? id : rename(value);
       if (name === key && next === value) continue;
       localStorage.setItem(name, next);
       if (name !== key) localStorage.removeItem(key);

@@ -87,7 +87,8 @@ const place = owner => { localStorage.setItem('crewcheck_last_address', JSON.str
 const places = () => ['crewcheck_last_address', 'crewcheck_last_geo', 'crewcheck_last_geo_meta'].filter(key => localStorage.getItem(key) !== null).length;
 place('B'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 3);
 place('a:1'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 0);
-storeToken('token-B'); storeUser('B', 'b@fixture.invalid'); place('session:fixture'); plan.eraseDeletedAccountRecords('A:1', 'A@fixture.invalid', localStorage); assert.equal(places(), 3, 'someone else already signed in'); signOut();
+accounts.set('token-Z', { id: 'Z', email: 'z@fixture.invalid' }); storeToken('token-Z'); storeUser('Z', 'z@fixture.invalid'); place('session:fixture'); assert.equal(plan.eraseDeletedAccountRecords('A:1', 'A@fixture.invalid', localStorage).unidentified, true); assert.equal(places(), 3, 'someone else already signed in');
+await confirm(); assert.equal(plan.recordOwner(), 'Z'); assert.equal(places(), 0, 'and erased once that account is proven'); signOut();
 place('session:fixture'); plan.eraseDeletedAccountRecords('A:1', 'A@fixture.invalid', localStorage); assert.equal(places(), 0, 'saved before the server confirmed the account');
 localStorage.setItem('crewcheck_departure_area', JSON.stringify({ account: 'A:1', code: 'BSB' })); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(localStorage.getItem('crewcheck_departure_area'), null);
 localStorage.setItem('crewcheck:manual-places:v2:a%3A1', '[]'); localStorage.setItem('crewcheck:manual-places:v2:b', '[]'); localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'A:1' })); localStorage.setItem('crewcheck_platform_gym_checkins_local_v2', JSON.stringify({ accountId: 'B', entries: [] }));
