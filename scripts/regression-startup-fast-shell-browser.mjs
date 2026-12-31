@@ -284,7 +284,7 @@ try{
   check(!await notice.isVisible(),'no roster provenance visible above opening');
   const retry=failure.page.getByRole('button',{name:'Tentar novamente'});
   await retry.scrollIntoViewIfNeeded();
-  check(await retry.isVisible()&&await failure.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'offline retry accessible');
+  check(await retry.isVisible()&&await failure.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&document.querySelector(".cc-startup-shell").scrollWidth<=innerWidth+1),'offline retry accessible');
   await failure.page.evaluate(()=>{
     Reflect.deleteProperty(navigator,'onLine');
     window.dispatchEvent(new Event('online'));
@@ -294,6 +294,23 @@ try{
   await afterFailure.reply(200,terms(true));await failure.page.locator('.cz-app').waitFor({timeout:15000});
   check(await failure.page.locator('.cc-cabin').count()===0,'failed decode cannot hold shell');
   await failure.context.close();
+
+  // Effective 200% zoom of the smallest 320x568 portrait, including the
+  // fixed surface's own scroll area (documentElement alone can miss it).
+  const zoom=await contextFor({width:160,height:284});
+  await boot(zoom,true);
+  const zoomAuth=await zoom.waitRequest('/api/auth/me','Bearer boot-a');
+  await waitBrandVisible(zoom);
+  await snapshotBrand(zoom,'portrait-zoom',true,'light');
+  check(await zoom.page.locator('.cc-startup-shell').evaluate(shell=>{
+    const visible=el=>{const r=el.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1;};
+    return shell.scrollWidth<=shell.clientWidth+1&&visible(shell.querySelector('[role="status"]'))&&visible(shell.querySelector('.cc-startup-track'));
+  }),'zoomed opening shows the complete status and track without horizontal scrolling');
+  await zoomAuth.reply(200,me('boot-a'));
+  const zoomTerms=await zoom.waitRequest('/api/platform/terms/current');
+  await zoomTerms.reply(200,terms(true));
+  await zoom.page.locator('.cz-app').waitFor({timeout:15000});
+  await zoom.context.close();
 
   // A genuinely unavailable/slow brand must not add a gate to useful first paint.
   const slowBrand=await contextFor({width:390,height:844,theme:'dark',holdLogo:true});

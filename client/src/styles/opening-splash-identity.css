@@ -242,6 +242,15 @@ html body .cc1270-loader.cc-startup-shell:has(.cc-startup-help) { pointer-events
   .cc-startup-shell .cc-startup-progress { width:100%; }
   html body .cc1270-loader.cc-startup-shell .cc-window-mark strong { font-size:18px!important; }
 }
-@media (max-width:490px) and (orientation:landscape) {
+@media (max-width:268px), (max-width:490px) and (orientation:landscape) {
   html body .cc1270-loader.cc-startup-shell .cc-window-mark strong { display:none; }
+}
+@media (max-width:268px) and (orientation:portrait) {
+  .cc-startup-shell .cc-cabin { --port:min(68vw,28vh); --gap:0px; }
+  html body .cc1270-loader.cc-startup-shell {
+    padding-top:max(4px,env(safe-area-inset-top))!important;
+    padding-bottom:max(4px,env(safe-area-inset-bottom))!important;
+  }
+  .cc-startup-shell .cc-startup-progress > p { margin:0 0 6px; }
+  .cc-startup-shell .cc-startup-progress .cc-startup-track { margin-bottom:4px; }
 }
