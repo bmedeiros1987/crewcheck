@@ -106,9 +106,9 @@ public class SharedPdfDeliveryEmulatorTest {
         main(()->{offer("primeira.pdf",file(10));offer("segunda.pdf",file(20));});
         waitForTaken(2);settle();
         assertEquals("the second file waits for the first",2,taken.size());assertTrue(taken.get(1),taken.get(1).endsWith(":10"));
-        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[1],at)"));waitForTaken(3);
+        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0],at)"));waitForTaken(3);
         assertTrue(taken.get(2),taken.get(2).endsWith(":20"));
-        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
+        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.QUEUED,SharedPdfDelivery.NOT_IMPORTED,"confirmed"));assertFalse(delivery.pending());
     }
@@ -144,6 +144,14 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals(Intent.ACTION_MAIN,reopen(picked,"antiga.pdf",0));assertEquals("[]",remaining(SharedPdfDelivery.LOST));said.clear();
         main(()->{offer("um.pdf",file(10));offer("dois.pdf",file(20));delivery.save(two);delivery.pause();});
         assertEquals(Intent.ACTION_SEND,reopen(two,"um.pdf",0));assertEquals("[]",remaining(SharedPdfDelivery.QUEUED,SharedPdfDelivery.LOST));said.clear();
+        // Picked and answered after Android asked for what to keep.
+        main(()->{delivery.offer("escolhida.pdf",file(30),null);delivery.save(picked);delivery.abandon();});
+        assertEquals("[]",remaining(SharedPdfDelivery.LOST));said.clear();
+        assertEquals(Intent.ACTION_MAIN,reopen(picked,"antiga.pdf",0));assertEquals("[]",remaining());
+        // Two files from one address: the second was answered, the first still waits.
+        main(()->{offer("igual.pdf",file(40));delivery.save(two);delivery.pause();offer("igual.pdf",file(41));delivery.abandon();});
+        assertEquals("[]",remaining(SharedPdfDelivery.LOST));said.clear();
+        assertEquals(Intent.ACTION_SEND,reopen(two,"igual.pdf",0));assertEquals("[]",remaining());
         // Shared twice and still waiting: the answer to the first intent is not an answer to the file.
         main(()->{offer("um.pdf",file(10));offer("um.pdf",file(10));delivery.save(two);delivery.pause();});
         assertEquals(Intent.ACTION_SEND,reopen(two,"um.pdf",0));assertEquals("[]",remaining());

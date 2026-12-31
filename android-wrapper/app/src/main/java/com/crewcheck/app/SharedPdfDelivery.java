@@ -55,7 +55,7 @@ final class SharedPdfDelivery {
     private final Set<String> late=new HashSet<>();
     /** Android opens a second screen for a share; screens are used on the main thread and leave in abandon. */
     private static final List<SharedPdfDelivery> SCREENS=new ArrayList<>();
-    /** Answered or let go since the app started, by what they share. */
+    /** Answered or let go since the app started. */
     private static final Set<String> SETTLED=ConcurrentHashMap.newKeySet();
     private int current,sentTo=NONE;
     private boolean ready;
@@ -68,7 +68,7 @@ final class SharedPdfDelivery {
     /** For a screen that Android closes and opens again, always with its first intent. */
     synchronized void save(Bundle out){
         ArrayList<String> files=new ArrayList<>();
-        for(Share share:waiting)files.add(file(share.source));
+        for(Share share:waiting)files.add(key(share));
         out.putStringArrayList(FILES,files);
         out.putLong(UNTIL,waiting.isEmpty()?0:System.currentTimeMillis()+waiting.peek().deadline-SystemClock.elapsedRealtime());
     }
@@ -78,10 +78,13 @@ final class SharedPdfDelivery {
         List<String> files=saved==null?null:saved.getStringArrayList(FILES);
         if(files==null)files=new ArrayList<>();
         String file=file(opened);long left=saved==null?0:saved.getLong(UNTIL)-System.currentTimeMillis();
-        boolean again=saved==null?(opened.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0
-            :!file.isEmpty()&&files.contains(file)&&!SETTLED.contains(file)&&left>0&&left<=3*LIFE;
+        boolean again=saved==null&&(opened.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0,lost=false;
+        for(String waited:files){
+            if(SETTLED.contains(waited))continue;
+            if(!again&&!file.isEmpty()&&waited.startsWith(file+"#")&&left>0&&left<=3*LIFE)again=true;else lost=true;
+        }
         if(!again)opened.setAction(Intent.ACTION_MAIN);
-        for(String waited:files)if(!SETTLED.contains(waited)&&!(again&&waited.equals(file))){listener.problem(LOST);return;}
+        if(lost)listener.problem(LOST);
     }
     /** What an intent shares, the same after Android stores and restores it; empty for nothing or a picked file. */
     private static String file(Intent source){
@@ -91,6 +94,9 @@ final class SharedPdfDelivery {
         if(stream==null&&source.getClipData()!=null&&source.getClipData().getItemCount()>0)stream=source.getClipData().getItemAt(0).getUri();
         return stream==null?"":stream.toString();
     }
+
+    /** An app may share different files from one address. */
+    private static String key(Share share){return file(share.source)+"#"+share.data.length()+":"+share.data.hashCode();}
 
     void offer(String filename,String base64,Intent source){
         boolean busy=false,queued=false,elsewhere=false;
@@ -110,7 +116,7 @@ final class SharedPdfDelivery {
                 if(share.source!=source)forget(share);
                 share.source=source;busy=share.taken;
             }
-            SETTLED.remove(file(source));
+            SETTLED.remove(key(share));
             if(waiting.peek()==share&&!busy)arm();
         }
         if(busy)listener.problem(IN_PROGRESS);
@@ -224,11 +230,13 @@ final class SharedPdfDelivery {
             lost=!waiting.isEmpty();
             for(Share share:waiting)forget(share);
             waiting.clear();sentTo=NONE;
+            // Timers would keep a closed screen in memory.
+            main.removeCallbacksAndMessages(null);
         }
         if(lost)listener.problem(LOST);
     }
     /** Android will open this screen again: then reopen reads what it can and speaks for the rest. */
-    synchronized void pause(){SCREENS.remove(this);waiting.clear();sentTo=NONE;}
+    synchronized void pause(){SCREENS.remove(this);waiting.clear();sentTo=NONE;main.removeCallbacksAndMessages(null);}
     private boolean fromCurrentPage(String document){return String.valueOf(current).equals(document);}
     private synchronized boolean wasLate(String id){return late.remove(id);}
     private synchronized void notDelivered(Share share,int to){if(waiting.peek()==share&&sentTo==to)sentTo=NONE;}
@@ -237,5 +245,5 @@ final class SharedPdfDelivery {
         forget(waiting.remove());arm();return true;
     }
     /** At once, on the calling thread: a screen recreated right after must not find the same share again. */
-    private static void forget(Share share){if(share.source!=null){share.source.setAction(Intent.ACTION_MAIN);SETTLED.add(file(share.source));}}
+    private static void forget(Share share){if(share.source!=null)share.source.setAction(Intent.ACTION_MAIN);SETTLED.add(key(share));}
 }
