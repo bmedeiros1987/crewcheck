@@ -73,3 +73,92 @@ jobs:
         run: |
           tail -40 "$RUNNER_TEMP/emulator.log" || true
           timeout 20 adb logcat -d -t 400 || true
+
+  update:
+    name: Update over the previous version
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          path: next
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: next/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator platforms;android-36 build-tools;35.0.0 system-images;android-34;google_apis;x86_64'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - name: Build main as the previous version and this change over it
+        run: |
+          # A pull request is checked out merged into main, so the first parent is main itself.
+          git -C next worktree add --detach "$GITHUB_WORKSPACE/previous" HEAD^1
+          export BRIDGE_QA_PACKAGE="com.crewcheck.app.bridgeqa${GITHUB_RUN_ID}r${GITHUB_RUN_ATTEMPT}"
+          echo "BRIDGE_QA_PACKAGE=$BRIDGE_QA_PACKAGE" >> "$GITHUB_ENV"
+          version=1
+          for source in previous next; do
+            git -C "$source" log -1 --format="$source %H"
+            (cd "$source"; npm ci; node scripts/v139/apply.mjs; npx vite build)
+            BRIDGE_QA_UPDATE_VERSION=$version BRIDGE_QA_FIXTURE="$GITHUB_WORKSPACE/next/scripts/fixtures/bridge-qa" \
+              gradle -p "$source/android-wrapper" --init-script "$GITHUB_WORKSPACE/next/scripts/ci/bridge-gate-qa.init.gradle" --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+            version=$((version + 1))
+          done
+      - name: Start a throwaway emulator without network
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n bridgeupdate -k 'system-images;android-34;google_apis;x86_64' --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd bridgeupdate -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 5
+          kill -0 $!
+          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell input keyevent 82
+          for try in $(seq 1 30); do adb shell dumpsys connectivity | grep -q 'Active default network: none' && break; sleep 2; done
+          adb shell dumpsys connectivity | grep 'Active default network: none'
+      - name: Previous version, update, new version
+        run: |
+          apk=android-wrapper/app/build/outputs/apk
+          check() {
+            set -o pipefail
+            timeout 600 adb shell am instrument -w -r -e class "com.crewcheck.app.BridgeUpdateTest#$1" -e noticeInSeconds 120 "$runner" | tee "$RUNNER_TEMP/$1.txt"
+            set +o pipefail
+            grep -q '^OK (1 test)' "$RUNNER_TEMP/$1.txt"
+          }
+          adb install -t previous/$apk/debug/app-debug.apk
+          adb install -t previous/$apk/androidTest/debug/app-debug-androidTest.apk
+          runner="$(adb shell pm list instrumentation | tr -d '\r' | sed -n "s/^instrumentation:\(.*\) (target=$BRIDGE_QA_PACKAGE)$/\1/p")"
+          test -n "$runner"
+          for permission in POST_NOTIFICATIONS ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do adb shell pm grant "$BRIDGE_QA_PACKAGE" "android.permission.$permission"; done
+          adb shell appops set "$BRIDGE_QA_PACKAGE" SCHEDULE_EXACT_ALARM allow
+          check beforeUpdate
+          echo "Alarms before the update: $(adb shell dumpsys alarm | grep -c "$BRIDGE_QA_PACKAGE" || true)"
+          adb install -r -t next/$apk/debug/app-debug.apk
+          adb install -r -t next/$apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell dumpsys package "$BRIDGE_QA_PACKAGE" | grep -m1 'versionCode=2 '
+          echo "Alarms after the update: $(adb shell dumpsys alarm | grep -c "$BRIDGE_QA_PACKAGE" || true)"
+          adb shell dumpsys notification --noredact | grep -q 'TESTE antes' && { echo 'The notice came before the update'; exit 1; }
+          # The previous version armed this one. It must arrive with the new version installed and never opened.
+          for try in $(seq 1 90); do adb shell dumpsys notification --noredact | grep -q 'TESTE antes' && break; sleep 2; done
+          adb shell dumpsys notification --noredact | grep -m1 'TESTE antes'
+          check afterUpdate
+          timeout 20 adb logcat -d -s BridgeUpdate:I
+      - name: Diagnostics
+        if: failure()
+        run: |
+          tail -40 "$RUNNER_TEMP/emulator.log" || true
+          timeout 20 adb logcat -d -s BridgeUpdate:I AndroidRuntime:E chromium:I TestRunner:I || true

@@ -78,6 +78,14 @@ sem rede:
 - texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva (35 MB), com e sem a proteção;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
+Um segundo trabalho instala o app real da main, com outro identificador, e depois esta versão por cima, também em
+emulador descartável e sem rede. O site é o que vai dentro do APK, então não há consulta à produção. Ele confere que:
+
+- na versão anterior, um quadro de outra origem alcança a ponte; na nova, não;
+- o que o site guardou no aparelho continua lá;
+- um aviso fictício marcado pela versão anterior chega com a nova instalada e ainda fechada;
+- as quatro pontes, as permissões e um aviso novo funcionam depois da atualização.
+
 O emulador não comprova o app físico. Compra, portal e Health Connect reais não são testados.
 
 ## Achados fora desta mudança
