@@ -107,6 +107,51 @@ w.__setLanguage('pt'); await settle();
 assert.equal(text(span), 'Alertas', 'restores the latest source, not an older one');
 assert.equal(w.localStorage.getItem('crewcheck_language'), 'pt', 'selection saved');
 
+// Check fixed controls and lookalike data together, both before and after
+// canonical preparation. No user data, network calls or live actions.
+const region = w.document.createElement('section');
+region.innerHTML = `
+  <main class="cz-app" data-view="features">
+    <section class="cz-feature-grid"></section>
+    <section class="cz-toolbox"><div class="cz-tool-actions">
+      <button data-copy>E-mail</button><button data-keep>Escala</button>
+      <button data-keep translate="no">E-mail</button><button data-keep data-i18n-skip>E-mail</button>
+      <button data-keep data-user-content>E-mail</button><button data-keep lang="fr">E-mail</button>
+      <button data-keep><span>E-mail</span></button>
+    </div></section>
+    <section class="cz-toolbox"><div class="cz-tool-actions"><button data-keep>E-mail</button></div></section>
+    <section class="cz-mini-status"><p data-keep>E-mail</p></section>
+  </main>
+  <section class="cc-sharing-center">
+    <div class="cp-form"><label><span data-copy>E-mail</span><input value="E-mail"></label></div>
+    <div class="cp-permissions"><label><span><strong data-copy>Escala</strong></span></label></div>
+    <div class="cp-list"><strong data-keep>Escala</strong></div>
+  </section>
+  <div class="cc-month-actions"><button><span data-copy>E-mail</span></button></div>
+  <section class="cc-recap"><div class="cc-recap-send"><button data-copy>E-mail</button></div></section>
+  <span class="cc-next-gate-gate"><small data-copy>Portão</small><b data-keep>Portão</b></span>
+  <section class="cc-operational-briefing"><div><ul><li data-copy>Saída<br>Saída </li></ul></div></section>
+  <div class="cc-routine-activities"><button><span data-copy>Academia</span></button></div>
+  <section class="cc-ops-dashboard"><div class="cc-ops-grid"><button><span data-copy>Minha escala</span></button></div></section>
+  <section class="cc-life-metrics"><article><small data-copy>Estudo</small><strong data-keep>Estudo</strong></article></section>
+  <section class="cz-report-grid"><article><h2 data-copy>Conformidade</h2><p data-keep>Conformidade</p></article></section>`;
+w.document.body.append(region);
+const labelsIn = attribute => [...region.querySelectorAll(attribute)].map(text);
+const untouched = labelsIn('[data-keep]');
+const originals = labelsIn('[data-copy]');
+for (const [language, labels] of [
+  ['en', ['Email','Email','Roster','Email','Email','Gate','SaídaDepart','Gym','My roster','Study','Compliance']],
+  ['es', ['Email','Email','Escala','Email','Email','Puerta','SaídaSalida','Gimnasio','Mi escala','Estudo','Conformidad']],
+  ['pt', originals],
+]) {
+  w.__setLanguage(language); await settle();
+  assert.deepEqual(labelsIn('[data-copy]'), labels, language + ' scoped control labels');
+  assert.deepEqual(labelsIn('[data-keep]'), untouched, language + ' protected data and other controls');
+  assert.equal(region.querySelector('input').value, 'E-mail');
+}
+region.remove();
+console.log('PASS fixed controls PT -> EN -> ES -> PT with identical operational, personal and protected strings');
+
 // Saved choice wins over the device; device language is the fallback; unsupported falls back to pt.
 w = open({ crewcheck_language: 'es' }, 'en-US'); await settle();
 assert.deepEqual(nav(w), ['FlightDeck', 'Escala', 'Salida', 'Alertas', 'Menu']);

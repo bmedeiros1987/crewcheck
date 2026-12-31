@@ -436,6 +436,65 @@ const staticLabels = [
   '.cc-history-card-v14339 > button.primary',
 ].join(', ');
 
+// The same words are also profile names, files, places and flight data. A
+// selector for one piece of copy must not opt its siblings into the whole map.
+const favoriteLabels = [
+  '.cc-home-shortcuts > div > button > span',
+  '#cc-menu-personalization .cc-fixed-order .cc-fixed-label > strong',
+  '#cc-menu-personalization .cc-fixed-catalog > label',
+].join(', ');
+const chief = '.crewcheck-chief-page > div';
+const briefingLeg = '.cc-operational-briefing > div > ul > li';
+const extraLabels = new Map<string, string>([
+  ['E-mail', [
+    '.cz-app[data-view="features"] .cz-feature-grid + section.cz-toolbox > .cz-tool-actions > button',
+    '.cc-month-actions > button > span',
+    '.cc-recap > .cc-recap-send > button',
+    '.cc-sharing-center .cp-form > label > span:first-child',
+    '.cc-partner-list .cc-partner-table-wrap > table > thead > tr > th',
+    chief + ' > section > .flex-col > .flex-wrap > button',
+  ].join(', ')],
+  ['Abrir escala', chief + ' > section:first-of-type > div > .grid > button > b'],
+  ['Configurações', favoriteLabels + ', ' + chief + ' > .grid.grid-cols-2 > button'],
+  ['Histórico', favoriteLabels],
+  ['Irregularidades', favoriteLabels],
+  ['Suporte', favoriteLabels],
+  ['Rotina', [
+    favoriteLabels,
+    '.cc-ops-dashboard .cc-ops-grid > button > span',
+    '.cz-flight-card > .cz-roster-actions > button',
+  ].join(', ')],
+  ['Minha escala', '.cc-ops-dashboard .cc-ops-grid > button > span, main.crewcheck-watch-page > header h1'],
+  ['Escala', '.cc-sharing-center .cp-permissions > label > span > strong'],
+  ['Alertas', '.cz-kpi-row > .cz-kpi > div > small'],
+  ['Portão', '.cc-next-gate-gate > small'],
+  ['Status', [
+    '.cz-flight-card > .cz-flight-pills > span > b',
+    '.cz-smart-card > .cz-smart-content > div > small',
+    '.cz-place-detail-card > .cz-place-facts > span > b',
+  ].join(', ')],
+  ['Academia', '.cc-routine-activities > button > span:first-of-type'],
+  ['Estudo', [
+    '.cc-routine-activities > button > span:first-of-type',
+    '.cc-life-metrics > article > small',
+    '.cc-life-ai-dashboard > article > small',
+    '.cc-life-pattern-grid > article > span > small',
+  ].join(', ')],
+  ['Verificando…', '.cc-admin-health-v1399 > .cz-tool-actions > button'],
+  ['Importar PDF', 'section.cz-roster-actions > button'],
+  ['Saída', '.cz-inline-detail > .cz-tool-actions > button, ' + briefingLeg],
+]);
+const labelSelector = [staticLabels, ...new Set(extraLabels.values())].join(', ');
+
+function isExtraLabel(label: Element, node: Text, source: string): boolean {
+  const selector = extraLabels.get(source);
+  if (!selector || !label.matches(selector)) return false;
+  // On a briefing line only the literal after the break is fixed. Before it
+  // the flight, origin and destination are separate, untrusted text nodes.
+  if (label.matches(briefingLeg)) return node.previousSibling?.nodeName === 'BR';
+  return true;
+}
+
 const protectedCopy = [
   '[translate="no" i]', '[data-i18n-skip]', '[contenteditable]', '[data-user-content]',
   '[data-i18n-key]', 'input', 'textarea', 'select', 'script', 'style', 'code', 'pre',
@@ -489,13 +548,15 @@ export function installGlobalStaticTranslations() {
     window.requestAnimationFrame(() => {
       scheduled = false;
       const language = applyDocumentLanguage();
-      for (const label of document.querySelectorAll(staticLabels)) {
+      for (const label of document.querySelectorAll(labelSelector)) {
         if (label.closest(protectedCopy)) continue;
+        const fixed = label.matches(staticLabels);
         for (const node of label.childNodes) {
           if (node.nodeType !== Node.TEXT_NODE) continue;
           const text = node as Text;
           const record = sources.get(text);
           const source = record && text.data === record.applied ? record.source : text.data;
+          if (!fixed && !isExtraLabel(label, text, source.trim())) continue;
           if (label.matches('.cz-database-status > header p') && !databaseMessages.has(source.trim())) continue;
           // The last admin chip may contain the actual database name.
           if (label.matches('.cz-database-status .cz-routine-strip > span:nth-child(3)') &&
