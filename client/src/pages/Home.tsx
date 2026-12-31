@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { AccountBoundary, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
+import { AccountBoundary, confirmedAccountId, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
@@ -438,8 +438,9 @@ async function reverseGeocodePosition(lat: number, lng: number, isLatest = () =>
     // The account changed, or a newer request was made, while the answer was on its way: it is neither saved nor shown.
     if (!session.isCurrent() || !isLatest()) return null;
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
+    // State and city are one region: a new state never keeps the city of the old one.
+    if (address.city || (address.state && address.state !== readHealthPlanSetting('crewcheck:amil-state', ''))) writeHealthPlanSetting('crewcheck:amil-city', address.city || '');
     if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
-    if (address.city) writeHealthPlanSetting('crewcheck:amil-city', address.city);
     return address;
   } catch {
     return null;
@@ -5426,6 +5427,7 @@ function coordinateDistanceMeters(a: { lat: number; lon: number }, b: { lat: num
 }
 
 function GymsView({ events }: { events: ZeroLeg[] }) {
+  const [accountKnown] = useState(() => confirmedAccountId() !== null);
   const account = useAccountSession(), searchRequest = useRef(0), locateRequest = useRef(0);
   const saveAmil = (key: string, value: string) => { if (account.isCurrent()) writeHealthPlanSetting(key, value); };
   const now = Date.now();
@@ -5468,7 +5470,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   amilRegion.current.state = amilState; amilRegion.current.city = amilCity;
   const [regionRevision, setRegionRevision] = useState(0);
   const saveRegion = (state: string, city: string) => { amilRegion.current.edited = true; saveAmil('crewcheck:amil-state', state); saveAmil('crewcheck:amil-city', city); };
-  useEffect(() => whenAccountConfirmed(account.isCurrent, () => {
+  useEffect(() => whenAccountConfirmed(accountKnown, account.isCurrent, () => {
     const region = amilRegion.current;
     if (region.edited) saveRegion(region.state, region.city);
     setAmilPlan(readHealthPlanSetting('crewcheck:amil-plan', 'S750') === 'S450' ? 'S450' : 'S750');
@@ -5510,7 +5512,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
       const address = await reverseGeocodePosition(position.lat, position.lng, latest);
       if (!latest()) return;
       if (address?.state || address?.city) {
-        const { state, city } = { state: address.state || amilRegion.current.state, city: address.city || amilRegion.current.city };
+        const before = amilRegion.current, state = address.state || before.state, city = address.city || (state === before.state ? before.city : '');
         setAmilState(state); setAmilCity(city); saveRegion(state, city);
         setRegionRevision(value => value + 1);
       }
@@ -5588,7 +5590,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   }
 
   // Gym searches are explicit: changing a filter never starts another request.
-  useEffect(() => { if (category !== 'gym') void search(); }, [location, category, plan, amilPlan, amilCare, amilState, regionRevision]);
+  useEffect(() => { if (category !== 'gym') void search(); }, [location, category, plan, amilPlan, amilCare, amilState, category === 'hospital' ? regionRevision : 0]);
 
   // Current location is requested by the explicit location button, not mounting.
 

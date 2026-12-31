@@ -39,9 +39,10 @@ export async function confirmAccount(): Promise<boolean> {
 }
 
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
-/** For a screen opened before the server said whose session it is: keeps asking, and calls `done` once, in that same session. */
-export function whenAccountConfirmed(isCurrent: () => boolean, done: () => void): () => void {
-  if (confirmedAccountId() || !getToken()) return () => {};
+/** For a screen opened before the server said whose session it is: keeps asking, and calls `done` once, in that same session.
+ * `known` tells whether the account was already proven when the screen read its values. */
+export function whenAccountConfirmed(known: boolean, isCurrent: () => boolean, done: () => void): () => void {
+  if (known || !getToken()) return () => {};
   let ended = false, attempt = 0, timer = 0;
   const events: Array<[EventTarget, string]> = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
   const end = () => { ended = true; window.clearTimeout(timer); for (const [target, name] of events) target.removeEventListener(name, ask); };
@@ -70,8 +71,9 @@ export function useAccountSession(): { isCurrent: () => boolean } {
 /** Starts its content again at every session change, so that nothing already on screen passes to the next account. */
 export function AccountBoundary({ children }: { children: ReactNode }) {
   const [generation, setGeneration] = useState(0);
+  const [opened] = useState(captureAuthSession); // before the content, so a change while it opens is noticed
   useEffect(() => {
-    let session = captureAuthSession();
+    let session = opened;
     const restart = () => { session = captureAuthSession(); setGeneration(value => value + 1); };
     const storage = (event: StorageEvent) => { if (event.key === null || ['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key)) restart(); };
     const check = () => { if (!session.isCurrent()) restart(); };

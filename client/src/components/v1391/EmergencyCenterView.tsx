@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
 import { getStoredUser, getToken } from '@/lib/authClient';
-import { rememberProfilePlan } from '@/lib/healthPlanPreference';
+import { rememberProfilePlan, settleHealthPlan } from '@/lib/healthPlanPreference';
 import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
@@ -266,6 +266,7 @@ export default function EmergencyCenterView() {
       });
       if (!current()) return;
       rememberProfilePlan(profilePayload.profile || profile, true);
+      void settleHealthPlan();
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || profile) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       sos.show('success', profilePayload.message || 'Preferências e perfil médico protegidos.');

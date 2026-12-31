@@ -1,5 +1,5 @@
 import { getToken } from './authClient';
-import { confirmedAccountId } from './confirmedAccount';
+import { confirmAccount, confirmedAccountId } from './confirmedAccount';
 
 /*
  * Health plan search choices (plan, type of care, region) kept on the device, one set per account.
@@ -31,6 +31,11 @@ function waitForAccount(change: () => void): void {
   if (!token) return;
   if (waiting?.token !== token) waiting = { token, changes: [] };
   waiting.changes.push(change);
+}
+
+/** Asks the server whose token this is and then saves what was waiting for it. */
+export async function settleHealthPlan(): Promise<void> {
+  try { if (waiting && await confirmAccount()) accountKey(PROFILE_PLAN); } catch {}
 }
 
 export function readHealthPlanSetting(key: string, fallback = ''): string {
