@@ -26,6 +26,7 @@ try {
       const url = new URL(route.request().url()), token = String(route.request().headers().authorization || '').slice(7);
       if (url.origin !== origin) return route.abort();
       if (!url.pathname.startsWith('/api/')) return route.continue();
+      if (url.pathname === '/api/auth/me' && state.offline) return route.fulfill({ status: 503, json: { ok: false } });
       if (url.pathname === '/api/auth/me') return accounts[token]
         ? route.fulfill({ json: { ok: true, authenticated: true, user: accounts[token], stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } } })
         : route.fulfill({ status: 401, json: { ok: false, code: 'AUTH_REQUIRED' } });
@@ -58,12 +59,13 @@ try {
     await context.close(); console.log('ok ' + name);
   };
 
-  await scenario('typed city', 'hospital', async ({ page, amil, halfway, otherTab, open, city }) => {
+  await scenario('typed city', 'hospital', async ({ page, state, amil, halfway, otherTab, open, city }) => {
     await city.fill('First city'); await city.blur(); assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:city': 'First city' });
     await city.fill('Typed by A'); await halfway(); await city.blur(); await page.locator('.cc-amil-filter-grid select').first().selectOption('S450');
     assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:city': 'First city' }, 'half a change neither writes for A nor for B');
-    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === '');
+    state.offline = true; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === '');
     assert.equal(await page.locator('.cc-amil-filter-grid select').first().inputValue(), 'S750', 'token of B with user of A reads nothing of A');
+    state.offline = false;
     await otherTab(); await page.waitForFunction(() => JSON.parse(localStorage.getItem('crewcheck_auth_user')).id === 'SYNTHETIC-B'); await open();
     assert.equal(await city.inputValue(), ''); await city.fill('City of B'); await city.blur();
     assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:city': 'First city', 'crewcheck:amil:v2:synthetic-b:city': 'City of B' });
@@ -93,6 +95,11 @@ try {
     state.hold = true; await page.getByRole('button', { name: 'Usar localização atual' }).click(); await page.waitForFunction(() => window.located); await page.evaluate(() => window.located());
     await page.waitForTimeout(400); assert.ok(state.held.length); await halfway(); for (const reply of state.held) await reply(); await page.waitForTimeout(400);
     assert.doesNotMatch(await text(), /Busca ajustada/); assert.equal(await city.inputValue(), ''); assert.deepEqual(await amil(), {}); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_last_address') || ''), '');
+  });
+  await scenario('account confirmed only later', 'hospital', async ({ page, state, amil, open, city }) => {
+    await city.fill('City of A'); await city.blur(); const kept = await amil(); state.offline = true; await page.goto(origin + '/app'); await open();
+    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); await city.fill('Unproven'); await city.blur(); assert.deepEqual(await amil(), kept);
+    state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === 'City of A');
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 1);

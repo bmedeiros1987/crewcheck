@@ -5503,9 +5503,9 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     }
   }
   async function search() {
+    if (!location || (locationMode === 'current' && !coordinates)) return;
     const request = ++searchRequest.current, latest = () => request === searchRequest.current && account.isCurrent();
     if (!latest()) return;
-    if (!location || (locationMode === 'current' && !coordinates)) return;
     setLoading(true);
     try {
       const gymQuery = category === 'gym'

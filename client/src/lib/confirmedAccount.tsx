@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { captureAuthSession, captureConfirmedGetMe, getStoredUser, getToken, isConfirmedGetMeCurrent } from './authClient';
+import { captureAuthSession, captureConfirmedGetMe, getMe, getStoredUser, getToken, isConfirmedGetMeCurrent } from './authClient';
 
 /*
  * The access token and the stored user are two separate writes, and another tab can be between them:
@@ -33,23 +33,35 @@ export function useAccountSession(): { isCurrent: () => boolean } {
   return { isCurrent: () => mounted.current && session.isCurrent() };
 }
 
-/** Starts its content again at every session change, so that nothing already on screen passes to the next account. */
+/**
+ * Starts its content again at every session change, so that nothing already on screen passes to the next account.
+ * If the app opened without an answer about the account (slow server, no network), asks again here, when the
+ * network returns and when the person comes back, and starts the content again with that account's choices.
+ */
 export function AccountBoundary({ children }: { children: ReactNode }) {
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
-    let session = captureAuthSession();
+    let session = captureAuthSession(), mounted = true, asking = false;
     const restart = () => { session = captureAuthSession(); setGeneration(value => value + 1); };
+    const confirmAgain = async () => {
+      if (asking || !getToken() || confirmedAccountId()) return;
+      asking = true;
+      try { await getMe(); rememberConfirmedAccount(); if (mounted && confirmedAccountId()) restart(); } catch {} finally { asking = false; }
+    };
     const storage = (event: StorageEvent) => { if (event.key === null || ['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key)) restart(); };
-    const check = () => { if (!session.isCurrent()) restart(); };
+    const check = () => { if (!session.isCurrent()) restart(); void confirmAgain(); };
     const events = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
     for (const name of events) window.addEventListener(name, restart);
     window.addEventListener('storage', storage);
     window.addEventListener('focus', check);
+    window.addEventListener('online', check);
     check();
     return () => {
+      mounted = false;
       for (const name of events) window.removeEventListener(name, restart);
       window.removeEventListener('storage', storage);
       window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
     };
   }, []);
   return <Fragment key={generation}>{children}</Fragment>;
