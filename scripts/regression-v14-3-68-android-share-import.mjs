@@ -118,7 +118,7 @@ const effect = home.slice(home.indexOf('    let alive = true;\n    // On window,
 expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
 const code = ts.transpileModule(`function mount(){${effect}return Object.assign(consumeNativePdf,{stop(){alive=false;}});}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 // Synthetic app, server and importer. `person` and `token` are the two values stored on the phone; the server knows whose each token is.
-async function share(run, { old = false, owner = 'a', person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server } = {}) {
+async function share(run, { old = false, owner = 'a', person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server, repeat } = {}) {
   const calls = [], listeners = {}, later = [];
   const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), document: '4', owner, expiresAt };
   const auth = { person, token, generation: 0 };
@@ -129,7 +129,7 @@ async function share(run, { old = false, owner = 'a', person = 'a', token = 'tok
     addEventListener: (name, work) => { assert.ok(!listeners[name], 'one watcher for every Home'); listeners[name] = work; },
     __crewcheckPendingNativePdf: waiting || payload,
     AndroidCrewCheckNative: old ? { acknowledgeSharedPdf: log('ack') }
-      : { confirmSharedPdf: log('ack', true), declineSharedPdf: log('decline', true), returnSharedPdf: log('return', true), takeSharedPdf: log('take', receipt) },
+      : { confirmSharedPdf: log('ack', true), declineSharedPdf: log('decline', true), returnSharedPdf: log('return', true), takeSharedPdf: (...given) => log('take', repeat && !calls.some((call) => call.startsWith('take')) ? '?' : receipt)(...given) },
   };
   const sharedImports = new WeakMap();
   const importer = async (request) => {
@@ -155,6 +155,7 @@ async function share(run, { old = false, owner = 'a', person = 'a', token = 'tok
   vm.runInContext(code, scope);
   const first = scope.mount();
   await first(payload);
+  if (repeat) { repeat(auth); await first(payload); }
   await new Promise((done) => setTimeout(done, 5));
   // The retry asks again only while this file is still the one waiting.
   for (const work of later) work();
@@ -184,6 +185,8 @@ await outcome(() => 'a', { server: ({ nativePdfBusy }) => { nativePdfBusy.curren
 await outcome(() => 'a', { busy: true, expiresAt: 1 }, [], undefined, 'nothing is kept in the page past its time');
 // Shared with nobody signed in: asked, by the account's name only.
 await outcome(() => 'a', { owner: '' }, [ask, took, 'import', 'ack share_a receipt'], undefined, 'accepted');
+await outcome(() => 'a', { owner: '', repeat() {} }, [ask, took, took, 'import', 'ack share_a receipt'], undefined, 'accepted once while another screen imports');
+await outcome(() => 'a', { owner: '', repeat: (auth) => { auth.generation += 1; } }, [ask, took, ask, took, 'import', 'ack share_a receipt'], undefined, 'another sign-in is asked again');
 await outcome(() => 'a', { owner: '', answer: false }, [ask, 'decline share_a 4'], undefined, 'not wanted');
 await outcome(() => 'a', { owner: '', answer: (auth) => { auth.token = 'token-b'; return true; } }, [ask, 'again'], 'share_a', 'account changed on another screen while asking');
 // The session ends during the import.
