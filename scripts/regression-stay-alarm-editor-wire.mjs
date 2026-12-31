@@ -44,7 +44,7 @@ const entry = `
   const events = window.roster.map(row => ({ ...row, date: new Date(row.canonical.startDateTime) }));
   let root;
   window.renderEditor = () => root.render(<PresentationStayManagerView events={events} initialStayId={events[0].id} embedded
-    knownStayDates={window.activeStays && new Set(window.unproven ? [] : window.activeStays.map(id => id.split('|')[0]))}
+    knownStayDates={window.withoutDates ? undefined : window.activeStays && new Set(window.unproven ? [] : window.activeStays.map(id => id.split('|')[0]))}
     alarmInventory={window.activeStays && events.filter(event => window.activeStays.includes(event.id))}/>);
   const mount = () => { root = createRoot(document.querySelector('main')); window.renderEditor(); };
   window.remountEditor = mount;
@@ -414,11 +414,13 @@ test('a history-only stay cannot touch native alarms, also while the active stay
   await h.select('second');
   assert.deepEqual(offered(), [false, false, false], 'history stay offers validation');
 });
-test('a probable stay is planning only: no native action, now or after the roster is proven', async t => {
-  // The inventory also carries the probable stay, so only its own guard applies.
+for (const dates of ['with', 'without']) test('a probable stay is planning only, ' + dates + ' known stay dates', async t => {
+  // The inventory carries the probable stay too. Without known dates, nothing
+  // but its own guard keeps it away from the native host.
   const h = await open(t, { activeStays: ['first', 'second'], planning: true });
   await h.program();
-  await h.prove(false);
+  h.w.withoutDates = dates === 'without';
+  await h.prove(true);
   await h.select('second');
   const sent = h.calls.length;
   const time = h.w.document.querySelector('.cc139-form input[type=time]');
