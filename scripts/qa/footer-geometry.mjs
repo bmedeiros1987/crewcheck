@@ -117,14 +117,16 @@ try {
               for(const size of sizes){
                 const svg=template.cloneNode(true);
                 if(old){
+                  // Previous stroke as painted by the app-wide .lucide rule.
                   svg.setAttribute('stroke-width','2');
+                  svg.style.strokeWidth='2.15';
                   svg.replaceChildren(...before.map(d=>{
                     const path=document.createElementNS(svg.namespaceURI,'path');
                     path.setAttribute('d',d);
                     return path;
                   }));
                 }
-                svg.style.cssText='margin:auto;color:'+live.color+';height:'+size+'px;width:'+size+'px';
+                Object.assign(svg.style,{margin:'auto',color:live.color,height:size+'px',width:size+'px'});
                 board.append(svg);
               }
             }
