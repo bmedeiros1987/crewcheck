@@ -32,11 +32,13 @@ export function requestFullRoster() {
   window.dispatchEvent(new Event('crewcheck:roster-full'));
 }
 
-/** Flight deck windshield and instrument panel, using the existing outline icon family. */
+/** The shared .lucide rule sets 2.15. Keep the supplied stroke on this SVG only. */
 export function FlightDeckIcon({ size = 24, className = '' }: { size?: number | string; className?: string }) {
-  return <svg className={`lucide cc-flightdeck-icon ${className}`.trim()} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 12 6 5h12l3 7v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 12h18M12 5v7"/>
-    <path d="M7 16h2m6 0h2"/>
+  return <svg className={`lucide cc-flightdeck-icon ${className}`.trim()} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" style={{ strokeWidth: 1.65 }} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 12 1.46 4.48Q1.03 3.15 2.46 3.33L10.9 4.38Q12 4.52 13.1 4.38L21.54 3.33Q22.97 3.15 22.54 4.48L20 12M5.04 3.65 7.46 11.33M12 4.45V11M18.96 3.65 16.54 11.33"/>
+    <path d="M8.95 18.5H2.4Q1 18.5 1.6 17.24L4 12Q12 10 20 12L22.4 17.24Q23 18.5 21.6 18.5H15.05"/>
+    <path d="M8.36 20.9 10.2 14.52H13.8L15.64 20.9Z"/>
+    <path d="M5.16 15.1H7.13M16.87 15.1H18.84M12 17.76V20.6"/>
   </svg>;
 }
 

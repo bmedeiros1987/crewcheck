@@ -36,8 +36,8 @@ header{justify-content:space-between;gap:20px}h1,h2,p{margin:0}h1{font-size:28px
 button{min-height:44px;border-radius:99px;padding:10px 16px;font:600 14px system-ui;background:transparent;color:inherit;border:1px solid #8698b7;cursor:pointer}
 button[aria-pressed=true]{color:white;background:#58399a;border-color:#58399a}
 section{display:grid;gap:28px 10px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));margin:44px auto}
-article{text-align:center}.slot{display:grid;place-items:center;min-height:344px;margin-bottom:16px}
-.cc-cabin .cc-window-mark img{display:block;filter:drop-shadow(0 4px 8px #121d5026)}
+article{min-width:0;text-align:center}.slot{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-height:344px;margin-bottom:16px}
+.cc-cabin .cc-window-mark img{display:block;box-sizing:border-box}.cc-cabin[data-scene="startup"] .cc-window-mark img{padding:16px}
 p{font-size:14px;text-align:center;opacity:.86}
 @media(max-width:550px){main{padding:24px 5vw}section{margin:18px auto}.slot{min-height:0;margin:20px 0}button{padding-inline:12px}}
 </style>

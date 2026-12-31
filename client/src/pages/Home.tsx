@@ -63,7 +63,7 @@ import { NotificationReadiness } from '@/components/notifications/NotificationRe
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
 import { AccountBoundary, confirmedAccountId, ownerSettled, ownsRecord, recordOwner, unprovenOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { bindNearbyPlacesOwner } from '@/lib/nearbyPlacesOrigin';
-import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
+import { readHealthPlanSetting, rememberHealthPlanRegion, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
 import '@/styles/compact-navigation.css';
@@ -442,9 +442,7 @@ async function reverseGeocodePosition(lat: number, lng: number, isLatest = () =>
     // The account changed, or a newer request was made, while the answer was on its way: it is neither saved nor shown.
     if (!session.isCurrent() || !isLatest()) return null;
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
-    // State and city are one region: a new state never keeps the city of the old one.
-    if (address.city || (address.state && confirmedAccountId() && address.state !== readHealthPlanSetting('crewcheck:amil-state', ''))) writeHealthPlanSetting('crewcheck:amil-city', address.city || '');
-    if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
+    rememberHealthPlanRegion(address.state, address.city);
     return address;
   } catch {
     return null;
@@ -5513,7 +5511,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   amilRegion.current.state = amilState; amilRegion.current.city = amilCity;
   const [regionRevision, setRegionRevision] = useState(0);
   const saveRegion = (state: string, city: string) => { amilRegion.current.edited = true; saveAmil('crewcheck:amil-state', state); saveAmil('crewcheck:amil-city', city); };
+  // The plan on screen is not the person's yet: no automatic search shows its hospitals as covered.
+  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token) && !['visitor', 'guest'].includes(getStoredUser()?.role || '')); // the server never confirms visitors
   useEffect(() => whenAccountConfirmed(accountKnown, account.isCurrent, () => {
+    planPending.current = false;
     const region = amilRegion.current;
     if (region.edited) saveRegion(region.state, region.city);
     setAmilPlan(readHealthPlanSetting('crewcheck:amil-plan', 'S750') === 'S450' ? 'S450' : 'S750');
@@ -5567,6 +5568,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     }
   }
   async function search() {
+    planPending.current = false; // asked by the person, with the plan on screen
     if (!location || (locationMode === 'current' && !coordinates)) return;
     const request = ++searchRequest.current, latest = () => request === searchRequest.current && account.isCurrent();
     if (!latest()) return;
@@ -5634,7 +5636,12 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   }
 
   // Gym searches are explicit: changing a filter never starts another request.
-  useEffect(() => { if (category !== 'gym') void search(); }, [location, category, plan, amilPlan, amilCare, amilState, category === 'hospital' ? regionRevision : 0]);
+  useEffect(() => {
+    if (category === 'hospital' && planPending.current) {
+      searchRequest.current++; setLoading(false); setPlaces([]);
+      setAmilMessage('Confirmando sua conta para usar o plano salvo. Se preferir, escolha o plano e toque em Pesquisar.');
+    } else if (category !== 'gym') void search();
+  }, [location, category, plan, amilPlan, amilCare, amilState, category === 'hospital' ? regionRevision : 0]);
 
   // Current location is requested by the explicit location button, not mounting.
 
@@ -5711,7 +5718,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const amilResultsSection = category === 'hospital' ? <section className="cc-amil-results cc-amil-network-v1394">
     <header><div><Hospital/><span><small>Amil dentro do CrewCheck · S450 / S750</small><h2>Atendimento coberto pelo plano</h2></span></div><strong>{amilTotal ? `${amilProviders.length} de ${amilTotal}` : 'Escolha a região'}</strong></header>
     <div className="cc-amil-filter-grid">
-      <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; setAmilPlan(value); saveAmil('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
+      <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; planPending.current = false; setAmilPlan(value); saveAmil('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
       <label><span>Tipo de atendimento</span><select value={amilCare} onChange={(event) => { setAmilCare(event.target.value); saveAmil('crewcheck:amil-care', event.target.value); }}><option value="adult_emergency">Pronto atendimento adulto</option><option value="adult_hospital">Hospital adulto</option><option value="clinic">Clínicas e diagnóstico</option><option value="obstetric">Obstetrícia</option><option value="pediatric">Pediatria</option><option value="all">Toda a rede coberta</option></select></label>
       <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); saveRegion(event.target.value, amilCity); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
       <label><span>Cidade</span><input value={amilCity} onChange={(event) => { amilRegion.current.edited = true; setAmilCity(event.target.value); }} onBlur={() => { if (amilRegion.current.edited) saveRegion(amilState, amilCity); }} placeholder="Ex.: Brasília"/></label>

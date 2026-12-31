@@ -21,17 +21,18 @@ try {
   browser = await chromium.launch({ ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}), args: ['--no-sandbox'] });
   const scenario = async (name, category, run) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
-    const state = { hold: false, held: [], geocodes: 0, places: 'Synthetic place of A' };
+    const state = { hold: false, held: [], geocodes: 0, plans: [], places: 'Synthetic place of A' };
     await context.route('**/*', async route => {
       const url = new URL(route.request().url()), token = String(route.request().headers().authorization || '').slice(7);
       if (url.origin !== origin) return route.abort();
       if (!url.pathname.startsWith('/api/')) return route.continue();
       if (url.pathname === '/api/auth/me' && state.offline) return route.fulfill({ status: 503, json: { ok: false } });
       if (url.pathname === '/api/auth/me') return accounts[token]
-        ? route.fulfill({ json: { ok: true, authenticated: true, user: accounts[token], stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } } })
+        ? route.fulfill({ json: { ok: true, authenticated: true, user: accounts[token], stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + (state.lease || 3_600_000) } } })
         : route.fulfill({ status: 401, json: { ok: false, code: 'AUTH_REQUIRED' } });
       if (url.pathname === '/api/maps/reverse-geocode') { state.geocodes++; const reply = () => route.fulfill({ json: { ok: true, address: 'Synthetic street', shortAddress: 'Synthetic street', city: 'City of A', state: 'DF' } }); return state.hold ? state.held.push(reply) : reply(); }
       if (url.pathname === '/api/places/search') { const body = { ok: true, places: [{ id: state.places, name: state.places, address: 'Synthetic address' }] }; const reply = () => route.fulfill({ json: body }); return state.hold ? state.held.push(reply) : reply(); }
+      if (/amil/.test(url.pathname)) state.plans.push(url.search);
       return route.fulfill({ status: 503, json: { ok: false } });
     });
     await context.addInitScript(({ user, category }) => {
@@ -97,10 +98,15 @@ try {
     assert.doesNotMatch(await text(), /Busca ajustada/); assert.equal(await city.inputValue(), ''); assert.deepEqual(await amil(), {}); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_last_address') || ''), '');
   });
   await scenario('account confirmed only later', 'hospital', async ({ page, state, amil, open, city }) => {
-    await city.fill('City of A'); await city.blur(); const kept = await amil(); state.offline = true; await page.goto(origin + '/app'); await open();
-    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); const plan = page.locator('.cc-amil-filter-grid select').first(); await plan.selectOption('S450'); await city.focus(); await city.blur(); assert.deepEqual(await amil(), kept);
+    await city.fill('City of A'); await city.blur(); const kept = await amil(); state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open();
+    await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); assert.deepEqual(state.plans, [], 'no hospital is searched with a plan that may not be the person\'s');
+    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); const plan = page.locator('.cc-amil-filter-grid select').first(); await plan.selectOption('S450'); await page.waitForTimeout(300); assert.ok(state.plans.length && state.plans.every(query => query.includes('S450')), 'the plan the person chose is searched'); await city.focus(); await city.blur(); assert.deepEqual(await amil(), kept);
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === 'City of A');
     assert.equal(await plan.inputValue(), 'S450', 'a choice made meanwhile is not lost'); assert.deepEqual(await amil(), { ...kept, 'crewcheck:amil:v2:synthetic-a:plan': 'S450' });
+    // Searching with the plan on screen is a choice too: later filters search again.
+    state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open(); await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); const region = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first();
+    await page.getByRole('button', { name: /^Pesquisar/ }).first().click(); await page.waitForTimeout(300); const asked = state.plans.length; assert.ok(asked); await region.selectOption('RJ'); await page.waitForTimeout(300); assert.ok(state.plans.length > asked);
+    await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); }); // forgets that region
     // Leaving the screen before the answer keeps the choice; a region set meanwhile is never mixed with the saved one.
     state.offline = true; await page.goto(origin + '/app'); await open();
     const uf = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first(); await uf.selectOption('SP'); await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' });
@@ -145,6 +151,13 @@ try {
     for (let i = 0; i < 50 && !save; i++) await page.waitForTimeout(100); await page.getByRole('button', { name: 'Apagar marcação' }).click(); await page.waitForTimeout(200);
     const seen = calls.length; await save.fulfill({ json: { ok: true, position: JSON.parse(save.request().postData()) } }); await page.waitForTimeout(400);
     assert.deepEqual(calls.slice(seen), ['DELETE']); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_my_car_parking_position_v1')), null);
+  });
+  await scenario('proof ended with the screen open', 'hospital', async ({ page, state, amil, open, city }) => {
+    await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(kept['crewcheck:amil:v2:synthetic-a:city'], 'City of A');
+    state.lease = 1500; await page.goto(origin + '/app'); await open(); await page.waitForTimeout(1800); state.offline = true;
+    await city.fill('Without a proof'); await city.blur(); await page.waitForTimeout(300); assert.deepEqual(await amil(), kept, 'an expired proof writes nothing');
+    state.lease = 0; state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => Object.values(localStorage).includes('Without a proof'));
+    assert.equal((await amil())['crewcheck:amil:v2:synthetic-a:city'], 'Without a proof', 'the server answered for the same session');
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 2);

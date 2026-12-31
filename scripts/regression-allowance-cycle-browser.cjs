@@ -222,7 +222,8 @@ async function browserSuite(f) {
       if (req.method() !== 'GET') { writesRefused++; return route.fulfill({ status: 503, json: { ok: false } }); }
       const user = users.find(user => req.headers().authorization === 'Bearer ' + user.token);
       if (url.pathname === '/api/auth/me' && user) {
-        return route.fulfill({ json: { ok: true, authenticated: true, user: user.user } });
+        return route.fulfill({ json: { ok: true, authenticated: true, user: user.user,
+          stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } } }); // as the real server: the account is proven, so the app does not ask again
       }
       if (url.pathname === '/api/rosters' && user) {
         await route.fulfill({ json: { ok: true, rosters: user.entries.map(item => item.summary) } });

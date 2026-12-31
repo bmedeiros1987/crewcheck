@@ -3,25 +3,15 @@ import { captureAuthSession, captureConfirmedGetMe, getMe, getStoredUser, getTok
 
 /*
  * The access token and the stored user are two separate writes, and another tab can be between them:
- * together they never prove whose session this is. The proof is the server's own answer (getMe) for the
- * token that was sent. It is kept in memory only, tied to that exact token, and is never guessed again.
+ * together they never prove whose session this is. The proof is the server's own answer (getMe), and authClient
+ * already bounds it: this session's generation, the newest read, the server's session deadline and at most five minutes.
+ * Nothing is kept here beyond it. Once it ends the account is unknown again, until the server answers another getMe.
  */
-let confirmed: { token: string; id: string } | null = null;
-const storedId = () => String(getStoredUser()?.id || '').trim().toLowerCase();
-
-/** Call right after getMe. Keeps the proof only if it names a stable id; an e-mail can be reused by another person. */
-export function rememberConfirmedAccount(): void {
-  const proof = captureConfirmedGetMe(), session = captureAuthSession(), id = storedId();
-  if (!proof || !session.token || !id || proof.owner !== id) return;
-  // Everything above was read before this check, so it all belongs to the token the server answered for.
-  if (session.isCurrent() && isConfirmedGetMeCurrent(proof)) confirmed = { token: session.token, id };
-}
-
-/** Id the server confirmed for the token in use now; null while it is unknown, expired, a demonstration or half changed. */
+/** Id the server confirmed for this very session, while that proof is valid. An e-mail is not enough: another person can reuse it. */
 export function confirmedAccountId(): string | null {
   try {
-    rememberConfirmedAccount();
-    return confirmed && confirmed.token === getToken() && confirmed.id === storedId() ? confirmed.id : null;
+    const proof = captureConfirmedGetMe(), id = String(getStoredUser()?.id || '').trim().toLowerCase();
+    return proof && id && proof.owner === id && isConfirmedGetMeCurrent(proof) ? id : null;
   } catch { return null; }
 }
 
@@ -30,10 +20,13 @@ export function confirmedAccountId(): string | null {
  * Proven account: its id. No token (demonstration, also after an expired session): 'demo', whatever user is stored.
  * Token never proven: a label derived from that very token, so another session cannot read what it saved.
  *
- * LINK is one single write that says which token the server proved to be which account. It lets that same session
- * open its own records without a network, and is worth nothing for any other token or stored user.
+ * LINK is one single write that says which token the server proved to be which account, and when. It lets that same
+ * session open its own records without a network for LINK_MS after the last proof. It is worth nothing for another token
+ * or stored user, and any end of the session (sign-out, switch, refusal by the server) erases it, also for the same token.
+ * It never proves the account to anything else: the health plan and the server's data need confirmedAccountId.
  */
-const LINK = 'crewcheck_confirmed_session_v1';
+const LINK = 'crewcheck_confirmed_session_v1', LINK_MS = 24 * 60 * 60_000;
+if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { try { localStorage.removeItem(LINK); } catch {} });
 const UNPROVEN = 'session:';
 /** One-way mark of a token: enough to tell sessions apart, useless to sign in. */
 function sessionLabel(token: string): string {
@@ -79,14 +72,16 @@ function adoptRecords(label: string, id: string): void {
   }
 }
 
-/** Id proven for the token in use, now or earlier on this device. Only for records of the device. */
+/** Id proven for the token in use, now or in the last LINK_MS. Only for records of the device. */
 function provenId(): string | null {
   const now = confirmedAccountId(), token = getToken(), stored = String(getStoredUser()?.id || '').trim();
   if (!token) return null;
   const label = sessionLabel(token);
   try {
-    const saved = JSON.parse(localStorage.getItem(LINK) || 'null'), linked = saved?.session === label && String(saved.accountId).toLowerCase() === stored.toLowerCase();
-    if (now && !linked) { adoptRecords(label, stored); localStorage.setItem(LINK, JSON.stringify({ session: label, accountId: stored })); }
+    const saved = JSON.parse(localStorage.getItem(LINK) || 'null'), age = Date.now() - Number(saved?.provedAt);
+    const linked = saved?.session === label && String(saved.accountId).toLowerCase() === stored.toLowerCase() && age >= 0 && age < LINK_MS;
+    if (now && !linked) adoptRecords(label, stored);
+    if (now && (!linked || age > 60_000)) localStorage.setItem(LINK, JSON.stringify({ session: label, accountId: stored, provedAt: captureConfirmedGetMe()?.verifiedAt ?? 0 }));
     if (!now && !linked) return null;
   } catch { if (!now) return null; }
   return stored || null;
@@ -109,16 +104,15 @@ export function unprovenOwner(): string | null { const token = getToken(); retur
 /** False while nobody proved whose token this is: a record of someone else may be of this person, so it is not shown nor erased. */
 export function ownerSettled(): boolean { return !getToken() || provenId() !== null; }
 
-let asking: { token: string; answer: Promise<unknown> } | null = null;
-/** True when the account of the token in use is proven, asking the server if it is not known yet. */
+let asking: { isCurrent: () => boolean; answer: Promise<unknown> } | null = null;
+/** True when the account of this session is proven, asking the server if it is not known now. */
 export async function confirmAccount(): Promise<boolean> {
   if (confirmedAccountId()) return true;
-  const token = getToken();
-  if (!token) return false;
-  if (asking?.token !== token) {
-    const mine = asking = { token, answer: getMe().finally(() => { if (asking === mine) asking = null; }) };
+  if (!getToken()) return false;
+  if (!asking?.isCurrent()) {
+    const { isCurrent } = captureAuthSession(), mine = asking = { isCurrent, answer: getMe().finally(() => { if (asking === mine) asking = null; }) };
   }
-  try { await asking.answer; } catch { return false; }
+  try { await asking!.answer; } catch { return false; }
   return confirmedAccountId() !== null;
 }
 
@@ -132,6 +126,7 @@ export function whenAccountConfirmed(known: boolean, isCurrent: () => boolean, d
   const end = () => { ended = true; window.clearTimeout(timer); for (const [target, name] of events) target.removeEventListener(name, ask); };
   const ask = async () => {
     window.clearTimeout(timer);
+    if (!isCurrent()) return end();
     const proven = await confirmAccount();
     if (ended) return;
     if (!isCurrent()) return end();

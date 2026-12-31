@@ -174,15 +174,19 @@ async function verifyQuickAccess(page, {width, theme, scale, out}) {
     JSON.stringify({width,theme,scale,contrast}));
   await bar.screenshot({path:path.join(out,`shortcuts-${width}-${theme}-${scale}.png`)});
   if (width === 390 && scale === 1) {
-    await page.evaluate(() => scrollTo({top:650,behavior:'instant'}));
-    const pinned = await bar.evaluate(node => {
-      const box = node.getBoundingClientRect();
-      return {scrollY, top:box.top, target:parseFloat(getComputedStyle(node).top)};
-    });
-    assert.ok(pinned.scrollY >= 600 && Math.abs(pinned.top-pinned.target)<=1, JSON.stringify(pinned));
+    const position = top => bar.evaluate((node,y) => {
+      scrollTo({top:y,behavior:'instant'});
+      const box=node.getBoundingClientRect();
+      return {y:scrollY,top:box.top,bottom:box.bottom,position:getComputedStyle(node).position};
+    },top);
+    const start=await position(0);
+    const down=await position(650);
+    assert.equal(start.position,'static');
+    assert.ok(down.y>=600 && down.bottom<=0 && Math.abs(down.top+down.y-start.top)<=1,JSON.stringify({start,down}));
+    assert.deepEqual(await position(0),start,'returning to the top restores the format row');
   }
   await quick('calendar').press('Enter');
-  if (width === 390 && scale === 1) assert.equal(await page.evaluate(() => scrollY),0,'pinned shortcut returns to the start');
+  if (width === 390 && scale === 1) assert.equal(await page.evaluate(() => scrollY),0,'keyboard layout change leaves the visible shortcuts in place');
   await page.locator('.cc-calendar-roster').waitFor();
   await check('calendar');
   await quick('aims').click();

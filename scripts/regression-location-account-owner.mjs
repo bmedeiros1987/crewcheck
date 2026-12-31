@@ -25,7 +25,7 @@ const ownsRecord = owner => Boolean(owner) && String(owner).toLowerCase() === re
 bindNearbyPlacesOwner({ current: recordOwner, owns: ownsRecord, settled: ownerSettled });
 let answer;
 const home = functions('client/src/pages/Home.tsx', ['coordinatePair', 'loadNearbyAddress', 'reverseGeocodePosition'], {
-  storage, captureAuthSession, recordOwner, ownsRecord, ownerSettled, confirmedAccountId: () => null, readHealthPlanSetting: () => '', getStoredUser: user, LAST_ADDRESS_STORAGE_KEY: 'crewcheck_last_address', writeHealthPlanSetting: () => true,
+  storage, captureAuthSession, recordOwner, ownsRecord, ownerSettled, getStoredUser: user, LAST_ADDRESS_STORAGE_KEY: 'crewcheck_last_address', rememberHealthPlanRegion() {},
   fetch: () => new Promise(resolve => { answer = () => resolve({ json: async () => ({ ok: true, address: 'Fictional street 1', shortAddress: 'Fictional A', city: 'X', state: 'DF' }) }); }),
 });
 signIn('A');

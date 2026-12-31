@@ -11,10 +11,10 @@ const { chromium } = require('playwright');
 const bundled = await build({
   stdin: { contents: `import React from 'react'; import { createRoot } from 'react-dom/client';
     import View from './client/src/components/v1391/EmergencyCenterView';
-    import { getMe } from './client/src/lib/authClient'; import { rememberConfirmedAccount } from './client/src/lib/confirmedAccount';
+    import { getMe } from './client/src/lib/authClient';
     let root; window.remount = () => { root?.unmount(); root = createRoot(document.getElementById('root')); root.render(<View/>); };
     // The app does it before opening any screen: the server says whose token this is.
-    window.confirmAccount = () => getMe().then(rememberConfirmedAccount).catch(() => {}); window.remount();`,
+    window.confirmAccount = () => getMe().catch(() => {}); window.remount();`,
     resolveDir: process.cwd(), loader: 'tsx' },
   bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
   plugins: [{ name: 'fixture-chrome', setup(builder) {

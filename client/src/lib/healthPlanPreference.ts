@@ -1,5 +1,5 @@
-import { getToken } from './authClient';
-import { confirmAccount, confirmedAccountId } from './confirmedAccount';
+import { captureAuthSession } from './authClient';
+import { confirmedAccountId, whenAccountConfirmed } from './confirmedAccount';
 
 /*
  * Health plan search choices (plan, type of care, region) kept on the device, one set per account.
@@ -13,29 +13,27 @@ const PROFILE_PLAN = 'crewcheck:amil-profile-plan';
 const UNOWNED_KEYS = ['crewcheck:amil-plan', 'crewcheck:amil-care', 'crewcheck:amil-state', 'crewcheck:amil-city'];
 try { for (const key of UNOWNED_KEYS) localStorage.removeItem(key); } catch {}
 
-/** Choices made before the server said whose token this is. They wait in memory, tied to that exact token, and are never read as anyone's. */
-let waiting: { token: string; changes: Array<() => void> } | null = null;
+/** Choices made while the account is not proven. They wait in memory for this exact session, are never read as anyone's, and end with it. */
+let waiting: { isCurrent: () => boolean; changes: Array<() => void> } | null = null;
+if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired']) window.addEventListener(name, () => { waiting = null; });
 
 function accountKey(key: string): string | null {
   const owner = confirmedAccountId();
   if (owner && waiting) {
-    const { token, changes } = waiting;
+    const { isCurrent, changes } = waiting;
     waiting = null;
-    if (token === getToken()) for (const change of changes) change();
+    if (isCurrent()) for (const change of changes) change();
   }
   return owner ? `${ACCOUNT_PREFIX}${encodeURIComponent(owner)}:${key.slice(FIELD_PREFIX.length)}` : null;
 }
 
 function waitForAccount(change: () => void): void {
-  const token = getToken();
+  const { token, isCurrent } = captureAuthSession();
   if (!token) return;
-  if (waiting?.token !== token) waiting = { token, changes: [] };
-  waiting.changes.push(change);
-}
-
-/** Asks the server whose token this is and then saves what was waiting for it. */
-export async function settleHealthPlan(): Promise<void> {
-  try { if (waiting && await confirmAccount()) accountKey(PROFILE_PLAN); } catch {}
+  if (waiting?.isCurrent()) { waiting.changes.push(change); return; }
+  waiting = { isCurrent, changes: [change] };
+  // The proof lasts minutes and a screen stays open longer: the server is asked again, and what waited is saved then.
+  whenAccountConfirmed(false, isCurrent, () => { accountKey(PROFILE_PLAN); });
 }
 
 export function readHealthPlanSetting(key: string, fallback = ''): string {
@@ -67,4 +65,14 @@ export function writeHealthPlanSetting(key: string, value: string): boolean {
     localStorage.setItem(scoped, value);
     return true;
   } catch { return false; }
+}
+
+/** State and city of an address are one region: a new state never keeps the city of the old one, also when both wait for the account. */
+export function rememberHealthPlanRegion(state = '', city = ''): void {
+  try {
+    const savedState = accountKey('crewcheck:amil-state'), savedCity = accountKey('crewcheck:amil-city');
+    if (!savedState || !savedCity) return waitForAccount(() => rememberHealthPlanRegion(state, city));
+    if (city || (state && state !== localStorage.getItem(savedState))) localStorage.setItem(savedCity, city);
+    if (state) localStorage.setItem(savedState, state);
+  } catch {}
 }
