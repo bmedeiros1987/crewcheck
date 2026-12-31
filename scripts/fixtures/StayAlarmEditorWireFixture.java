@@ -25,13 +25,21 @@ public final class StayAlarmEditorWireFixture {
             if ("scheduled".equals(record.state)) callbacks.put(record.event, record);
         }
     };
+    private boolean permitted = true;
+    private final StayAlarmEngine.Device device = new StayAlarmEngine.Device() {
+        public long now(){ return f.device.now(); }
+        public boolean permitted(){ return permitted && f.device.permitted(); }
+        public void replace(StayAlarmEngine.Record r) throws Exception { f.device.replace(r); }
+        public void cancel(String key) throws Exception { f.device.cancel(key); }
+        public void notify(StayAlarmEngine.Record r) throws Exception { f.device.notify(r); }
+    };
     private final StayAlarmEngine engine;
     private final StayAlarmBridge bridge;
     private StayAlarmEditorWireFixture(String[] args) {
         StayAlarmDiskRecoveryFixture context=args.length==0 ? null : new StayAlarmDiskRecoveryFixture(args[0]);
         disk=context==null ? null : new StayAlarmAndroid(context);
         durable=context==null ? f.durable : StayAlarmDurableAuthorityAndroid.open(context);
-        engine=new StayAlarmEngine(store,f.device,new StayAlarmCompositeOwner(f.session,durable));
+        engine=new StayAlarmEngine(store,device,new StayAlarmCompositeOwner(f.session,durable));
         bridge=new StayAlarmBridge(engine,f.session);
     }
 
@@ -51,6 +59,11 @@ public final class StayAlarmEditorWireFixture {
                     payload = new JSONObject(bridge.capabilities()).put("leaseRemainingMillis", f.session.remaining()).toString();
                 }
                 break;
+            case "capabilities":
+                if (!f.session.current(f.session.generation())) break;
+                payload = new JSONObject(bridge.capabilities()).put("leaseRemainingMillis", f.session.remaining()).toString();
+                state = "ok";
+                break;
             case "transact":
                 if (f.session.activeOwner() == null) break;
                 payload = StayAlarmHostAndroid.transactOrRevoke(bridge, f.session, durable, msg.getString("payload"));
@@ -66,6 +79,9 @@ public final class StayAlarmEditorWireFixture {
                 engine.recover(false);
                 break;
             case "fixture":
+                if (msg.has("permitted")) permitted = msg.getBoolean("permitted");
+                if (msg.optBoolean("counters")) return new JSONObject()
+                    .put("cancel", f.cancelled).put("replace", f.replaced).put("notify", f.displayed).toString();
                 if (msg.has("diskFailure")) f.failJournal = msg.getBoolean("diskFailure");
                 if (msg.has("due")) {
                     StayAlarmEngine.Record r = callbacks.get(msg.getString("due"));
