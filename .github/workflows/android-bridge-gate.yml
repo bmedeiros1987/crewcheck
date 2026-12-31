@@ -131,6 +131,7 @@ jobs:
           sleep 5
           kill -0 $!
           timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+          for try in $(seq 1 60); do adb shell service check phone | grep -q ': found' && break; sleep 2; done
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
