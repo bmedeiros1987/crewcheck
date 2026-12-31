@@ -38,6 +38,7 @@ const fixtureAlert = (alertId, name) => ({ alertId, kind: 'security', createdAt:
 const accounts = { A: [fixtureAlert('old-A', 'Recipient A old'), fixtureAlert('recent-A', 'Recipient A recent')], B: [fixtureAlert('only-B', 'Recipient B')] };
 let closeNotice = {}, failProfile = false, failList = false, malformed = false, failClose = false, closeAlready = false, holdNext = false, held, releaseHeld;
 const posts = [], gets = [];
+let confirming = false; // whether the server answers whose token it is
 const medical = { A: { allergies: 'Synthetic A', healthPlanProvider: 'Amil', healthPlanCode: 'S450' }, B: { allergies: 'Synthetic B' } };
 const savedPreferences = { A: { includeLocation: false }, B: { includeLocation: false } };
 const writes = [];
@@ -56,7 +57,7 @@ try {
     const cookie = request.headers().cookie?.match(/crewcheck_auth_token=([^;]+)/)?.[1];
     const token = bearer || cookie; // Match requestToken: Bearer takes precedence.
     const ok = payload => route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
-    if (url.pathname === '/api/auth/me') return ok({ ok: true, authenticated: true, user: { id: token, email: `${token.toLowerCase()}@fixture.invalid` }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } });
+    if (url.pathname === '/api/auth/me') return !confirming ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false}' }) : ok({ ok: true, authenticated: true, user: { id: token, email: `${token.toLowerCase()}@fixture.invalid` }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } });
     for (const gate of [delayedClose, delayedB]) {
       if (gate && !gate.used && gate.token === token && gate.path === url.pathname && gate.method === request.method()) {
         gate.used = true; gate.started(); await new Promise(resolve => { gate.resume = resolve; });
@@ -146,12 +147,12 @@ try {
   const save = () => page.getByRole('button', { name: 'Salvar proteção e preferências', exact: true });
   await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic A');
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('amil'))), [], 'nothing is kept for an account the server has not confirmed');
-  await page.evaluate(() => window.confirmAccount());
-  await save().click();
+  confirming = true; await save().click();
   await page.waitForFunction(() => window.toasts?.some(t => t.text === 'Preferências e perfil médico protegidos.'));
   await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-will-change')));
   assert.deepEqual(await page.evaluate(() => Object.values(window.screen_)), ['Sessão alterada.'], 'medical profile message leaves with the session');
   assert.equal(writes.length, 2);
+  confirming = false;
   // The plan is a health choice: kept for this account id only, and the old device-wide value is gone.
   assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('amil')).sort()), [['crewcheck:amil:v2:a:profile-plan', 'S450']]);
   assert.ok(writes.every(write => write.bearer === 'A' && write.cookie === 'B' && write.token === 'A'));
@@ -330,7 +331,7 @@ try {
     holdWrite = phase; const pendingSave = new Promise(resolve => { writeStarted = resolve; });
     await save().click(); await pendingSave;
     await switchAccount('B'); await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic B');
-    await page.evaluate(() => window.confirmAccount()); // B is proven, so only the ended session of A keeps the answer out
+    confirming = true; await page.evaluate(() => window.confirmAccount()); confirming = false; // B is proven, so only the ended session of A keeps the answer out
     await handled('A POST ' + phase, releaseWrite);
     assert.equal(await allergies.inputValue(), 'Synthetic B'); assert.deepEqual(medical.B, unchangedB);
     assert.equal(writes.length - before, phase === 'profile' ? 1 : 2);

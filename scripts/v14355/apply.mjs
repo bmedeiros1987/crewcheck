@@ -100,14 +100,14 @@ const conciergeAskLegacy = conciergeAskAfter.replace(
 const currentLocationRequestBefore = `      setCoordinates(next);
       setLocationMode('current');
       storage.set('crewcheck:places-location', '');
-      const address = await reverseGeocodePosition(position.lat, position.lng);`;
+      const address = await reverseGeocodePosition(position.lat, position.lng, latest);`;
 
 const currentLocationRequestAfter = `      setCoordinates(next);
       setLocationMode('current');
       saveNearbyPlacesOrigin(storage, 'current');
       setPlaces([]);
       setSelected(null);
-      const address = await reverseGeocodePosition(position.lat, position.lng);`;
+      const address = await reverseGeocodePosition(position.lat, position.lng, latest);`;
 
 const canonicalAppLocationBeforeV14354 = "  if (body.location && typeof body.location === 'object') snapshot = await conciergeSaveSnapshotAsync(profile, null, { preferences: { location: body.location } });";
 const canonicalAppLocationBeforeV14355 = "  if (body.location && typeof body.location === 'object') snapshot = await conciergeSaveSnapshotAsync(profile, null, { preferences: { location: { ...body.location, source: String(body.location.source || 'app'), updatedAt: new Date().toISOString() } } });";

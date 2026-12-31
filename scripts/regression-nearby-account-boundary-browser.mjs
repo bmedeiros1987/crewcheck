@@ -98,8 +98,9 @@ try {
   });
   await scenario('account confirmed only later', 'hospital', async ({ page, state, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); state.offline = true; await page.goto(origin + '/app'); await open();
-    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); await city.fill('Unproven'); await city.blur(); assert.deepEqual(await amil(), kept);
+    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); const plan = page.locator('.cc-amil-filter-grid select').first(); await plan.selectOption('S450'); assert.deepEqual(await amil(), kept);
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === 'City of A');
+    assert.equal(await plan.inputValue(), 'S450', 'a choice made meanwhile is not lost'); assert.deepEqual(await amil(), { ...kept, 'crewcheck:amil:v2:synthetic-a:plan': 'S450' });
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 1);

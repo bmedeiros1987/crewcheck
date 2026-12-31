@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { AccountBoundary, useAccountSession } from '@/lib/confirmedAccount';
+import { AccountBoundary, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
@@ -420,7 +420,7 @@ function loadNearbyAddress(origin = ''): NearbyAddress | null {
     return null;
   }
 }
-async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyAddress | null> {
+async function reverseGeocodePosition(lat: number, lng: number, isLatest = () => true): Promise<NearbyAddress | null> {
   const session = captureAuthSession();
   try {
     const params = new URLSearchParams({ latitude: String(lat), longitude: String(lng) });
@@ -435,8 +435,8 @@ async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyA
       coordinates: { latitude: lat, longitude: lng },
       updatedAt: new Date().toISOString(),
     };
-    // The account changed while the answer was on its way: it is neither saved nor shown.
-    if (!session.isCurrent()) return null;
+    // The account changed, or a newer request was made, while the answer was on its way: it is neither saved nor shown.
+    if (!session.isCurrent() || !isLatest()) return null;
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
     if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
     if (address.city) writeHealthPlanSetting('crewcheck:amil-city', address.city);
@@ -5427,7 +5427,8 @@ function coordinateDistanceMeters(a: { lat: number; lon: number }, b: { lat: num
 
 function GymsView({ events }: { events: ZeroLeg[] }) {
   const account = useAccountSession(), searchRequest = useRef(0), locateRequest = useRef(0);
-  const saveAmil = (key: string, value: string) => { if (account.isCurrent()) writeHealthPlanSetting(key, value); };
+  const unsavedAmil = useRef<Record<string, string>>({});
+  const saveAmil = (key: string, value: string) => { if (account.isCurrent() && !writeHealthPlanSetting(key, value)) unsavedAmil.current[key] = value; };
   const now = Date.now();
   const stays = events.filter((event) => event.kind === 'stay' || event.hotel)
     .sort((a, b) => eventStartDateTime(a).getTime() - eventStartDateTime(b).getTime());
@@ -5462,6 +5463,15 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const [amilState, setAmilState] = useState(() => readHealthPlanSetting('crewcheck:amil-state', ''));
   const [amilCity, setAmilCity] = useState(() => readHealthPlanSetting('crewcheck:amil-city', ''));
   const [amilQuery, setAmilQuery] = useState('');
+  // Opened before the server said whose session it is: then the choices made meanwhile are saved, and the others come from the account.
+  useEffect(() => whenAccountConfirmed(account.isCurrent, () => {
+    for (const [key, value] of Object.entries(unsavedAmil.current)) writeHealthPlanSetting(key, value);
+    unsavedAmil.current = {};
+    setAmilPlan(readHealthPlanSetting('crewcheck:amil-plan', 'S750') === 'S450' ? 'S450' : 'S750');
+    setAmilCare(readHealthPlanSetting('crewcheck:amil-care', 'adult_emergency'));
+    setAmilState(readHealthPlanSetting('crewcheck:amil-state', ''));
+    setAmilCity(typed => typed || readHealthPlanSetting('crewcheck:amil-city', ''));
+  }), []);
   const [plan, setPlan] = useState(() => storage.get('crewcheck:gym-provider-plan', 'wellhub'));
   const [onlyOpen, setOnlyOpen] = useState(() => storage.get('crewcheck:gym-only-open', '1') !== '0');
   const partnerChains = configuredGymPartnerChains();
@@ -5492,11 +5502,11 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
       setCoordinates(next);
       setLocationMode('current');
       storage.set('crewcheck:places-location', '');
-      const address = await reverseGeocodePosition(position.lat, position.lng);
+      const address = await reverseGeocodePosition(position.lat, position.lng, latest);
       if (!latest()) return;
-      if (address?.state) setAmilState(address.state);
-      if (address?.city) setAmilCity(address.city);
-      toast.success(address ? `Busca ajustada para ${address.shortAddress}.` : 'Busca ajustada à sua localização atual.');
+      if (address?.state) { setAmilState(address.state); saveAmil('crewcheck:amil-state', address.state); }
+      if (address?.city) { setAmilCity(address.city); saveAmil('crewcheck:amil-city', address.city); }
+      toast.success('Busca ajustada à sua localização atual.'); // no address: the message outlives this screen
     } catch (error) {
       if (!latest()) return;
       toast.error(error instanceof Error ? error.message : 'Autorize a localização para procurar serviços próximos.');
@@ -5586,7 +5596,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   }, [autoCheckIn, category]);
 
   useEffect(() => {
-    if (!autoCheckIn || category !== 'gym' || !coordinates || !places.length) return;
+    if (!autoCheckIn || category !== 'gym' || !coordinates || !places.length || !account.isCurrent()) return;
     const nearby = places
       .filter((place) => Number.isFinite(Number(place.latitude)) && Number.isFinite(Number(place.longitude)))
       .map((place) => ({ place, distance: coordinateDistanceMeters(coordinates, { lat: Number(place.latitude), lon: Number(place.longitude) }) }))

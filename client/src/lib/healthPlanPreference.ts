@@ -1,4 +1,4 @@
-import { confirmedAccountId } from './confirmedAccount';
+import { confirmAccount, confirmedAccountId } from './confirmedAccount';
 
 /*
  * Health plan search choices (plan, type of care, region) kept on the device, one set per account.
@@ -36,6 +36,11 @@ export function rememberProfilePlan(profile?: { healthPlanProvider?: string; hea
     const choice = saved && accountKey('crewcheck:amil-plan');
     if (choice) localStorage.removeItem(choice);
   } catch {}
+}
+
+/** The app may have opened without the server's answer about the account: asks for it first, and saves only if the session is still the same. */
+export async function rememberProfilePlanWhenConfirmed(isCurrent: () => boolean, ...args: Parameters<typeof rememberProfilePlan>): Promise<void> {
+  if ((confirmedAccountId() || await confirmAccount()) && isCurrent()) rememberProfilePlan(...args);
 }
 
 export function writeHealthPlanSetting(key: string, value: string): boolean {

@@ -25,6 +25,37 @@ export function confirmedAccountId(): string | null {
   } catch { return null; }
 }
 
+let asking: Promise<unknown> | null = null;
+/** True when the account of the token in use is proven, asking the server if it is not known yet. */
+export async function confirmAccount(): Promise<boolean> {
+  if (confirmedAccountId()) return true;
+  if (!getToken()) return false;
+  asking ||= getMe().finally(() => { asking = null; });
+  try { await asking; } catch { return false; }
+  return confirmedAccountId() !== null;
+}
+
+const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
+/** For a screen opened before the server said whose session it is: keeps asking, and calls `done` once, in that same session. */
+export function whenAccountConfirmed(isCurrent: () => boolean, done: () => void): () => void {
+  if (confirmedAccountId() || !getToken()) return () => {};
+  let ended = false, attempt = 0, timer = 0;
+  const events: Array<[EventTarget, string]> = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
+  const end = () => { ended = true; window.clearTimeout(timer); for (const [target, name] of events) target.removeEventListener(name, ask); };
+  const ask = async () => {
+    window.clearTimeout(timer);
+    const proven = await confirmAccount();
+    if (ended) return;
+    if (!isCurrent()) return end();
+    if (proven) { end(); return done(); }
+    window.clearTimeout(timer);
+    if (attempt < RETRY_MS.length) timer = window.setTimeout(ask, RETRY_MS[attempt++]);
+  };
+  for (const [target, name] of events) target.addEventListener(name, ask);
+  void ask();
+  return end;
+}
+
 /** False for good once the screen closed or the session changed: late answers must then neither show nor save anything. */
 export function useAccountSession(): { isCurrent: () => boolean } {
   const mounted = useRef(true);
@@ -33,35 +64,23 @@ export function useAccountSession(): { isCurrent: () => boolean } {
   return { isCurrent: () => mounted.current && session.isCurrent() };
 }
 
-/**
- * Starts its content again at every session change, so that nothing already on screen passes to the next account.
- * If the app opened without an answer about the account (slow server, no network), asks again here, when the
- * network returns and when the person comes back, and starts the content again with that account's choices.
- */
+/** Starts its content again at every session change, so that nothing already on screen passes to the next account. */
 export function AccountBoundary({ children }: { children: ReactNode }) {
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
-    let session = captureAuthSession(), mounted = true, asking = false;
+    let session = captureAuthSession();
     const restart = () => { session = captureAuthSession(); setGeneration(value => value + 1); };
-    const confirmAgain = async () => {
-      if (asking || !getToken() || confirmedAccountId()) return;
-      asking = true;
-      try { await getMe(); rememberConfirmedAccount(); if (mounted && confirmedAccountId()) restart(); } catch {} finally { asking = false; }
-    };
     const storage = (event: StorageEvent) => { if (event.key === null || ['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key)) restart(); };
-    const check = () => { if (!session.isCurrent()) restart(); void confirmAgain(); };
+    const check = () => { if (!session.isCurrent()) restart(); };
     const events = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
     for (const name of events) window.addEventListener(name, restart);
     window.addEventListener('storage', storage);
     window.addEventListener('focus', check);
-    window.addEventListener('online', check);
     check();
     return () => {
-      mounted = false;
       for (const name of events) window.removeEventListener(name, restart);
       window.removeEventListener('storage', storage);
       window.removeEventListener('focus', check);
-      window.removeEventListener('online', check);
     };
   }, []);
   return <Fragment key={generation}>{children}</Fragment>;
