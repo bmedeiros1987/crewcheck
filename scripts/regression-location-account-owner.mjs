@@ -20,7 +20,7 @@ const captureAuthSession = () => { const mine = generation; return { owner: Stri
 
 // Same contract as confirmedAccount (tested against the real server answer in regression-health-plan-account): proven id, 'demo' without token, or a private label.
 let proven = true, token = true;
-const recordOwner = () => !token ? 'demo' : proven ? String(user()?.id) : 'session:fixture', ownerSettled = () => !token || proven;
+const recordOwner = () => !token ? 'demo' : proven ? String(user()?.id) : 'session:fixture', ownerSettled = () => token && proven;
 const ownsRecord = owner => Boolean(owner) && String(owner).toLowerCase() === recordOwner().toLowerCase();
 bindNearbyPlacesOwner({ current: recordOwner, owns: ownsRecord, settled: ownerSettled });
 let answer;

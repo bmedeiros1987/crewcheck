@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { AccountBoundary, confirmedAccountId, ownerSettled, ownsRecord, recordOwner, unprovenOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
+import { AccountBoundary, canBeConfirmed, confirmedAccountId, ownerSettled, ownsRecord, recordOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { bindNearbyPlacesOwner } from '@/lib/nearbyPlacesOrigin';
 import { readHealthPlanSetting, rememberHealthPlanRegion, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
@@ -664,15 +664,9 @@ function parseManualPlaces(value: string | null): NearbyPlace[] {
     return [];
   }
 }
-// Until the server says whose session it is, the list is of that very token; then it joins the account's own.
+// Until the server says whose session it is, the list is of that very token; then it joins the account's own (confirmedAccount).
 function loadManualPlaces(): NearbyPlace[] {
-  const waiting = unprovenOwner(), held = waiting ? parseManualPlaces(storage.get(manualPlacesKey(waiting), '[]')) : [];
-  if (!ownerSettled()) return held;
-  const saved = parseManualPlaces(storage.get(manualPlacesKey(), '[]'));
-  if (!waiting || !held.length) return saved;
-  const all = [...held, ...saved];
-  if (saveManualPlaces(all)) try { localStorage.removeItem(manualPlacesKey(waiting)); } catch {}
-  return all;
+  return parseManualPlaces(storage.get(manualPlacesKey(), '[]'));
 }
 
 function saveManualPlaces(places: NearbyPlace[]): boolean {
@@ -5512,7 +5506,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const [regionRevision, setRegionRevision] = useState(0);
   const saveRegion = (state: string, city: string) => { amilRegion.current.edited = true; saveAmil('crewcheck:amil-state', state); saveAmil('crewcheck:amil-city', city); };
   // The plan on screen is not the person's yet: no automatic search shows its hospitals as covered.
-  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token) && !['visitor', 'guest'].includes(getStoredUser()?.role || '')); // the server never confirms visitors
+  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token) && canBeConfirmed());
   useEffect(() => whenAccountConfirmed(accountKnown, account.isCurrent, () => {
     planPending.current = false;
     const region = amilRegion.current;
@@ -5568,7 +5562,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     }
   }
   async function search() {
-    planPending.current = false; // asked by the person, with the plan on screen
+    if (category === 'hospital') planPending.current = false; // only the person gets here while it is pending, with the plan on screen
     if (!location || (locationMode === 'current' && !coordinates)) return;
     const request = ++searchRequest.current, latest = () => request === searchRequest.current && account.isCurrent();
     if (!latest()) return;

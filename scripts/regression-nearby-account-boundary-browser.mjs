@@ -107,6 +107,10 @@ try {
     state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open(); await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); const region = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first();
     await page.getByRole('button', { name: /^Pesquisar/ }).first().click(); await page.waitForTimeout(300); const asked = state.plans.length; assert.ok(asked); await region.selectOption('RJ'); await page.waitForTimeout(300); assert.ok(state.plans.length > asked);
     await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); }); // forgets that region
+    // Coming from another category, whose search says nothing about the plan.
+    await page.evaluate(() => localStorage.setItem('crewcheck:places-category', 'pharmacy')); state.offline = false; await page.goto(origin + '/app'); await open(); await page.getByText('Synthetic place of A').first().waitFor(); // the position is of A again
+    state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open(); await page.getByText('Synthetic place of A').first().waitFor();
+    await page.getByRole('button', { name: /Hospita/ }).first().click(); await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); await page.waitForTimeout(300); assert.deepEqual(state.plans, []);
     // Leaving the screen before the answer keeps the choice; a region set meanwhile is never mixed with the saved one.
     state.offline = true; await page.goto(origin + '/app'); await open();
     const uf = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first(); await uf.selectOption('SP'); await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' });
@@ -123,7 +127,7 @@ try {
     await page.goto(origin + '/app'); await open(); assert.match(await text(), /Typed by A/); assert.doesNotMatch(await text(), /Unowned old place/);
     // Expired session, then the demonstration: the user of A is still stored.
     const token = await page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); localStorage.setItem('crewcheck_demo_mode_seen', '1'); return JSON.parse(localStorage.getItem('crewcheck_auth_user')).id; }); assert.equal(token, 'SYNTHETIC-A');
-    await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A|Address of A/); assert.doesNotMatch(await car(), /Spot of A/); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_last_geo') || ''), '');
+    await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A|Address of A/); assert.doesNotMatch(await car(), /Spot of A/); assert.match(await page.evaluate(() => localStorage.getItem('crewcheck_last_geo_meta') || ''), /SYNTHETIC-A/, 'kept for A'); await open(); assert.doesNotMatch(await text(), /1[.,]0+ *, *2[.,]0/, 'and not shown');
     await open(); await add('Typed in demonstration');
     await otherTab(); await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A|Typed in demonstration/); assert.doesNotMatch(await car(), /Spot of A/);
     // A again: the own list is back. What is typed while the server does not answer joins it afterwards.
@@ -131,7 +135,7 @@ try {
     await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A/); await add('Typed while waiting');
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.getByText('Typed by A').first().waitFor(); assert.match(await text(), /Typed while waiting/);
     await page.goto(origin + '/app'); await open(); assert.match(await text(), /Typed by A/); assert.match(await text(), /Typed while waiting/);
-    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('session%3A')).length), 0, 'the waiting list left the device');
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('session%3A')).length), 0, 'the waiting list left the device'); assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('crewcheck:manual-places:v2:synthetic-a')).length), 2, 'joined once');
     // Proven once, the same session opens its own records without a network.
     await page.evaluate(() => { localStorage.setItem('crewcheck:places-mode', 'layover'); localStorage.setItem('crewcheck:places-location', 'Hotel of A'); localStorage.setItem('crewcheck:places-origin-meta', JSON.stringify({ mode: 'layover', location: 'Hotel of A', selectedAt: new Date().toISOString(), accountId: 'SYNTHETIC-A' }));
       localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', notes: 'Notes of A', savedAt: new Date().toISOString() })); });

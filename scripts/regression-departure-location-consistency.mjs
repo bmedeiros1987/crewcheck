@@ -8,7 +8,7 @@ const compile = (names, env) => new Function(...Object.keys(env), ts.transpileMo
 let account = 'synthetic-A';
 const values = new Map();
 const storage = { get: (key, fallback) => values.get(key) ?? fallback, set: (key, value) => values.set(key, value) };
-const env = { storage, getStoredUser: () => ({ id: account }), recordOwner: () => account, ownsRecord: owner => owner === account, CURRENT_GEO_META_KEY: 'meta', CURRENT_GEO_MAX_AGE_MS: 75000, coordsLabel: (lat, lng) => `${lat},${lng}` };
+const env = { storage, getStoredUser: () => ({ id: account }), recordOwner: () => account, ownsRecord: owner => owner === account, ownerSettled: () => true, CURRENT_GEO_META_KEY: 'meta', CURRENT_GEO_MAX_AGE_MS: 75000, coordsLabel: (lat, lng) => `${lat},${lng}` };
 const geo = compile(['coordinatePair', 'validCurrentGeo', 'persistCurrentGeoPosition', 'loadFreshCurrentGeo'], env);
 const fix = { lat: 1, lng: 2, accuracy: 20, capturedAt: new Date(Date.now() - 1000).toISOString(), source: 'browser' };
 geo.persistCurrentGeoPosition(fix);

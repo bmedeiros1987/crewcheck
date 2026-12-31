@@ -26,7 +26,9 @@ export function confirmedAccountId(): string | null {
  * It never proves the account to anything else: the health plan and the server's data need confirmedAccountId.
  */
 const LINK = 'crewcheck_confirmed_session_v1', LINK_MS = 24 * 60 * 60_000;
-if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { try { localStorage.removeItem(LINK); } catch {} });
+if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { unsaved = null; try { localStorage.removeItem(LINK); } catch {} });
+/** The link when the device has no room for it. */
+let unsaved: { session: string; accountId: string; provedAt: number } | null = null;
 const UNPROVEN = 'session:';
 /** One-way mark of a token: enough to tell sessions apart, useless to sign in. */
 function sessionLabel(token: string): string {
@@ -78,10 +80,13 @@ function provenId(): string | null {
   if (!token) return null;
   const label = sessionLabel(token);
   try {
-    const saved = JSON.parse(localStorage.getItem(LINK) || 'null'), age = Date.now() - Number(saved?.provedAt);
+    const saved = unsaved ?? JSON.parse(localStorage.getItem(LINK) || 'null'), age = Date.now() - Number(saved?.provedAt);
     const linked = saved?.session === label && String(saved.accountId).toLowerCase() === stored.toLowerCase() && age >= 0 && age < LINK_MS;
     if (now && !linked) adoptRecords(label, stored);
-    if (now && (!linked || age > 60_000)) localStorage.setItem(LINK, JSON.stringify({ session: label, accountId: stored, provedAt: captureConfirmedGetMe()?.verifiedAt ?? 0 }));
+    if (now && (!linked || age > 60_000)) {
+      const link = { session: label, accountId: stored, provedAt: captureConfirmedGetMe()?.verifiedAt ?? 0 };
+      try { localStorage.setItem(LINK, JSON.stringify(link)); unsaved = null; } catch { unsaved = link; }
+    }
     if (!now && !linked) return null;
   } catch { if (!now) return null; }
   return stored || null;
@@ -99,10 +104,12 @@ export function ownsRecord(owner: unknown): boolean {
 }
 
 /** The label of the token in use: what it saved before being proven. */
-export function unprovenOwner(): string | null { const token = getToken(); return token ? sessionLabel(token) : null; }
+function unprovenOwner(): string | null { const token = getToken(); return token ? sessionLabel(token) : null; }
 
-/** False while nobody proved whose token this is: a record of someone else may be of this person, so it is not shown nor erased. */
-export function ownerSettled(): boolean { return !getToken() || provenId() !== null; }
+/** False while nobody proved whose session this is, the demonstration included: records of someone else are not shown, but not erased either. */
+export function ownerSettled(): boolean { return provenId() !== null; }
+/** getMe never proves a visitor for local data, so nothing waits for it. */
+export const canBeConfirmed = () => !['visitor', 'guest'].includes(getStoredUser()?.role || '');
 
 let asking: { isCurrent: () => boolean; answer: Promise<unknown> } | null = null;
 /** True when the account of this session is proven, asking the server if it is not known now. */
@@ -120,7 +127,7 @@ const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
 /** For a screen opened before the server said whose session it is: keeps asking, and calls `done` once, in that same session.
  * `known` tells whether the account was already proven when the screen read its values. */
 export function whenAccountConfirmed(known: boolean, isCurrent: () => boolean, done: () => void): () => void {
-  if (known || !getToken()) return () => {};
+  if (known || !getToken() || !canBeConfirmed()) return () => {};
   let ended = false, attempt = 0, timer = 0;
   const events: Array<[EventTarget, string]> = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
   const end = () => { ended = true; window.clearTimeout(timer); for (const [target, name] of events) target.removeEventListener(name, ask); };
