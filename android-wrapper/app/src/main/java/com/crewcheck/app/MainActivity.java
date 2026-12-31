@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         lastRendererGoneAt = now;
         if (rootLayout != null) rootLayout.removeView(view);
         // A shared PDF already delivered must not be imported again by the new screen. One still waiting is told as not imported.
-        sharedPdf.abandon(false);
+        sharedPdf.abandon(null);
         setIntent(new Intent(this, MainActivity.class));
         recreate();
         return true;
@@ -1885,7 +1885,7 @@ public class MainActivity extends Activity {
                 uri = intent.getData();
             }
             if (uri == null) return;
-            readIncomingPdfUri(uri, () -> intent.setAction(Intent.ACTION_MAIN));
+            readIncomingPdfUri(uri, intent);
         } catch (OutOfMemoryError tooLarge) {
             Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
         } catch (Exception error) {
@@ -1893,7 +1893,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void readIncomingPdfUri(Uri uri, Runnable forget) throws Exception {
+    private void readIncomingPdfUri(Uri uri, Intent source) throws Exception {
         String filename = "iFlight_RosterReport.pdf";
         String last = uri.getLastPathSegment();
         if (last != null && last.toLowerCase(Locale.US).contains("pdf")) filename = last.substring(Math.max(0, last.lastIndexOf('/') + 1));
@@ -1913,7 +1913,7 @@ public class MainActivity extends Activity {
         if (bytes.length < 4 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
             throw new Exception("Arquivo recebido não parece ser PDF.");
         }
-        sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), forget);
+        sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), source);
     }
 
     private void returnPdfBase64FromPortal(final String filename, final String dataBase64) {
@@ -2813,7 +2813,7 @@ try{
 
     @Override
     protected void onDestroy() {
-        sharedPdf.abandon(!isFinishing());
+        sharedPdf.abandon(isFinishing() ? null : getIntent());
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

@@ -43,21 +43,21 @@ expect(home.includes('syncRosterWithTelegramConcierge(roster, file.name)'), 'Flu
 expect(home.includes('syncPlatformRoster(roster, newCompliance, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com a plataforma.');
 
 expect(android.includes('intent.getClipData().getItemAt(0).getUri()'), 'Android não aceita URI recebida via ClipData.');
-expect(android.includes('sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), forget);'), 'PDF compartilhado não passa pela entrega com confirmação.');
+expect(android.includes('sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), source);'), 'PDF compartilhado não passa pela entrega com confirmação.');
 expect(/public boolean acknowledgeSharedPdf\(final String shareId\) \{\s+return sharedPdf\.acknowledge\(shareId\);/.test(android), 'Bridge Android não expõe ACK do PDF.');
 expect(/public boolean declineSharedPdf\(final String shareId\) \{\s+return sharedPdf\.decline\(shareId\);/.test(android), 'Bridge Android não aceita a recusa do PDF.');
 expect(!/pendingSharedPdf|Dados recebidos pelo CrewCheck|PDF recebido do Drive/.test(android), 'MainActivity não pode guardar outra cópia nem declarar sucesso por conta própria.');
 expect(android.includes('sharedPdf.pageStarted();') && android.includes('sharedPdf.pageReady();'), 'Uma página oficial nova precisa receber o PDF ainda não confirmado.');
 
-expect(delivery.includes('.put("shareId",sending)'), 'Payload nativo não envia shareId.');
+expect(delivery.includes('.put("shareId",share.id)'), 'Payload nativo não envia shareId.');
 const dispatchBody = javaMethodBody(delivery, 'private void deliver()');
 expect(dispatchBody, 'Não foi possível isolar a entrega.');
 expect(!dispatchBody.includes('confirmed'), 'Android ainda declara sucesso logo após disparar o evento.');
-expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(sending))listener.problem(TOO_LARGE);'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');
+expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(share.id)){listener.problem(TOO_LARGE);'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');
 const ackBody = javaMethodBody(delivery, 'boolean acknowledge(String received)');
 expect(ackBody.includes('!release(received.trim())') && ackBody.includes('listener.confirmed()'), 'ACK precisa liberar o PDF com a mesma identidade antes de confirmar.');
 expect(delivery.split('listener.confirmed(').length === 2 && !delivery.includes('listener::confirmed'), 'Só o ACK confirma.');
-expect(javaMethodBody(delivery, 'private synchronized boolean release(String share)').includes('!id.equals(share)'), 'ACK de outro PDF não pode liberar este.');
+expect(javaMethodBody(delivery, 'private synchronized boolean release(String share)').includes('!waiting.peek().id.equals(share)'), 'ACK de outro PDF não pode liberar este.');
 
 expect(manifest.includes('android:mimeType="application/pdf"'), 'Manifest perdeu suporte a application/pdf.');
 expect(manifest.includes('android:mimeType="application/octet-stream"'), 'Manifest não aceita compartilhadores que enviam PDF como octet-stream.');

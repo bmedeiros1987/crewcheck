@@ -48,7 +48,7 @@ public class SharedPdfDeliveryEmulatorTest {
             new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(),BridgeQaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         start(600_000);
     }
-    @After public void close(){main(()->{delivery.abandon(true);web.destroy();activity.finish();});}
+    @After public void close(){main(()->{delivery.abandon(null);web.destroy();activity.finish();});}
 
     @Test public void nothingIsConfirmedBeforeTheOfficialPageSaysSo() throws Exception {
         main(()->offer("escala.pdf",file(5000)));
@@ -97,22 +97,27 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0])"));settle();
         assertEquals("["+SharedPdfDelivery.NOT_IMPORTED+"]",said.toString());assertFalse(delivery.pending());
         load(OFFICIAL);settle();assertEquals(1,taken.size());
-        main(()->offer("primeira.pdf",file(10)));waitForTaken(2);
-        main(()->offer("segunda.pdf",file(20)));waitForTaken(3);
-        assertTrue(said.toString(),said.contains(SharedPdfDelivery.REPLACED));
-        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));assertTrue(delivery.pending());
+        assertEquals("a recreated screen finds nothing to read",Intent.ACTION_MAIN,source.getAction());
+        main(()->{offer("primeira.pdf",file(10));offer("segunda.pdf",file(20));});
+        waitForTaken(2);settle();
+        assertEquals("the second file waits for the first",2,taken.size());assertTrue(taken.get(1),taken.get(1).endsWith(":10"));
+        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[1])"));waitForTaken(3);
+        assertTrue(taken.get(2),taken.get(2).endsWith(":20"));
+        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
-        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.REPLACED,"confirmed"));
+        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.NOT_IMPORTED,"confirmed"));assertFalse(delivery.pending());
     }
     /** A recreated screen reads a share again, so it is not announced as lost; a picked file cannot be read again. */
     @Test public void aRecreatedScreenLosesNothingInSilence() throws Exception {
-        main(()->{offer("escala.pdf",file(10));delivery.abandon(true);});
-        assertEquals(0,forgotten);assertTrue(said.toString(),said.isEmpty());assertFalse(delivery.pending());
-        main(()->{delivery.offer("escolhida.pdf",file(10),null);delivery.abandon(true);});
+        main(()->{offer("escala.pdf",file(10));delivery.abandon(source);});
+        assertEquals(Intent.ACTION_SEND,source.getAction());assertTrue(said.toString(),said.isEmpty());assertFalse(delivery.pending());
+        main(()->{delivery.offer("escolhida.pdf",file(10),null);delivery.abandon(source);});
         assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
+        // Another intent, such as a notification tap, took the place of the share.
+        main(()->{offer("escala.pdf",file(10));delivery.abandon(new Intent(Intent.ACTION_MAIN));});
+        assertEquals("[]",remaining(SharedPdfDelivery.LOST,SharedPdfDelivery.LOST));
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
-        // On the page's own thread, before anything else runs on the main one.
-        main(()->{assertTrue(delivery.acknowledge(taken.get(0).split(":")[0]));assertEquals(1,forgotten);});
+        main(()->{assertTrue(delivery.acknowledge(taken.get(0).split(":")[0]));assertEquals("before anything else runs",Intent.ACTION_MAIN,source.getAction());});
     }
     @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
         main(()->web.destroy());start(1500);
@@ -121,7 +126,7 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("["+SharedPdfDelivery.NOT_CONFIRMED+"]",said.toString());assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_CONFIRMED,"confirmed"));
-        main(()->offer("outra.pdf",file(10)));main(()->delivery.abandon(false));
+        main(()->offer("outra.pdf",file(10)));main(()->delivery.abandon(null));
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_CONFIRMED,"confirmed",SharedPdfDelivery.LOST));
     }
     @Test public void whenMemoryRunsOutTheAppSaysSoAndNeverClaimsSuccess() throws Exception {
@@ -167,8 +172,8 @@ public class SharedPdfDeliveryEmulatorTest {
             activity.setContentView(web);
         });
     }
-    private void offer(String name,String data){delivery.offer(name,data,()->forgotten++);}
-    private volatile int forgotten;
+    private void offer(String name,String data){source=new Intent(Intent.ACTION_SEND);delivery.offer(name,data,source);}
+    private Intent source;
     private static String file(int size){return new String(new char[size]).replace('\0','a');}
     private String remaining(String... expected){List<String> left=new ArrayList<>(said);for(String one:expected)assertTrue(said.toString(),left.remove(one));return left.toString();}
     private void waitForTaken(int count){for(int i=0;i<100&&taken.size()<count;i++)SystemClock.sleep(200);assertTrue("taken "+taken,taken.size()>=count);}
