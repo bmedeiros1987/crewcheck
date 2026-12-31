@@ -18,9 +18,19 @@ const failures=[],metrics=[];
 const check=(actual,label)=>{if(!actual)failures.push(label);};
 const user=id=>({id,email:id+'@example.invalid',name:'SYNTHETIC '+id,role:'user'});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function contextFor({choice=true,holdEntry=false,partner=false,theme='light',width=390,height=844,reducedMotion='no-preference',holdLogo=false,logoFailure=false,holdDecode=false}={}){
+async function contextFor({choice=true,holdEntry=false,partner=false,theme='light',width=390,height=844,reducedMotion='no-preference',holdLogo=false,logoFailure=false,holdDecode=false,rejectDecode=false,scale=1}={}){
   const context=await browser.newContext({viewport:{width,height},colorScheme:theme,reducedMotion,serviceWorkers:'block'});
-  await context.addInitScript(({choice,theme,holdDecode})=>{
+  await context.addInitScript(({choice,theme,holdDecode,rejectDecode,scale})=>{
+    window.lifts=0;
+    document.addEventListener('animationstart',e=>{if(e.animationName==='cc-window-lift')window.lifts++;});
+    if(rejectDecode){
+      const decode=HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode=function(){
+        if(!this.classList.contains('cc1270-loader-brand'))return decode.call(this);
+        return decode.call(this).then(()=>{window.decodeRejected=true;throw new DOMException('Synthetic decode failure','EncodingError');});
+      };
+    }
+    if(scale===2)localStorage.setItem('crewcheck:text-size:v1:boot-a','200');
     // Delay the real decode promise only for the boot logo to prove its paint
     // gate. All other assets and app work retain their ordinary behavior.
     if(holdDecode){
@@ -45,7 +55,7 @@ async function contextFor({choice=true,holdEntry=false,partner=false,theme='ligh
       if(document.querySelector('#cc-pre-react-shell')&&!window.__startupMarks.shell)window.__startupMarks.shell=performance.now();
       if(document.querySelector('.cz-app')&&!window.__startupMarks.home)window.__startupMarks.home=performance.now();
     }).observe(document,{subtree:true,childList:true});
-  },{choice,theme,holdDecode});
+  },{choice,theme,holdDecode,rejectDecode,scale});
   let releaseEntry;
   const entryBarrier=holdEntry?new Promise(resolve=>{releaseEntry=resolve;}):Promise.resolve();
   let releaseLogo;
@@ -87,6 +97,16 @@ const brandMetrics=page=>page.locator(brandSelector).evaluate(image=>{
 });
 const snapshotBrand=async(f,label,visible,theme)=>{
   const visual=await brandMetrics(f.page);
+  const pane=await f.page.locator('.cc-startup-shell .cc-cabin').evaluate(el=>{
+    const area=el.getBoundingClientRect();
+    return {count:el.querySelectorAll('img').length, variant:el.dataset.scene, lifts:window.lifts,
+      fits:area.left>=-1&&area.top>=-1&&area.right<=innerWidth+1&&area.bottom<=innerHeight+1,
+      animations:el.getAnimations({subtree:true}).map(a=>a.animationName),
+      reduced:matchMedia('(prefers-reduced-motion:reduce)').matches};
+  });
+  check(pane.count===1&&pane.fits,label+': single window fits');
+  check(pane.lifts<=1&&pane.animations.every(name=>name==='cc-window-lift'),label+': one short lift only');
+  if(pane.reduced||pane.variant==='handoff')check(!pane.animations.length,label+': static handoff/reduced motion');
   metrics.push({case:label,...visual});
   check(visual.animation==='none'&&visual.opacity===1&&visual.transform==='none',label+': no truncated fade or scale animation');
   check(visual.visibility===(visible?'visible':'hidden'),label+': logo paint waits for complete decode, not the app');
@@ -152,6 +172,7 @@ try{
   await snapshotBrand(visual,'light-session-complete',true,'light');
   await visualAuth.reply(200,me('boot-a'));const visualTerms=await visual.waitRequest('/api/platform/terms/current');
   await waitBrandVisible(visual);await snapshotBrand(visual,'light-terms-complete',true,'light');
+  check(await visual.page.evaluate(()=>window.lifts===1),'no second lift at TermsGate');
   check(await visual.page.locator('.cz-app').count()===0,'visual paint does not bypass terms');
   await visualTerms.reply(200,terms(true));await visual.page.locator('.cz-app').waitFor({timeout:15000});
   // Warm navigation from the same synthetic session uses unchanged authorization
@@ -162,7 +183,9 @@ try{
   await snapshotBrand(visual,'light-warm-session',true,'light');
   await warmAuth.reply(200,me('boot-a'));const warmTerms=await visual.waitRequest('/api/platform/terms/current');
   await waitBrandVisible(visual);await snapshotBrand(visual,'light-warm-terms',true,'light');
-  await warmTerms.reply(200,terms(true));await visual.page.locator('.cz-app').waitFor({timeout:15000});await visual.context.close();
+  await warmTerms.reply(200,terms(true));await visual.page.locator('.cz-app').waitFor({timeout:15000});
+  check(await visual.page.evaluate(()=>window.lifts<=1&&!document.querySelector('.cc-cabin')),'warm shell removed with no replay');
+  await visual.context.close();
 
   // Short landscape, dark theme and reduced motion. Keep all current terms
   // gates; a failed image must never show a broken glyph or block the launch.
@@ -185,6 +208,21 @@ try{
   await waitBrandVisible(dark);await snapshotBrand(dark,'dark-terms-complete',true,'dark');
   await darkTerms.reply(200,terms(true));await dark.page.locator('.cz-app').waitFor({timeout:15000});await dark.context.close();
 
+  const failure=await contextFor({width:360,height:660,rejectDecode:true,scale:2});
+  await boot(failure,true);const owner=await failure.waitRequest('/api/auth/me','Bearer boot-a');
+  await failure.page.waitForFunction(()=>window.decodeRejected);
+  await snapshotBrand(failure,'decode-rejected',false,'light');
+  await failure.page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  const retry=failure.page.getByRole('button',{name:'Tentar novamente'});
+  await retry.scrollIntoViewIfNeeded();
+  check(await retry.isVisible()&&await failure.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'offline retry accessible');
+  await failure.page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await owner.reply(200,me('boot-a'));
+  const afterFailure=await failure.waitRequest('/api/platform/terms/current');
+  await afterFailure.reply(200,terms(true));await failure.page.locator('.cz-app').waitFor({timeout:15000});
+  check(await failure.page.locator('.cc-cabin').count()===0,'failed decode cannot hold shell');
+  await failure.context.close();
+
   // A genuinely unavailable/slow brand must not add a gate to useful first paint.
   const slowBrand=await contextFor({width:390,height:844,theme:'dark',holdLogo:true});
   await boot(slowBrand,true);const slowBrandAuth=await slowBrand.waitRequest('/api/auth/me','Bearer boot-a');await waitBrandAttached(slowBrand);
@@ -195,6 +233,21 @@ try{
   check(await slowBrand.page.locator(brandSelector).count()===0,'Home opens while logo is still held');
   slowBrand.releaseLogo();await slowBrand.context.close();
 
+  // A paused CSS clock cannot hold admission, even indefinitely.
+  const fast=await contextFor({width:430,height:780,theme:'dark'});
+  await fast.page.addInitScript(()=>document.addEventListener('animationstart',event=>{
+    if(event.animationName==='cc-window-lift'){
+      event.target.getAnimations().forEach(a=>a.pause());
+      window.liftPaused=true;
+    }
+  }));
+  await boot(fast);const fastAuth=await fast.waitRequest('/api/auth/me','Bearer boot-a');
+  await fast.page.waitForFunction(()=>window.liftPaused);
+  await fastAuth.reply(200,me('boot-a'));const fastTerms=await fast.waitRequest('/api/platform/terms/current');
+  await fastTerms.reply(200,terms(true));await fast.page.locator('.cz-app').waitFor({timeout:15000});
+  check(await fast.page.evaluate(()=>window.lifts===1&&!document.querySelector('.cc-cabin')),'no admission gate or residual window');
+  await fast.context.close();
+  console.log('PASS boot window: no replay, stalled motion, offline help, rejected decode, dark and reduced');
   console.log(JSON.stringify({metrics,failures},null,2));assert.deepEqual(failures,[],'startup shell and gating acceptance');
   console.log('PASS fast startup shell and complete logo: owned choice, new partner, stale A, B terms, expired session, cold/warm, slow/failed image and light/dark; synthetic browser only');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
