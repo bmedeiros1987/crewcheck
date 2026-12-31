@@ -1078,8 +1078,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean acknowledgeSharedPdf(final String shareId, final String receipt) {
+        public boolean confirmSharedPdf(final String shareId, final String receipt) {
             return sharedPdf.acknowledge(shareId, receipt);
+        }
+
+        @JavascriptInterface
+        public boolean acknowledgeSharedPdf(final String shareId) {
+            return sharedPdf.leave(shareId);
         }
 
         @JavascriptInterface

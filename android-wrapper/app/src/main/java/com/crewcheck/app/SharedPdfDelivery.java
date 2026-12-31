@@ -135,6 +135,7 @@ final class SharedPdfDelivery {
             }
             // Shared now by whoever is here, unless Android is only opening the screen again.
             share.fresh=source==null||source!=restored;
+            share.end=Long.MAX_VALUE;
             if(!share.fresh){share.owner=restoredOwner;share.end=restoredEnd;restored=null;}
             SETTLED.remove(key(share));
             if(waiting.peek()==share&&!busy)arm();
@@ -244,6 +245,14 @@ final class SharedPdfDelivery {
         Share share=held(received);
         if(receipt==null||receipt.isEmpty()||!(share!=null&&share.receipts.contains(receipt)&&release(share.id))&&!late.remove(receipt))return false;
         main.post(()->{listener.confirmed();deliver();});
+        return true;
+    }
+    /** From an older copy of the page, which knows no receipts and answers alike for an import that worked and one that did
+     * not: the file is let go and the app claims nothing. */
+    synchronized boolean leave(String received){
+        Share share=held(received);
+        if(share==null||!share.receipts.isEmpty())return false;
+        release(share.id);main.post(this::deliver);
         return true;
     }
     /** From the page: cancelled or unreadable, with its receipt; or not wanted, before taking it, with its document. The

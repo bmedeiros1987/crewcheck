@@ -53,7 +53,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   respondido, descartado ou vencido não é oferecido a quem abrir, e o que não puder ser lido é avisado como perdido.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os
-  aplicativos já instalados seguem o contrato antigo; e o site instalado pelo navegador (PWA) segue como estava.
+  aplicativos já instalados seguem o contrato antigo, e uma cópia antiga do site em cache solta o arquivo sem que o app
+  declare sucesso; e o site instalado pelo navegador (PWA) segue como estava.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.
