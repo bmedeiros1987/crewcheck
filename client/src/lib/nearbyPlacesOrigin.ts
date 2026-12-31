@@ -31,9 +31,9 @@ const CURRENT_GEO_META_KEY = 'crewcheck_last_geo_meta';
 export const NEARBY_PLACES_LAYOVER_MAX_AGE_MS = 24 * 60 * 60_000;
 export const NEARBY_PLACES_CURRENT_GEO_MAX_AGE_MS = 30 * 60_000;
 
-/** The hotel or position kept on the device is read only by the account that saved it. */
+/** The hotel or position kept on the device is read only by the account that saved it; 'demo' is the session without an account. */
 function currentAccount(storage: NearbyPlacesStorage): string {
-  try { const user = JSON.parse(storage.get('crewcheck_auth_user', 'null')); return String(user?.id || user?.email || '').trim().toLowerCase(); } catch { return ''; }
+  try { const user = JSON.parse(storage.get('crewcheck_auth_user', 'null')); return String(user?.id || user?.email || 'demo').trim().toLowerCase(); } catch { return 'demo'; }
 }
 
 function normalizedLocation(value: unknown): string {
@@ -79,8 +79,7 @@ export function loadFreshNearbyCurrentGeo(
       && Number.isFinite(metaLng)
       && Math.abs(metaLat - lat) < 0.000001
       && Math.abs(metaLng - lng) < 0.000001;
-    const account = currentAccount(storage);
-    if (!account || String(meta?.accountId ?? '').trim().toLowerCase() !== account) {
+    if (String(meta?.accountId ?? '').trim().toLowerCase() !== currentAccount(storage)) {
       storage.set(CURRENT_GEO_KEY, '');
       storage.set(CURRENT_GEO_META_KEY, '');
       return null;
@@ -133,7 +132,6 @@ export function loadNearbyPlacesOrigin(
     && Boolean(storedLocation)
     && meta?.mode === 'layover'
     && meta.location === storedLocation
-    && Boolean(meta.accountId)
     && meta.accountId === currentAccount(storage)
     && Number.isFinite(selectedAtMs)
     && ageMs >= 0

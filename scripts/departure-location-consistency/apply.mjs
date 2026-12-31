@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+// Every location record names its owner: id, e-mail while there is no id, or 'demo' with nobody signed in.
 const path = 'client/src/pages/Home.tsx';
 let source = fs.readFileSync(path, 'utf8');
 if (!source.includes('// departure-location-consistency')) {
@@ -8,15 +9,15 @@ if (!source.includes('// departure-location-consistency')) {
   };
   edit("const CURRENT_GEO_MAX_AGE_MS = 30 * 60_000;", "// departure-location-consistency\nconst CURRENT_GEO_MAX_AGE_MS = 75_000;");
   edit("  capturedAt: string;\n  source:", "  capturedAt: string;\n  accountId?: string | number | null;\n  source:");
-  edit("    capturedAt,\n    source: position.source,", "    capturedAt,\n    accountId: getStoredUser()?.id || getStoredUser()?.email,\n    source: position.source,");
-  edit("  if (!pair || !samePoint || !fresh) {", "  if (!pair || !samePoint || !fresh || !meta?.accountId || meta.accountId !== (getStoredUser()?.id || getStoredUser()?.email) || !Number.isFinite(Number(meta?.accuracy)) || Number(meta?.accuracy) <= 0 || Number(meta?.accuracy) > 180) {");
+  edit("    capturedAt,\n    source: position.source,", "    capturedAt,\n    accountId: getStoredUser()?.id || getStoredUser()?.email || 'demo',\n    source: position.source,");
+  edit("  if (!pair || !samePoint || !fresh) {", "  if (!pair || !samePoint || !fresh || meta?.accountId !== (getStoredUser()?.id || getStoredUser()?.email || 'demo') || !Number.isFinite(Number(meta?.accuracy)) || Number(meta?.accuracy) <= 0 || Number(meta?.accuracy) > 180) {");
   // Preserve the device observation time. Old native fallback fixes must not be
   // promoted to fresh observations when their callback arrives.
   source = source.replaceAll("Promise<{ lat: number; lng: number; accuracy?: number }>", "Promise<{ lat: number; lng: number; accuracy?: number; capturedAt?: string }>");
   edit("      resolve({ ...point, accuracy: Number.isFinite(Number(detail.accuracy)) ? Number(detail.accuracy) : undefined });", "      const observedAt = Number(detail.time);\n      const accuracy = Number(detail.accuracy);\n      if (!Number.isFinite(observedAt) || Date.now() - observedAt < 0 || Date.now() - observedAt > CURRENT_GEO_MAX_AGE_MS || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 180) { reject(new Error('Localização antiga ou sem precisão suficiente. Atualize o GPS.')); return; }\n      resolve({ ...point, accuracy, capturedAt: new Date(observedAt).toISOString() });");
   edit("        resolve({\n          ...point,\n          accuracy:", "        const observedAt = Number(position.timestamp);\n        const accuracy = Number(position.coords.accuracy);\n        if (!Number.isFinite(observedAt) || Date.now() - observedAt < 0 || Date.now() - observedAt > CURRENT_GEO_MAX_AGE_MS || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 180) { reject(new Error('Localização antiga ou sem precisão suficiente. Atualize o GPS.')); return; }\n        resolve({\n          ...point,\n          capturedAt: new Date(observedAt).toISOString(),\n          accuracy:");
-  edit("  let position: { lat: number; lng: number; accuracy?: number } | null", "  const accountId = getStoredUser()?.id || getStoredUser()?.email;\n  let position: { lat: number; lng: number; accuracy?: number; capturedAt?: string } | null");
-  edit("  const saved = persistCurrentGeoPosition({ ...position, source });", "  if (accountId !== (getStoredUser()?.id || getStoredUser()?.email)) throw new Error('A conta mudou durante a localização.');\n  const saved = persistCurrentGeoPosition({ ...position, source });");
+  edit("  let position: { lat: number; lng: number; accuracy?: number } | null", "  const accountId = getStoredUser()?.id || getStoredUser()?.email || 'demo';\n  let position: { lat: number; lng: number; accuracy?: number; capturedAt?: string } | null");
+  edit("  const saved = persistCurrentGeoPosition({ ...position, source });", "  if (accountId !== (getStoredUser()?.id || getStoredUser()?.email || 'demo')) throw new Error('A conta mudou durante a localização.');\n  const saved = persistCurrentGeoPosition({ ...position, source });");
   edit("    return storage.get('crewcheck_last_geo', '');\n  }\n}\n\nfunction eventRouteOrigin", "    const saved = loadFreshCurrentGeo();\n    return saved ? coordsLabel(saved.lat, saved.lng) : '';\n  }\n}\n\nfunction eventRouteOrigin");
   edit("  return 'Minha localização';\n}\nfunction eventRouteOriginLabel", "  return '';\n}\nfunction eventRouteOriginLabel");
   edit("  if (!coordinatePair(origin)) return origin;", "  if (!coordinatePair(origin)) return origin || 'Localização indisponível ou desatualizada';");
@@ -39,13 +40,13 @@ if (!source.includes('// departure-location-consistency')) {
   edit("    leaveLabel: transitPresentation && !transitPresentation.showDepartureTime ? 'A confirmar'", "    leaveLabel: locationMissing ? 'A confirmar' : transitPresentation && !transitPresentation.showDepartureTime ? 'A confirmar'");
   edit("type RoutePreviewInfo = {", "type RoutePreviewInfo = {\n  clientOrigin?: string;");
   edit("  const saved = persistCurrentGeoPosition({ ...position, source });", "  const saved = persistCurrentGeoPosition({ ...position, source });\n  window.dispatchEvent(new CustomEvent('crewcheck:location-updated', { detail: { coordinates: saved } }));");
-  edit("  const capturedAt = position.capturedAt || new Date().toISOString();", "  const capturedAt = position.capturedAt || new Date().toISOString();\n  let previous: Partial<CrewFreshGeoPosition> | null = null;\n  try { previous = JSON.parse(storage.get(CURRENT_GEO_META_KEY, 'null')); } catch {}\n  if (previous?.accountId === (getStoredUser()?.id || getStoredUser()?.email) && Date.parse(String(previous?.capturedAt || '')) > Date.parse(capturedAt)) throw new Error('Resposta de localização anterior à última captura.');");
+  edit("  const capturedAt = position.capturedAt || new Date().toISOString();", "  const capturedAt = position.capturedAt || new Date().toISOString();\n  let previous: Partial<CrewFreshGeoPosition> | null = null;\n  try { previous = JSON.parse(storage.get(CURRENT_GEO_META_KEY, 'null')); } catch {}\n  if (previous?.accountId === (getStoredUser()?.id || getStoredUser()?.email || 'demo') && Date.parse(String(previous?.capturedAt || '')) > Date.parse(capturedAt)) throw new Error('Resposta de localização anterior à última captura.');");
   edit("      const detail = (incoming as CustomEvent).detail || {};\n      const direct = loadFreshCurrentGeo();", "      const detail = (incoming as CustomEvent).detail || {};\n      if (storage.get('crewcheck_manual_route_origin', '')) return;\n      const direct = loadFreshCurrentGeo();");
   edit("  const latitude = Number(lat);", "  if (lat == null || lng == null || lat === '' || lng === '') return null;\n  const latitude = Number(lat);");
   edit("  }, [event.id, origin, destination, mapsMode, routeAccountId]);", "  }, [event.id, event.origin, event.presentation, event.departure, origin, destination, mapsMode, routeAccountId]);");
   edit("return `crewcheck_positioning_flight:${event.id}`;", "return `crewcheck_positioning_flight:${getStoredUser()?.id || 'anonymous'}:${event.id}:${event.origin}:${event.presentation}:${eventRouteOrigin(event)}`;");
   edit("return `crewcheck_positioning_search:${event.id}`;", "return `crewcheck_positioning_search:${getStoredUser()?.id || 'anonymous'}:${event.id}:${event.origin}:${event.presentation}:${eventRouteOrigin(event)}`;");
-  source = source.replaceAll("storage.get('crewcheck_manual_route_origin', '')", "(storage.get('crewcheck_manual_route_account', '') === String(getStoredUser()?.id || '') ? storage.get('crewcheck_manual_route_origin', '') : '')");
-  edit("storage.set('crewcheck_manual_route_origin', manual.trim());", "storage.set('crewcheck_manual_route_origin', manual.trim()); storage.set('crewcheck_manual_route_account', String(getStoredUser()?.id || ''));");
+  source = source.replaceAll("storage.get('crewcheck_manual_route_origin', '')", "(storage.get('crewcheck_manual_route_account', '') === String(getStoredUser()?.id || getStoredUser()?.email || 'demo') ? storage.get('crewcheck_manual_route_origin', '') : '')");
+  edit("storage.set('crewcheck_manual_route_origin', manual.trim());", "storage.set('crewcheck_manual_route_origin', manual.trim()); storage.set('crewcheck_manual_route_account', String(getStoredUser()?.id || getStoredUser()?.email || 'demo'));");
   fs.writeFileSync(path, source);
 }

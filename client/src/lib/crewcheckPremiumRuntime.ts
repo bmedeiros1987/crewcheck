@@ -39,8 +39,8 @@ function bridge(): any {
 }
 
 /** Who the position belongs to; it is read back only by this account. */
-function storedAccount(): string | undefined {
-  try { const user = JSON.parse(localStorage.getItem('crewcheck_auth_user') || 'null'); return user?.id || user?.email || undefined; } catch { return undefined; }
+function storedAccount(): string {
+  try { const user = JSON.parse(localStorage.getItem('crewcheck_auth_user') || 'null'); return user?.id || user?.email || 'demo'; } catch { return 'demo'; }
 }
 
 function persistLocation(lat?: number, lng?: number, accuracy?: number, capturedAt = Date.now()) {
@@ -62,9 +62,9 @@ async function requestLocation(): Promise<boolean> {
     }
     if (!navigator.geolocation) return false;
     const session = captureAuthSession();
-    const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+    const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 }));
     if (!session.isCurrent()) return true;
-    persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0), Number(position.timestamp) || Date.now());
+    persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0), Math.min(Number(position.timestamp) || Date.now(), Date.now()));
     return true;
   } catch {
     try { localStorage.setItem('crewcheck_location_permission', 'denied'); } catch {}

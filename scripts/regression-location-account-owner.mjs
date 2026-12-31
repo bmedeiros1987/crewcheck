@@ -68,4 +68,10 @@ const email = value => { generation++; values.set('crewcheck_auth_user', JSON.st
 email('a@fixture.invalid'); values.set('crewcheck_last_geo', ''); pending = runtime.requestLocation(); email('b@fixture.invalid'); located(fix); await pending; assert.equal(values.get('crewcheck_last_geo'), '');
 pending = runtime.requestLocation(); located(fix); await pending; if (writes.includes('crewcheck_last_geo_meta')) assert.equal(loadFreshNearbyCurrentGeo(storage)?.lat, 3);
 values.delete('crewcheck_auth_user'); position(undefined); assert.equal(loadFreshNearbyCurrentGeo(storage, { now }), null, 'nobody signed in reads nothing');
+// The demonstration has no account and keeps working; an account never receives what it left.
+generation++; saveNearbyPlacesOrigin(storage, 'layover', 'Demo hotel', now); assert.equal(loadNearbyPlacesOrigin(storage, { now }).location, 'Demo hotel');
+const ahead = { ...fix, timestamp: Date.now() + 5000 }; pending = runtime.requestLocation(); located(ahead); await pending;
+if (writes.includes('crewcheck_last_geo_meta')) assert.equal(loadFreshNearbyCurrentGeo(storage)?.lat, 3, 'a GPS clock slightly ahead does not discard the position');
+const demo = home.reverseGeocodePosition(1, 2); answer(); await demo; assert.equal(home.loadNearbyAddress().shortAddress, 'Fictional A');
+signIn('A'); assert.equal(loadNearbyPlacesOrigin(storage, { now }).location, ''); assert.equal(loadFreshNearbyCurrentGeo(storage), null); assert.equal(home.loadNearbyAddress(), null);
 console.log('PASS: last address, position and hotel stay with the account that saved them');

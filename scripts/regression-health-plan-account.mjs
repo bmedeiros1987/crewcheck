@@ -56,6 +56,7 @@ const places = () => ['crewcheck_last_address', 'crewcheck_last_geo', 'crewcheck
 place('B'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 3);
 place('a:1'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 0);
 place('a@fixture.invalid'); plan.eraseDeletedAccountRecords('A:1', 'A@fixture.invalid', localStorage); assert.equal(places(), 0, 'saved before the account had an id');
+localStorage.setItem('crewcheck_departure_area', JSON.stringify({ account: 'A:1', code: 'BSB' })); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(localStorage.getItem('crewcheck_departure_area'), null);
 const typed = owner => { localStorage.setItem('crewcheck_manual_route_origin', 'Fictional street 1'); localStorage.setItem('crewcheck_manual_route_account', owner); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); return localStorage.getItem('crewcheck_manual_route_origin'); };
 assert.equal(typed('B'), 'Fictional street 1'); assert.equal(typed(''), 'Fictional street 1'); assert.equal(typed('A:1'), null);
 
