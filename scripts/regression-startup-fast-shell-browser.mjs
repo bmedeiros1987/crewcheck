@@ -212,11 +212,17 @@ try{
   await boot(failure,true);const owner=await failure.waitRequest('/api/auth/me','Bearer boot-a');
   await failure.page.waitForFunction(()=>window.decodeRejected);
   await snapshotBrand(failure,'decode-rejected',false,'light');
-  await failure.page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await failure.page.evaluate(()=>{
+    Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
+    window.dispatchEvent(new Event('offline'));
+  });
   const retry=failure.page.getByRole('button',{name:'Tentar novamente'});
   await retry.scrollIntoViewIfNeeded();
   check(await retry.isVisible()&&await failure.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'offline retry accessible');
-  await failure.page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await failure.page.evaluate(()=>{
+    Reflect.deleteProperty(navigator,'onLine');
+    window.dispatchEvent(new Event('online'));
+  });
   await owner.reply(200,me('boot-a'));
   const afterFailure=await failure.waitRequest('/api/platform/terms/current');
   await afterFailure.reply(200,terms(true));await failure.page.locator('.cz-app').waitFor({timeout:15000});

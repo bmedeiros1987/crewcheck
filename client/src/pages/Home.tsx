@@ -6558,7 +6558,7 @@ export default function Home() {
     {busy && <div className="cz-busy">
       {busy === true && <RosterImportScene/>}
       <strong role="status">{busy === true ? 'Lendo sua escala' : 'Conferindo sua escala'}</strong>
-    </div>
+    </div>}
     {showIntro && <OpeningVideo onDone={() => setShowIntro(false)}/>}
     <MenuDrawer open={drawer} close={() => setDrawer(false)} view={view} setView={setView} actions={actions}/>
     {view === 'cockpit' && <Cockpit events={events} compliance={reviewableCompliance(compliance, bundle.roster)} setView={setView} onUpload={actions.upload} openMenu={() => setDrawer(true)}/>}
