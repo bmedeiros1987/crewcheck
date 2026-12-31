@@ -727,8 +727,12 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   const now = new Date();
   const planned: DailyReminder[] = [];
   const nextHydration = new Date(now.getTime() + 2 * 3_600_000);
-  if (context.hydration.progress < 0.8 && nextHydration.getHours() < 21) {
-    planned.push({ kind: 'hydration', title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: nextHydration });
+  // Too late for a new hydration time today: one already pending keeps its own time.
+  const pendingHydration = life?.records[`hydration:${localDay(now)}:daily`];
+  const hydrationTime = nextHydration.getHours() < 21 ? nextHydration
+    : pendingHydration && ['armed', 'arm_pending'].includes(pendingHydration.phase) ? new Date(pendingHydration.at) : null;
+  if (context.hydration.progress < 0.8 && hydrationTime) {
+    planned.push({ kind: 'hydration', title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: hydrationTime });
   }
   if (!context.exercise.goalReached) {
     planned.push({ kind: 'movement', title: 'CrewCheck Life · Movimento', body: 'Existe uma janela possível para atividade. Confira a escala e escolha uma intensidade compatível com sua disposição.', time: timeToday(periodReminderTime(context.exercise.preferredPeriod)) });

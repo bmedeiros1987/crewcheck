@@ -117,7 +117,12 @@ clock=due-30_000;records[movement]={revision:5,phase:'armed',at:due};
 await schedule();assert.ok(!calls.some(r=>r.id===movement));
 clock=due+600_000;await schedule();assert.ok(!calls.some(r=>r.id===movement),'late but still planned');
 stored='{"remindersEnabled":true,"preferredExercisePeriod":"manha"}';await schedule();
-assert.deepEqual(calls.filter(r=>r.id===movement).map(r=>r.op),['cancel'],'late and no longer planned');clock=noon;
+assert.deepEqual(calls.filter(r=>r.id===movement).map(r=>r.op),['cancel'],'late and no longer planned');
+// 19:10: a new hydration would be 21:10, so the one already set for 19:30 stays.
+const waterDue=Date.parse('2026-12-22T19:30:00-03:00');clock=waterDue-1_200_000;
+for (const id of Object.keys(records)) delete records[id];records[water]={revision:1,phase:'armed',at:waterDue};
+await schedule();assert.deepEqual(calls.filter(r=>r.id===water).map(r=>[r.op,r.at]),[['replace',waterDue]]);
+clock=noon;
 stored='{"remindersEnabled":true}';for (const id of Object.keys(records)) delete records[id];
 records[water]={revision:1,phase:'armed',at};
 // The account changes while Android answers: nothing is armed, cancelled or marked for the next one.
