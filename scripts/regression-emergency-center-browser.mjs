@@ -20,7 +20,7 @@ const bundled = await build({
     builder.onResolve({ filter: /^sonner$/ }, () => ({ path: 'toast', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: name === 'css' ? '' : name === 'shell'
       ? 'export const V139Header = () => null;'
-      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:t=>record('warning',t) };`, loader: 'js' }));
+      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:t=>{record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
     builder.onResolve({ filter: /^@\// }, ({ path: name }) => ({ path: path.resolve('client/src', name.slice(2) + '.ts') }));
   } }],
 });
@@ -139,8 +139,25 @@ try {
   const assisted = expectDialog('recent-A', 'Recipient A recent', true);
   await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted; await empty();
   assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
+  await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-will-change')));
+  assert.deepEqual(await page.evaluate(() => window.toasts.at(-1)), { type: 'dismiss', text: 'warning-id' }, 'contact names leave with the account');
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
+  // Leaving the screen while the closure is sent: the same account still gets the warning, another account never does.
+  for (const next of ['A', 'B']) {
+    accounts.A = [fixtureAlert('left-A', 'Recipient A old')]; await switchAccount('A'); await page.reload(); await card('left-A').waitFor();
+    closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
+    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
+    const accepted = expectDialog('left-A', 'Recipient A old', true);
+    await card('left-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending;
+    if (next === 'B') await switchAccount('B'); else await page.evaluate(() => window.remount());
+    const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
+    delayedClose.resume(); await answered; await page.waitForTimeout(100);
+    const warnings = await page.evaluate(() => (window.toasts || []).filter(item => item.type === 'warning').map(item => item.text));
+    assert.deepEqual(warnings, next === 'A' ? ['Synthetic: nobody confirmed'] : [], 'warning after leaving, next account ' + next);
+    delayedClose = null; closeNotice = {};
+  }
+  posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
   await card('already-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await empty(); assert.equal(posts.length, 2, 'already closed preflight cannot close a different alert');
   await switchAccount('B'); await card('only-B').waitFor(); assert.doesNotMatch(await page.locator('body').innerText(), /Recipient A/);

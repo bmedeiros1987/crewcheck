@@ -62,6 +62,13 @@ function currentLocationUrl(): Promise<string> {
   });
 }
 
+// Contacts without a confirmed notice may still be on their way: keep it on screen longer, never as success.
+// It names contacts, so it leaves with the account.
+function warnUnconfirmedNotice(message: string) {
+  const id = toast.warning(message, { duration: 60_000, closeButton: true });
+  for (const event of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(event, () => toast.dismiss(id), { once: true });
+}
+
 export default function EmergencyCenterView() {
   const [kind, setKind] = useState('');
   const [details, setDetails] = useState('');
@@ -214,12 +221,13 @@ export default function EmergencyCenterView() {
       if (!current()) return;
       const endpoint = action === 'assisted' ? '/api/platform/emergency/assisted' : '/api/platform/emergency/cancel';
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
+      const unconfirmed = payload.notice?.confirmed === false;
+      // The closure cannot be repeated, so the same account must see this even after leaving the screen.
+      if (unconfirmed && scope === emergencyAccountScope()) warnUnconfirmedNotice(payload.message);
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);
-        // Contacts without a confirmed notice may still be on their way: keep it on screen longer, never as success.
-        if (payload.notice?.confirmed === false) toast.warning(payload.message, { duration: 60_000, closeButton: true });
-        else toast.success(payload.message || 'Alerta selecionado encerrado.');
+        if (!unconfirmed) toast.success(payload.message || 'Alerta selecionado encerrado.');
       } else toast.info('Este alerta já foi encerrado ou não está disponível nesta conta.');
       await active.refresh();
     } catch {
