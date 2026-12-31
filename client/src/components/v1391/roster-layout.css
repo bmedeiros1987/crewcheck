@@ -661,3 +661,18 @@ html:not([data-crew-theme="light"]) .cc-aims-change-badge {
 .cc-calendar-day > header button[aria-pressed="true"] {
   border-color: var(--ccr-cyan);
 }
+
+/* Roster only: align published month/year in one row. At increased text size
+   or extremely narrow widths allow the established wrapping instead of clipping. */
+@media (min-width: 320px) {
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] { display:grid !important; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr) auto !important; align-items:end !important; gap:6px !important; }
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > label { display:grid !important; grid-template-columns:minmax(0,1fr) !important; gap:4px !important; width:100% !important; min-width:0 !important; }
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > label > svg { display:none !important; }
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > label > select { width:100% !important; min-width:0 !important; min-height:48px !important; padding-inline:6px 4px !important; }
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > button { min-width:48px !important; min-height:48px !important; align-self:end; }
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > .cc-roster-period-count { grid-column:1 / -1; }
+}
+@media (min-width:320px) and (max-width:379px) {
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > button { width:48px !important; padding-inline:0 !important; }
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-v1399[data-roster-period-years="multiple"] > button > span { display:none !important; }
+}

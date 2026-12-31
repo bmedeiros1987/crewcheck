@@ -2,8 +2,10 @@
 .cc-today-calendar text { font: 800 9.5px/1 Inter, system-ui, sans-serif; fill: currentColor; stroke: none; letter-spacing: -.4px; }
 
 .cc-back-symbol { display: inline-flex; align-items: center; justify-content: center; }
-html body .cz-app[data-version] > .cz-global-header .cz-menu-btn .cc-back-symbol svg:first-child { width: 16px !important; height: 16px !important; margin-inline: -3px -1px; opacity: .7; }
+html body .cz-app[data-version] > .cz-global-header .cz-menu-btn .cc-back-symbol:not([data-back-to="cockpit"]) svg:first-child { width: 16px !important; height: 16px !important; margin-inline: -3px -1px; opacity: .7; }
 html body .cz-app[data-version] > .cz-global-header .cz-menu-btn .cc-back-symbol svg:last-child { width: 21px !important; height: 21px !important; }
+
+html body .cz-app[data-version] > .cz-global-header .cz-menu-btn .cc-back-symbol[data-back-to="cockpit"] svg { width:24px !important; height:24px !important; margin:0; opacity:1; }
 
 /* The action row used to clip its own buttons: the 1px hover lift cut the top
    border and the shadow. Rows never clip and buttons never move on hover. */

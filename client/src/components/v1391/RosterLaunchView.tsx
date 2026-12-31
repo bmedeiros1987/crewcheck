@@ -397,11 +397,11 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     <V139Header title="Escala" detail="" hideBrand/>
     {roster && <AlertRosterNavigation roster={roster} onFocus={focusAlertDate}/>}
 
-    <section className="cc-roster-period-v1399" aria-label="Período da escala">
+    <section className="cc-roster-period-v1399" data-roster-period-years={years.length > 1 ? 'multiple' : 'single'} aria-label="Período da escala">
 
-      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
-      {years.length > 1 && <label><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
-      <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
+      <label className="cc-roster-period-month"><CalendarDays aria-hidden="true"/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
+      {years.length > 1 && <label className="cc-roster-period-year"><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
+      <button type="button" aria-label="Hoje" title="Hoje" onClick={goToday}><TodayCalendarIcon size={22}/><span>Hoje</span></button>
       <p className="cc-roster-period-count" role="status">{countedEvents.length} {countedEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
 

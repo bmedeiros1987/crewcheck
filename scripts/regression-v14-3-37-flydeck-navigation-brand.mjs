@@ -31,7 +31,7 @@ const itemsEnd = bottomBlock.indexOf('const menuViews:', itemsStart);
 assert.ok(itemsStart >= 0 && itemsEnd > itemsStart, 'array de destinos inferiores não localizado');
 const bottomItemsBlock = bottomBlock.slice(itemsStart, itemsEnd);
 const expectedBottom = [
-  "['cockpit','FlightDeck',HomeIcon]",
+  "['cockpit','FlightDeck',FlightDeckIcon]",
   "['roster','Escala',TodayCalendarIcon]",
   "['departure','Saída',Navigation]",
   "['alerts','Alertas',Bell]",
