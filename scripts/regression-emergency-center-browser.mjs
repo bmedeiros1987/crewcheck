@@ -266,6 +266,13 @@ try {
   await page.keyboard.press('Enter'); await page.keyboard.press('Space'); assert.equal(await sosConfirm.count(), 1);
   await page.evaluate(() => history.back()); await sosConfirm.waitFor({ state: 'detached' }); await card('names-A').waitFor(); await idle();
   assert.equal(posts.length, beforeBack); assert.equal(await page.evaluate(() => history.state?.crewcheckOverlay), undefined);
+  // Browsers without modal dialogs: the question still opens, answers and leaves at the account change.
+  await page.evaluate(() => { const proto = HTMLDialogElement.prototype; window.modalMethods = [proto.showModal, proto.close]; proto.showModal = proto.close = undefined; });
+  await card('names-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await answerSos(false); await sosConfirm.waitFor({ state: 'detached' }); await idle();
+  await card('names-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await sosConfirm.waitFor();
+  assert.equal(await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); return document.querySelectorAll('dialog[open]').length; }), 0);
+  await sosConfirm.waitFor({ state: 'detached' }); await card('names-A').waitFor(); await idle();
+  await page.evaluate(() => { [HTMLDialogElement.prototype.showModal, HTMLDialogElement.prototype.close] = window.modalMethods; });
   // Escape is a refusal, and the page never opens a native dialog.
   await card('names-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await sosConfirm.waitFor(); await page.keyboard.press('Escape');
   await sosConfirm.waitFor({ state: 'detached' }); await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Atualizar alertas')?.disabled === false);

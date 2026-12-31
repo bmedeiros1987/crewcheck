@@ -141,12 +141,13 @@ function SosConfirm({ question, onAnswer }: { question: SosQuestion; onAnswer: (
     queueMicrotask(() => {
       if (mounted) release = acquireOverlayLifecycle(() => reply.current(false), question.isCurrent, undefined, null, { canPopHistory: () => !accepted.current && question.isCurrent() });
     });
-    dialog.current?.showModal();
+    // An older browser without modal dialogs must still be able to send and close an SOS.
+    if (dialog.current?.showModal) dialog.current.showModal(); else dialog.current?.setAttribute('open', '');
     // Not on a button: the key that opened the question, still held down, must not answer it.
     heading.current?.focus({ preventScroll: true });
     return () => { mounted = false; release?.(); };
   }, []);
-  return <dialog ref={dialog} className="cc-sos-confirm" aria-labelledby="cc-sos-confirm-title" onClose={() => onAnswer(false)}>
+  return <dialog ref={dialog} className="cc-sos-confirm" role="alertdialog" aria-modal="true" aria-labelledby="cc-sos-confirm-title" onClose={() => onAnswer(false)}>
     <h2 id="cc-sos-confirm-title" ref={heading} tabIndex={-1}>{question.title}</h2>
     {question.lines.map(line => <p key={line}>{line}</p>)}
     <button type="button" className="primary" onClick={() => { accepted.current = true; onAnswer(true); }}>{question.accept}</button>
@@ -181,7 +182,8 @@ export default function EmergencyCenterView() {
     if (!waiting || waiting.question !== asked) return;
     pending.current = null;
     // In the same task, so the names never outlive an account change by a frame.
-    document.querySelector<HTMLDialogElement>('.cc-sos-confirm[open]')?.close();
+    const shown = document.querySelector<HTMLDialogElement>('.cc-sos-confirm[open]');
+    if (shown?.close) shown.close(); else shown?.removeAttribute('open');
     setQuestion(null);
     waiting.resolve(accepted);
   }

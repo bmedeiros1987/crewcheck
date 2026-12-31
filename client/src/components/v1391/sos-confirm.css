@@ -1,4 +1,4 @@
-.cc-sos-confirm { box-sizing:border-box; width:min(420px,calc(100% - 24px)); max-height:calc(100dvh - 32px); margin:auto; overflow:auto; overscroll-behavior:contain; border:1px solid #64748b; border-radius:16px; padding:16px; background:#102236; color:#edf4fb; }
+.cc-sos-confirm { position:fixed; inset:0; z-index:2147483000; height:-moz-fit-content; height:fit-content; box-sizing:border-box; width:min(420px,calc(100% - 24px)); max-height:calc(100dvh - 32px); margin:auto; overflow:auto; overscroll-behavior:contain; border:1px solid #64748b; border-radius:16px; padding:16px; background:#102236; color:#edf4fb; }
 .cc-sos-confirm:not([open]) { display:none !important; }
 .cc-sos-confirm[open] { display:grid !important; gap:12px; }
 .cc-sos-confirm::backdrop { background:rgba(0,0,0,.6); }
