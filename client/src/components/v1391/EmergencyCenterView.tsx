@@ -99,7 +99,8 @@ function warnUnconfirmedNotice(message: string, owner: ReturnType<typeof signedI
     const hidden = shown;
     shown = undefined;
     if (hidden !== undefined) toast.dismiss(hidden);
-    if (now.token) stop();
+    // A sign-in elsewhere writes the token before the user: only a known identity is another account.
+    if (now.id || now.email) stop();
   };
   for (const name of events) window.addEventListener(name, sync);
   sync();
