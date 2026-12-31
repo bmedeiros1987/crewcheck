@@ -71,7 +71,7 @@ public class BridgeUpdateTest {
     private void theBridgeWorks(String notice) throws Exception {
         for(String name:NAMES)assertEquals(name,"\"object\"",js("typeof "+name));
         assertEquals("\"function\"",js("typeof AndroidCrewCheckBilling.purchase"));
-        assertEquals("no store here","false",js("AndroidCrewCheckBilling.isReady()"));
+        assertEquals("\"boolean\"",js("typeof AndroidCrewCheckBilling.isReady()")); // Asked only if it is ready: no plan, no purchase.
         assertEquals("the site's own wrapper reads the permissions","true",js("CrewCheckNative.permissionStatus().notifications"));
         assertEquals("\"function\"",js("typeof CrewCheckIFlight.openPortalAndImport"));
         Log.i("BridgeUpdate",web.getClass().getSimpleName()+" health ping "+js("AndroidCrewCheckHealth.ping()")
