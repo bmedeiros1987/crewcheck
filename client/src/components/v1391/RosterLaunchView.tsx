@@ -6,7 +6,7 @@ import { carePresentationForScheduleActivity } from '@/lib/scheduleActivityClass
 import { RosterActivityIcon, RosterLegend, useRosterCategoryFilter } from './RosterLegend';
 import { useFinancialPrivacy, FinancialPrivacyToggle } from '@/components/finance/FinancialPrivacy';
 import { rosterDisplayCompare, rosterDisplaySortInstant, rosterDisplayIso, rosterInstantIso, rosterLabelDate, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RosterProgramDetailScreen } from './RosterProgramDetailScreen';
 import { summarizeForecastRows, summarizeNativeForecastRows } from '@/lib/financialForecastPeriods';
 import { rosterDayAllowanceSummary } from '@/lib/rosterDayAllowanceSummary';
@@ -294,6 +294,29 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const listed = layout === 'list';
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const shortcuts = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const bar = shortcuts.current;
+    const host = bar?.parentElement;
+    if (!bar || !host) return;
+    const toolbar = host.querySelector<HTMLElement>('.cc-doc-toolbar');
+    const active = bar.querySelector<HTMLElement>('[data-roster-quick-layout][aria-pressed="true"]');
+    // Keep browser scroll targets below the actual bars, including after a
+    // rotation, font change or return from AIMS detail. No scroll listener.
+    const measure = () => {
+      host.style.setProperty('--roster-bar-height', bar.offsetHeight + 'px');
+      host.style.setProperty('--roster-zoom-height', (toolbar?.offsetHeight ?? 0) + 'px');
+      const row = active?.parentElement;
+      if (active && row && row.scrollWidth > row.clientWidth) {
+        row.scrollLeft = active.offsetLeft + (active.offsetWidth - row.clientWidth) / 2;
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    if (toolbar) observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [layout, zoom]);
   function startReading() {
     setPendingRosterFocusIso(null);
     setFocusedEventId(undefined);
@@ -482,7 +505,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
       <p className="cc-roster-period-count" role="status">{countedEvents.length} {countedEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
 
-    <div className="cc-roster-shortcuts" ref={shortcuts} data-compact={layout === 'list' || layout === 'cards'}>
+    <div className="cc-roster-shortcuts" ref={shortcuts}>
       <div className="cc-roster-quick-formats" role="group" aria-label="Atalhos de exibição">
         {rosterFormats.map(({ value, label, Icon }) =>
           <button key={value} type="button" data-roster-quick-layout={value} aria-pressed={layout === value}
@@ -491,7 +514,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
           </button>
         )}
       </div>
-      {ordered.length > 0 && (listed || layout === 'cards' || zoom === 'day') &&
+      {ordered.length > 0 &&
         <RosterDayStrip month={selectedMonth} today={todayIso} day={zoom === 'day' ? activeDay : undefined}
           events={zoom === 'month' ? visibleEvents : filterRosterEvents(ordered, categoryFilter.filter).filter(inLayout)}
           onDay={iso => { startReading(); selectDay(iso); }}

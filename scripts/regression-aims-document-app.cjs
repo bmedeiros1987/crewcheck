@@ -13,6 +13,170 @@ const seedSource=fs.readFileSync('scripts/regression-financial-ui-browser.cjs','
 const seed=seedAst.statements.filter(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='seed');assert.equal(seed.length,1);const seedScope=vm.createContext({});vm.runInContext(seed[0].getText(seedAst)+'\nglobalThis.seed=seed;',seedScope);
 const day=(date,flight)=>({date,dayOfWeek:'SYN',type:'FLIGHT',pairingCode:'SYN',dutyReport:'05:00',dutyDebrief:'21:00',legs:[{flightNumber:flight,origin:'BSB',destination:'GRU',departureTime:'08:00',arrivalTime:'09:45',workType:'OP',duration:105,aircraftType:'SYNTHETIC'}],dutyHours:16,flyingHours:1.75,isNextDay:false,hotel:null,base:'BSB',rawText:'SYNTHETIC QA ONLY'});
 const roster={crewName:'SYNTHETIC AIMS QA',crewId:'900001',base:'BSB',rank:'CC',airline:'LA',year:2032,month:2,days:[day('01/02/2032','QA1001'),day('29/02/2032','QA9029'),day('16/03/2032','QA3016'),day('31/03/2032','QA3031')],rawText:'SYNTHETIC; NO USER PDF OR TARIFF'};
+const localOnly = origin => r=>{const url=new URL(r.request().url());return url.origin!==origin?r.abort():url.pathname.startsWith('/api/')?r.fulfill({status:503,contentType:'application/json',body:'{"ok":false,"items":[],"data":[]}'}):r.continue();};
+
+// The standalone shortcuts fixture does not include the real shell and footer.
+// Always enter through the app's Escala tab, with no connection to a provider.
+async function checkRosterScroll(browser, origin, errors) {
+  const fullMonth = {...roster, days:[
+    ...Array.from({length:29}, (_,i) => day(String(i+1).padStart(2,'0')+'/02/2032','QA'+(1001+i))),
+    ...roster.days.slice(2),
+  ]};
+  const cases = [];
+  for (const [width,height,size,theme,inset] of [
+    [390,640,100,'dark',24], [320,568,200,'light',24], [360,640,150,'dark',0],
+    [390,844,100,'light',0], [844,390,100,'dark',0], [1440,900,100,'light',0],
+    [1440,760,200,'dark',0],
+  ]) {
+    const context = await browser.newContext({viewport:{width,height},isMobile:width<1000,hasTouch:width<1000,
+      serviceWorkers:'block',timezoneId:'America/Sao_Paulo',reducedMotion:'reduce'});
+    await context.route('**/*', localOnly(origin));
+    await context.addInitScript(seedScope.seed,{theme,kind:fullMonth,amount:100,language:'pt'});
+    await context.addInitScript(value => localStorage.setItem('crewcheck:text-size:v1:financial-ui-qa',String(value)),size);
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    page.on('pageerror',e => errors.push(e.message));
+    const paint = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const scroll = async top => { await page.evaluate(top => window.scrollTo({top,behavior:'instant'}),top); await paint(); };
+    const bar = page.locator('.cc-roster-shortcuts');
+    const track = bar.locator('.cc-roster-date-track');
+    const label = [width,height,theme,size].join('-');
+    try {
+      await page.goto(origin+'/app');
+      await page.locator('body > nav.cz-bottom-nav').getByRole('button',{name:'Escala',exact:true}).click();
+      await bar.waitFor();
+      await page.evaluate(async top => {
+        await document.fonts.ready;
+        document.documentElement.style.setProperty('--cc-safe-area-top', top+'px');
+        window.dispatchEvent(new Event('resize'));
+      },inset);
+      await paint();
+      for (const mode of ['cards','list','calendar','aims']) {
+        const quick = bar.locator('[data-roster-quick-layout="'+mode+'"]');
+        await quick.click();
+        await assertRosterFormat(page, mode);
+        await page.locator({cards:'.cc-roster-days-v1397',list:'.cc-roster-days-v1397',
+          calendar:'.cc-calendar-roster',aims:'.cc-doc-viewport'}[mode]).waitFor();
+        await scroll(0);
+        const start = await bar.evaluate(node => {
+          const root = document.scrollingElement, box = node.getBoundingClientRect();
+          return {y:box.top+scrollY, max:root.scrollHeight-innerHeight, h:box.height,
+            theme:root.dataset.crewTheme, scale:getComputedStyle(root).getPropertyValue('--cc-text-scale').trim()};
+        });
+        assert.equal(start.theme,theme);
+        assert.equal(Number(start.scale || 1),size/100);
+        const target = Math.ceil(start.y - inset);
+        const travel = Math.min(420,start.max-target);
+        const read = () => bar.evaluate(node => {
+          const rect = el => el.getBoundingClientRect();
+          const visible = el => {
+            const b = rect(el);
+            return b.width>=48 && b.height>=48 && el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+          };
+          const box = rect(node), formats = rect(node.querySelector('.cc-roster-quick-formats'));
+          const dates = rect(node.querySelector('.cc-roster-quick-dates'));
+          const nav = rect(document.querySelector('body > nav.cz-bottom-nav'));
+          const zoom = document.querySelector('.cc-doc-toolbar');
+          return {y:scrollY,top:box.top,bottom:box.bottom,footer:nav.top,overflow:document.documentElement.scrollWidth-innerWidth,
+            formats:formats.top,dates:dates.top,stacked:formats.bottom<=dates.top && dates.bottom<=box.bottom+1,
+            active:visible(node.querySelector('[data-roster-quick-layout][aria-pressed="true"]')),
+            month:visible(node.querySelector('[data-roster-quick-month]')),
+            day:[...node.querySelectorAll('[data-roster-quick-day]')].some(visible),
+            zoom:zoom && getComputedStyle(zoom).position==='sticky' ? rect(zoom).top : null};
+        });
+        const check = (s, expected) => {
+          const detail = JSON.stringify({label,mode,start,s,expected});
+          assert.ok(Math.abs(s.top-expected)<=1 && s.stacked && s.overflow<=1,detail);
+          assert.ok(s.bottom+48<=s.footer && s.active && s.month && s.day,detail);
+          if (s.zoom!==null) assert.ok(s.zoom>=s.bottom-1,detail);
+        };
+        // A short monthly document can run out of page before reaching the
+        // inset. Only its inner sheet pans then. Never pad the real fixture.
+        await scroll(target+Math.floor(travel/2));
+        const mid = await read();
+        await scroll(target+travel);
+        const end = await read();
+        console.log('Roster scroll',JSON.stringify({label,mode,start,mid,end}));
+        if (mode!=='aims' || height<=640) assert.ok(travel>=32,JSON.stringify({label,mode,start,travel}));
+        if (travel>=32) {
+          assert.ok(end.y>mid.y+10);
+          check(mid,inset);
+          check(end,inset);
+          assert.ok(Math.abs(end.dates-mid.dates)<=1 && Math.abs(end.formats-mid.formats)<=1);
+        } else {
+          check(end,Math.max(inset,start.y-end.y));
+        }
+        cases.push({label,mode,start,mid,end});
+        const capture = name => page.screenshot({path:path.join(out,'scroll-'+label+'-'+mode+'-'+name+'.png')});
+        await capture('after');
+        if (mode==='cards' && width===390 && height===640) {
+          // Reproduce the pre-fix <670px static positioning on the same build,
+          // scroll offset and roster, then remove the override before input.
+          const old = await page.addStyleTag({content:'.cc-roster-shortcuts{position:static!important;background:transparent!important}.cc-roster-shortcuts::before{content:none!important}'});
+          await paint();
+          const previous = await read();
+          assert.ok(previous.bottom<0 && previous.y===end.y);
+          await capture('before-static');
+          const preview = async phase => {
+            const jpg = await page.screenshot({type:'jpeg',quality:52});
+            console.log('Roster '+phase+' (JPEG): '+jpg.toString('base64'));
+          };
+          await preview('before');
+          await old.evaluate(style => style.remove());
+          await paint();
+          check(await read(),inset);
+          await preview('after');
+          await swipeRosterDates(page,track,paint);
+        }
+        if (mode==='cards' || mode==='list') {
+          const destination = page.locator('.cc-roster-days-v1397 [data-roster-iso="2032-02-03"]').first();
+          await destination.evaluate(day => day.scrollIntoView({block:'start',behavior:'instant'}));
+          await paint();
+          const row = await destination.boundingBox(), pinned = await read();
+          assert.ok(row.y>=pinned.bottom-1 && row.y<pinned.footer-20,JSON.stringify({row,pinned,label,mode}));
+        }
+        if (mode==='list') {
+          await track.locator('[data-roster-quick-day="2032-02-02"]').focus();
+          await page.keyboard.press('End');
+          assert.equal(await page.evaluate(() => document.activeElement.dataset.rosterQuickDay),'2032-02-29');
+          await page.keyboard.press('Enter');
+          await bar.locator('[data-roster-quick-day="2032-02-29"][aria-pressed="true"]').waitFor();
+          await bar.locator('[data-roster-quick-month]').click();
+          await bar.locator('[data-roster-quick-month][aria-pressed="true"]').waitFor();
+          await page.locator('.cc-roster-days-v1397 [data-roster-iso="2032-02-01"]').first().waitFor({state:'attached'});
+        }
+      }
+      await page.locator('.cc-roster-period-label').click();
+      const picker = page.getByRole('dialog',{name:'Mês e ano',exact:true});
+      await picker.getByRole('combobox',{name:'Mês',exact:true}).selectOption('2032-03');
+      await picker.getByRole('button',{name:'Ver escala',exact:true}).click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-roster-quick-day]').length===31);
+      assert.equal(await bar.locator('[data-roster-quick-day="2032-03-31"]').count(),1);
+    } finally { await context.close(); }
+  }
+  fs.writeFileSync(path.join(out,'roster-scroll.json'),JSON.stringify(cases,null,2));
+  console.log('PASS real app pinned roster:',cases.length,'formats/viewports, anchors, horizontal swipe, keyboard, leap day and month switch');
+}
+
+async function swipeRosterDates(page,track,paint) {
+  const cdp = await page.context().newCDPSession(page);
+  const box = await track.boundingBox();
+  const snapshot = () => track.evaluate(row => ({x:row.scrollLeft,y:scrollY,month:row.previousElementSibling.getAttribute('aria-pressed')}));
+  const before = await snapshot();
+  try {
+    for (let i=0;i<=6;i++) {
+      await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[
+        {id:1,x:Math.round(box.x+box.width*(.85-i*.11)),y:Math.round(box.y+box.height/2)},
+      ]});
+      await paint();
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await paint();
+    const after = await snapshot();
+    assert.ok(after.x>before.x+40 && after.y===before.y && after.month==='true',JSON.stringify({before,after}));
+  } finally { await cdp.detach(); }
+}
+
 // Exercise real multi-touch routing in Chromium. Synthetic DOM TouchEvents
 // alone cannot detect the browser pinch taking over or an accidental double zoom.
 async function checkMobileZoom(page, width, size) {
@@ -106,9 +270,11 @@ async function checkMobileZoom(page, width, size) {
 const server=http.createServer((req,res)=>scope.respond(req,res,new URL(req.url,'http://localhost')));
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});const cases=[],errors=[];
-try{for(const theme of ['light','dark'])for(const size of [100,200])for(const width of [320,390]){
+try{
+await checkRosterScroll(browser, origin, errors);
+for(const theme of ['light','dark'])for(const size of [100,200])for(const width of [320,390]){
 const context=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,serviceWorkers:'block',timezoneId:'America/Sao_Paulo'});
-await context.route('**/*',r=>{const url=new URL(r.request().url());return url.origin!==origin?r.abort():url.pathname.startsWith('/api/')?r.fulfill({status:503,contentType:'application/json',body:'{"ok":false,"items":[],"data":[]}'}):r.continue();});
+await context.route('**/*',localOnly(origin));
 await context.addInitScript(installAimsScrollProbe);await context.addInitScript(seedScope.seed,{theme,kind:roster,amount:100,language:'pt'});await context.addInitScript(size=>localStorage.setItem('crewcheck:text-size:v1:financial-ui-qa',String(size)),size);
 // A legacy format can be restored, but the persisted zoom is a period
 // (day/month). An out-of-range number must never become a canvas transform.
@@ -151,7 +317,10 @@ assert.ok(Math.abs(activated.left-before.left)<=1,'real click must not move prep
 assert.ok(Math.abs(activated.top-before.top)<=1,'real click must not move prepared vertical pan');
 assert.equal(activated.zoom,before.zoom,'real click must preserve prepared zoom');
 console.log('AIMS activation snapshot',JSON.stringify({theme,size,width,zoomLabel,preparedBeforePointerAction,activated}));await page.locator('.cc-doc-detail').waitFor();await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);assert.match(await page.locator('.cc-doc-detail').innerText(),/QA9029/);
-const detail=await page.locator('.cc-doc-detail').boundingBox(),pinned=await page.locator('.cz-global-header').boundingBox();assert.ok(detail.y>=pinned.y+pinned.height-1,'selected details start below visible header content and safe area');assert.equal(await page.locator('.cc-doc-detail').evaluate(el=>el===document.activeElement),true);
+const detail=await page.locator('.cc-doc-detail').boundingBox(),pinned=await page.locator('.cz-global-header').boundingBox();
+const controls = await page.locator('.cc-roster-shortcuts').boundingBox();
+assert.ok(detail.y>=controls.y+controls.height-1,JSON.stringify({detail,controls,theme,size,width}));
+assert.ok(detail.y>=pinned.y+pinned.height-1,'selected details start below visible header content and safe area');assert.equal(await page.locator('.cc-doc-detail').evaluate(el=>el===document.activeElement),true);
 // Exercise late ancestor movement too: exact scroll/zoom must survive animation completion.
 const movingAncestor=width===320&&size===200&&theme==='light';
 if(movingAncestor)await page.locator('.cc-doc-viewport').evaluate(el=>el.animate([{transform:'translateY(0)'},{transform:'translateY(-20px)'}],{duration:120,fill:'forwards'}));
