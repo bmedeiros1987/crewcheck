@@ -16,7 +16,8 @@ async function gallery(browser, out, samples) {
   const logo = fs.readFileSync('client/public/icons/crewcheck-icon-v2.png').toString('base64');
   const scene = fs.readFileSync('client/src/components/roster/roster-import-scene.css', 'utf8');
   const cards = themes.map(([theme, title]) => {
-    const sample = samples.get(theme);
+    // React IDs are unique inside a document. Each case came from a new page.
+    const sample = samples.get(theme)?.replace(/(id="|url\(#)([a-zA-Z0-9_-]+)/g, '$1'+theme+'-$2');
     assert.ok(sample && !/https?:|data:|<script|@example|900001|QA-A/i.test(sample.replaceAll('http://www.w3.org/2000/svg','')));
     return '<article><div class="slot">' + sample.replace(/src="[^"]+"/, 'src="data:image/png;base64,' + logo + '"') +
       '</div><h2>' + title + '</h2></article>';
@@ -71,29 +72,48 @@ find('night').onclick=()=>{
 </script></body></html>`;
   const name = path.join(out, 'CrewCheck-Janelas.html');
   fs.writeFileSync(name, html);
-  const page = await browser.newPage({viewport:{width:1440,height:650},deviceScaleFactor:0.65,serviceWorkers:'block'});
+  // This page contains only the five isolated windows. Do not record /app.
+  const galleryContext = await browser.newContext({
+    viewport:{width:1440,height:650},serviceWorkers:'block',
+    recordVideo:{dir:out,size:{width:1440,height:650}}
+  });
+  const page = await galleryContext.newPage();
+  const video = page.video();
   try {
     await page.route('**/*', route => route.abort());
     await page.setContent(html);
     await page.evaluate(() => Promise.all([...document.images].map(i => i.decode())));
     assert.equal(await page.locator('.cc-cabin').count(),5);
+    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('svg [id]')].every(el=>document.getElementById(el.id)===el)),true);
     for(const [mode, button] of [['import','read'],['startup','open']]) {
-      await page.locator('#'+button).click();
+      await page.locator('#'+button).evaluate(el=>el.click());
       assert.equal(await page.locator('[data-scene="'+mode+'"]').count(),5);
       await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.animationName==='cc-window-lift').map(a=>a.finished)));
       await page.screenshot({path:path.join(out,'CrewCheck-'+mode+'.png'),fullPage:true,scale:'css'});
-      // A small contact sheet in the synthetic CI record is also readable without the ZIP.
+      // This timing is strictly for the synthetic recording.
       if(mode==='import') {
-        const sheet = await page.screenshot({type:'jpeg',quality:55,fullPage:true});
+        const motion = await page.evaluate(()=>document.getAnimations().map(a=>a.animationName));
+        for (const name of ['cc-distant-gold','cc-first-light','cc-prism','cc-high-cloud','cc-low-cloud']) {
+          assert.ok(motion.includes(name),'missing '+name);
+        }
+        const sheet = await page.screenshot({type:'jpeg',quality:50});
         console.log('Cabin proof (JPEG): '+sheet.toString('base64'));
+        await page.waitForTimeout(2400);
+        await page.locator('#night').evaluate(el=>el.click());
+        await page.locator('#again').evaluate(el=>el.click());
+        await page.waitForTimeout(2300);
+      } else {
+        await page.waitForTimeout(1200);
       }
-      await page.locator('#night').click();
     }
     await page.emulateMedia({reducedMotion:'reduce'});
-    await page.locator('#again').click();
+    await page.locator('#again').evaluate(el=>el.click());
     assert.equal(await page.evaluate(()=>document.getAnimations().length),0);
     console.log('PASS offline gallery: five real windows, import, startup, dark, replay, reduced motion');
-  } finally { await page.close(); }
+  } finally { await galleryContext.close(); }
+  await video.saveAs(path.join(out,'CrewCheck-Janelas.webm'));
+  await video.delete();
+  assert.ok(fs.statSync(path.join(out,'CrewCheck-Janelas.webm')).size>10000);
 }
 
 module.exports = {themes,gallery};

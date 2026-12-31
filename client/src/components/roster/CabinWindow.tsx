@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import './roster-import-scene.css';
 
 // Decoration only. No roster date, provider, account, holiday/pay rules or storage.
@@ -21,13 +21,39 @@ function cabinLight(now: Date) {
   return offset >= -50 && offset <= -47 ? 'carnival' : 'day';
 }
 
+// The grain is static. Only the two small composited cloud banks translate.
+// No per-frame noise generation, canvas loop, animated blur or remote images.
 function CloudBank({ near = false }: { near?: boolean }) {
+  const id = 'cc-haze-' + useId().replace(/:/g, '');
   return <svg viewBox="0 0 360 110" preserveAspectRatio="none" className={near ? 'cc-cloud-front' : 'cc-cloud-back'}>
-    <path fill="var(--cloud-edge)" d={near
-      ? 'M0 38 Q20 32 42 40 T83 43 Q99 46 111 57 C122 49 143 55 149 63 Q160 60 191 68 L215 63 Q243 58 249 45 C258 34 272 40 278 35 Q293 27 315 40 L360 22 V120 H0Z'
-      : 'M0 32 Q21 35 44 27 Q66 23 85 33 T122 34 Q142 32 149 40 Q183 52 204 38 C220 37 223 30 237 31 Q264 15 284 27 T324 28 L360 22 V120 H0Z'}/>
-    <path fill="var(--cloud-body)" d="M0 53 C25 43 69 68 102 55 Q127 55 151 69 L193 72 Q211 58 240 61 Q269 41 305 49 L360 33 V120 H0Z"/>
-    <path fill="var(--cloud-fall)" d="M0 60 Q54 60 79 75 T160 88 Q181 78 216 83 Q246 62 275 73 T360 50 V120 H0Z"/>
+    <defs>
+      <linearGradient id={id + 'light'} x1="0" x2=".08" y1="0" y2="1">
+        <stop stopColor="var(--cloud-edge)"/>
+        <stop offset=".18" stopColor="var(--cloud-body)"/>
+        <stop offset="1" stopColor="var(--cloud-fall)"/>
+      </linearGradient>
+      <radialGradient id={id + 'crown'} cx=".65" cy=".18" r=".73">
+        <stop stopColor="var(--cloud-edge)" stopOpacity=".94"/>
+        <stop offset=".45" stopColor="var(--cloud-body)" stopOpacity=".64"/>
+        <stop offset="1" stopColor="var(--cloud-fall)" stopOpacity="0"/>
+      </radialGradient>
+      <filter id={id + 'edge'} x="-5%" y="-15%" width="110%" height="125%" colorInterpolationFilters="sRGB">
+        <feTurbulence type="fractalNoise" baseFrequency=".047 .082" numOctaves="3" seed={near ? 7 : 15} result="grain"/>
+        <feDisplacementMap in="SourceGraphic" in2="grain" scale={near ? 26 : 17} xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
+    </defs>
+    <g filter={'url(#' + id + 'edge)'}>
+      <path fill={'url(#' + id + 'light)'} d={near
+        ? 'M0 37 Q22 28 45 45 Q66 31 84 45 Q103 42 115 58 C151 43 177 84 206 62 Q236 45 245 47 Q274 31 295 42 Q319 24 360 29 V130 H0Z'
+        : 'M0 32 Q21 35 44 27 Q66 23 85 33 T122 34 Q142 32 149 40 Q183 52 204 38 C220 37 223 30 237 31 Q264 15 284 27 T324 28 L360 22 V130 H0Z'}/>
+      <g fill={'url(#' + id + 'crown)'}>
+        <ellipse cx="65" cy="59" rx="48" ry="25"/><ellipse cx="24" cy="54" rx="41" ry="29"/>
+        <ellipse cx="130" cy="75" rx="40" ry="22"/><ellipse cx="117" cy="60" rx="18" ry="11"/>
+        <ellipse cx="224" cy="60" rx="29" ry="12"/><ellipse cx="269" cy="61" rx="39" ry="29"/>
+        <ellipse cx="301" cy="42" rx="23" ry="13"/><ellipse cx="332" cy="52" rx="30" ry="26"/>
+        <ellipse cx="192" cy="91" rx="69" ry="19"/>
+      </g>
+    </g>
   </svg>;
 }
 

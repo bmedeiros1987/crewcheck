@@ -63,9 +63,10 @@
 }
 .cc-horizon, .cc-reflections, .cc-sunlight { position: absolute; inset: 0; overflow: hidden; }
 .cc-sunlight {
-  background: radial-gradient(ellipse at 77% 65%,var(--light) 0%,transparent 31%),
-    linear-gradient(170deg,transparent 54%,#fff4 55%,transparent 56%);
-  opacity: .79;
+  background: radial-gradient(ellipse 13% 2% at 83% 63%,var(--light),transparent),
+    radial-gradient(ellipse 55% 24% at 83% 65%,var(--light),transparent),
+    linear-gradient(176deg,transparent 55%,#fff1 59%,#fffb 65%,transparent 69%);
+  opacity: .85;
 }
 .cc-reflections {
   background: radial-gradient(ellipse 22% 65% at 101% 45%, var(--tint), transparent),
@@ -91,10 +92,14 @@
   mask-image: radial-gradient(circle,transparent 12%,#000a 23%,#000 41%,transparent 62%);
   opacity: .84;
 }
+.cc-cabin .cc-salute::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(closest-side, #fffbd6bb, transparent 80%);
+}
 .cc-cabin .cc-salute.small { top: 19%; left: 65%; width: 22%; opacity: .7; }
 .cc-cabin .cc-horizon svg {
   position: absolute; left: -21%; width: 148%; height: 44%; bottom: 2%;
-  filter: none; animation: none; transform: none; opacity: .75; overflow: visible;
+  filter: none; animation: none; transform: none; opacity: .76; overflow: visible;
 }
 .cc-cabin .cc-horizon .cc-cloud-front { bottom: -4%; width: 158%; left: -32%; opacity: 1; }
 .cc-cabin .cc-window-mark { position: relative; display: grid; place-items: center; }
@@ -149,8 +154,8 @@ body:has(> .cc-import-confirm-overlay) .cz-app .cz-busy { visibility: hidden; }
   .cc-cabin[data-scene="import"] .cc-cloud-back { animation: cc-high-cloud 14s ease-in-out infinite alternate; }
   .cc-cabin[data-scene="import"] .cc-cloud-front { animation: cc-low-cloud 9s ease-in-out infinite alternate; }
   .cc-cabin[data-scene="import"] .cc-reflections { animation: cc-sky-light 6s ease-in-out infinite alternate; }
-  .cc-cabin[data-light="easter"] .cc-reflections { animation-duration: 8s; }
-  .cc-cabin[data-light="carnival"] .cc-reflections { animation-duration: 4.8s; }
+  .cc-cabin[data-scene="import"][data-light="easter"] .cc-sunlight { animation: cc-first-light 7s ease-in-out infinite alternate; }
+  .cc-cabin[data-scene="import"][data-light="carnival"] .cc-reflections { animation: cc-prism 5s ease-in-out infinite alternate; }
   .cc-cabin[data-scene="import"] .cc-salute { animation: cc-distant-gold 3.6s ease-in-out infinite alternate; }
   .cc-cabin[data-scene="import"] .cc-salute.small { animation-delay: -2.3s; }
   .cc-cabin[data-scene="import"] .cc-winter-stars { animation: cc-sky-light 4s ease-in-out infinite alternate; }
@@ -160,3 +165,5 @@ body:has(> .cc-import-confirm-overlay) .cz-app .cz-busy { visibility: hidden; }
 @keyframes cc-low-cloud { from { transform: translateX(-12%); } to { transform: translateX(17%); } }
 @keyframes cc-sky-light { from { opacity: .42; } to { opacity: .86; } }
 @keyframes cc-distant-gold { from { opacity: .32; transform: scale(.76); } to { opacity: .93; transform: scale(1.02); } }
+@keyframes cc-first-light { from { opacity: .64; transform: translateY(1%); } to { opacity: 1; transform: translateY(-3%); } }
+@keyframes cc-prism { from { opacity: .48; transform: scale(1.02); } to { opacity: .86; transform: scale(1.18); } }
