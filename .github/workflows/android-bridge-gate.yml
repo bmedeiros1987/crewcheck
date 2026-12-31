@@ -49,8 +49,12 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n bridgeqa -k 'system-images;android-34;google_apis;x86_64' --force
           nohup "$ANDROID_HOME/emulator/emulator" -avd bridgeqa -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 5
+          kill -0 $!
           timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
           adb shell input keyevent 82
       - name: Real WebView with synthetic pages and objects
@@ -60,11 +64,11 @@ jobs:
           runner="$(adb shell pm list instrumentation | tr -d '\r' | sed -n "s/^instrumentation:\(.*\) (target=$BRIDGE_QA_PACKAGE)$/\1/p")"
           test -n "$runner"
           adb shell dumpsys webviewupdate | grep -i 'current webview' || true
-          adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
+          timeout 600 adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
           cat "$RUNNER_TEMP/bridge-gate.txt"
           grep -q '^OK (5 tests)' "$RUNNER_TEMP/bridge-gate.txt"
       - name: Diagnostics
         if: failure()
         run: |
           tail -40 "$RUNNER_TEMP/emulator.log" || true
-          adb logcat -d -t 400 || true
+          timeout 20 adb logcat -d -t 400 || true
