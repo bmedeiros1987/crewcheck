@@ -26,21 +26,27 @@ export async function loadOwnedPlatformRoster(req, expectedEmail, occurrence, ca
   const email = safeEmail(token?.email);
   if (token?.aud === 'crewcheck-visitor' || token?.role === 'visitor')
     throw Object.assign(new Error('Sessão de visitante não autoriza publicação pessoal.'), { status:403, code:'ROSTER_OWNER_MISMATCH' });
-  if (!email || email !== safeEmail(expectedEmail))
+  if (!hasMainSessionClaims(token) || !email || email !== safeEmail(expectedEmail))
     throw Object.assign(new Error('Sessão não confirmada.'), { status:401, code:'AUTH_REQUIRED' });
   const db = await pool();
   if (!db) throw Object.assign(new Error('Publicação indisponível.'), { status:503, code:'DATABASE_OFFLINE' });
+  // Bind the roster and the verified session generation to the same read.
+  // The legacy dispatch guard may have admitted the request before account replacement.
   if (occurrence !== undefined) {
-    const result = await db.query('SELECT id,owner_email,roster_key,roster,updated_at,active FROM crewcheck_platform_rosters WHERE owner_email=$1 ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 73', [email]);
+    const result = await db.query('SELECT r.id,r.owner_email,r.roster_key,r.roster,r.updated_at,r.active,p.email AS session_email,p.public_id AS session_public_id FROM crewcheck_platform_rosters r JOIN crewcheck_platform_profiles p ON p.email=r.owner_email WHERE r.owner_email=$1 AND p.public_id=$2 ORDER BY r.updated_at DESC,r.created_at DESC,r.id DESC LIMIT 73', [email,token.sub]);
     if (result.rows.some(row => safeEmail(row.owner_email) !== email))
       throw Object.assign(new Error('Publicação de outra conta.'), { status:403, code:'ROSTER_OWNER_MISMATCH' });
+    if (result.rows.some(row => !matchesSessionProfile(token, {email:row.session_email,public_id:row.session_public_id})))
+      throw Object.assign(new Error('Sessão não confirmada.'), { status:401, code:'AUTH_REQUIRED' });
     return resolveOwnedGatePublication(result.rows, email, occurrence, canonical);
   }
-  const result = await db.query('SELECT id,owner_email,roster,updated_at FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1', [email]);
+  const result = await db.query('SELECT r.id,r.owner_email,r.roster,r.updated_at,p.email AS session_email,p.public_id AS session_public_id FROM crewcheck_platform_rosters r JOIN crewcheck_platform_profiles p ON p.email=r.owner_email WHERE r.owner_email=$1 AND p.public_id=$2 AND r.active=TRUE ORDER BY r.updated_at DESC,r.created_at DESC,r.id DESC LIMIT 1', [email,token.sub]);
   const row = result.rows[0];
   if (!row) return null;
   if (safeEmail(row.owner_email) !== email)
     throw Object.assign(new Error('Publicação de outra conta.'), { status:403, code:'ROSTER_OWNER_MISMATCH' });
+  if (!matchesSessionProfile(token, {email:row.session_email,public_id:row.session_public_id}))
+    throw Object.assign(new Error('Sessão não confirmada.'), { status:401, code:'AUTH_REQUIRED' });
   if (row.id === null || row.id === undefined || !Number.isFinite(Date.parse(String(row.updated_at || '')))) return null;
   let roster = row.roster;
   if (typeof roster === 'string') { try { roster = JSON.parse(roster); } catch { return null; } }
@@ -667,11 +673,21 @@ function hotelKey(value) {
 function sanitizeRoster(roster) {
   const clone = JSON.parse(JSON.stringify(roster || {}));
   clone.rawText = '';
-  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => ({
-    ...day,
-    rawText: '',
-    legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [],
-  })) : [];
+  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => {
+    const sanitized = { ...day, rawText: '', legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [] };
+    // Keep the canonical and legacy sanitizers equivalent. A spacer marker
+    // survives only if the source agrees; absent/invalid markers stay absent.
+    delete sanitized.continuityPlaceholder;
+    if (((day?.continuityPlaceholder === true && !String(day?.rawText || '').trim())
+      || day?.rawText === 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.')
+      && day.type === 'OTHER' && !day.pairingCode && Array.isArray(day.legs) && !day.legs.length
+      && !day.dutyReport && !day.dutyDebrief && !day.hotel && !day.publishedRestWindow
+      && !day.freeDayStartEvidence && !day.publishedWithoutClock
+      && (day.dutyHours == null || day.dutyHours === 0) && (day.flyingHours == null || day.flyingHours === 0) && !day.isNextDay) {
+      sanitized.continuityPlaceholder = true;
+    }
+    return sanitized;
+  }) : [];
   return clone;
 }
 
@@ -1584,6 +1600,17 @@ function rosterSummary(row) {
   };
 }
 
+async function activeRosterForSession(context) {
+  // The roster and the admitted generation must be read in one snapshot.
+  // LEFT JOIN distinguishes a valid, empty account from a revoked generation.
+  const result = await context.db.query('SELECT r.*,p.email AS session_email,p.public_id AS session_public_id FROM crewcheck_platform_profiles p LEFT JOIN crewcheck_platform_rosters r ON r.owner_email=p.email AND r.active=TRUE WHERE p.email=$1 AND p.public_id=$2 ORDER BY r.updated_at DESC,r.created_at DESC,r.id DESC LIMIT 1', [context.identity.email, context.profile.public_id]);
+  const snapshot = result.rows[0];
+  if (!snapshot || safeEmail(snapshot.session_email) !== context.identity.email || snapshot.session_public_id !== context.profile.public_id
+      || (context.identity.token && !matchesSessionProfile(context.identity.token, { email:snapshot.session_email, public_id:snapshot.session_public_id }))) throw revokedPlatformSession();
+  const {session_email,session_public_id,...row} = snapshot;
+  return row.id == null ? null : row;
+}
+
 async function saveRosterMysql(context, { id, key, roster, compliance, gym, sourceName, fingerprint, stays }) {
   const client = await context.db.connect();
   try {
@@ -1687,8 +1714,13 @@ async function handleRosterSync(req, res) {
 async function handleRosterActive(req, res) {
   const context = await requireMain(req, res);
   if (!context) return;
-  const result = await context.db.query('SELECT id,roster_key,roster,compliance,gym,source_name,updated_at FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
-  return sendJson(res, 200, { ok: true, roster: result.rows[0] || null, databasePrimary: true });
+  const row = await activeRosterForSession(context);
+  return sendJson(res, 200, {
+    ok: true,
+    roster: rosterSummary(row),
+    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,
+    databasePrimary: true,
+  });
 }
 
 
@@ -2394,8 +2426,7 @@ async function handleLegacyDatabase(req, res, url) {
     return sendJson(res, 200, { ok: true, rosters: result.rows.map(rosterSummary) });
   }
   if (url.pathname === '/api/rosters/active') {
-    const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
-    const row = result.rows[0] || null;
+    const row = await activeRosterForSession(context);
     return sendJson(res, 200, { ok: true, roster: rosterSummary(row), data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null });
   }
   const activate = url.pathname.match(/^\/api\/rosters\/([^/]+)\/activate$/);
@@ -2433,41 +2464,44 @@ async function handleAccountDeletion(req, res) {
   const context = await requireMain(req, res, body);
   if (!context) return;
   if (normalizeText(body.confirmation, 30).toUpperCase() !== 'EXCLUIR') return sendJson(res, 400, { ok: false, message: 'Digite EXCLUIR para confirmar a remoção permanente.' });
-  const subscriptionResult = await context.db.query('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
-  const subscription = subscriptionResult.rows[0] || null;
+  let subscription = null;
   let externalCancellation = null;
-  if (subscription?.provider === 'asaas' && subscription.provider_ref) {
-    const alreadyInactive = ['canceled', 'expired', 'refunded'].includes(subscription.status);
-    if (alreadyInactive) {
-      externalCancellation = true;
-    } else {
-      try {
-        await asaasRequest(`/subscriptions/${encodeURIComponent(subscription.provider_ref)}`, { method: 'DELETE' });
-        externalCancellation = true;
-      } catch (error) {
-        if (error?.providerStatus === 404) {
-          externalCancellation = true;
-        } else {
-          console.error('[CrewCheck] Falha ao cancelar a assinatura Asaas antes da exclusão:', error?.message || error);
-          return sendJson(res, error?.status === 503 ? 503 : 502, {
-            ok: false,
-            deleted: false,
-            retryable: true,
-            code: 'ASAAS_CANCELLATION_REQUIRED',
-            message: 'Não foi possível confirmar o cancelamento da cobrança no Asaas. Nenhum dado foi excluído; tente novamente em alguns minutos.',
-          });
-        }
-      }
-    }
-  }
   const client = await context.db.connect();
+  let discard = false;
   try {
     await client.query('BEGIN');
-    // Same first lock as financial append: erasure cannot race new history.
+    // Same first lock as financial append and credential mutation. Acquire it
+    // before reading the subscription: an admitted stale token must never
+    // cancel the subscription of a replacement account with the same email.
     const lockedProfile = await client.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);
     if (!lockedProfile.rows[0] || lockedProfile.rows[0].public_id !== context.profile.public_id
         || (context.identity.token && !matchesSessionProfile(context.identity.token, lockedProfile.rows[0]))) {
       throw revokedPlatformSession();
+    }
+    const subscriptionResult = await client.query('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
+    subscription = subscriptionResult.rows[0] || null;
+    if (subscription?.provider === 'asaas' && subscription.provider_ref) {
+      const alreadyInactive = ['canceled', 'expired', 'refunded'].includes(subscription.status);
+      if (alreadyInactive) {
+        externalCancellation = true;
+      } else {
+        try {
+          // External cancellation cannot be separated from this generation
+          // lock without reopening a check/dispatch race. Limit the provider
+          // wait; cancellation is idempotent (404 means already absent).
+          await asaasRequest(`/subscriptions/${encodeURIComponent(subscription.provider_ref)}`, { method: 'DELETE', signal: AbortSignal.timeout(12_000) });
+          externalCancellation = true;
+        } catch (error) {
+          if (error?.providerStatus === 404) {
+            externalCancellation = true;
+          } else {
+            console.error('[CrewCheck] Falha ao cancelar a assinatura Asaas antes da exclusão:', error?.message || error);
+            throw Object.assign(new Error('Cancelamento de cobrança não confirmado.'), {
+              status: error?.status === 503 ? 503 : 502, code: 'ASAAS_CANCELLATION_REQUIRED',
+            });
+          }
+        }
+      }
     }
     await eraseWhatsAppAccountState(context.identity.email, {client});
     const visitorRows = await client.query('SELECT id FROM crewcheck_platform_visitors WHERE owner_email=$1 OR email=$1', [context.identity.email]);
@@ -2521,10 +2555,15 @@ async function handleAccountDeletion(req, res) {
     }
     await client.query('COMMIT');
   } catch (error) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); }
+    catch { discard = true; client.discard?.(); }
+    if (error?.code === 'ASAAS_CANCELLATION_REQUIRED') return sendJson(res, error.status, {
+      ok: false, deleted: false, retryable: true, code: error.code,
+      message: 'Não foi possível confirmar o cancelamento da cobrança no Asaas. Nenhum dado foi excluído; tente novamente em alguns minutos.',
+    });
     throw error;
   } finally {
-    client.release();
+    if (!discard) client.release();
   }
   const secure = env('NODE_ENV').toLowerCase() === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `crewcheck_auth_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);

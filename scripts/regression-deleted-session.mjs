@@ -28,10 +28,36 @@ const compiled = await build({
 const A = 'synthetic-a@fixture.invalid', B = 'synthetic-b@fixture.invalid';
 const profiles = new Map([[B, {email: B, public_id: 'CC-TEST-BBBB', display_name: 'B', plan: 'free'}]]);
 let fail = false; let profileReads=0; const writes = [];
+// A query is a single DB snapshot. Simulate a replacement committed just
+// after the first profile-containing SELECT, before separate reads could run.
+let swapOnProfileRead = null;
+const accountsByEmail = new Map();
+const functionsByEmail = new Map();
+function swapAfterRead(email) {
+  if (!swapOnProfileRead || swapOnProfileRead.email !== email) return;
+  profiles.set(email, swapOnProfileRead.profile);
+  accountsByEmail.set(email, swapOnProfileRead.account);
+  functionsByEmail.set(email, swapOnProfileRead.rank);
+  swapOnProfileRead = null;
+}
+let rankTableMissing = false;
+let failJoinedSelect = false;
+let meReads = 0;
 const fixtureDb = { query: async (sql, values = []) => {
   if (fail) throw Object.assign(new Error('synthetic unavailable'), {code:'ER_CONNECTION_LOST'});
-  if (sql.startsWith('SELECT * FROM crewcheck_platform_profiles')) { profileReads++; return [[profiles.get(values[0])].filter(Boolean)]; }
-  if (sql.startsWith('SELECT must_change_password FROM crewcheck_platform_accounts')) return [[{must_change_password: 0}]];
+  if (sql.startsWith('SELECT * FROM crewcheck_platform_profiles')) { profileReads++; const profile=profiles.get(values[0]); swapAfterRead(values[0]); return [[profile].filter(Boolean)]; }
+  if (sql.startsWith('SELECT must_change_password FROM crewcheck_platform_accounts')) return [[accountsByEmail.get(values[0]) || {must_change_password: 0}]];
+  if (sql.includes('SELECT crew_function FROM crewcheck_platform_profile_functions')) return [[{crew_function:functionsByEmail.get(values[0])}]];
+  if (sql.includes('FROM crewcheck_platform_profiles p') && sql.includes('LEFT JOIN crewcheck_platform_accounts a')) {
+    meReads++;
+    if (failJoinedSelect) throw Object.assign(new Error('synthetic joined query outage'),{code:'ER_CONNECTION_LOST'});
+    const includesRank=sql.includes('LEFT JOIN crewcheck_platform_profile_functions f');
+    if(includesRank && rankTableMissing) throw Object.assign(new Error('synthetic optional table missing'),{code:'ER_NO_SUCH_TABLE'});
+    const p=profiles.get(values[0]);
+    const row=p ? {...p, session_must_change_password:accountsByEmail.get(values[0])?.must_change_password ?? null, session_crew_function:includesRank ? functionsByEmail.get(values[0]) ?? null : null}:null;
+    swapAfterRead(values[0]);
+    return [[row].filter(Boolean)];
+  }
   if (sql.includes('crewcheck_platform_profile_functions')) return [[]];
   if (sql.includes('INSERT INTO crewcheck_platform_profiles')) {
     writes.push(values[0]); profiles.set(values[0], { email: values[0], public_id: values[1], display_name: values[2], plan:'free' }); return [{affectedRows:1}];
@@ -79,6 +105,48 @@ fail=true;
 assert.equal((await run(validB)).status,503,'database query outage is not a revoked session');
 assert.equal((await run(validB,'identity')).status,503,'identity query outage is not a revoked session');
 assert.equal((await run(activeAdmin,'admin')).status,503,'admin query outage is not a revoked session');
+// A request admitted before deletion may finish using the old coherent
+// statement snapshot, or reject; it must never mix it with the replacement.
+// No real usernames, flight data or DB access.
+{
+  fail=false;
+  const email='synthetic-me-race@fixture.invalid';
+  const old={email,public_id:'GEN-ME-OLD',display_name:'Old',plan:'free'};
+  const replacement={email,public_id:'GEN-ME-NEW',display_name:'Replacement',plan:'premium'};
+  profiles.set(email, old);
+  accountsByEmail.set(email,{must_change_password:0});
+  functionsByEmail.set(email,'Comissário(a) de voo');
+  const token=issueJwt({id:old.public_id,email,name:'Old'});
+  swapOnProfileRead={email,profile:replacement,account:{must_change_password:1},rank:'Chefe de cabine'};
+  const mixed=await run(token);
+  if(mixed.status===200){
+    assert.equal(mixed.body.user.id,old.public_id);
+    assert.equal(mixed.body.user.mustChangePassword,false,'old token must not see replacement credential status');
+    assert.equal(mixed.body.user.rank,'Comissário(a) de voo','old token must not see replacement rank');
+  } else assert.equal(mixed.status,401);
+  assert.equal((await run(token)).status,401);
+  const fresh=issueJwt({id:replacement.public_id,email,name:'Replacement'});
+  const before=meReads;
+  const current=await run(fresh);
+  assert.equal(current.status,200);
+  assert.equal(current.body.user.id,replacement.public_id);
+  assert.equal(current.body.user.mustChangePassword,true);
+  assert.equal(current.body.user.rank,'Chefe de cabine');
+  assert.equal(meReads-before,1,'one snapshot for the normal profile/account/rank read');
+  rankTableMissing=true;
+  const noRank=await run(fresh);
+  assert.equal(noRank.status,200);
+  assert.equal(noRank.body.user.rank,null);
+  assert.equal(noRank.body.user.mustChangePassword,true);
+  assert.equal((await run(token)).status,401,'fallback still checks exact generation');
+  rankTableMissing=false;
+  failJoinedSelect=true;
+  assert.equal((await run(fresh)).status,503,'joined query outage is recoverable');
+  failJoinedSelect=false;
+  const b=await run(validB,'me',true);
+  assert.equal(b.status,200);
+  assert.equal(b.body.user.id,'CC-TEST-BBBB');
+}
 console.log('PASS deleted session regression: three real gates, bearer/cookie, profile absence/replacement, unbound token, legitimate account construction, B isolation and outage; no real account.');
 
 // Use the actual dispatcher gate, not a mock of the authorization decision.

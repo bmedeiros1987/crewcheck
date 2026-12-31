@@ -32,8 +32,9 @@ if (!source.includes(marker)) {
 // Os dois endpoints de leitura precisam expor a mesma identidade estável e o mesmo snapshot.
 {
   const block = functionBlock(source, 'async function handleRosterActive(', '\nasync function handleStays(');
-  const canonicalHandler = `async function handleRosterActive(req, res) {\n  const context = await requireMain(req, res);\n  if (!context) return;\n  const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1', [context.identity.email]);\n  const row = result.rows[0] || null;\n  return sendJson(res, 200, {\n    ok: true,\n    roster: rosterSummary(row),\n    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,\n    databasePrimary: true,\n  });\n}\n`;
-  if (!block.value.includes('roster: rosterSummary(row)') || !block.value.includes('data: row ?')) {
+  const canonicalHandler = `async function handleRosterActive(req, res) {\n  const context = await requireMain(req, res);\n  if (!context) return;\n  const row = await activeRosterForSession(context);\n  return sendJson(res, 200, {\n    ok: true,\n    roster: rosterSummary(row),\n    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,\n    databasePrimary: true,\n  });\n}\n`;
+  if (!source.includes('async function activeRosterForSession(context)')) throw new Error('[p0-active-roster-server] fence de geração da escala ativa ausente.');
+  if (!block.value.includes('await activeRosterForSession(context)') || !block.value.includes('roster: rosterSummary(row)') || !block.value.includes('data: row ?')) {
     source = `${source.slice(0, block.start)}${canonicalHandler}${source.slice(block.end)}`;
   }
 }

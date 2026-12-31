@@ -14,15 +14,14 @@ for(const silent of [false,true]){const value=await locationFixture(locationSour
 if(locationSource.includes('normalizeConciergeLocationV14335'))assert.equal((await locationFixture(locationSource,{valid:false})).saved.length,0);
 assert.doesNotMatch(locationSource,/data\.linked\[email\]/);
 const linkSource=extract('telegramTryBindFromWebhook');
-if(source.includes('callMeBotOnboardingVersion: 2')) {
-  assert.match(linkSource,/data\.linked\[email\]\.username/);
-  for(const username of ['fixture_user','']) {
-    const sent=[],data={pending:{cc_SYNTHETIC:{email:'fixture@example.invalid'}},linked:{}};
-    const deps={telegramLinksRead:()=>data,conciergeDbGet:async()=>null,sendTelegramMessage:async(...args)=>sent.push(args),telegramLinksWrite:()=>{},conciergeDbPut:async()=>{},conciergeDbDelete:async()=>{},conciergeMergeChatSnapshot:async()=>{},conciergeSaveSnapshotAsync:async()=>{},normalizeTelegramUsername:value=>value,DEFAULT_CONCIERGE_NAME:'Synthetic',conciergeKeyboard:{},callMeBotAuthorizationKeyboard:()=>({fixture:true})};
-    const fn=new Function(...Object.keys(deps),`${linkSource};return telegramTryBindFromWebhook;`)(...Object.values(deps));
-    assert.equal(await fn({chat:{id:'synthetic_chat'},from:{username}},'/start cc_SYNTHETIC'),true);
-    assert.equal(sent.filter(args=>String(args[1]).includes('CallMeBot')).length,username?1:0);
-  }
+for(const [kind,expected] of [['private',1],['group',0],['mismatch',0],['bot',0],['stale',1]]) {
+ const calls=[], forbidden=()=>{throw Error('LEGACY_IO_FORBIDDEN');};
+ const deps={createOwnerGenerationFence:()=>({}),createTelegramOwnerBinding:()=>({bindPending:async(...args)=>{calls.push(args);if(kind==='stale')throw Error('OLD_PENDING');}}),
+  telegramLinksRead:forbidden,telegramLinksWrite:forbidden,conciergeDbGet:forbidden,conciergeDbPut:forbidden,conciergeMergeChatSnapshot:forbidden,sendTelegramMessage:forbidden};
+ const fn=new Function(...Object.keys(deps),`${linkSource};return telegramTryBindFromWebhook;`)(...Object.values(deps));
+ assert.equal(await fn({chat:{id:'42',type:kind==='group'?'group':'private'},from:{id:kind==='mismatch'?'43':'42',username:'fixture_user',is_bot:kind==='bot'}},'/start cc_SYNTHETIC_GENERATION_BOUND'),true);
+ assert.equal(calls.length,expected,kind);
+ if(expected)assert.deepEqual(calls[0],['cc_SYNTHETIC_GENERATION_BOUND','42','fixture_user']);
 }
-console.log('PASS actual Telegram location and link handlers: linked valid/silent/invalid locations, no misplaced invitation, new-link username-bound invitation; mock persistence/messages only, zero network.');
+console.log('PASS actual Telegram location and link handlers: linked valid/silent/invalid locations; strict private link delegation, no legacy cache/migration or outbound transport.');
 export {locationFixture};

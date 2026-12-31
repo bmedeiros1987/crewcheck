@@ -1,4 +1,5 @@
 import type { CrewRoster, FlightLeg, RosterDay } from './pdfParser';
+import { isReconciledRosterWindow } from './rosterImportOrder';
 import { baseRelation, completeContinuityDays } from './rosterContinuity';
 import { BRASILIA_OFFSET_MINUTES, clockEvidence, clockShift, clockSource, sameClock, sourceWallInstant, withRosterClockBasis, type ClockPoint, type ClockReading, type ClockSide } from './rosterClockBasis';
 
@@ -504,6 +505,9 @@ function dayDateTime(day: RosterDay, fallbackMonth: number, fallbackYear: number
 }
 
 function filterDaysByPublishedRange(days: RosterDay[], roster: CrewRoster, fallbackMonth: number, fallbackYear: number): RosterDay[] {
+  // The already reconciled dates have independent source publications. Applying
+  // only the active report's range here drops valid earlier/later dates.
+  if (isReconciledRosterWindow(roster)) return days;
   const range = inferPublishedRangeFromRawText(roster.rawText);
   if (!range) return days;
 
@@ -617,7 +621,7 @@ export function normalizeRosterDays(roster: CrewRoster): CrewRoster {
 
     const activityKey = day.legs?.length
       ? `${date}|VOO|${day.dutyReport || ''}|${day.legs[0]?.flightNumber || day.pairingCode || ''}`
-      : `${date}|${day.type || day.pairingCode || 'OTHER'}|${day.dutyReport || ''}|${day.dutyDebrief || ''}`;
+      : `${date}|${day.type || day.pairingCode || 'OTHER'}|${day.pairingCode === 'DH' ? 'DH|' : ''}${day.dutyReport || ''}|${day.dutyDebrief || ''}`;
     const current = byActivity.get(activityKey);
     if (!current) {
       const seen = new Set<string>();

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { createRequire } from 'node:module';
-import { currentSessionProfile } from '../server/v139/common.mjs';
+import { currentSessionAccountView } from '../server/v139/common.mjs';
 const require = createRequire(import.meta.url);
 const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 export const syntheticUser = { id: 'auth-contract', email: 'auth@example.invalid', name: 'SYNTHETIC AUTH' };
@@ -34,5 +34,5 @@ export function realServerMe(dependencies) {
   const ast=ts.createSourceFile('auth.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='me');
   if(!fn)throw new Error('Real server me handler missing');
-  const context={currentSessionProfile,...dependencies};vm.runInNewContext(fn.getText(ast)+';globalThis.handler=me;',context);return context.handler;
+  const context={currentSessionAccountView,...dependencies};vm.runInNewContext(fn.getText(ast)+';globalThis.handler=me;',context);return context.handler;
 }

@@ -19,7 +19,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch({ args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, args: ['--no-sandbox'] });
 
 async function open(width, height, theme) {
   let saved = null;
@@ -54,7 +54,7 @@ async function open(width, height, theme) {
 const go = async (page, view) => { await page.evaluate(view => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: view })), view); await page.locator(`.cz-app[data-view="${view}"]`).waitFor(); };
 
 try {
-  await Promise.all([[390, 844, 'light'], [1280, 860, 'light'], [320, 700, 'dark']].map(async ([width, height, theme]) => {
+  await Promise.all([[320,740,'light'],[320,740,'dark'],[390,844,'light'],[390,844,'dark'],[430,900,'light'],[430,900,'dark'],[1280,860,'light']].map(async ([width, height, theme]) => {
     const { page, errors } = await open(width, height, theme), label = `${width}/${theme}: `;
     const days = () => page.locator('.cc-roster-day-v1397').evaluateAll(list => list.map(day => day.dataset.rosterIso));
     const footer = page.locator('.cz-bottom-nav button').nth(1), count = page.locator('.cc-roster-period-count');
@@ -65,8 +65,37 @@ try {
     assert.equal(await today.innerText(), '24', label + 'botão só com o calendário de hoje');
     await today.click(); await count.filter({ hasText: 'em 24/12/2026' }).waitFor();
     assert.deepEqual(await days(), [TODAY], label + 'calendário do início abre só hoje');
+    await page.locator('.cc-roster-day-v1397').scrollIntoViewIfNeeded();
+    await page.locator('.cc-roster-day-v1397').getByText(TODAY_FLIGHT,{exact:false}).first().waitFor();
     assert.match(await page.locator('.cc-roster-day-v1397').innerText(), new RegExp(TODAY_FLIGHT));
     assert.equal(await page.locator('.cz-global-header [data-back-to]').getAttribute('data-back-to'), 'cockpit', label + 'voltar mostra o FlightDeck');
+    const cockpitButton=page.locator('.cz-bottom-nav button').first(), headerButton=page.locator('.cz-global-header button:has([data-back-to="cockpit"])');
+    assert.equal(await cockpitButton.locator('svg.cc-flightdeck-icon').count(),1,label+'rodapé com cockpit');
+    assert.equal(await headerButton.locator('svg').count(),1,label+'cabeçalho sem seta');
+    assert.equal(await headerButton.locator('svg.cc-flightdeck-icon').count(),1,label+'mesmo símbolo no cabeçalho');
+    const geometry=button=>button.locator('svg.cc-flightdeck-icon').evaluate(svg=>({
+      viewBox:svg.getAttribute('viewBox'), hidden:svg.getAttribute('aria-hidden'),
+      stroke:svg.getAttribute('stroke'), fill:svg.getAttribute('fill'),
+      paintedWidth:parseFloat(getComputedStyle(svg).strokeWidth),
+      width:svg.getAttribute('stroke-width'), cap:svg.getAttribute('stroke-linecap'),
+      join:svg.getAttribute('stroke-linejoin'), paths:[...svg.children].map(p=>p.getAttribute('d')),
+      inherits:getComputedStyle(svg).color===getComputedStyle(svg).stroke
+    }));
+    const cockpit=await geometry(cockpitButton);
+    assert.deepEqual(await geometry(headerButton),cockpit,label+'mesmo vetor completo e acessível');
+    assert.deepEqual(cockpit,{
+      viewBox:'0 0 24 24',hidden:'true',stroke:'currentColor',fill:'none',width:'1.65',paintedWidth:1.65,
+      cap:'round',join:'round',inherits:true,paths:[
+        'M4 12 1.46 4.48Q1.03 3.15 2.46 3.33L10.9 4.38Q12 4.52 13.1 4.38L21.54 3.33Q22.97 3.15 22.54 4.48L20 12M5.04 3.65 7.46 11.33M12 4.45V11M18.96 3.65 16.54 11.33',
+        'M8.95 18.5H2.4Q1 18.5 1.6 17.24L4 12Q12 10 20 12L22.4 17.24Q23 18.5 21.6 18.5H15.05',
+        'M8.36 20.9 10.2 14.52H13.8L15.64 20.9Z',
+        'M5.16 15.1H7.13M16.87 15.1H18.84M12 17.76V20.6',
+      ]
+    },label+'geometria do cockpit');
+    await headerButton.focus(); await page.keyboard.press('Enter');await page.locator('.cz-app[data-view="cockpit"]').waitFor();
+    await footer.click();await count.filter({hasText:'no mês'}).waitFor();
+    await cockpitButton.click();await page.locator('.cz-app[data-view="cockpit"]').waitFor();
+    await today.click();await count.filter({hasText:'em 24/12/2026'}).waitFor();
 
     await footer.click(); await count.filter({ hasText: 'no mês' }).waitFor();
     assert.equal((await days()).length, 31, label + 'rodapé abre o mês mesmo com a escala aberta em hoje');
@@ -93,5 +122,5 @@ try {
     assert(Math.abs(save.y - cancel.y) < 2 && cancel.x > save.x && restore.y >= save.y + save.height, label + 'Salvar, Cancelar e Restaurar padrão embaixo');
     assert.deepEqual(errors, [], label + 'sem erros na página');
   }));
-  console.log('PASS símbolos: dia real, hoje x mês completo, voltar, Radar sem corte e editor ordenado, em 3 tamanhos');
+  console.log('PASS símbolos: dia real, hoje x mês completo, voltar, Radar sem corte e editor ordenado, em 7 contextos de tema/tamanho');
 } finally { await browser.close(); server.close(); }

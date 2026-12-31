@@ -1,3 +1,4 @@
+import { createCommuteOwnerProof, generationCommuteRouteKey } from './commute-owner-proof.mjs';
 import { prepareScheduledWakeup, wakeupPrivateModelSupportsLocale } from './wakeup-spoken-program.mjs';
 import { sendInfobipWakeupCall } from './wakeup-call-delivery.mjs';
 import { runTelegramBriefingCycle, handleTelegramBriefingConsent } from './concierge/telegram-briefing.mjs';
@@ -13,7 +14,7 @@ import { sendTelegram, callTelegram } from './v139/delivery.mjs';
 import { handleFreeDayHeld } from './free-day-held.mjs';
 import { handleVoluntarySources } from './free-day-sources.mjs';
 import { handleSourceQueue } from './free-day-source-queue.mjs';
-import { safeScheduleJob, safeCancelJob, dispatchClaimedJob, phoneScheduleCapability } from './notification-job-safety.mjs';
+import { safeScheduleJob, safeCancelJob, safeListJobs, claimDueNotificationJob, dispatchClaimedJob, phoneScheduleCapability } from './notification-job-safety.mjs';
 import { publicRuntimeSummary, publicSchedulerCycle } from './notification-public-health.mjs';
 import { buildInfobipTtsRequest, infobipPublicStatus } from './v1396/infobip.mjs';
 
@@ -56,7 +57,7 @@ function identity(req) {
   try {
     const payload = verifyJwt(requestToken(req));
     const email = safeEmail(payload?.email);
-    return payload && email && payload.iss === 'crewcheck' && payload.aud === 'crewcheck-web' && payload.sub && Number.isFinite(Number(payload.exp)) && Number(payload.exp) > Date.now() / 1000 && !payload.mustChangePassword ? { email, id: payload.sub, admin: Boolean(payload.admin) } : null;
+    return payload && email && payload.iss === 'crewcheck' && payload.aud === 'crewcheck-web' && payload.sub && Number.isFinite(Number(payload.exp)) && Number(payload.exp) > Date.now() / 1000 && !payload.mustChangePassword ? { email, id: payload.sub, expiresAt:Number(payload.exp)*1000, admin: Boolean(payload.admin) } : null;
   } catch { return null; }
 }
 
@@ -177,6 +178,20 @@ async function sendInfobipPhone(phone, message, { locale } = {}) {
   return sendInfobipWakeupCall({ phone, text: message, locale });
 }
 
+// Dedicated manual lane: never enter the generic spoken/call interpreter.
+// The proof adapter holds the exact binding and generation lock through this
+// bounded transport. Unknown acceptance is never treated as failed-to-send.
+async function deliverManualJob({chatId,text,signal}) {
+  if(!(signal instanceof AbortSignal)||signal.aborted)return {accepted:null};
+  const result=await sendTelegram(chatId,text,{signal});
+  return {accepted:result?.ok===true?true:result?.uncertain===false||result?.configured===false?false:null};
+}
+
+async function deliverBriefingJob(job,{signal}={}){
+  if(!(signal instanceof AbortSignal)||signal.aborted||job.channel!=='telegram')return {ok:false};
+  return sendTelegram(job.chat_id,job.message,{signal});
+}
+
 async function deliverJob(job) {
   const spoken = await prepareScheduledWakeup(job, { getPool: dbPool });
   if (!spoken.ok) return spoken;
@@ -195,8 +210,8 @@ async function deliverJob(job) {
   return { ok: false, configured: false, provider: channel, raw: 'Canal de notificação inválido.' };
 }
 
-function commuteRouteKey(origin, destination, mode) {
-  return crypto.createHash('sha256').update(`${String(origin).trim().toLowerCase()}|${String(destination).trim().toLowerCase()}|${String(mode).trim().toLowerCase()}`).digest('hex').slice(0, 64);
+function commuteRouteKey(origin, destination, mode, generation) {
+  return generationCommuteRouteKey(generation,origin,destination,mode);
 }
 
 function parsedJson(value) {
@@ -299,55 +314,67 @@ async function runCommuteMonitorCycle(db) {
   const summary = { startedAt: new Date().toISOString(), selected: 0, sampled: 0, alerted: 0, failed: 0 };
   try {
     await ensureCommuteTables(db);
-    await db.query("UPDATE crewcheck_commute_monitors SET active=0 WHERE active=1 AND presentation_at < DATE_SUB(NOW(3), INTERVAL 30 MINUTE)");
-    const [rows] = await db.query("SELECT * FROM crewcheck_commute_monitors WHERE active=1 AND next_check_at <= NOW(3) AND presentation_at >= NOW(3) AND presentation_at <= DATE_ADD(NOW(3), INTERVAL 7 DAY) ORDER BY next_check_at ASC LIMIT 30");
+    const authority=createCommuteOwnerProof({db});
+    const [expired]=await db.query(`SELECT m.id,m.email,p.public_id AS generation FROM crewcheck_commute_monitors m
+      JOIN crewcheck_platform_profiles p ON p.email=m.email
+      JOIN crewcheck_telegram_state s ON s.state_key=CONCAT('commute-monitor-owner:',m.id)
+      WHERE JSON_UNQUOTE(JSON_EXTRACT(s.payload,'$.ownerGeneration'))=p.public_id
+      AND m.active=1 AND m.presentation_at < DATE_SUB(NOW(3), INTERVAL 30 MINUTE) ORDER BY m.presentation_at LIMIT 30`);
+    for(const monitor of expired)try{await authority.expire({email:monitor.email,generation:monitor.generation},monitor);}catch{}
+    // Old generations and pre-proof rows cannot starve the bounded scheduler scan.
+    const [rows] = await db.query(`SELECT m.id,m.email,p.public_id AS generation FROM crewcheck_commute_monitors m
+      JOIN crewcheck_platform_profiles p ON p.email=m.email
+      JOIN crewcheck_telegram_state s ON s.state_key=CONCAT('commute-monitor-owner:',m.id)
+      WHERE JSON_UNQUOTE(JSON_EXTRACT(s.payload,'$.ownerGeneration'))=p.public_id
+      AND m.active=1 AND m.next_check_at <= NOW(3) AND m.presentation_at >= NOW(3)
+      AND m.presentation_at <= DATE_ADD(NOW(3), INTERVAL 7 DAY) ORDER BY m.next_check_at ASC LIMIT 30`);
     summary.selected = rows.length;
-    for (const monitor of rows) {
-      try {
-        const route = await fetchLiveCommuteRoute(monitor);
-        if (!route) throw new Error('Rota ao vivo indisponível.');
-        const durationSeconds = Math.max(1, Number(route.durationSeconds || 0));
-        const delaySeconds = Math.max(0, Number(route.trafficDelaySeconds || 0));
-        const incidents = Array.isArray(route.incidents) ? route.incidents : [];
-        const bucket = commuteTimeBucket();
-        await db.query(`INSERT INTO crewcheck_commute_samples (email,route_key,weekday,hour_bucket,duration_seconds,delay_seconds,incident_count,provider)
-          VALUES(?,?,?,?,?,?,?,?)`, [monitor.email, monitor.route_key, bucket.weekday, bucket.hour, durationSeconds, delaySeconds, incidents.length, String(route.provider || '').slice(0, 40)]);
-        summary.sampled += 1;
-        const learning = await learnedCommuteBaseline(db, monitor);
-        const fingerprint = incidentFingerprint(route);
-        const newIncident = Boolean(fingerprint && fingerprint !== String(monitor.last_incident_hash || ''));
-        const closure = Boolean(route.hasRoadClosure || incidents.some((item) => item.roadClosure));
-        const previousDelay = Number(monitor.last_delay_seconds || 0);
-        const learnedDelta = learning.samples >= 3 ? durationSeconds - learning.averageSeconds : 0;
-        const materialDelay = delaySeconds >= 10 * 60 && delaySeconds >= previousDelay + 5 * 60;
-        const learnedSurprise = learning.samples >= 3 && learnedDelta >= 12 * 60;
-        const cooldownPassed = !monitor.last_alert_at || Date.now() - new Date(monitor.last_alert_at).getTime() >= 20 * 60_000;
-        const reason = closure ? 'closure' : newIncident ? 'incident' : materialDelay || learnedSurprise ? 'delay' : '';
-        let alertDelivered = false;
-        if (reason && (newIncident || cooldownPassed)) {
-          const chatId = await linkedTelegramChatId(db, monitor.email);
-          if (chatId) {
-            const delivered = await sendTelegram(chatId, commuteAlertMessage(monitor, route, learning, reason));
-            if (delivered?.ok) { summary.alerted += 1; alertDelivered = true; }
+    for (const selected of rows) {
+      const owner={email:selected.email,generation:selected.generation};
+      try{
+        const lease=await authority.claim(owner,selected);
+        if(!lease)continue;
+        const result=await authority.sample(owner,lease,async(c,monitor,check)=>{
+          if(!check())return null;
+          let route;
+          try{route=await fetchLiveCommuteRoute(monitor);}catch{}
+          if(!check())throw new Error('COMMUTE_LEASE_EXPIRED');
+          if(!route){
+            await c.query("UPDATE crewcheck_commute_monitors SET next_check_at=DATE_ADD(NOW(3), INTERVAL 5 MINUTE),last_error=? WHERE id=?",['Rota ao vivo indisponível.',monitor.id]);
+            return {sampled:false};
           }
-        }
-        const nextMinutes = nextCommuteCheckMinutes(monitor.presentation_at);
-        await db.query(`UPDATE crewcheck_commute_monitors SET
-          next_check_at=DATE_ADD(NOW(3), INTERVAL ? MINUTE),last_duration_seconds=?,last_delay_seconds=?,last_incident_hash=?,
-          last_alert_at=IF(?,NOW(3),last_alert_at),last_error=NULL WHERE id=?`,
-        [nextMinutes, durationSeconds, delaySeconds, fingerprint, alertDelivered, monitor.id]);
-      } catch (error) {
-        summary.failed += 1;
-        await db.query("UPDATE crewcheck_commute_monitors SET next_check_at=DATE_ADD(NOW(3), INTERVAL 5 MINUTE),last_error=? WHERE id=?", [String(error?.message || error).slice(0, 500), monitor.id]);
-      }
+          const durationSeconds = Math.max(1, Number(route.durationSeconds || 0));
+          const delaySeconds = Math.max(0, Number(route.trafficDelaySeconds || 0));
+          const incidents = Array.isArray(route.incidents) ? route.incidents : [];
+          if(!Number.isFinite(durationSeconds)||!Number.isFinite(delaySeconds))throw new Error('COMMUTE_INVALID_ROUTE');
+          const bucket = commuteTimeBucket();
+          await c.query(`INSERT INTO crewcheck_commute_samples (email,route_key,weekday,hour_bucket,duration_seconds,delay_seconds,incident_count,provider)
+            VALUES(?,?,?,?,?,?,?,?)`, [monitor.email, monitor.route_key, bucket.weekday, bucket.hour, durationSeconds, delaySeconds, incidents.length, String(route.provider || '').slice(0,40)]);
+          const learning = await learnedCommuteBaseline(c,monitor);
+          const fingerprint = incidentFingerprint(route);
+          const newIncident = Boolean(fingerprint && fingerprint !== String(monitor.last_incident_hash || ''));
+          const closure = Boolean(route.hasRoadClosure || incidents.some(item=>item.roadClosure));
+          const previousDelay=Number(monitor.last_delay_seconds||0);
+          const learnedDelta=learning.samples>=3?durationSeconds-learning.averageSeconds:0;
+          const materialDelay=delaySeconds>=10*60&&delaySeconds>=previousDelay+5*60;
+          const learnedSurprise=learning.samples>=3&&learnedDelta>=12*60;
+          const cooldownPassed=!monitor.last_alert_at||Date.now()-new Date(monitor.last_alert_at).getTime()>=20*60_000;
+          const reason=closure?'closure':newIncident?'incident':materialDelay||learnedSurprise?'delay':'';
+          if(!check())throw new Error('COMMUTE_LEASE_EXPIRED');
+          const nextMinutes=nextCommuteCheckMinutes(monitor.presentation_at);
+          await c.query(`UPDATE crewcheck_commute_monitors SET next_check_at=DATE_ADD(NOW(3), INTERVAL ? MINUTE),last_duration_seconds=?,last_delay_seconds=?,last_incident_hash=?,last_error=NULL WHERE id=?`,
+            [nextMinutes,durationSeconds,delaySeconds,fingerprint,monitor.id]);
+          return {sampled:true,message:reason&&(newIncident||cooldownPassed)?commuteAlertMessage(monitor,route,learning,reason):null};
+        });
+        if(result?.sampled)summary.sampled++;
+        else if(result)summary.failed++;
+        if(result?.alert&&await authority.dispatch(owner,lease,result.alert,sendTelegram))summary.alerted++;
+      }catch{summary.failed++;}
     }
+    // Retention is lifecycle cleanup, not adoption or owner-specific work.
     await db.query("DELETE FROM crewcheck_commute_samples WHERE sampled_at < DATE_SUB(NOW(3), INTERVAL 120 DAY)");
-  } catch (error) {
-    summary.error = String(error?.message || error).slice(0, 500);
-  }
-  summary.finishedAt = new Date().toISOString();
-  lastCommuteCycle = summary;
-  return summary;
+  }catch{summary.error='commute_cycle_unavailable';}
+  summary.finishedAt=new Date().toISOString();lastCommuteCycle=summary;return summary;
 }
 
 async function runSchedulerCycle() {
@@ -370,9 +397,9 @@ async function runSchedulerCycle() {
     const [rows] = await db.query("SELECT * FROM crewcheck_notification_jobs WHERE status='pending' AND scheduled_at <= NOW(3) AND scheduled_at >= DATE_SUB(NOW(3), INTERVAL 120 SECOND) ORDER BY scheduled_at ASC LIMIT 50");
     summary.selected = rows.length;
     for (const job of rows) {
-      const [claim] = await db.query("UPDATE crewcheck_notification_jobs SET status='processing',locked_at=NOW(3),attempts=attempts+1 WHERE id=? AND status='pending'", [job.id]);
-      if (!claim.affectedRows) continue;
-      const outcome = await dispatchClaimedJob(db, job, { deliver: deliverJob, findLink: linkedTelegramRecord });
+      const claimed = await claimDueNotificationJob(db,job);
+      if(!claimed)continue;
+      const outcome = await dispatchClaimedJob(db, claimed, { deliver: deliverJob, deliverManual:deliverManualJob, deliverBriefing:deliverBriefingJob, findLink: linkedTelegramRecord });
       if (outcome.accepted) summary.sent += 1;
       else if (!['skipped', 'pending'].includes(outcome.status)) summary.failed += 1;
     }
@@ -420,85 +447,61 @@ async function scheduleJob(req, res) {
 }
 
 async function listJobs(req, res) {
-  const user = identity(req);
-  if (!user) return sendJson(res, 401, { ok: false, message: 'Sessão expirada.' });
-  const db = await dbPool();
-  if (!db) return sendJson(res, 503, { ok: false, message: 'Banco indisponível.' });
-  const [owners] = await db.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=? LIMIT 1', [user.email]);
-  if (String(owners[0]?.public_id || '') !== String(user.id)) return sendJson(res, 401, { ok: false, message: 'Sessão da conta não é mais válida.' });
-  await ensureNotificationTable(db);
-  const [rows] = await db.query('SELECT id,job_key AS jobKey,ROUND(UNIX_TIMESTAMP(scheduled_at)*1000) AS scheduledEpoch,channel,status,attempts,ROUND(UNIX_TIMESTAMP(sent_at)*1000) AS sentEpoch,last_error AS lastError FROM crewcheck_notification_jobs WHERE email=? ORDER BY scheduled_at DESC LIMIT 100', [user.email]);
-  const linked = await linkedTelegramRecord(db, user.email);
-  const telegramConfigured = Boolean(String(process.env.TELEGRAM_BOT_TOKEN || process.env.CREWCHECK_TELEGRAM_BOT_TOKEN || '').trim());
-  const telegramLinked = Boolean(linked?.chatId && safeEmail(linked.email) === user.email);
-  const jobs = rows.map(({ scheduledEpoch, sentEpoch, ...job }) => ({ ...job,
-    scheduledAt: scheduledEpoch == null ? null : new Date(Number(scheduledEpoch)).toISOString(),
-    sentAt: sentEpoch == null ? null : new Date(Number(sentEpoch)).toISOString(),
-  }));
-  return sendJson(res, 200, { ok: true, jobs, readiness: { telegramConfigured, telegramLinked, phoneCall: phoneScheduleCapability(), remoteAndroidPush: false, webPush: false } });
+  const telegramConfigured=Boolean(String(process.env.TELEGRAM_BOT_TOKEN||process.env.CREWCHECK_TELEGRAM_BOT_TOKEN||'').trim());
+  return safeListJobs({req,res,identity,dbPool,sendJson,telegramConfigured});
 }
 
 async function cancelJob(req, res) {
   return safeCancelJob({ req, res, identity, readJson, dbPool, sendJson });
 }
 
-async function registerCommuteMonitor(req, res) {
-  const user = identity(req);
-  if (!user) return sendJson(res, 401, { ok: false, message: 'Sessão expirada.' });
-  const body = await readJson(req);
-  const origin = String(body.origin || '').trim().slice(0, 300);
-  const destination = String(body.destination || '').trim().slice(0, 300);
-  const travelMode = String(body.mode || body.travelMode || 'driving').toLowerCase().slice(0, 32);
-  const presentationAt = new Date(body.presentationAt || body.presentation_at || '');
-  const marginMinutes = Math.min(120, Math.max(0, Number(body.marginMinutes || 25)));
-  if (!origin || !destination) return sendJson(res, 400, { ok: false, message: 'Origem e destino são necessários.' });
-  if (Number.isNaN(presentationAt.getTime()) || presentationAt.getTime() <= Date.now()) return sendJson(res, 400, { ok: false, message: 'A apresentação precisa estar no futuro.' });
-  if (presentationAt.getTime() > Date.now() + 7 * 86_400_000) return sendJson(res, 400, { ok: false, message: 'O monitor é ativado até sete dias antes da apresentação.' });
-  const routeKey = commuteRouteKey(origin, destination, travelMode);
-  const db = await dbPool();
-  if (!db) return sendJson(res, 503, { ok: false, message: 'Banco indisponível.' });
-  await ensureCommuteTables(db);
-  await db.query(`INSERT INTO crewcheck_commute_monitors
-    (email,route_key,origin,destination,travel_mode,presentation_at,margin_minutes,active,next_check_at)
-    VALUES(?,?,?,?,?,?,?,1,NOW(3))
-    ON DUPLICATE KEY UPDATE origin=VALUES(origin),destination=VALUES(destination),travel_mode=VALUES(travel_mode),
-      presentation_at=VALUES(presentation_at),margin_minutes=VALUES(margin_minutes),active=1,next_check_at=LEAST(next_check_at,NOW(3)),last_error=NULL`,
-    [user.email, routeKey, origin, destination, travelMode, presentationAt, marginMinutes]);
-  const monitor = { email: user.email, route_key: routeKey };
-  const learning = await learnedCommuteBaseline(db, monitor, presentationAt);
-  const chatId = await linkedTelegramChatId(db, user.email);
-  return sendJson(res, 200, {
-    ok: true,
-    routeKey,
-    presentationAt: presentationAt.toISOString(),
-    telegramLinked: Boolean(chatId),
-    learning: { samples: learning.samples, expectedMinutes: learning.averageSeconds ? Math.round(learning.averageSeconds / 60) : null },
-    message: chatId ? 'Monitor de rota ativo no servidor e conectado ao Telegram.' : 'Monitor ativo; vincule o Telegram para receber alertas com o sistema fechado.',
-  });
+function commuteRouteOwner(user) {
+  return user?{email:user.email,generation:user.id,expiresAt:user.expiresAt}:null;
 }
-
-async function listCommuteMonitors(req, res) {
-  const user = identity(req);
-  if (!user) return sendJson(res, 401, { ok: false, message: 'Sessão expirada.' });
-  const db = await dbPool();
-  if (!db) return sendJson(res, 503, { ok: false, message: 'Banco indisponível.' });
-  await ensureCommuteTables(db);
-  const [rows] = await db.query(`SELECT route_key AS routeKey,origin,destination,travel_mode AS travelMode,presentation_at AS presentationAt,
-    margin_minutes AS marginMinutes,active,next_check_at AS nextCheckAt,last_duration_seconds AS lastDurationSeconds,
-    last_delay_seconds AS lastDelaySeconds,last_alert_at AS lastAlertAt,last_error AS lastError
-    FROM crewcheck_commute_monitors WHERE email=? ORDER BY presentation_at DESC LIMIT 30`, [user.email]);
-  return sendJson(res, 200, { ok: true, monitors: rows });
+function commuteFailure(res,error){
+  if(error?.status===401)return sendJson(res,401,{ok:false,message:'Sessão da conta não é mais válida.'});
+  return sendJson(res,error?.status===409?409:503,{ok:false,message:'Não foi possível confirmar o monitor para esta conta.'});
 }
-
-async function cancelCommuteMonitor(req, res) {
-  const user = identity(req);
-  if (!user) return sendJson(res, 401, { ok: false, message: 'Sessão expirada.' });
-  const body = await readJson(req);
-  const routeKey = String(body.routeKey || body.route_key || '').trim();
-  const db = await dbPool();
-  if (!db) return sendJson(res, 503, { ok: false, message: 'Banco indisponível.' });
-  const [result] = await db.query('UPDATE crewcheck_commute_monitors SET active=0 WHERE email=? AND route_key=?', [user.email, routeKey]);
-  return sendJson(res, 200, { ok: true, cancelled: result.affectedRows });
+async function registerCommuteMonitor(req,res){
+  const owner=commuteRouteOwner(identity(req));
+  if(!owner)return sendJson(res,401,{ok:false,message:'Sessão expirada.'});
+  const body=await readJson(req);
+  if(!body||typeof body!=='object'||Array.isArray(body))return sendJson(res,400,{ok:false,message:'Solicitação inválida.'});
+  const origin=String(body.origin||'').trim().slice(0,300),destination=String(body.destination||'').trim().slice(0,300);
+  const travelMode=String(body.mode||body.travelMode||'driving').toLowerCase().slice(0,32);
+  const presentationAt=new Date(body.presentationAt||body.presentation_at||'');
+  const marginMinutes=Math.min(120,Math.max(0,Math.round(Number(body.marginMinutes??25))));
+  if(!origin||!destination||!Number.isFinite(marginMinutes))return sendJson(res,400,{ok:false,message:'Origem, destino e margem válidos são necessários.'});
+  if(!Number.isFinite(presentationAt.getTime())||presentationAt.getTime()<=Date.now()||presentationAt.getTime()>Date.now()+7*86400000)return sendJson(res,400,{ok:false,message:'A apresentação precisa estar nos próximos sete dias.'});
+  const db=await dbPool();if(!db)return sendJson(res,503,{ok:false,message:'Banco indisponível.'});
+  try{
+    await ensureCommuteTables(db);
+    const result=await createCommuteOwnerProof({db}).register(owner,{origin,destination,travelMode,presentationAt,marginMinutes},learnedCommuteBaseline);
+    const [profiles]=await db.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=? LIMIT 1',[owner.email]);
+    if(profiles[0]?.public_id!==owner.generation||Date.now()>=owner.expiresAt)return commuteFailure(res,{status:401});
+    const routeKey=commuteRouteKey(origin,destination,travelMode,owner.generation);
+    return sendJson(res,200,{ok:true,routeKey,presentationAt:presentationAt.toISOString(),telegramLinked:result.telegramLinked,learning:{samples:result.learning.samples,expectedMinutes:result.learning.averageSeconds?Math.round(result.learning.averageSeconds/60):null},message:result.telegramLinked?'Monitor de rota ativo no servidor e conectado ao Telegram.':'Monitor ativo; vincule o Telegram para receber alertas com o sistema fechado.'});
+  }catch(error){return commuteFailure(res,error);}
+}
+async function listCommuteMonitors(req,res){
+  const owner=commuteRouteOwner(identity(req));if(!owner)return sendJson(res,401,{ok:false,message:'Sessão expirada.'});
+  const db=await dbPool();if(!db)return sendJson(res,503,{ok:false,message:'Banco indisponível.'});
+  try{
+    await ensureCommuteTables(db);
+    const rows=await createCommuteOwnerProof({db}).list(owner);
+    const [profiles]=await db.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=? LIMIT 1',[owner.email]);
+    if(profiles[0]?.public_id!==owner.generation||Date.now()>=owner.expiresAt)return commuteFailure(res,{status:401});
+    const monitors=rows.map(r=>({routeKey:r.route_key,origin:r.origin,destination:r.destination,travelMode:r.travel_mode,presentationAt:r.presentation_at,marginMinutes:r.margin_minutes,active:r.active,nextCheckAt:r.next_check_at,lastDurationSeconds:r.last_duration_seconds,lastDelaySeconds:r.last_delay_seconds,lastAlertAt:r.last_alert_at,lastError:r.last_error}));
+    return sendJson(res,200,{ok:true,monitors});
+  }catch(error){return commuteFailure(res,error);}
+}
+async function cancelCommuteMonitor(req,res){
+  const owner=commuteRouteOwner(identity(req));if(!owner)return sendJson(res,401,{ok:false,message:'Sessão expirada.'});
+  const body=await readJson(req);const routeKey=String(body?.routeKey||body?.route_key||'').trim();
+  if(!/^[a-f0-9]{64}$/.test(routeKey))return sendJson(res,400,{ok:false,message:'Rota inválida.'});
+  const db=await dbPool();if(!db)return sendJson(res,503,{ok:false,message:'Banco indisponível.'});
+  try{await ensureCommuteTables(db);return sendJson(res,200,{ok:true,cancelled:await createCommuteOwnerProof({db}).cancel(owner,routeKey)});}
+  catch(error){return commuteFailure(res,error);}
 }
 
 async function runtimeHealth(_req, res) {

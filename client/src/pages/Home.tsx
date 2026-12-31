@@ -176,7 +176,7 @@ import PersonalAllowanceReference from '@/components/finance/PersonalAllowanceRe
 import FinancialActApplicability, { AllowanceMinimumReference } from '@/components/finance/FinancialActApplicability';
 import { readFinancialActApplicability, type FinancialActSnapshot } from '@/lib/financialActApplicability';
 import { financialPresetScope } from '@/lib/payrollProjectionPeriods';
-import { latamSupperReference, resolveLatamCabinAllowanceJourney, resolveAllowanceOccurrenceGeography, resolveSharedAllowanceSlot, summarizeMinimumAllowanceRows, type FinancialActPendingCause, type OwnedAllowanceValue } from '@/lib/sharedAllowanceResolution';
+import { latamCabinBreakfastKeyStart, latamCabinBreakfastStartOnly, latamSupperReference, resolveLatamCabinAllowanceJourney, resolveAllowanceOccurrenceGeography, resolveSharedAllowanceSlot, summarizeMinimumAllowanceRows, type FinancialActPendingCause, type OwnedAllowanceValue } from '@/lib/sharedAllowanceResolution';
 import { allowanceRowMark, type AllowanceSlot } from '@/lib/latamAllowanceCatalog';
 import FinancialStatementReconciliation from '@/components/finance/FinancialStatementReconciliation';
 import CanonicalForecastCapture from '@/components/finance/CanonicalForecastCapture';
@@ -4330,6 +4330,7 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
   const referenceInspections: Array<{iso:string;currency:string;publishedFloorMinor:number;reason:string}> = [];
   const seen = new Set<string>();
   const taxiDepartures = new Map<string, { iso: string; window: string; event: ZeroLeg; start: Date; end: Date }>();
+  const breakfastKeyPending = new Map<string, { iso: string; originIso: string; airport: string; pendingKind: 'source_coverage'; reason: string }>();
   const pendingAirports = new Set<string>();
   const unclassifiedItems: Array<{ iso: string; airport: string; reason?: string; pendingKind?: 'taxi_rate' | 'source_coverage' | 'allowance_reference'; sourceIssueId?: string; actCause?: FinancialActPendingCause; originIso?: string }> = aimsFlightSourceCoveragePending(roster, events);
   const usedRateKeys = new Set<PerDiemRateKey>();
@@ -4487,6 +4488,21 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       return allowanceIntervalState(reserveStart, reserveEnd) === 'available'
         && start >= reserveStart && start <= reserveEnd;
     });
+    // A published APZ at base is only a candidate: the dated multi-day key
+    // must actually start here. An unknown key is a partial forecast, not zero.
+    const breakfastStartOnly = breakfastBasePresence.length > 0 && latamCabinBreakfastStartOnly({ roster, date: rosterOperationalIso(start), context: applicability, classify: resolvePerDiemRule });
+    const breakfastIncluded = Boolean((event.day as any)?.breakfastIncluded || (event.day as any)?.hotelBreakfastIncluded || (event as any)?.breakfastIncluded);
+    if (breakfastStartOnly) {
+      breakfastBasePresence.length = 0;
+      if (!breakfastIncluded && atContractualBase(representative.origin) && !activatedFromReserve && (activityKind === 'reserve' || activityKind === 'flight')) {
+        const keyEvidence=latamCabinBreakfastKeyStart({event:representative,start,kind:activityKind});
+        if (keyEvidence==='start') breakfastBasePresence.push({start,end:start,eventId:representative.id});
+        if (keyEvidence==='unknown') {
+          const iso=rosterOperationalIso(start);
+          breakfastKeyPending.set(iso,{iso,originIso:iso,airport:representative.origin,pendingKind:'source_coverage',reason:'Café pendente: apresentação na base dentro da janela, mas início da chave de programação publicada não comprovado. Critério operacional informado, sem homologação ACT.'});
+        }
+      }
+    }
     if (taxi && !activatedFromReserve) {
       const identity = financialJourneyGroupKey(representative);
       if (identity === 'event:missing-id') {
@@ -4497,7 +4513,6 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
       }
     }
 
-    const breakfastIncluded = Boolean((event.day as any)?.breakfastIncluded || (event.day as any)?.hotelBreakfastIncluded || (event as any)?.breakfastIncluded);
     const occurrences = classifyAllowanceWindows({
       start,
       end,
@@ -4525,9 +4540,11 @@ function calculatePerDiem(events: ZeroLeg[], roster: CrewRoster, now = new Date(
         const candidateEnd = eventEndDateTime(candidate).getTime() + (index === dutyFlights.length - 1 ? 30 * 60_000 : 0);
         return candidateStart <= windowEnd.getTime() && candidateEnd >= windowStart.getTime();
       }) || (occurrence.slot === 'breakfast' && dutyFlights.at(-1)?.destination?.toUpperCase() === String(roster.base || '').toUpperCase() ? dutyFlights.at(-1)! : representative);
-      add(occurrenceEvent, occurrence.iso, occurrence.slot, labels[occurrence.slot], `${source} · ${occurrence.window}${occurrence.slot === 'breakfast' ? ' · Critério operacional informado pelo usuário: presença na base na janela do café; sem homologação ACT' : ''}`, start, end);
+      add(occurrenceEvent, occurrence.iso, occurrence.slot, labels[occurrence.slot], `${source} · ${occurrence.window}${occurrence.slot === 'breakfast' ? (breakfastStartOnly ? ' · Critério operacional informado pelo usuário: início da chave de programação na base na janela do café; sem homologação ACT' : ' · Critério operacional informado pelo usuário: presença na base na janela do café; sem homologação ACT') : ''}`, start, end);
     }
   }
+  // A later proven start on the same day resolves the one-café daily forecast.
+  for (const [iso,item] of breakfastKeyPending) if (!seen.has(iso+'-breakfast')) unclassifiedItems.push(item);
   const taxiDays = new Set<string>();
   for (const taxi of [...taxiDepartures.values()].sort((a, b) => a.start.getTime() - b.start.getTime() || financialJourneyGroupKey(a.event).localeCompare(financialJourneyGroupKey(b.event)))) {
     // User-confirmed ceiling: one taxi allowance per operational BRT day.
@@ -6162,7 +6179,7 @@ export default function Home() {
     return () => window.removeEventListener('crewcheck:financial-config-changed', sync);
   }, []);
   useEffect(() => { if (bundle.roster.days?.length) rememberRosterCrewProfile(bundle.roster); }, [bundle.roster]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<boolean | 'review'>(false);
   const [drawer, setDrawerState] = useState(false);
   const menuScrollRef = useRef(0);
   const menuOpenerRef = useRef<HTMLElement | null>(null);
@@ -6444,6 +6461,8 @@ export default function Home() {
       const parsed = await parsePDFResilient(file);
       if (!plannedImport.canCommit()) return;
       const roster = withImportedDocument(parsed.roster);
+      // Retire the window at confirmation. Keep the input shield through the existing finally.
+      setBusy('review');
       const decision = confirmRosterImport(roster, file.name);
       if (!decision.ok) {
         toast.message(decision.toastText || 'Importação cancelada.');
@@ -6536,7 +6555,10 @@ export default function Home() {
     </div>
     <div className="cz-global-header-spacer" aria-hidden="true"/>
     {(view === 'cockpit' || view === 'roster') && <RosterAccountPendingNotice roster={bundle.roster}/>}
-    {busy && <div className="cz-busy"><RosterImportScene/><strong role="status">Lendo sua escala</strong></div>}
+    {busy && <div className="cz-busy">
+      {busy === true && <RosterImportScene logo="/icons/crewcheck-icon-v2.png"/>}
+      <strong role="status">{busy === true ? 'Lendo sua escala' : 'Conferindo sua escala'}</strong>
+    </div>}
     {showIntro && <OpeningVideo onDone={() => setShowIntro(false)}/>}
     <MenuDrawer open={drawer} close={() => setDrawer(false)} view={view} setView={setView} actions={actions}/>
     {view === 'cockpit' && <Cockpit events={events} compliance={reviewableCompliance(compliance, bundle.roster)} setView={setView} onUpload={actions.upload} openMenu={() => setDrawer(true)}/>}

@@ -247,15 +247,19 @@ try {
 const listStart=source.indexOf('async function listJobs('),listEnd=source.indexOf('\nasync function cancelJob',listStart);
 const listFile=path.join(os.tmpdir(),`crewcheck-readiness-api-${process.pid}.mjs`);
 try{
- fs.writeFileSync(listFile,`import { phoneScheduleCapability } from ${JSON.stringify(pathToFileURL(path.resolve('server/notification-job-safety.mjs')).href)};export let user={email:'a@example.test',id:'A'};export let owner='A',link={email:'a@example.test',chatId:'fictional'};export function state(u,o,l){user=u;owner=o;link=l;}function identity(){return user;}async function dbPool(){return{query:async sql=>[sql.includes('SELECT public_id')?[{public_id:owner}]:[{id:1,status:'sent',scheduledEpoch:1791527085799,sentEpoch:1791527086824}]]};}async function ensureNotificationTable(){}async function linkedTelegramRecord(){return link;}function safeEmail(x){return String(x||'').trim().toLowerCase();}function sendJson(res,status,body){Object.assign(res,{status,body});}${source.slice(listStart,listEnd)};export{listJobs};`);
+ fs.writeFileSync(listFile,`import { safeListJobs } from ${JSON.stringify(pathToFileURL(path.resolve('server/notification-job-safety.mjs')).href)};import {fixture,input} from ${JSON.stringify(pathToFileURL(path.resolve('scripts/fixtures/manual-notification-proof.mjs')).href)};export const f=fixture();export let user=f.requestIdentity();export function state(u){user=u;}function identity(){return user;}async function dbPool(){return f.db;}function sendJson(res,status,body){Object.assign(res,{status,body});}const actual=safeListJobs;function safeListJobsFixture(options){return actual({...options,clock:f.clock});}${source.slice(listStart,listEnd).replace('return safeListJobs(', 'return safeListJobsFixture(')};export{listJobs};`);
  const mod=await import(pathToFileURL(listFile).href);const ask=async()=>{const res={};await mod.listJobs({},res);return res;};
+ const f=mod.f,record=await f.service.schedule({email:mod.user.email,generation:mod.user.id},{jobKey:'wakeup:fixture',scheduledEpoch:2000,channel:'telegram',message:'synthetic'});
+ const j=f.job(record.jobId);j.status='sent';j.sent_epoch=2100;j.last_error='private SQL';
+ f.addLegacy({job_key:'legacy-former-owner',scheduled_epoch:3000});
  assert.equal((await ask()).body.readiness.telegramLinked,true);
  const phoneCapability=(await ask()).body.readiness.phoneCall;
- assert.equal(phoneCapability.available,false);
- assert.equal(phoneCapability.reason,'phone_binding_unavailable');
- const job=(await ask()).body.jobs[0];assert.equal(job.scheduledAt,new Date(1791527085799).toISOString());assert.equal(job.sentAt,new Date(1791527086824).toISOString());assert(!('scheduledEpoch' in job));
- mod.state({email:'a@example.test',id:'A'},'A',{email:'b@example.test',chatId:'fictional'});assert.equal((await ask()).body.readiness.telegramLinked,false);
- mod.state({email:'a@example.test',id:'old'},'A',{});assert.equal((await ask()).status,401);
- mod.state(null,'A',{});assert.equal((await ask()).status,401);
- console.log('Private readiness GET: canonical owner binding and stale/absent account denied PASS');
+ assert.equal(phoneCapability.available,false);assert.equal(phoneCapability.reason,'phone_binding_unavailable');
+ const jobs=(await ask()).body.jobs;assert.equal(jobs.length,1);const job=jobs[0];
+ assert.equal(job.scheduledAt,new Date(2000).toISOString());assert.equal(job.sentAt,new Date(2100).toISOString());assert(!('scheduledEpoch' in job));assert(!JSON.stringify(job).includes('private SQL'));assert(!JSON.stringify(job).includes('synthetic'));
+ f.states().delete('link-chat:42');assert.equal((await ask()).body.readiness.telegramLinked,false);
+ f.pause(()=>f.recreate());assert.equal((await ask()).status,401,'old authenticated request waiting for profile lock');
+ mod.state(f.requestIdentity('B'));assert.equal((await ask()).status,200);assert.equal((await ask()).body.jobs.length,0,'new generation cannot list old records');
+ f.erase();mod.state(null);assert.equal((await ask()).status,401);
+ console.log('Private readiness GET: exact generation, job proof and canonical binding, stale and legacy data denied PASS');
 }finally{fs.rmSync(listFile,{force:true});}

@@ -90,3 +90,167 @@ for(const state of ['same','missing','replacement']) test('existing account-dele
   assert.equal(deletion.values[3], `weather-consent:${email}`);
   assert.equal(queries[0].sql, 'BEGIN'); assert.equal(queries.at(-1).sql, 'COMMIT');
 });
+
+// The real route handlers after admission, with a generation-changing DB
+// barrier and a provider mock that can never issue external requests.
+function sourceFunction(name) {
+  const match = new RegExp(`(?:async )?function ${name}\\(`).exec(source);
+  assert(match, 'function missing: '+name);
+  const end = source.indexOf('\n}\n', match.index) + 2;
+  assert(end > match.index);
+  return source.slice(match.index,end);
+}
+const routeCode = ['safeEmail','normalizeText','sendJson','revokedPlatformSession','meaningfulComplianceAlerts','rosterSummary','activeRosterForSession','handleRosterActive','handleLegacyDatabase','handleAccountDeletion','handlePlatformRoute']
+  .filter(name => name !== 'activeRosterForSession' || source.includes('function activeRosterForSession('))
+  .map(sourceFunction).join('\n')+'\nhandlePlatformRoute';
+function deferred() { let resolve; const promise = new Promise(r=>{resolve=r;}); return {promise,resolve}; }
+function reachBeforeReply(barrier,pending) {return Promise.race([barrier,pending.then(()=>assert.fail('route answered before required barrier'))]);}
+const ownerEmail='synthetic-owner@fixture.invalid';
+const oldProfile={email:ownerEmail,public_id:'CC-OLD-AAAA'};
+const newProfile={email:ownerEmail,public_id:'CC-NEW-AAAA'};
+const oldSubscription={provider:'asaas',provider_ref:'synthetic-old/subscription',status:'active'};
+const newSubscription={provider:'asaas',provider_ref:'synthetic-new/subscription',status:'active'};
+const oldRoster={id:'old-roster',roster_key:'2032-10',owner_email:ownerEmail,active:true,roster:{crewName:'OLD-SYNTHETIC',days:[]},compliance:{score:100},gym:[],source_name:'old-fixture',updated_at:'2032-10-01T12:00:00Z'};
+const newRoster={...oldRoster,id:'new-roster',roster:{crewName:'REPLACEMENT-SECRET-SYNTHETIC',days:[]}};
+const clone=value=>structuredClone(value);
+
+function generationFixture({barrier=null,providerError=null,rollbackError=false,initialRoster=oldRoster,initialSubscription=oldSubscription,writeError=false}={}) {
+  let state={profile:clone(oldProfile),subscription:clone(initialSubscription),roster:clone(initialRoster)};
+  let locked=false, transaction=false, erasing=false, releases=0, discards=0, lifecycleCalls=0;
+  const calls=[],providerCalls=[],reached=deferred(),proceed=deferred(),providerReached=deferred(),providerProceed=deferred(),unlocked=deferred();
+  const other={id:'untouched-synthetic-other-owner'};
+  async function pause(name) { if (barrier===name) { reached.resolve(); await proceed.promise; } }
+  function unlock() { locked=false;transaction=false;unlocked.resolve(); }
+  const client={
+    async query(sql, params=[]) {
+      calls.push({sql,params:[...params],transaction});
+      if(sql==='BEGIN') {transaction=true;return {rows:[]};}
+      if(sql==='ROLLBACK') { if(rollbackError) throw Error('synthetic rollback failed');erasing=false;unlock();return {rows:[]};}
+      if(sql==='COMMIT') {if(erasing) state={profile:null,subscription:null,roster:null};unlock();return {rows:[]};}
+      if(sql==='SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE') {
+        assert(transaction);assert.deepEqual([...params],[ownerEmail]);
+        await pause('lock');locked=true;return {rows:state.profile?[clone(state.profile)]:[]};
+      }
+      if(sql.startsWith('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions')) {
+        assert(locked,'subscription read requires the same generation lock');
+        return {rows:state.subscription?[clone(state.subscription)]:[]};
+      }
+      if(sql==='DELETE FROM crewcheck_platform_profiles WHERE email=$1') {assert(locked);if(writeError)throw Error('synthetic DB deletion failed');erasing=true;}
+      return {rows:[]};
+    },
+    release(){releases++},
+    discard(){discards++;erasing=false;unlock();},
+  };
+  const db={
+    async connect(){return client;},
+    async query(sql,params=[]) {
+      calls.push({sql,params:[...params],transaction:false});
+      await pause('read');
+      // Contrast with the old email-only queries: a row then belongs to the
+      // *current* account. The actual generation-aware SQL must own the join.
+      if(sql.includes('crewcheck_platform_rosters') && sql.includes('LEFT JOIN crewcheck_platform_rosters')) {
+        assert.match(sql,/WHERE p\.email=\$1 AND p\.public_id=\$2/);
+        assert.deepEqual([...params],[ownerEmail,oldProfile.public_id]);
+        if(!state.profile || state.profile.public_id!==params[1])return {rows:[]};
+        return {rows:[{...clone(state.roster||{id:null}),session_email:state.profile.email,session_public_id:state.profile.public_id}]};
+      }
+      if(sql.startsWith('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions')) {
+        await pause('lock');return {rows:state.subscription?[clone(state.subscription)]:[]};
+      }
+      if(sql.includes('crewcheck_platform_rosters')) return {rows:state.roster?[clone(state.roster)]:[]};
+      throw Error('Unexpected fixture query '+sql);
+    },
+  };
+  const context={
+    requireMain:async()=>({identity:{email:ownerEmail,token:{email:ownerEmail,sub:oldProfile.public_id,iss:'crewcheck',aud:'crewcheck-web',exp:Math.floor(Date.now()/1000)+3600}},profile:oldProfile,db}),
+    readBody:async()=>({confirmation:'EXCLUIR'}),matchesSessionProfile,
+    enforcePlatformMethod:()=>true, financialLedgerRoute:async()=>false,
+    RELEASE_JOURNAL_PATH:'/unused-journal',FINANCIAL_FX_PATH:'/unused-fx',FINANCIAL_LEDGER_PATH:'/unused-ledger',FINANCIAL_UPCOMING_PATH:'/unused-upcoming',FINANCIAL_CAPTURE_PATH:'/unused-capture',ROSTER_ARCHIVE_PATH:'/unused-archive',
+    AbortSignal,console:{error(){}},env:()=> 'production',platformTableReady:async()=>false,
+    eraseWhatsAppAccountState:async(email,{client:actual})=>{assert.equal(email,ownerEmail);assert.equal(actual,client);assert(locked);lifecycleCalls++;},
+    financialLedgerErasureStatements,notificationStateDeletionStatements,rosterArchiveErasureStatements,accountHealthDeletionStatements:()=>[],
+    deleteIfTableExists:async(actual,sql,params)=>actual.query(sql,params),
+    asaasRequest:async(path,options)=>{
+      providerCalls.push({path,method:options.method});
+      assert(locked,'generation lock must cover provider dispatch');assert(options.signal instanceof AbortSignal,'provider wait must be bounded');
+      assert.equal(path,'/subscriptions/synthetic-old%2Fsubscription');assert.equal(options.method,'DELETE');
+      if(barrier==='provider') {providerReached.resolve();await providerProceed.promise;}
+      if(providerError)throw providerError;
+      return {};
+    },
+  };
+  const handler=vm.runInNewContext(routeCode,context);
+  async function run(path='/api/platform/account/delete'){
+    let status,body,cookie; const req={method:path.endsWith('/delete')?'POST':'GET',headers:{}};
+    const res={writeHead(value){status=value;},end(value){body=JSON.parse(value);},setHeader(name,value){if(name==='Set-Cookie')cookie=value;}};
+    assert.equal(await handler(req,res,new URL('https://fixture.invalid'+path)),true);
+    return {status,body,cookie};
+  }
+  async function replace({missing=false}={}){
+    if(locked)await unlocked.promise;
+    state=missing?{profile:null,subscription:null,roster:null}:{profile:clone(newProfile),subscription:clone(newSubscription),roster:clone(newRoster)};
+  }
+  return {run,replace,atBarrier:reached.promise,finishBarrier:proceed.resolve,atProvider:providerReached.promise,finishProvider:providerProceed.resolve,
+    inspect:()=>({state:clone(state),other:clone(other),locked,releases,discards,lifecycleCalls,calls:clone(calls),providerCalls:clone(providerCalls)})};
+}
+
+for(const route of ['/api/rosters/active','/api/platform/rosters/active']) {
+  for(const missing of [false,true])test(route+' stale admitted read rejects '+(missing?'erased':'replaced')+' generation',async()=>{
+    const f=generationFixture({barrier:'read'}), pending=f.run(route);
+    await reachBeforeReply(f.atBarrier,pending);await f.replace({missing});f.finishBarrier();
+    const reply=await pending;
+    assert.equal(reply.status,401);assert.equal(reply.body.code,'AUTH_REQUIRED');
+    assert(!JSON.stringify(reply.body).includes('REPLACEMENT-SECRET-SYNTHETIC'));
+    assert.equal(f.inspect().calls.length,1,'one profile/roster snapshot');
+  });
+  test(route+' preserves original response and valid empty account',async()=>{
+    const present=await generationFixture().run(route),empty=await generationFixture({initialRoster:null}).run(route);
+    assert.equal(present.status,200);assert.equal(present.body.roster.id,oldRoster.id);
+    assert(!JSON.stringify(present.body).includes('session_public_id'));assert(!JSON.stringify(present.body).includes('session_email'));
+    assert.equal(present.body.data.roster.crewName,oldRoster.roster.crewName);
+    assert.equal(present.body.roster.owner_email,undefined);
+    if(route==='/api/platform/rosters/active')assert.equal(present.body.databasePrimary,true);
+    assert.equal(empty.status,200);assert.equal(empty.body.roster,null);assert.equal(empty.body.data,null);
+  });
+}
+
+for(const missing of [false,true])test('stale admitted account deletion cannot read/cancel a '+(missing?'missing':'replacement')+' subscription',async()=>{
+  const f=generationFixture({barrier:'lock'}),pending=f.run();
+  await reachBeforeReply(f.atBarrier,pending);await f.replace({missing});const before=f.inspect().state;f.finishBarrier();
+  const reply=await pending,after=f.inspect();
+  assert.equal(reply.status,401);assert.equal(reply.body.code,'AUTH_REQUIRED');
+  assert.deepEqual(after.state,before);assert.equal(after.lifecycleCalls,0);assert.equal(after.providerCalls.length,0);
+  assert.equal(after.calls.some(c=>c.sql.startsWith('SELECT provider,provider_ref,status')),false);
+  assert.equal(after.calls.at(-1).sql,'ROLLBACK');assert.equal(after.releases,1);assert.equal(after.discards,0);assert.equal(reply.cookie,undefined);
+});
+
+test('provider dispatch remains generation-locked; same-email recreation can proceed only after old erase commits',async()=>{
+  const f=generationFixture({barrier:'provider'}),pending=f.run();await reachBeforeReply(f.atProvider,pending);
+  let replaced=false;const replacement=f.replace().then(()=>{replaced=true;});await Promise.resolve();
+  assert.equal(replaced,false);assert.equal(f.inspect().locked,true);assert.deepEqual(f.inspect().state.subscription,oldSubscription);
+  f.finishProvider();const reply=await pending;await replacement;
+  const after=f.inspect();assert.equal(reply.status,200);assert.equal(reply.body.externalCancellation,true);
+  assert.deepEqual(after.providerCalls,[{path:'/subscriptions/synthetic-old%2Fsubscription',method:'DELETE'}]);
+  assert.deepEqual(after.state,{profile:newProfile,subscription:newSubscription,roster:newRoster});
+  assert.equal(after.lifecycleCalls,1);assert.equal(after.calls.at(-1).sql,'COMMIT');assert.equal(after.releases,1);
+});
+
+test('already inactive subscription requires no external cancellation; still erases under lock',async()=>{
+  const f=generationFixture({initialSubscription:{...oldSubscription,status:'canceled'}});const reply=await f.run();
+  assert.equal(reply.status,200);assert.equal(reply.body.externalCancellation,true);assert.equal(f.inspect().providerCalls.length,0);assert.equal(f.inspect().lifecycleCalls,1);
+});
+test('provider 404 is idempotent cancellation, preserving existing behavior',async()=>{
+  const f=generationFixture({providerError:Object.assign(Error('synthetic 404'),{providerStatus:404})});const reply=await f.run();
+  assert.equal(reply.status,200);assert.equal(reply.body.externalCancellation,true);assert.equal(f.inspect().lifecycleCalls,1);
+});
+for(const rollbackError of [false,true])test('provider failure preserves original account; '+(rollbackError?'discard poisoned connection':'rollback releases connection'),async()=>{
+  const f=generationFixture({providerError:Object.assign(Error('synthetic provider failure'),{status:503}),rollbackError});
+  const before=f.inspect().state,reply=await f.run(),after=f.inspect();
+  assert.equal(reply.status,503);assert.equal(reply.body.code,'ASAAS_CANCELLATION_REQUIRED');assert.equal(reply.body.deleted,false);
+  assert.deepEqual(after.state,before);assert.equal(after.lifecycleCalls,0);assert.equal(reply.cookie,undefined);
+  assert.equal(after.calls.at(-1).sql,'ROLLBACK');assert.equal(after.discards,rollbackError?1:0);assert.equal(after.releases,rollbackError?0:1);
+});
+test('DB mutation failure rolls back local state and discards if rollback fails',async()=>{
+  const f=generationFixture({writeError:true,rollbackError:true});const before=f.inspect().state,reply=await f.run(),after=f.inspect();
+  assert.equal(reply.status,500);assert.deepEqual(after.state,before);assert.equal(after.discards,1);assert.equal(after.releases,0);assert.equal(reply.cookie,undefined);
+});

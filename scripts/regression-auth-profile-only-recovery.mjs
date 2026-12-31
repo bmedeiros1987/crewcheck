@@ -5,8 +5,13 @@ const path = 'server/v139/auth.mjs';
 const source = fs.readFileSync(path, 'utf8');
 
 assert.equal(source.includes('const placeholder = passwordDigest'), false, 'requestReset must not create a placeholder credential');
-assert.equal(source.includes("SELECT email FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE"), true, 'profile identity must be locked transactionally');
-assert.equal(source.includes("SELECT email FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE"), true, 'account identity must be locked transactionally');
+// The historical v14396 slice is tested by itself in CI, and the canonical
+// chain later enriches both locked reads for generation-scoped recovery.
+const scoped = source.includes('function resetArtifactIdentityScope(');
+const profileFields = scoped ? 'email,public_id' : 'email';
+const accountFields = scoped ? 'email,password_hash,password_salt' : 'email';
+assert.equal(source.includes(`SELECT ${profileFields} FROM crewcheck_platform_profiles WHERE email=? LIMIT 1 FOR UPDATE`), true, 'profile identity must be locked transactionally');
+assert.equal(source.includes(`SELECT ${accountFields} FROM crewcheck_platform_accounts WHERE email=? LIMIT 1 FOR UPDATE`), true, 'account identity must be locked transactionally');
 assert.equal(source.includes('ON DUPLICATE KEY UPDATE password_hash=VALUES(password_hash),password_salt=VALUES(password_salt),must_change_password=0'), true, 'verified recovery must upsert current credentials in-place');
 assert.equal(source.includes("UPDATE crewcheck_platform_password_resets SET used_at=CURRENT_TIMESTAMP(3) WHERE email=? AND used_at IS NULL"), true, 'all outstanding recovery artifacts must be consumed');
 

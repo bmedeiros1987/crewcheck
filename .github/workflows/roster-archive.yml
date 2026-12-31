@@ -19,6 +19,7 @@ on:
       - 'scripts/regression-p0-legacy-identity-bridge.mjs'
       - 'scripts/v14400/apply.mjs'
       - 'scripts/v14401/apply.mjs'
+      - 'scripts/auth-reset-generation/**'
       - 'migrations/20260812_015_p1_auth_verification_artifacts.sql'
       - 'scripts/regression-roster-generation.mjs'
       - 'scripts/regression-financial-ledger-mysql.mjs'

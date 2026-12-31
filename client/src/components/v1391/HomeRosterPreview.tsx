@@ -1,3 +1,4 @@
+import { RosterClockValue, RosterDateSuffix, ROSTER_NEXT_DAY, rosterSpokenClock } from './RosterClockBoundary';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, CircleCheck, OctagonAlert, TriangleAlert } from 'lucide-react';
 import { rosterDisplayCompare, rosterDisplayIso, rosterInstantIso, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
@@ -48,7 +49,7 @@ function NewDeparture({ legs, delay, onDelay }: { legs: Array<{ id: string; flig
 }
 /** One block per journey: forecast on top, calculated limit below, never mixed. */
 function JourneySummary({ duty, presentation, selected, choice, onChoice }: { choice: DutyChoice; onChoice: (choice: DutyChoice) => void; duty: ReturnType<typeof rosterDutySummary>; presentation: string; selected: string }) {
-  const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? '' : ` · ${iso === shiftDay(selected, 1) ? 'dia seguinte' : dayLabel(iso, { day: 'numeric', month: 'long' })}`; };
+  const suffix = (stamp: string) => { const iso = stamp.slice(0, 10); return !iso || iso === selected ? null : <RosterDateSuffix date={iso === shiftDay(selected, 1) ? ROSTER_NEXT_DAY : dayLabel(iso, { day: 'numeric', month: 'long', year: 'numeric' })}/>; };
   const [editing, setEditing] = useState(false), editorId = useId();
   const report = duty?.presentation || '', margin = duty?.marginMinutes ?? null, night = Boolean(duty?.nightLimit), expired = delayExpired(duty?.delayEvidence) || Boolean(duty?.unverifiedDelay);
   // A delay still to be checked may use up this margin, so it is never shown as comfortable.
@@ -145,7 +146,7 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
         const summary = duty ? duties.findIndex(item => item?.journeyId === duty.journeyId) === index : Boolean(card.presentation);
         return <Fragment key={`${event.id}:${index}`}>{summary && <JourneySummary key={duty?.choiceKey || event.id} choice={choices[duty?.choiceKey || ''] || {}} onChoice={choice => duty && choose(duty.choiceKey, choice)} duty={duty} presentation={card.presentation} selected={selected}/>}
           {summary && duty && flightRoleOf && legalProfile?.role === 'cabin' && <DutyRoleToggle legs={ordered.filter(item => item.kind === 'flight' && item.canonical?.journeyId === duty.journeyId)} roleOf={flightRoleOf}/>}
-          <button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${card.start}${card.startDate ? `, ${card.startDate}` : ''}, ${endLabel.toLowerCase()} ${card.end}${card.endDate ? `, ${card.endDate}` : ''} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
+          <button type="button" data-roster-event-id={event.id} className="cc-roster-token" data-roster-mode={card.mode} data-activity={card.category} data-card-tone={tone} onClick={() => open(event)} aria-label={`Abrir ${card.title} em ${dayLabel(selected, { day: 'numeric', month: 'long' })}, ${card.presentation ? `apresentação ${card.presentation}, ` : ''}${startLabel.toLowerCase()} ${rosterSpokenClock(card.start, card.startDate)}, ${endLabel.toLowerCase()} ${rosterSpokenClock(card.end, card.endDate)} no AIMS${uncertainty ? `. ${uncertainty}` : ''}`}>
           <span className="cc-home-roster-icon"><RosterActivityIcon mode={card.mode}/></span>
           <span className="cc-home-roster-copy"><strong>{card.title}{!card.nonOperational && event.leg?.workType && <small> · {event.leg.workType}</small>}</strong>
             {card.context && <span>{card.context}</span>}
@@ -153,7 +154,7 @@ export function HomeRosterPreview({ events, operationalEvents = events, conflict
             {card.hotel && <small className="cc-home-roster-hotel">Hotel · {card.hotel}</small>}
             {card.note && <small>{card.note}</small>}
           </span>
-          <span className="cc-home-roster-clock"><span><small>{startLabel}{card.startDate && ` · ${card.startDate}`}</small><strong>{card.start}</strong></span><span><small>{endLabel}{card.endDate && ` · ${card.endDate}`}</small><strong>{card.end}</strong></span></span><ChevronRight aria-hidden="true"/>
+          <span className="cc-home-roster-clock"><span><small>{startLabel}<RosterDateSuffix date={card.startDate} clock={card.start}/></small><strong><RosterClockValue clock={card.start} date={card.startDate}/></strong></span><span><small>{endLabel}<RosterDateSuffix date={card.endDate} clock={card.end}/></small><strong><RosterClockValue clock={card.end} date={card.endDate}/></strong></span></span><ChevronRight aria-hidden="true"/>
         </button></Fragment>;
       })}
       {!dayEvents.length && <div className="cc-home-roster-empty"><CalendarDays aria-hidden="true"/><p>{ordered.length ? 'Sem atividades informadas para esta data.' : 'Importe uma escala para consultar sua programação.'}</p>{nextDay ? <button type="button" onClick={() => select(nextDay)}>Próxima data com programação</button> : !ordered.length ? <button type="button" onClick={() => onNavigate('import')}>Importar escala</button> : null}</div>}

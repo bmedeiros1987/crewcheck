@@ -4,7 +4,7 @@ import fs from 'node:fs';import vm from 'node:vm';import ts from 'typescript';im
 import {loadClientModules} from './lib/ts-module-harness.mjs';
 
 // Real selectors/store, synthetic accounts and memory only. No account migration.
-const modules=loadClientModules({files:['latamAllowanceCatalog','personalAllowanceReference','financialStatementLearning','ownerPerDiemReview','financialAmounts','financialSettingStore','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialForecastPeriods','rosterDayAllowanceSummary','rosterDisplayDate','financialPrivacyPreference','scheduleActivityClassification','rosterPresentation'].map(name=>'client/src/lib/'+name+'.ts')});
+const modules=loadClientModules({files:['latamAllowanceCatalog','personalAllowanceReference','financialStatementLearning','ownerPerDiemReview','financialAmounts','financialSettingStore','financialJourneyGrouping','financialIntervalEvidence','compensationPolicy','financialForecastPeriods','rosterDayAllowanceSummary','rosterDisplayDate','financialPrivacyPreference','scheduleActivityClassification','rosterPresentation','overlayLifecycle'].map(name=>'client/src/lib/'+name+'.ts')});
 const previous={localStorage:globalThis.localStorage,window:globalThis.window},navigatorDescriptor=Object.getOwnPropertyDescriptor(globalThis,'navigator');
 const memory=new Map(),queues=new Map();let beforeLock=()=>{},writes=0;
 globalThis.localStorage={getItem:key=>memory.get(key)??null,setItem:(key,value)=>{writes++;memory.set(key,String(value));}};
@@ -107,14 +107,16 @@ try{
   '@/lib/rosterFocus':{consumePendingRosterFocus:()=>null},
   '../alerts/AlertRosterNavigation':{AlertRosterNavigation:decoration},
   '@/components/v139/Shell':{V139Header:decoration},
-  './AimsDocumentView':{AimsDocumentView:decoration},'./AimsRosterTable':{AimsRosterTable:decoration},'./CalendarRosterView':{CalendarRosterView:decoration},'./RosterListRow':{RosterListRow:decoration},
+  './AimsDocumentView':{AimsDocumentView:decoration},'./AimsRosterTable':{AimsRosterTable:decoration},'./CalendarRosterView':{CalendarRosterView:decoration},'./RosterPeriodNavigator':{RosterPeriodNavigator:decoration},'./RosterListRow':{RosterListRow:decoration},
   // The legend/filter is a transient view selection covered by its own suite; keep every card visible here.
   './RosterLegend':{RosterLegend:decoration,RosterActivityIcon:decoration,useRosterCategoryFilter:()=>({filter:'all',choose(){},reset(){},signature:''})},
  };
  const uiRequire=id=>{
   if(id==='react')return reactFixture;
   if(id==='@/components/roster/FlightCrewDetails')return loadUi('client/src/components/roster/FlightCrewDetails.tsx');
-  if(id==='react/jsx-runtime')return nodeRequire(id);
+  if(id==='react/jsx-runtime'||id==='react-dom')return nodeRequire(id);
+  if(id==='./RosterProgramDetailScreen')return loadUi('client/src/components/v1391/RosterProgramDetailScreen.tsx');
+  if(id==='./RosterClockBoundary')return loadUi('client/src/components/v1391/RosterClockBoundary.tsx');
   if(id.endsWith('.css'))return {};
   if(shell[id])return shell[id];
   if(id==='@/components/finance/FinancialPrivacy'||id==='./finance/FinancialPrivacy')return loadUi('client/src/components/finance/FinancialPrivacy.tsx');

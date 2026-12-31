@@ -245,7 +245,7 @@ try {
   export const resolve = (specifier, context, next) => stubs[specifier] && (context.parentURL?.endsWith('/server/platform.mjs') || context.parentURL?.endsWith('/server/v139/common.mjs'))
     ? { url: stubs[specifier], shortCircuit: true } : next(specifier, context);`));
   Object.assign(process.env, { NODE_ENV: 'test', CREWCHECK_AUTH_SECRET: 'synthetic-archive-test-only', DATABASE_URL: 'mysql://synthetic:synthetic@database.invalid/synthetic' });
-  const { handlePlatformRoute } = await import('../server/platform.mjs');
+  const { handlePlatformRoute, loadOwnedPlatformRoster } = await import('../server/platform.mjs');
   const { handleAuthRoute } = await import('../server/v139/auth.mjs');
   const { issueJwt } = await import('../server/v139/common.mjs');
   server.close();
@@ -268,7 +268,12 @@ try {
     // The profile exists once the account has used the platform.
     await admin.query("INSERT INTO crewcheck_platform_profiles(email,public_id,display_name) VALUES(?,?,'SYNTHETIC')", headers === C ? ['synthetic-c@example.invalid', 'SYNTHC'] : ['synthetic-d@example.invalid', 'SYNTHD']);
     await admin.query('INSERT INTO crewcheck_platform_accounts(email,password_hash,password_salt) VALUES(?,?,?)',[headers===C?'synthetic-c@example.invalid':'synthetic-d@example.invalid','a'.repeat(128),'b'.repeat(32)]);
-    assert.equal((await request(headers, 'GET', '/api/auth/me')).status, 200);
+    const current=await request(headers, 'GET', '/api/auth/me');
+    assert.equal(current.status, 200);
+    assert.equal(current.body.user.mustChangePassword,false);
+    assert.equal(current.body.user.rank,null,'missing optional rank table is safe');
+    const [[rankSchema]]=await admin.query("SELECT COUNT(*) AS total FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='crewcheck_platform_profile_functions'");
+    assert.equal(Number(rankSchema.total),0,'read-only me must not create the optional rank table');
     assert.equal((await request(headers, 'POST', ROSTER_ARCHIVE_PATH, upload('plataforma'))).status, 201);
   }
   const sha = hash(pdf('plataforma')), item = await request(C, 'GET', `${ROSTER_ARCHIVE_PATH}/${sha}`);
@@ -302,7 +307,11 @@ try {
   // Seed synthetic reset artifacts rather than dispatch any code/provider.
   const syntheticResetCode='314159';
   const seedRecovery = async email => {
-    const codeHash=createHmac('sha256',process.env.CREWCHECK_AUTH_SECRET).update('auth-artifact-code|password_reset|'+email+'|'+syntheticResetCode).digest('hex');
+    const [[profile]]=await admin.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=?',[email]);
+    const [[account]]=await admin.query('SELECT password_hash,password_salt FROM crewcheck_platform_accounts WHERE email=?',[email]);
+    const hmac=value=>createHmac('sha256',process.env.CREWCHECK_AUTH_SECRET).update(JSON.stringify(value)).digest('hex');
+    const scope=hmac(['password-reset-identity-v1',['modern',profile?.public_id??null,account?[account.password_hash??null,account.password_salt??null]:null]]);
+    const codeHash=hmac(['auth-artifact-reset-v1',email,scope,syntheticResetCode]);
     await admin.query("INSERT INTO crewcheck_platform_auth_artifacts(id,email,purpose,token_hash,code_hash,expires_at,correlation_id) VALUES(?,?,'password_reset',?,?,DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 15 MINUTE),?)",
       ['reset-'+email,email,'a'.repeat(64),codeHash,'correlation-'+email]);
     await admin.query("INSERT INTO crewcheck_platform_email_identity_state(email,verification_state) VALUES(?,'verified')",[email]);
@@ -367,6 +376,16 @@ try {
   assert.equal(initial.status,200); assert.equal(control.status,200);
   assert.equal(initial.body.user.rank,'Chefe de cabine');
   assert.equal((await registerAccount(eEmail,newPassword)).status,409);
+  await seedRecovery(eEmail);
+  // A Radar request may have passed the legacy guard just before erasure.
+  // The actual loader must bind profile generation and publication in one read.
+  const oldRadarReq={headers:{authorization:'Bearer '+initial.body.token}};
+  const controlRadarReq={headers:{authorization:'Bearer '+control.body.token}};
+  const syntheticRoster={year:2032,month:10,base:'BSB',crewId:'SYNTHETIC',days:[]};
+  for (const [owner,id] of [[eEmail,'radar-old'],[fEmail,'radar-control']])
+    await admin.query("INSERT INTO crewcheck_platform_rosters(id,owner_email,roster_key,roster,compliance,gym,fingerprint) VALUES(?,?,'2032-10',?,JSON_OBJECT(),JSON_OBJECT(),?)",
+      [id,owner,JSON.stringify(syntheticRoster),'a'.repeat(64)]);
+  assert.equal((await loadOwnedPlatformRoster(oldRadarReq,eEmail)).id,'radar-old');
   const holderAccount = await mysql.createConnection({socketPath,user:'root',database:'platform_fixture'});
   try {
     await holderAccount.beginTransaction();
@@ -374,7 +393,20 @@ try {
     await holderAccount.query('SELECT * FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE',[eEmail]);
     const salt='c'.repeat(32), digest=scryptSync(newPassword,salt,64).toString('hex');
     await holderAccount.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',['SYNTH-E2',eEmail]);
-    await holderAccount.query('UPDATE crewcheck_platform_accounts SET password_hash=?,password_salt=?,last_login_at=NULL WHERE email=?',[digest,salt,eEmail]);
+    await holderAccount.query('UPDATE crewcheck_platform_accounts SET password_hash=?,password_salt=?,last_login_at=NULL,must_change_password=1 WHERE email=?',[digest,salt,eEmail]);
+    await holderAccount.query("UPDATE crewcheck_platform_profile_functions SET crew_function='Comissário(a) de voo' WHERE email=?",[eEmail]);
+    await holderAccount.query("UPDATE crewcheck_platform_rosters SET id='radar-replacement' WHERE owner_email=?",[eEmail]);
+    // A non-locking single-statement read during the uncommitted replacement
+    // sees the coherent old generation, without waiting on the writer.
+    let readTimer;
+    try {
+      const oldSnapshot=await Promise.race([
+        request({authorization:'Bearer '+initial.body.token},'GET','/api/auth/me'),
+        new Promise((_,reject)=>{readTimer=setTimeout(()=>reject(new Error('me blocked on identity writer')),5000);}),
+      ]);
+      assert.deepEqual([oldSnapshot.status,oldSnapshot.body.user.id,oldSnapshot.body.user.mustChangePassword,oldSnapshot.body.user.rank],
+        [200,initial.body.user.id,false,'Chefe de cabine']);
+    } finally { clearTimeout(readTimer); }
     let admitted; const reached = new Promise(resolve=>{admitted=resolve;});
     observeCredentialLock={email:eEmail,admit:admitted};
     const pending=login(eEmail,oldPassword);
@@ -389,10 +421,31 @@ try {
     assert.equal(updated.last_login_at,null,'old password cannot update replacement');
     const activeLogin=await login(eEmail,newPassword);
     assert.equal(activeLogin.status,200);assert.equal(activeLogin.body.user.id,'SYNTH-E2');
-    assert.equal((await request({authorization:'Bearer '+activeLogin.body.token},'GET','/api/auth/me')).body.user.id,'SYNTH-E2');
+    const freshView=await request({authorization:'Bearer '+activeLogin.body.token},'GET','/api/auth/me');
+    assert.deepEqual([freshView.status,freshView.body.user.id,freshView.body.user.mustChangePassword,freshView.body.user.rank],
+      [200,'SYNTH-E2',true,'Comissário(a) de voo']);
     assert.equal((await request({authorization:'Bearer '+initial.body.token},'GET','/api/auth/me')).status,401);
+    assert.equal(await loadOwnedPlatformRoster(oldRadarReq,eEmail),null,'old generation cannot read replacement publication');
+    let canonicalCalls=0;
+    assert.equal(await loadOwnedPlatformRoster(oldRadarReq,eEmail,{flight:'LA123'},()=>{canonicalCalls++;return [];}),null);
+    assert.equal(canonicalCalls,0,'old historical request cannot inspect replacement publications');
+    assert.equal((await loadOwnedPlatformRoster({headers:{authorization:'Bearer '+activeLogin.body.token}},eEmail)).id,'radar-replacement');
+    assert.equal((await loadOwnedPlatformRoster(controlRadarReq,fEmail)).id,'radar-control');
+    console.log('PASS Radar generation-scoped actual MySQL loader: replaced identity denied, current and independent publications readable.');
+    const controlView=await request({authorization:'Bearer '+control.body.token},'GET','/api/auth/me');
+    assert.deepEqual([controlView.status,controlView.body.user.id,controlView.body.user.mustChangePassword,controlView.body.user.rank],
+      [200,control.body.user.id,false,'Chefe de cabine']);
+    console.log('PASS me snapshot: old consistent read during uncommitted replacement, fresh view after commit, old token denied and independent account unchanged.');
     assert.equal((await login(fEmail,newPassword)).body.user.id,control.body.user.id,'independent account untouched');
   } finally { await holderAccount.rollback(); await holderAccount.end(); }
+  const [[stillIssued]]=await admin.query('SELECT used_at,invalidated_at FROM crewcheck_platform_auth_artifacts WHERE email=?',[eEmail]);
+  assert.deepEqual([stillIssued.used_at,stillIssued.invalidated_at],[null,null],'replacement did not delete the old recovery artifact');
+  assert.equal((await recover(eEmail,syntheticResetCode,'synthetic-stale-recovery')).status,400,'same-email generation replacement cannot use old code even if artifact survives');
+  assert.equal((await login(eEmail,newPassword)).status,200,'replacement credential is intact');
+  await seedRecovery(fEmail);
+  assert.equal((await recover(fEmail,syntheticResetCode,'synthetic-fresh-recovery')).status,200,'fresh generation recovery works');
+  assert.equal((await login(fEmail,'synthetic-fresh-recovery')).status,200,'fresh recovery credential works');
+  console.log('PASS generation-scoped reset: surviving old artifact rejected after replacement; independent current code still works.');
   // Failure persisting the rank rolls back the profile and credential together.
   const failEmail='synthetic-registration-failure@example.invalid';
   await admin.query("CREATE TRIGGER synthetic_rank_failure BEFORE INSERT ON crewcheck_platform_profile_functions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic registration rollback'");

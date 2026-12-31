@@ -4,6 +4,7 @@ import {
   authSecret,
   cleanText,
   currentSessionProfile,
+  currentSessionAccountView,
   clearAuthCookie,
   dbPool,
   ensureProfile,
@@ -434,14 +435,16 @@ async function me(req, res, db) {
   // client's request hangs indefinitely instead of failing fast with a status the client
   // can classify as "backend unavailable" rather than "log out".
   try {
-    const profile = await currentSessionProfile(db, payload);
+    const profile = await currentSessionAccountView(db, payload);
     if (!profile) return sendJson(res, 401, { ok: false, authenticated: false, message: 'Sessão da conta não é mais válida.' });
-    const [accounts] = await db.query('SELECT must_change_password FROM crewcheck_platform_accounts WHERE email=? LIMIT 1', [email]);
     return sendJson(res, 200, {
       ok: true,
       authenticated: true,
       stayAlarmLease: verifiedStayLease({ exp: payload.exp }),
-      user: await enrichCrewFunction(db, email, userFromProfile(profile, email, Boolean(accounts[0]?.must_change_password))),
+      user: {
+        ...userFromProfile(profile, email, Boolean(profile.session_must_change_password)),
+        rank: normalizeCrewFunction(profile.session_crew_function) || null,
+      },
     });
   } catch (error) {
     console.error('[crewcheck:auth:me]', String(error?.code || error?.message || 'ME_QUERY_FAILED'));
@@ -1036,11 +1039,21 @@ function legacySha256(value = '') {
 function legacySanitizeRoster(roster) {
   const clone = JSON.parse(JSON.stringify(roster || {}));
   clone.rawText = '';
-  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => ({
-    ...day,
-    rawText: '',
-    legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [],
-  })) : [];
+  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => {
+    const sanitized = { ...day, rawText: '', legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [] };
+    // Keep the canonical and legacy sanitizers equivalent. A spacer marker
+    // survives only if the source agrees; absent/invalid markers stay absent.
+    delete sanitized.continuityPlaceholder;
+    if (((day?.continuityPlaceholder === true && !String(day?.rawText || '').trim())
+      || day?.rawText === 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.')
+      && day.type === 'OTHER' && !day.pairingCode && Array.isArray(day.legs) && !day.legs.length
+      && !day.dutyReport && !day.dutyDebrief && !day.hotel && !day.publishedRestWindow
+      && !day.freeDayStartEvidence && !day.publishedWithoutClock
+      && (day.dutyHours == null || day.dutyHours === 0) && (day.flyingHours == null || day.flyingHours === 0) && !day.isNextDay) {
+      sanitized.continuityPlaceholder = true;
+    }
+    return sanitized;
+  }) : [];
   return clone;
 }
 

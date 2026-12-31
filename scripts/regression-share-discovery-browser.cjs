@@ -42,7 +42,7 @@ const opener=p.getByRole('button',{name:'Exibir opções da escala',exact:true})
 assert.equal(await p.getByRole('button',{name:'Compartilhar escala',exact:true}).count(),0,'secondary action is hidden while the dialog is closed');
 assert.equal(await p.getByRole('button',{name:'Compartilhar escala',exact:true,includeHidden:true}).count(),1,'loaded owner has exactly one sharing entry');
 const sourceBefore=await p.evaluate(()=>{const c=JSON.parse(localStorage.getItem('crewcheck_roster_choice_v1_share-qa'));return {owner:c.owner,roster:c.roster,sourceFileName:c.sourceFileName};});
-const monthBefore=await p.locator('.cc-roster-period-v1399 select').inputValue();
+const monthBefore=await p.locator('.cc-roster-period-label').getAttribute('data-roster-period-month');
 await opener.focus();await p.keyboard.press('Enter');let dialog=await openRosterViewOptions(p);
 let share=dialog.getByRole('button',{name:'Compartilhar escala',exact:true});assert.equal(await share.isEnabled(),true);await share.focus();assert.equal(await share.evaluate(e=>document.activeElement===e),true);
 const shareBox=await share.boundingBox();assert.ok(shareBox&&shareBox.width>=48&&shareBox.height>=48,'sharing retains its dialog touch target');
@@ -52,7 +52,7 @@ const permissionBefore=await p.locator('.cp-permissions input[type="checkbox"]')
 assert.equal(writes.filter(x=>x.path==='/api/platform/shares').length,0,'discovery must not create or revoke a share');
 await p.locator('.cp-page-head').getByRole('button',{name:'Voltar',exact:true}).click();await p.locator('.cz-app[data-view="roster"] .cc-roster-premium-v1397').waitFor();
 assert.equal(await p.locator('.cc-roster-options-dialog').evaluate(d=>d.open),false,'return restores the collapsed secondary controls');
-assert.equal(await p.locator('.cc-roster-period-v1399 select').inputValue(),monthBefore,'return keeps the selected publication month');
+assert.equal(await p.locator('.cc-roster-period-label').getAttribute('data-roster-period-month'),monthBefore,'return keeps the selected publication month');
 assert.deepEqual(await p.evaluate(()=>{const c=JSON.parse(localStorage.getItem('crewcheck_roster_choice_v1_share-qa'));return {owner:c.owner,roster:c.roster,sourceFileName:c.sourceFileName};}),sourceBefore,'discovery never rewrites the owner roster or its source');
 dialog=await openRosterViewOptions(p);await dialog.getByRole('button',{name:'Compartilhar escala',exact:true}).waitFor();await closeRosterViewOptions(p);
 assert.equal(await opener.evaluate(e=>document.activeElement===e),true,'closing the returned dialog preserves reachable focus');

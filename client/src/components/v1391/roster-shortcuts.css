@@ -1,0 +1,280 @@
+/* Keep the secondary controls in the title row, leaving space for the roster. */
+.cc-roster-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-block: 4px 6px;
+}
+html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-heading > .cc139-head {
+  flex: 0 1 auto;
+  width: auto !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+}
+html body #root .cz-app[data-version] .cc-roster-heading .cc139-head h1 {
+  margin: 0 !important;
+  font-size: calc(1.23rem * var(--cc-text-scale, 1)) !important;
+  font-weight: 730 !important;
+  line-height: 1.25 !important;
+}
+html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-heading .cc-roster-compact-actions {
+  flex: 1 1 auto;
+  align-items: center !important;
+  justify-content: flex-end;
+  gap: 4px !important;
+  margin: 0;
+}
+.cc-roster-heading .cc-roster-compact-actions > .cc-roster-filter {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.cc-roster-heading .cc-roster-compact-actions:has(details[open]) { flex-basis: 100%; }
+.cc-roster-heading .cc-roster-filter:has(details[open]) { flex: 1 1 100%; }
+html body #root .cz-app[data-version] .cc-roster-heading :is(.cc-roster-options-trigger, .cc-roster-filter summary) {
+  min-height: 48px !important;
+  font-size: calc(.84rem * var(--cc-text-scale, 1)) !important;
+  gap: 5px !important;
+  padding: 4px 6px !important;
+}
+html body #root .cz-app[data-version] .cc-roster-heading .cc-roster-filter summary small {
+  font-size: calc(.78rem * var(--cc-text-scale, 1)) !important;
+}
+@media (max-width: 370px) {
+  .cc-roster-heading .cc-roster-filter summary > svg:first-child { display: none; }
+}
+
+.cc-roster-shortcuts {
+  --quick-ink: #d6e5f1;
+  --quick-base: #10243a;
+  --quick-active: #64dcef;
+  --quick-on-active: #062539;
+  --quick-surface: #0b1524;
+  --quick-focus: #a7dfff;
+  max-width: 100%;
+  min-width: 0;
+  margin-block: 3px 6px;
+  padding-block: 4px;
+}
+html[data-crew-theme="light"] .cc-roster-shortcuts {
+  --quick-ink: #264358;
+  --quick-base: #e9f1f7;
+  --quick-active: #006882;
+  --quick-on-active: #fff;
+  --quick-surface: #f4f7fa;
+  --quick-focus: #055ba2;
+}
+/* Keep the normal page scroller and the existing dialog scroll lock. */
+@media screen {
+  html body:has(.cz-app[data-view="roster"] .cc-roster-shortcuts) {
+    overflow-y: visible !important;
+  }
+  html body:has(.cz-app[data-view="roster"] .cc-roster-shortcuts):is(.crewcheck-menu-open, :has(.cc-roster-detail-screen[open])) {
+    overflow-y: hidden !important;
+  }
+  html body #root .cz-app[data-view="roster"]:has(.cc-roster-shortcuts) {
+    overflow: clip !important;
+  }
+  .cc-roster-premium-v1397 {
+    --roster-inset: var(--cc-safe-area-top, env(safe-area-inset-top, 0px));
+  }
+  /* Formats and dates remain in document order, just like the period above.
+     Only the AIMS reader can have a separate zoom toolbar over its sheet. */
+  .cc-roster-shortcuts {
+    background: var(--quick-surface);
+    scroll-margin-top: var(--roster-inset);
+  }
+  .cc-roster-premium-v1397 :is(.cc-roster-days-v1397, .cc-calendar-roster, .cc-aims-vertical, .cc-roster-finance-row) :is([data-roster-iso], button, summary),
+  .cc-roster-premium-v1397 :is(.cc-doc-detail, .cc-doc-picker select, .cc-doc-toolbar button, .cc-calendar-roster-scroll) {
+    scroll-margin-top: calc(var(--roster-inset) + 12px) !important;
+  }
+  .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
+    scroll-margin-top: calc(var(--roster-inset) + var(--roster-zoom-height, 0px) + 12px);
+  }
+}
+/* Let the zoom row travel with its document when height is scarce. */
+@media screen and (max-height: 500px) {
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-doc-toolbar {
+    position: static !important;
+  }
+  .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
+    scroll-margin-top: calc(var(--roster-inset) + 12px);
+  }
+}
+.cc-roster-quick-formats, .cc-roster-quick-dates, .cc-roster-date-track {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+}
+.cc-roster-quick-formats {
+  padding: 3px;
+  background: var(--quick-base);
+  border-radius: 15px;
+  gap: 2px;
+  flex-wrap: nowrap;
+  /* Enlarged labels stay on one line. Scrolling formats never moves days. */
+  position: relative;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+html body #root .cz-app[data-version] .cc-roster-shortcuts button {
+  display: flex !important;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 3px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 48px !important;
+  min-height: 48px !important;
+  height: auto !important;
+  max-width: 100% !important;
+  padding: 4px 5px !important;
+  color: var(--quick-ink) !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 11px !important;
+  box-shadow: none !important;
+  font-size: calc(.78rem * var(--cc-text-scale, 1)) !important;
+  font-weight: 600 !important;
+  line-height: 1.15 !important;
+  white-space: nowrap !important;
+  letter-spacing: normal !important;
+  text-transform: none !important;
+}
+html body #root .cz-app[data-version] .cc-roster-shortcuts button > :is(span, time, svg) {
+  font: inherit !important;
+  color: inherit !important;
+  white-space: nowrap !important;
+  text-transform: inherit !important;
+  letter-spacing: inherit !important;
+}
+html body #root .cz-app[data-version] .cc-roster-shortcuts button svg {
+  width: 18px !important;
+  height: 18px !important;
+  flex: none;
+}
+html body #root .cz-app[data-version] .cc-roster-shortcuts button[aria-pressed="true"] {
+  background: var(--quick-active) !important;
+  color: var(--quick-on-active) !important;
+  font-weight: 700 !important;
+}
+html body #root .cz-app[data-version] .cc-roster-shortcuts button:focus-visible {
+  outline: 3px solid var(--quick-focus) !important;
+  outline-offset: -3px !important;
+}
+html body #root .cz-app[data-version] .cc-roster-shortcuts button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--quick-on-active) !important;
+}
+@media (max-width: 370px) {
+  html body #root .cz-app[data-version] .cc-roster-quick-formats button {
+    padding-inline: 2px !important;
+  }
+}
+@media (min-width: 610px) {
+  html body #root .cz-app[data-version] .cc-roster-quick-formats button {
+    flex-direction: row;
+    gap: 8px !important;
+    font-size: calc(.92rem * var(--cc-text-scale, 1)) !important;
+  }
+}
+/* A stable width keeps adjacent controls still as the selection changes. */
+html body #root .cz-app[data-version] .cc-roster-quick-formats button { font-weight: 700 !important; }
+.cc-roster-quick-dates { margin-top: 5px; gap: 6px; }
+.cc-roster-date-track {
+  position: relative;
+  flex: 1;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+}
+html body #root .cz-app[data-version] .cc-roster-quick-dates button {
+  flex: 0 0 auto;
+  background: var(--quick-base) !important;
+  font-variant-numeric: tabular-nums;
+  gap: 2px !important;
+}
+html body #root .cz-app[data-version] .cc-roster-quick-dates [data-roster-quick-month][aria-pressed=true] {
+  --quick-on-active: var(--quick-active);
+  background: var(--quick-base) !important;
+  color: var(--quick-active) !important;
+  box-shadow: inset 0 0 0 1.5px currentColor !important;
+}
+html body #root .cz-app[data-version] .cc-roster-date-track button[aria-current=date] {
+  box-shadow: inset 0 0 0 1.5px currentColor !important;
+}
+html body #root .cz-app[data-version] .cc-roster-date-track button > time {
+  font-size: calc(.96rem * var(--cc-text-scale, 1)) !important;
+  font-weight: 720 !important;
+}
+.cc-roster-quick-marks {
+  display: flex;
+  gap: 2px;
+  width: 36px;
+  justify-content: center;
+  height: 4px;
+}
+.cc-roster-quick-marks i {
+  flex: 0 1 9px;
+  border-radius: 3px;
+  background: var(--cc-roster-accent);
+}
+html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"] .cc-roster-quick-marks i { filter: brightness(.65); }
+.cc-roster-date-track button[aria-pressed="true"] .cc-roster-quick-marks i { background: currentColor; }
+/* Two 48px rows in landscape, with weekday, number and markers intact. */
+@media screen and (max-height: 500px) {
+  .cc-roster-shortcuts { padding-block: 1px; }
+  .cc-roster-quick-dates { margin-top: 2px; }
+  html body #root .cz-app[data-version] .cc-roster-shortcuts button {
+    flex-direction: row;
+    padding-block: 2px !important;
+  }
+  html body #root .cz-app[data-version] .cc-roster-date-track button {
+    display: grid !important;
+    grid-template-columns: auto auto;
+    column-gap: 4px !important;
+    align-content: center;
+  }
+  .cc-roster-quick-marks { grid-column: 1 / -1; justify-self: center; }
+}
+/* Keep the first activity above the phone navigation on short screens. */
+@media (max-height: 680px) {
+  .cc-roster-heading { margin-block: 0 2px; }
+  .cc-roster-shortcuts { margin-block: 0; }
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-period-v1399 {
+    padding-block: 4px !important;
+    row-gap: 4px !important;
+  }
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-roster-day-header-v1397 {
+    margin-bottom: 6px !important;
+    padding-bottom: 6px !important;
+  }
+  html body #root .cz-app[data-version] .cc-roster-days-v1397[data-roster-layout="cards"] .cc-roster-duration-v1397 {
+    padding-block: 3px !important;
+  }
+}
+/* At enlarged reading sizes the two full-width rows otherwise leave no
+   place for the 48px back-to-top control between Today and the formats.
+   Keep the count full width, reserving the end of that row for the arrow. */
+@media (max-height: 680px) and (max-width: 600px) {
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-count {
+    box-sizing: border-box;
+    min-height: 56px !important;
+    padding-inline-end: 56px !important;
+  }
+}
+/* A tall heading or unconfirmed entries can push the first day beyond
+   the initial render window. Give the first card a stable position from
+   first paint while the rest of the month keeps its deferred layout. */
+@media screen {
+  .cc-roster-days-v1397 > .cc-roster-day-v1397[data-roster-measure],
+  .cc-roster-days-v1397 > .cc-roster-day-v1397:first-child {
+    content-visibility: visible;
+  }
+}
+@media print { .cc-roster-shortcuts { display:none; } }

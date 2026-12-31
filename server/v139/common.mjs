@@ -297,6 +297,29 @@ export async function currentSessionProfile(db, payload) {
   return matchesSessionProfile(payload, rows[0]) ? rows[0] : null;
 }
 
+// Keep session identity, credential state and optional rank in one statement
+// snapshot. An account may be erased/recreated between independent email
+// lookups; a JWT for the old generation must never receive the replacement's
+// fields. No schema writes or locks are needed for this read-only endpoint.
+export async function currentSessionAccountView(db, payload) {
+  if (!hasMainSessionClaims(payload)) return null;
+  const email = safeEmail(payload.email);
+  const select = 'SELECT p.*, a.must_change_password AS session_must_change_password, ';
+  const from = ' FROM crewcheck_platform_profiles p LEFT JOIN crewcheck_platform_accounts a ON a.email=p.email';
+  const where = ' WHERE p.email=? LIMIT 1';
+  let rows;
+  try {
+    [rows] = await db.query(select + 'f.crew_function AS session_crew_function' + from +
+      ' LEFT JOIN crewcheck_platform_profile_functions f ON f.email=p.email' + where, [email]);
+  } catch (error) {
+    // Older deployments may not have initialized the optional rank table.
+    // Retry as another complete snapshot, never reuse data from an earlier read.
+    if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
+    [rows] = await db.query(select + 'NULL AS session_crew_function' + from + where, [email]);
+  }
+  return matchesSessionProfile(payload, rows[0]) ? rows[0] : null;
+}
+
 export async function requireIdentity(req, res) {
   let payload = null;
   try {

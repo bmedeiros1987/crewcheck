@@ -1,3 +1,5 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
+import {hasMainSessionClaims,matchesSessionProfile} from '../server/v139/common.mjs';
 import {resolveOwnedGatePublication} from '../server/radar-publication-authority.mjs';
 import {loadRadarReadAdmission} from './fixtures/load-radar-read-admission.mjs';
 import assert from 'node:assert/strict';
@@ -19,16 +21,17 @@ const leg={flightNumber:'LA3981',origin:'CPV',destination:'GRU',departureTime:'0
 const roster={crewId:'SYNTHETIC-A',year:2032,month:10,base:'CPV',days:[{date:'14/10/2032',type:'VOO',dutyReport:'08:00',dutyDebrief:'11:30',legs:[leg]}]};
 const identity={flight:'LA3981',origin:'CPV',destination:'GRU',departureDate:'2032-10-14',scheduledDepartureUtc:'2032-10-14T12:00:00Z'};
 let rows,queries,providerCalls,writes,claims,poolAvailable,lateChange,snapshot;
-const scope=vm.createContext({resolveOwnedGatePublication,...policy,...radarEvidence,Date:FixedDate,buildCanonicalRosterEvents,gateQueryDay:i=>policy.gateQueryDay(i,now),setTimeout,clearTimeout,process:{env:{}},
+const scope=vm.createContext({resolveOwnedGatePublication,hasMainSessionClaims,matchesSessionProfile,...policy,...radarEvidence,Date:FixedDate,buildCanonicalRosterEvents,gateQueryDay:i=>policy.gateQueryDay(i,now),setTimeout,clearTimeout,process:{env:{}},
  safeEmail:s=>String(s||'').trim().toLowerCase(),verifyJwt:()=>claims,requestToken:r=>r.token,
- pool:async()=>poolAvailable?{query:async(sql,args)=>{queries.push({sql,args});if(queries.length===2)lateChange?.();return {rows};}}:null,
+ pool:async()=>poolAvailable?{query:async(sql,args)=>{queries.push({sql,args});if(queries.length===2)lateChange?.();return {rows:rows.map(r=>({...r,session_email:r.owner_email,session_public_id:'owner-A'}))};}}:null,
  telegramRequestUser:()=>({email:'a@example.invalid',authenticated:true}),telegramAppRequestAllowed:()=>true,conciergeSafeKey:s=>String(s||'').trim().toLowerCase(),
  conciergeLoadSnapshot:async()=>snapshot,conciergeAccessMatches:()=>true,conciergeApplyRadar:()=>{writes++},conciergeSaveSnapshotAsync:async()=>{writes++},
  ciriumRadarInjectionEnabled:()=>false,defaultCiriumRadarOptions:()=>undefined,configuredProviders:()=>[],scoreRadar:()=>95,publicRadarPayload:x=>x,sendJson:(_r,status,payload)=>({...payload,httpStatus:status})});
 for(const name of ['providerFlightAware','providerCustom','providerAviationstack','providerAirLabs','providerAeroDataBox'])scope[name]=async()=>{providerCalls++;return {ok:true,gate:'46',...identity,departure:identity.scheduledDepartureUtc};};
 vm.runInContext(extract('server.mjs',['normalizeFlightRaw','buildFlightContext']),scope);
+  installSyntheticRadarConciergeFence(scope);
 vm.runInContext(extract('server/platform.mjs',['loadOwnedPlatformRoster'])+extract(process.env.RADAR_HELD_SERVER||'server.mjs',['runRadarRace','handleRadar']),scope);
-function reset(){rows=[{id:'published-A',roster_key:'2032-10',active:true,owner_email:'a@example.invalid',updated_at:'2032-10-14T10:00:00Z',roster:structuredClone(roster)}];queries=[];providerCalls=0;writes=0;claims={email:'a@example.invalid'};poolAvailable=true;lateChange=null;snapshot=null;now=Date.parse('2032-10-14T12:00:00Z');}
+function reset(){rows=[{id:'published-A',roster_key:'2032-10',active:true,owner_email:'a@example.invalid',updated_at:'2032-10-14T10:00:00Z',roster:structuredClone(roster)}];queries=[];providerCalls=0;writes=0;claims={email:'a@example.invalid',sub:'owner-A',iss:'crewcheck',aud:'crewcheck-web',exp:4102444800};poolAvailable=true;lateChange=null;snapshot=null;now=Date.parse('2032-10-14T12:00:00Z');}
 const url=()=>new URL('https://fixture.invalid/api/radar-flight?'+new URLSearchParams({...identity,email:'foreign@example.invalid',force:'1'}));
 reset();let result=await scope.handleRadar({token:'mock-signed-A'}, {}, url());assert.equal(result.ok,true,'authenticated app uses owned active publication without Concierge snapshot');assert(providerCalls>0);assert.equal(result.exportedToConcierge,false);assert.equal(writes,0);assert.equal(queries.length,3);assert(queries.every(q=>q.args[0]==='a@example.invalid'&&q.sql.includes('owner_email=$1')),'URL email never chooses source owner');
 reset();claims={email:'foreign@example.invalid'};result=await scope.handleRadar({token:'mock-foreign'}, {}, url());assert.equal(result.httpStatus,401);assert.equal(providerCalls,0);assert.equal(queries.length,0);

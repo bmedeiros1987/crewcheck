@@ -1,3 +1,4 @@
+import { RosterClockValue, RosterDateSuffix, rosterSpokenClock } from './RosterClockBoundary';
 import { rosterCardPresentation, rosterMemoSignature, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 import { RotateCcw } from 'lucide-react';
@@ -19,8 +20,8 @@ const code = (event: Event) => rosterCardPresentation(event).title;
 
 /** Read-only document projection. Array positions identify duplicate IDs without
  * guessing a match, creating events, or using coordinates from a private PDF. */
-export function AimsDocumentView({ events, periodEvents = events, filtered = false, operationalEvents = events, month, day, describe, focusEventId, onReturnToMonth }: {
-  events: Event[]; periodEvents?: Event[]; filtered?: boolean; operationalEvents?: Event[]; month: string; day?: string; describe: (event: Event) => Description; focusEventId?: string; onReturnToMonth?: () => void;
+export function AimsDocumentView({ events, periodEvents = events, filtered = false, operationalEvents = events, month, day, describe, focusEventId, onReturnToMonth, overviewRequest }: {
+  events: Event[]; periodEvents?: Event[]; filtered?: boolean; operationalEvents?: Event[]; month: string; day?: string; describe: (event: Event) => Description; focusEventId?: string; onReturnToMonth?: () => void; overviewRequest?: number;
 }) {
   const id = useId(), viewport = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement | HTMLSelectElement | null>(null);
@@ -85,6 +86,9 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
     mouse.current = null;
     if (viewport.current) viewport.current.scrollTo(0, 0);
   }, [owner, month, day]);
+  // The month shortcut also exits a detail opened from the same month.
+  // Keep the current pan and magnification when the period hasn't changed.
+  useLayoutEffect(() => { setSelection(null); }, [overviewRequest]);
   // Scroll after React has applied the new canvas dimensions. A reset uses the
   // current reading point, not the first column. Pinch uses the fingers' midpoint.
   useLayoutEffect(() => {
@@ -246,11 +250,11 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
             {groups.map(group => <section key={group.iso} className="cc-doc-day" data-roster-iso={group.iso} aria-label={`Dia ${group.iso}`}>
               <h3 aria-current={group.iso === today ? 'date' : undefined}><time dateTime={group.iso}>{group.iso.slice(8)}/{group.iso.slice(5, 7)}</time><small>{new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${group.iso}T12:00:00Z`))}</small></h3>
               {group.entries.map(({ event, index }) => { const meta = describe(event), card = rosterCardPresentation(event, group.iso); return <div className="cc-doc-entry cc-roster-legend-v1397" key={`${event.id}:${periodEvents.indexOf(event)}:${index}`}>
-                <span data-mode={card.mode} data-roster-mode={card.mode} className="cc-doc-token cc-roster-token"><button type="button" data-roster-event-id={event.id} data-event-index={index} aria-label={`${meta.label}: ${card.title}, dia ${group.iso}. Abrir detalhes publicados`} aria-expanded={selected === event} onClick={e => open(event, e.currentTarget)}>
+                <span data-mode={card.mode} data-roster-mode={card.mode} className="cc-doc-token cc-roster-token"><button type="button" data-roster-event-id={event.id} data-event-index={index} aria-label={`${meta.label}: ${card.title}, dia ${group.iso}. ${rosterSpokenClock(card.start, card.startDate)} até ${rosterSpokenClock(card.end, card.endDate)}. ${card.datesUnconfirmed ? 'Virada de dia indicada; datas a confirmar. ' : ''}Abrir detalhes publicados`} aria-expanded={selected === event} onClick={e => open(event, e.currentTarget)}>
                   <strong className="cc-roster-card-heading"><RosterActivityIcon mode={card.mode}/>{card.title}{card.mode === 'extra' && <small> · Extra</small>}</strong>
                   {card.presentation && <span><abbr title="Apresentação">APZ</abbr> {card.presentation}</span>}
                   {!card.nonOperational && event.presentation === 'Conexão/Solo' && <span className="cc-doc-connection">Conexão/Solo</span>}
-                  <span>{card.start}{card.startDate && ` (${card.startDate})`}–{card.end}{card.endDate && ` (${card.endDate})`}</span>
+                  <span><RosterClockValue clock={card.start} date={card.startDate}/><RosterDateSuffix date={card.startDate} clock={card.start} before=" (" after=")"/>–<RosterClockValue clock={card.end} date={card.endDate}/><RosterDateSuffix date={card.endDate} clock={card.end} before=" (" after=")"/></span>
                   {card.context && <span>{card.context}</span>}
                   {card.datesUnconfirmed && <span className="cc-doc-date-note">Virada de dia indicada; datas a confirmar</span>}
                 </button></span>

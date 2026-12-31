@@ -69,146 +69,25 @@ function phoneProviderStatus() {
   if (!next.includes('Infobip conectada para ligações telefônicas Premium.')) throw new Error('[v14403] Mensagem exclusiva da Infobip nao aplicada.');
   next = next.replace("'INFOBIP_PHONE_FROM','INFOBIP_FROM','CALLMEBOT_API_KEY','CALLMEBOT_TELEGRAM_CALL_USER'", "'INFOBIP_PHONE_FROM','INFOBIP_FROM','CALLMEBOT_TELEGRAM_CALL_USER'");
 
+  // Keep compatibility endpoints, but do not resurrect email-only link
+  // writers, legacy migration or unbound paid calls in the prepared server.
+  // A generation-safe usage/refund and call confirmation design is pending.
   next = replaceOnce(
     next,
     `async function handleTelegramLinkStatus(req, res, url) {`,
-    `const CALLMEBOT_TELEGRAM_BOT_URL = 'https://t.me/CallMeBot_txtbot';
-
-async function persistTelegramLinkRecord(linked = null, data = null) {
-  if (!linked?.email || !linked?.chatId) return false;
-  if (data?.linked) {
-    data.linked[linked.email] = linked;
-    telegramLinksWrite(data);
-  }
-  const writes = [
-    conciergeDbPut('link-email:' + linked.email, linked),
-    conciergeDbPut('link-chat:' + String(linked.chatId), linked),
-  ];
-  if (linked.code) writes.push(conciergeDbPut('link-code:' + linked.code, linked));
-  await Promise.all(writes);
-  return true;
-}
-
-function callMeBotAuthorizationKeyboard() {
-  return { inline_keyboard: [[{ text: 'Autorizar ligacoes no CallMeBot', url: CALLMEBOT_TELEGRAM_BOT_URL }]] };
-}
-
-async function handleCallMeBotAuthorize(req, res) {
+    `async function handleCallMeBotAuthorize(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Metodo nao permitido.' });
-  const body = await readJsonBody(req, 30_000);
-  const user = telegramRequestUser(req, body);
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faca login para autorizar as ligacoes via Telegram.' });
-  const data = telegramLinksRead();
-  const linked = data.linked?.[user.email] || await telegramLinkedRecordForEmail(user.email);
-  if (!linked?.chatId || !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, message: 'Vincule o Telegram antes de autorizar o CallMeBot.' });
-  const username = await refreshLinkedTelegramUsername(linked, data);
-  if (!username) return sendJson(res, 400, { ok: false, message: 'Crie um @usuario publico no Telegram e atualize o status antes de continuar.' });
-  const updated = { ...linked, callMeBotOnboardingVersion: 2, callMeBotAuthorizationRequestedAt: new Date().toISOString() };
-  await persistTelegramLinkRecord(updated, data);
-  await sendTelegramMessage(linked.chatId, [
-    'Falta uma confirmacao para receber ligacoes pelo Telegram.',
-    '',
-    'Toque no bot abaixo e depois toque em Start/Iniciar. Essa autorizacao individual e exigida pelo CallMeBot para evitar spam.',
-    '',
-    'Depois, volte ao CrewCheck e escolha “Testar e concluir”.'
-  ].join('\\n'), { reply_markup: callMeBotAuthorizationKeyboard() });
-  return sendJson(res, 200, { ok: true, linked: true, username, authorizationUrl: CALLMEBOT_TELEGRAM_BOT_URL, authorizationRequested: true, message: 'Abra o CallMeBot e toque em Start/Iniciar.' });
+  const user=telegramRequestUser(req, {});
+  if (!user.authenticated) return sendJson(res,401,{ok:false,message:'Faça login para continuar.'});
+  try {
+    if (!await createRadarConciergeFence(req,user.email).current()) return sendJson(res,401,{ok:false,message:'Sessão alterada.'});
+  } catch {return sendJson(res,503,{ok:false,message:'Sessão indisponível.'});}
+  return sendJson(res,503,{ok:false,code:'ALARM_DELIVERY_REVIEW_REQUIRED',message:'Ligações aguardam revisão de segurança.'});
 }
-
-async function handleCallMeBotVerify(req, res) {
-  if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Metodo nao permitido.' });
-  const body = await readJsonBody(req, 30_000);
-  const user = telegramRequestUser(req, body);
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faca login para testar as ligacoes via Telegram.' });
-  const data = telegramLinksRead();
-  const linked = data.linked?.[user.email] || await telegramLinkedRecordForEmail(user.email);
-  if (!linked?.chatId || !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, message: 'Vincule o Telegram antes de testar o CallMeBot.' });
-  const username = await refreshLinkedTelegramUsername(linked, data);
-  if (!username) return sendJson(res, 400, { ok: false, message: 'O Telegram vinculado precisa de um @usuario publico.' });
-  const rateKey = user.email + ':callmebot-onboarding';
-  const retryAfterSeconds = crewcheckRateLimit(crewcheckAlarmTestRateLimit, rateKey, 35_000);
-  if (retryAfterSeconds) return sendJson(res, 429, { ok: false, retryAfterSeconds, message: 'Aguarde ' + retryAfterSeconds + 's antes de repetir o teste.' });
-  let usage = null;
-  const admin = Boolean(typeof cc1371IsAdmin === 'function' && cc1371IsAdmin(user.email));
-  if (!admin) {
-    usage = await consumePlatformUsage(req, 'wakeup_call', 1);
-    if (!usage.allowed) return sendJson(res, Number(usage.status || 429), { ok: false, usage, message: usage.message || 'Limite mensal de ligacoes atingido.' });
-  }
-  const result = await sendTelegramVoiceCall(username, 'CrewCheck chamando. Seu CallMeBot foi autorizado corretamente.');
-  if (!result.ok) {
-    if (!admin) await refundPlatformUsage(req, 'wakeup_call', 1);
-    return sendJson(res, 502, { ok: false, linked: true, callMeBotReady: false, usage: usage ? { ...usage, refunded: !admin } : null, message: result.message || 'O CallMeBot ainda nao aceitou a ligacao. Confirme o Start e tente novamente.' });
-  }
-  const updated = { ...linked, username, callMeBotOnboardingVersion: 2, callMeBotAuthorizationRequestedAt: linked.callMeBotAuthorizationRequestedAt || new Date().toISOString(), callMeBotVerifiedAt: new Date().toISOString() };
-  await persistTelegramLinkRecord(updated, data);
-  return sendJson(res, 200, { ok: true, linked: true, username, callMeBotReady: true, callMeBotVerifiedAt: updated.callMeBotVerifiedAt, usage, message: 'CallMeBot confirmado. Atenda a ligacao de teste no Telegram.' });
-}
+async function handleCallMeBotVerify(req,res) { return handleCallMeBotAuthorize(req,res); }
 
 async function handleTelegramLinkStatus(req, res, url) {`,
-    'endpoints de autorizacao CallMeBot',
-  );
-
-  next = replaceOnce(
-    next,
-    `  const telegramUsername = linked ? await refreshLinkedTelegramUsername(linked, data) : '';
-  const snapshot = linked?.email ? await conciergeLoadSnapshot({ ...user, email: linked.email, chatId: linked.chatId }) : (email ? await conciergeLoadSnapshot(user) : null);`,
-    `  const telegramUsername = linked ? await refreshLinkedTelegramUsername(linked, data) : '';
-  const callMeBotLegacyReady = Boolean(telegramUsername && linked?.linkedAt && !linked?.callMeBotOnboardingVersion);
-  const callMeBotReady = Boolean(telegramUsername && (linked?.callMeBotVerifiedAt || callMeBotLegacyReady));
-  const callMeBotAuthorizationRequested = Boolean(linked?.callMeBotAuthorizationRequestedAt);
-  const snapshot = linked?.email ? await conciergeLoadSnapshot({ ...user, email: linked.email, chatId: linked.chatId }) : (email ? await conciergeLoadSnapshot(user) : null);`,
-    'estado real do CallMeBot',
-  );
-
-  next = replaceOnce(
-    next,
-    `    callMeBotReady: Boolean(telegramUsername),
-    callMeBotMessage: telegramUsername ? 'Usuário do Telegram confirmado para o CallMeBot.' : 'O CallMeBot exige um @usuário público. Crie um nome de usuário no Telegram e toque em Atualizar status.',`,
-    `    callMeBotReady,
-    callMeBotAuthorizationRequested,
-    callMeBotVerifiedAt: linked?.callMeBotVerifiedAt || '',
-    callMeBotLegacyReady,
-    callMeBotAuthorizationUrl: CALLMEBOT_TELEGRAM_BOT_URL,
-    callMeBotMessage: !telegramUsername
-      ? 'O CallMeBot exige um @usuario publico. Crie um nome de usuario no Telegram e toque em Atualizar status.'
-      : callMeBotReady
-        ? 'Ligacoes via Telegram prontas.'
-        : callMeBotAuthorizationRequested
-          ? 'Toque em Start/Iniciar no CallMeBot e depois teste para concluir.'
-          : 'Autorize o CallMeBot antes de testar as ligacoes via Telegram.',`,
-    'status confirmado do CallMeBot',
-  );
-
-  next = replaceOnce(
-    next,
-    `    accessKeyHash: pending.accessKeyHash || '',
-    linkedAt: new Date().toISOString(),`,
-    `    accessKeyHash: pending.accessKeyHash || '',
-    callMeBotOnboardingVersion: 2,
-    linkedAt: new Date().toISOString(),`,
-    'marca novos vinculos',
-  );
-
-  next = replaceOnce(
-    next,
-    `  ].join('\\n'), { reply_markup: conciergeKeyboard });
-  return true;
-}
-
-// CrewCheck v13.7.15 — Telegram Voice STT Restore.`,
-    `  ].join('\\n'), { reply_markup: conciergeKeyboard });
-  if (data.linked[email].username) {
-    await sendTelegramMessage(chatId, [
-      'Quer receber tambem ligacoes de despertador pelo Telegram?',
-      '',
-      'Toque abaixo, abra o CallMeBot e pressione Start/Iniciar. Depois confirme o teste na tela de Integracoes do CrewCheck.'
-    ].join('\\n'), { reply_markup: callMeBotAuthorizationKeyboard() });
-  }
-  return true;
-}
-
-// CrewCheck v13.7.15 — Telegram Voice STT Restore.`,
-    'convite automatico para novos usuarios',
+    'endpoints CallMeBot protegidos durante revisão',
   );
 
   next = replaceOnce(
