@@ -12,20 +12,20 @@ class MemoryStorage {
   removeItem(key) { this.#data.delete(key); }
 }
 globalThis.localStorage = new MemoryStorage(); globalThis.sessionStorage = new MemoryStorage();
-globalThis.window = Object.assign(new EventTarget(), { location: { origin: 'https://fixture.invalid' } });
+globalThis.window = Object.assign(new EventTarget(), { location: { origin: 'https://fixture.invalid' }, setTimeout: (run, ms) => setTimeout(run, ms).unref(), clearTimeout }); globalThis.document = new EventTarget();
 // The fictional server: it alone knows whose token it is.
-const accounts = new Map(); let online = true, hold = null;
+const accounts = new Map(); let online = true, hold = null, lease = 3_600_000;
 const answer = token => { const user = accounts.get(token), now = Date.now(); return !online ? Response.json({ ok: false }, { status: 503 }) : user
-  ? Response.json({ ok: true, authenticated: true, user, stayAlarmLease: { serverNow: now, sessionExpiresAt: now + 3_600_000 } }) : Response.json({ ok: false, code: 'AUTH_REQUIRED' }, { status: 401 }); };
+  ? Response.json({ ok: true, authenticated: true, user, stayAlarmLease: { serverNow: now, sessionExpiresAt: now + lease } }) : Response.json({ ok: false, code: 'AUTH_REQUIRED' }, { status: 401 }); };
 globalThis.fetch = async (url, init) => { assert.equal(url, '/api/auth/me'); const token = init.headers.authorization.slice(7); if (hold) await hold; return answer(token); };
 // The value of older versions names nobody: erased when the app opens, never shown.
 const fields = ['plan', 'care', 'state', 'city'];
 for (const field of fields) localStorage.setItem('crewcheck:amil-' + field, 'old ' + field);
-const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export * from './client/src/lib/authClient'; export { rememberConfirmedAccount, confirmedAccountId } from './client/src/lib/confirmedAccount'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
+const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export * from './client/src/lib/authClient'; export { confirmAccount, confirmedAccountId } from './client/src/lib/confirmedAccount'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
   bundle: true, write: false, format: 'esm', platform: 'browser' });
 const plan = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const storeToken = token => localStorage.setItem('crewcheck_auth_token', token), storeUser = (id, email) => localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id, email }));
-const confirm = async () => { await plan.getMe().catch(() => {}); plan.rememberConfirmedAccount(); };
+const confirm = async () => { await plan.getMe().catch(() => {}); };
 const signIn = async (token, id, email) => { accounts.set(token, { id, email }); storeToken(token); storeUser(id, email); window.dispatchEvent(new Event('crewcheck:auth-changed')); await confirm(); };
 const signOut = () => localStorage.removeItem('crewcheck_auth_token');
 const read = field => plan.readHealthPlanSetting('crewcheck:amil-' + field, 'none');
@@ -62,12 +62,13 @@ assert.equal(read('plan'), 'S750'); await signIn('token-A', 'A:1', 'a@fixture.in
 await signIn('token-P', 'P', 'p@fixture.invalid'); write('plan', 'S450'); accounts.set('token-Q', { id: 'Q', email: 'q@fixture.invalid' });
 const kept = JSON.stringify([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter(key => key.startsWith('crewcheck:amil:v2:')).map(key => [key, localStorage.getItem(key)]));
 const untouched = message => assert.equal(JSON.stringify([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter(key => key.startsWith('crewcheck:amil:v2:')).map(key => [key, localStorage.getItem(key)])), kept, message);
-const nobody = message => { assert.equal(read('plan'), 'none', message); assert.equal(write('plan', 'S750'), false, message); plan.rememberProfilePlan({ healthPlanProvider: 'Amil', healthPlanCode: 'S750' }, true); untouched(message); };
+// Without a proof a write asks the server again; here it does not answer.
+const nobody = message => { online = false; assert.equal(read('plan'), 'none', message); assert.equal(write('plan', 'S750'), false, message); plan.rememberProfilePlan({ healthPlanProvider: 'Amil', healthPlanCode: 'S750' }, true); untouched(message); online = true; };
 storeToken('token-Q'); nobody('token of Q, user of P'); storeToken('token-other'); assert.equal(plan.confirmedAccountId(), null);
-assert.equal(write('plan', 'S450'), false); storeToken('token-Q'); // a choice waits only for its own token
+online = false; assert.equal(write('plan', 'S450'), false); storeToken('token-Q'); // a choice waits only for its own session
 online = false; await confirm(); nobody('and the server does not answer'); online = true;
 await confirm(); assert.equal(plan.getStoredUser().id, 'Q'); assert.equal(read('plan'), 'none', 'the answer that corrects the user is not yet a proof'); untouched('nor a reason to write');
-assert.equal(write('care', 'pediatric'), false); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('care'), 'pediatric', 'a choice of this very token is kept once proven'); assert.equal(plan.readHealthPlanSetting('crewcheck:amil-state', 'none'), 'none');
+assert.equal(write('care', 'pediatric'), false); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('care'), 'pediatric', 'a choice of this very session is kept once proven'); assert.equal(plan.readHealthPlanSetting('crewcheck:amil-state', 'none'), 'none');
 plan.eraseDeletedAccountRecords('Q', 'q@fixture.invalid', localStorage); untouched('nothing of P changed');
 await signIn('token-P', 'P', 'p@fixture.invalid'); storeUser('Q', 'q@fixture.invalid'); nobody('token of P, user of Q');
 // Same person again, with another token; then an expired session, the demonstration, and an unconfirmed return.
@@ -79,8 +80,27 @@ storeToken('token-P3'); accounts.set('token-P3', { id: 'P', email: 'p@fixture.in
 let release; hold = new Promise(resolve => { release = resolve; }); const late = confirm();
 storeToken('token-Q'); storeUser('Q', 'q@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); hold = null; release(); await late;
 assert.equal(read('plan'), 'none', 'late answer about the previous account'); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('plan'), 'none');
-// The proof belongs to the token, so the screen does not lose the plan when the five minutes of getMe pass.
-await signIn('token-P2', 'P', 'p@fixture.invalid'); const realNow = Date.now; Date.now = () => realNow() + 3_000_000; assert.equal(plan.captureConfirmedGetMe(), null); assert.equal(read('plan'), 'S450'); Date.now = realNow;
+// The proof ends with its five minutes: nothing is read or written on it, and a choice asks the server again.
+const settled = () => new Promise(resolve => setTimeout(resolve, 20)), realNow = Date.now, boundary = () => window.dispatchEvent(new Event('crewcheck:auth-will-change')), later = ms => { Date.now = () => realNow() + ms; };
+await signIn('token-P2', 'P', 'p@fixture.invalid'); assert.equal(read('plan'), 'S450'); later(300_001); assert.equal(plan.confirmedAccountId(), null, 'expired proof'); nobody('expired proof, server silent'); await settled(); boundary();
+assert.equal(write('plan', 'S750'), false); await settled(); assert.equal(plan.confirmedAccountId(), 'p', 'the choice renewed the proof'); assert.equal(read('plan'), 'S750'); write('plan', 'S450'); assert.equal(read('plan'), 'S450'); Date.now = realNow;
+// The server's session deadline is shorter than five minutes: it counts.
+await signIn('token-P2', 'P', 'p@fixture.invalid'); lease = 30; await confirm(); assert.equal(read('plan'), 'S450'); await new Promise(resolve => setTimeout(resolve, 50)); assert.equal(plan.confirmedAccountId(), null, 'session deadline'); nobody('after the session deadline'); lease = 3_600_000; await settled(); boundary();
+// Same token and same user, but another generation: the old proof and what was waiting do not come back.
+await confirm(); assert.equal(read('plan'), 'S450'); window.dispatchEvent(new Event('crewcheck:auth-will-change')); assert.equal(plan.confirmedAccountId(), null, 'auth-will-change'); nobody('same token, new generation'); await settled();
+window.dispatchEvent(new Event('crewcheck:auth-will-change')); await confirm(); assert.equal(read('plan'), 'S450', 'what waited before the boundary was dropped'); untouched('and never written');
+// A, then B, then A again with the very same token.
+storeToken('token-Q'); storeUser('Q', 'q@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); nobody('B'); await settled();
+storeToken('token-P2'); storeUser('P', 'p@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); assert.equal(plan.confirmedAccountId(), null, 'A is back, not yet proven'); assert.equal(read('plan'), 'none'); nobody('A back'); await settled(); boundary(); await confirm(); assert.equal(read('plan'), 'S450', 'nothing chosen before the way back was kept');
+// Another getMe that fails or is refused ends the proof of the one before.
+await confirm(); online = false; await confirm(); assert.equal(plan.confirmedAccountId(), null, 'no answer'); nobody('no answer'); await settled(); window.dispatchEvent(new Event('crewcheck:auth-will-change'));
+await confirm(); assert.equal(read('plan'), 'S450'); accounts.delete('token-P2'); await confirm(); assert.equal(plan.confirmedAccountId(), null, 'revoked'); assert.equal(plan.getToken(), null); nobody('revoked'); assert.equal(plan.getStoredUser().id, 'P');
+// Another account during the confirmation: the question about A proves nothing for B, and B asks its own.
+await signIn('token-P4', 'P', 'p@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-will-change')); hold = new Promise(resolve => { release = resolve; }); const about = plan.confirmAccount();
+storeToken('token-Q'); storeUser('Q', 'q@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); const mine = plan.confirmAccount(); hold = null; release(); assert.equal(await mine, true); await about; assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('plan'), 'none'); untouched('B wrote nothing of A');
+// The account was deleted and created again with the same e-mail: another id, another person.
+await signIn('token-new', 'P-recreated', 'p@fixture.invalid'); assert.equal(plan.confirmedAccountId(), 'p-recreated'); assert.equal(read('plan'), 'none', 'same e-mail, new account'); storeUser(null, 'p@fixture.invalid'); nobody('only the e-mail'); await settled();
+storeToken('token-new'); storeUser('P', 'p@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); nobody('token of the new account, user of the old one'); await settled(); await confirm(); assert.equal(read('plan'), 'none'); untouched('the old account is not reached by its e-mail');
 
 // Every reader and writer in the app goes through the account storage.
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))

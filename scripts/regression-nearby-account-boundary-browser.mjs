@@ -28,7 +28,7 @@ try {
       if (!url.pathname.startsWith('/api/')) return route.continue();
       if (url.pathname === '/api/auth/me' && state.offline) return route.fulfill({ status: 503, json: { ok: false } });
       if (url.pathname === '/api/auth/me') return accounts[token]
-        ? route.fulfill({ json: { ok: true, authenticated: true, user: accounts[token], stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } } })
+        ? route.fulfill({ json: { ok: true, authenticated: true, user: accounts[token], stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + (state.lease || 3_600_000) } } })
         : route.fulfill({ status: 401, json: { ok: false, code: 'AUTH_REQUIRED' } });
       if (url.pathname === '/api/maps/reverse-geocode') { state.geocodes++; const reply = () => route.fulfill({ json: { ok: true, address: 'Synthetic street', shortAddress: 'Synthetic street', city: 'City of A', state: 'DF' } }); return state.hold ? state.held.push(reply) : reply(); }
       if (url.pathname === '/api/places/search') { const body = { ok: true, places: [{ id: state.places, name: state.places, address: 'Synthetic address' }] }; const reply = () => route.fulfill({ json: body }); return state.hold ? state.held.push(reply) : reply(); }
@@ -105,6 +105,13 @@ try {
     state.offline = true; await page.goto(origin + '/app'); await open();
     const uf = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first(); await uf.selectOption('SP'); await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' });
     state.offline = false; await open(); await page.waitForFunction(() => Object.values(localStorage).includes('SP')); assert.equal(await uf.inputValue(), 'SP'); assert.equal(await city.inputValue(), '', 'not the saved city of another state');
+  });
+  await scenario('proof ended with the screen open', 'hospital', async ({ page, state, amil, open, city }) => {
+    await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(kept['crewcheck:amil:v2:synthetic-a:city'], 'City of A');
+    state.lease = 1500; await page.goto(origin + '/app'); await open(); await page.waitForTimeout(1800); state.offline = true;
+    await city.fill('Without a proof'); await city.blur(); await page.waitForTimeout(300); assert.deepEqual(await amil(), kept, 'an expired proof writes nothing');
+    state.lease = 0; state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => Object.values(localStorage).includes('Without a proof'));
+    assert.equal((await amil())['crewcheck:amil:v2:synthetic-a:city'], 'Without a proof', 'the server answered for the same session');
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 2);
