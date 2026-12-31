@@ -234,6 +234,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   useEffect(() => { setSelectedDetail(null); }, [categoryFilter.scopeKey, layout, zoom, selectedMonth, selectedDay, categoryFilter.filter]);
   const listed = layout === 'list';
   const optionsDialog = useRef<HTMLDialogElement>(null);
+  const closeOptions = () => { if (optionsDialog.current?.open) optionsDialog.current.close(); };
   const [focusedEventId,setFocusedEventId] = useState<string>();
   const [pendingRosterFocusIso, setPendingRosterFocusIso] = useState<string | null>(null);
   const [rosterFocusStatus, setRosterFocusStatus] = useState('');
@@ -410,25 +411,25 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
       {ordered.length > 0 && <RosterLegend events={periodEvents} selected={categoryFilter.filter} onSelect={categoryFilter.choose} periodLabel={zoom === 'day' ? activeDay.split('-').reverse().join('/') : monthLabel(selectedMonth)}/>}
     </div>
     <dialog ref={optionsDialog} className="cc-roster-options-dialog" aria-labelledby="cc-roster-options-title">
-      <header><h2 id="cc-roster-options-title">Visualização</h2><button type="button" autoFocus aria-label="Fechar visualização" onClick={()=>optionsDialog.current?.close()}><X aria-hidden="true"/></button></header>
+      <header><h2 id="cc-roster-options-title">Visualização</h2><button type="button" autoFocus aria-label="Fechar visualização" onClick={closeOptions}><X aria-hidden="true"/></button></header>
     <section className="cc-roster-view-options cc-roster-view-toolbar" aria-label="Exibição da escala">
       <div className="cc-roster-layout-buttons" role="group" aria-label="Formato da escala">
         {([
-          {value:'cards',label:'Cards',name:'Cards',Icon:LayoutGrid},
-          {value:'list',label:'Lista',name:'Lista',Icon:List},
+          {value:'cards',label:'Completa',name:'Completa',Icon:LayoutGrid},
+          {value:'list',label:'Simplificada',name:'Simplificada',Icon:List},
           {value:'aims',label:'AIMS',name:'CrewCheck AIMS',Icon:FileText},
           {value:'calendar',label:'Agenda',name:'Calendário',Icon:CalendarDays},
-        ] as const).map(({value,label,name,Icon})=><button key={value} type="button" data-roster-layout-choice={value} aria-label={`Formato ${label}${label!==name?` · ${name}`:''}`} aria-pressed={layout===value} onClick={()=>choose(value)}><Icon aria-hidden="true"/><span>{label}</span></button>)}
+        ] as const).map(({value,label,name,Icon})=><button key={value} type="button" data-roster-layout-choice={value} aria-label={`Formato ${label}${label!==name?` · ${name}`:''}`} aria-pressed={layout===value} onClick={()=>{choose(value);closeOptions();}}><Icon aria-hidden="true"/><span>{label}</span></button>)}
       </div>
       <div className="cc-roster-direct-period" role="group" aria-label="Escolher período de leitura">
         <button type="button" aria-label="Mês completo" aria-pressed={zoom==='month'} onClick={()=>chooseZoom('month')}><CalendarDays aria-hidden="true"/><span>Mês</span></button>
         <button type="button" aria-label="Dia ampliado" aria-pressed={zoom==='day'} onClick={()=>chooseZoom('day')}><Clock aria-hidden="true"/><span>Dia</span></button>
-        <button className="cc-roster-layout-reset" type="button" aria-label="Restaurar padrão" onClick={()=>choose('cards','month')} disabled={layout==='cards'&&zoom==='month'}><RotateCcw aria-hidden="true"/><span>Padrão</span></button>
+        <button className="cc-roster-layout-reset" type="button" aria-label="Restaurar padrão" onClick={()=>{choose('cards','month');closeOptions();}} disabled={layout==='cards'&&zoom==='month'}><RotateCcw aria-hidden="true"/><span>Padrão</span></button>
       </div>
       {zoom === 'day' && <label className="cc-roster-direct-date">Dia da escala<input type="date" aria-label="Dia da escala" value={activeDay} min={`${selectedMonth}-01`} max={`${selectedMonth}-${new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5)), 0).getDate()}`} onChange={event => { if (event.target.value.startsWith(`${selectedMonth}-`)) setSelectedDay(event.target.value); }}/></label>}
     </section>
     <div className="cz-roster-actions cc-share-entry"><a className="cc-roster-changes-link" href="?view=perdiem&fmode=allowance&fscreen=changes" aria-label="Alterações" title="Alterações"><GitCompareArrows size={18} aria-hidden="true"/></a><button type="button" onClick={() => { setPendingNavigationContext({sourceView:'roster',targetView:'community',programId:'share-roster',returnView:'roster',policy:'once'}); setView('community'); }}>Compartilhar escala</button></div>
-      <button type="button" className="cc-roster-options-done" onClick={()=>optionsDialog.current?.close()}>Ver escala</button>
+      <button type="button" className="cc-roster-options-done" onClick={closeOptions}>Ver escala</button>
     </dialog>
     <p className="cc-roster-layout-status" role="status" aria-live="polite">{rosterFocusStatus || message}</p>
 
