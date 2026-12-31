@@ -9,6 +9,8 @@ type Props = {
   choice: StayAlarmChoice | undefined;
   defaultLeadMinutes: number | undefined;
   nativeTestReady?: boolean;
+  cancelled?: boolean;
+  cancelling?: boolean;
   onProgram?: (alarmAt: string, hotelReportAt: string) => void;
   defaultWithoutBreakfastMinutes: number | undefined;
   breakfastPlan: StayBreakfastPlan;
@@ -18,7 +20,7 @@ type Props = {
 };
 
 /** Calculator only; native host admission and scheduling remain separately gated. */
-export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, choice, defaultLeadMinutes, defaultWithoutBreakfastMinutes, breakfastPlan, onBreakfastPlan, onChoice, displayTimeZone, nativeTestReady, onProgram }: Props) {
+export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, choice, defaultLeadMinutes, defaultWithoutBreakfastMinutes, breakfastPlan, onBreakfastPlan, onChoice, displayTimeZone, nativeTestReady, cancelled, cancelling, onProgram }: Props) {
   const [, refreshPreview] = useState(0);
   const [copyFeedback, setCopyFeedback] = useState<{ key: string; copied: boolean } | null>(null);
   const scope = { accountId: 'calculation-only', rosterId: 'current-view', rosterRevision: 'preview' };
@@ -28,6 +30,7 @@ export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, 
   const calculate = () => calculateStayWakeup({ scope, stay, hotelApz, now: Date.now(), choice, defaultLeadMinutes, defaultWithoutBreakfastMinutes, breakfastPlan });
   const calculated = calculate();
   function program() {
+    if (cancelled || cancelling) return;
     const current = calculate();
     if (current.action !== 'calculated' || current.eligible !== true) { refreshPreview(value => value + 1); return; }
     return onProgram?.(current.scheduledAt, current.hotelReportAt);
@@ -102,7 +105,8 @@ export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, 
       {calculated.warnings.includes('alarm-past') && <p role="alert">O horário escolhido já passou. Sua escolha foi mantida.</p>}
       {!calculated.hotelReportAt && <p role="alert">APZ no hotel ausente ou não confirmada. Informe-a manualmente antes de programar.</p>}
     </> : <p role="status">{!timeZone ? 'Confirme o fuso do hotel para calcular.' : !hotelApzIso && mode !== 'absolute' ? 'APZ no hotel ausente. Informe-a manualmente.' : calculated.reason === 'breakfast-plan-unconfirmed' ? 'Escolha com ou sem café para calcular no modo Auto. Não inferimos café pelo horário.' : 'Informe data, horário e antecedência válidos.'}</p>}
-    {nativeTestReady && calculated.action === 'calculated' && calculated.scheduledAt && calculated.hotelReportAt &&
+    {cancelling && <p role="status">Confirmando o cancelamento neste aparelho…</p>}
+    {nativeTestReady && !cancelled && !cancelling && calculated.action === 'calculated' && calculated.scheduledAt && calculated.hotelReportAt &&
       <button type="button" disabled={calculated.eligible !== true} onClick={program}>Confirmar tentativa de notificação neste aparelho</button>}
     {nativeTestReady
       ? <p>A tentativa de notificação exige confirmação explícita; recibo não confirma entrega ou som.</p>

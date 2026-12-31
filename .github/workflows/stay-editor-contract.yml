@@ -93,6 +93,14 @@ jobs:
           echo "265604786ea1c9679e3f860f7f13072375c141f46db9092ed8ef5ecd599a516d  $RUNNER_TEMP/stay-webkit.aar" | sha256sum --check
           unzip -p "$RUNNER_TEMP/stay-webkit.aar" classes.jar > "$STAY_WEBKIT_JAR"
           node scripts/regression-stay-alarm-api.mjs
+      - name: Exercise the real editor and Android bridge before source preparation
+        env:
+          STAY_ANDROID_API_JAR: ${{ runner.temp }}/stay-android-all.jar
+          STAY_WEBKIT_JAR: ${{ runner.temp }}/stay-webkit.jar
+          STAY_DOM_PACKAGE: ${{ runner.temp }}/stay-dom/package.json
+        run: |
+          npm install --prefix "$RUNNER_TEMP/stay-dom" --ignore-scripts --no-audit --no-fund jsdom@26.1.0
+          node --test scripts/regression-stay-alarm-editor-wire.mjs
       - run: npm run check
       - run: npm run build
       - name: Prepared composed contracts in three timezones, activation stays OFF
