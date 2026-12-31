@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         lastRendererGoneAt = now;
         if (rootLayout != null) rootLayout.removeView(view);
         // A shared PDF already delivered must not be imported again by the new screen. One still waiting is told as not imported.
-        sharedPdf.abandon(null);
+        sharedPdf.abandon();
         setIntent(new Intent(this, MainActivity.class));
         recreate();
         return true;
@@ -259,7 +259,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        SharedPdfDelivery.settleOld(getIntent(), savedInstanceState);
+        sharedPdf.reopen(getIntent(), savedInstanceState);
         handleIncomingPdfIntent(getIntent());
         webView.loadUrl("https://crewcheck.online?app=1");
         ensureCrewCheckNotificationChannel();
@@ -2836,7 +2836,7 @@ try{
     @Override
     protected void onDestroy() {
         // Only a configuration change brings back the intent of this screen; otherwise Android uses the first one.
-        sharedPdf.abandon(isChangingConfigurations() ? getIntent() : null);
+        if (isFinishing()) sharedPdf.abandon(); else sharedPdf.pause();
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

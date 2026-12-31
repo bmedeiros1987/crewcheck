@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /** PDFs shared with the app, each kept until the official CrewCheck page says, with the same id, that it was imported
@@ -32,7 +33,7 @@ final class SharedPdfDelivery {
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
     static final String QUEUED="Outro PDF ainda está sendo importado. Este vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
-    private static final String WAITING="shared_pdf_waiting_until";
+    private static final String FILES="shared_pdf_waiting",UNTIL="shared_pdf_waiting_until";
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
     private static final class Share {
@@ -54,6 +55,8 @@ final class SharedPdfDelivery {
     private final Set<String> late=new HashSet<>();
     /** Android opens a second screen for a share; screens are used on the main thread and leave in abandon. */
     private static final List<SharedPdfDelivery> SCREENS=new ArrayList<>();
+    /** Answered or let go since the app started, by what they share. */
+    private static final Set<String> SETTLED=ConcurrentHashMap.newKeySet();
     private int current,sentTo=NONE;
     private boolean ready;
 
@@ -62,15 +65,31 @@ final class SharedPdfDelivery {
 
     synchronized boolean pending(){return !waiting.isEmpty();}
 
-    /** For a screen that Android closes to free memory and opens again later, always with its first intent. */
+    /** For a screen that Android closes and opens again, always with its first intent. */
     synchronized void save(Bundle out){
-        out.putLong(WAITING,waiting.isEmpty()?0:System.currentTimeMillis()+waiting.peek().deadline-SystemClock.elapsedRealtime());
+        ArrayList<String> files=new ArrayList<>();
+        for(Share share:waiting)files.add(file(share.source));
+        out.putStringArrayList(FILES,files);
+        out.putLong(UNTIL,waiting.isEmpty()?0:System.currentTimeMillis()+waiting.peek().deadline-SystemClock.elapsedRealtime());
     }
-    /** The share of a reopened screen was answered, dropped or is too old: whoever is using the phone now did not send it. */
-    static void settleOld(Intent opened,Bundle saved){
-        long left=saved==null?0:saved.getLong(WAITING)-System.currentTimeMillis();
-        boolean fresh=saved==null?(opened.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0:left>0&&left<=3*LIFE;
-        if(!fresh)opened.setAction(Intent.ACTION_MAIN);
+    /** Before that intent is read: only a share still waiting is read again, as whoever is using the phone now may be
+     * someone else. The others that waited cannot be, so say so. */
+    void reopen(Intent opened,Bundle saved){
+        List<String> files=saved==null?null:saved.getStringArrayList(FILES);
+        if(files==null)files=new ArrayList<>();
+        String file=file(opened);long left=saved==null?0:saved.getLong(UNTIL)-System.currentTimeMillis();
+        boolean again=saved==null?(opened.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0
+            :!file.isEmpty()&&files.contains(file)&&!SETTLED.contains(file)&&left>0&&left<=3*LIFE;
+        if(!again)opened.setAction(Intent.ACTION_MAIN);
+        for(String waited:files)if(!SETTLED.contains(waited)&&!(again&&waited.equals(file))){listener.problem(LOST);return;}
+    }
+    /** What an intent shares, the same after Android stores and restores it; empty for nothing or a picked file. */
+    private static String file(Intent source){
+        if(source==null)return "";
+        Object stream=source.getParcelableExtra(Intent.EXTRA_STREAM);
+        if(stream==null)stream=source.getData();
+        if(stream==null&&source.getClipData()!=null&&source.getClipData().getItemCount()>0)stream=source.getClipData().getItemAt(0).getUri();
+        return stream==null?"":stream.toString();
     }
 
     void offer(String filename,String base64,Intent source){
@@ -91,6 +110,7 @@ final class SharedPdfDelivery {
                 if(share.source!=source)forget(share);
                 share.source=source;busy=share.taken;
             }
+            SETTLED.remove(file(source));
             if(waiting.peek()==share&&!busy)arm();
         }
         if(busy)listener.problem(IN_PROGRESS);
@@ -195,17 +215,20 @@ final class SharedPdfDelivery {
         return true;
     }
     /** From the page, on sign-out or another account. */
-    void discard(){main.post(()->abandon(null));}
-    /** Say so if a file was still waiting, unless the next screen reads it again from its intent. */
-    void abandon(Intent next){
-        boolean lost=false;
+    void discard(){main.post(this::abandon);}
+    /** This screen is over. */
+    void abandon(){
+        boolean lost;
         SCREENS.remove(this);
         synchronized(this){
-            for(Share share:waiting)if(share.source==null||share.source!=next){forget(share);lost=true;}
+            lost=!waiting.isEmpty();
+            for(Share share:waiting)forget(share);
             waiting.clear();sentTo=NONE;
         }
         if(lost)listener.problem(LOST);
     }
+    /** Android will open this screen again: then reopen reads what it can and speaks for the rest. */
+    synchronized void pause(){SCREENS.remove(this);waiting.clear();sentTo=NONE;}
     private boolean fromCurrentPage(String document){return String.valueOf(current).equals(document);}
     private synchronized boolean wasLate(String id){return late.remove(id);}
     private synchronized void notDelivered(Share share,int to){if(waiting.peek()==share&&sentTo==to)sentTo=NONE;}
@@ -214,5 +237,5 @@ final class SharedPdfDelivery {
         forget(waiting.remove());arm();return true;
     }
     /** At once, on the calling thread: a screen recreated right after must not find the same share again. */
-    private static void forget(Share share){if(share.source!=null)share.source.setAction(Intent.ACTION_MAIN);}
+    private static void forget(Share share){if(share.source!=null){share.source.setAction(Intent.ACTION_MAIN);SETTLED.add(file(share.source));}}
 }
