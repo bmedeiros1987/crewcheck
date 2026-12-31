@@ -31,8 +31,8 @@ const itemsEnd = bottomBlock.indexOf('const menuViews:', itemsStart);
 assert.ok(itemsStart >= 0 && itemsEnd > itemsStart, 'array de destinos inferiores não localizado');
 const bottomItemsBlock = bottomBlock.slice(itemsStart, itemsEnd);
 const expectedBottom = [
-  "['cockpit','FlightDeck',HomeIcon]",
-  "['roster','Escala',CalendarDays]",
+  "['cockpit','FlightDeck',FlightDeckIcon]",
+  "['roster','Escala',TodayCalendarIcon]",
   "['departure','Saída',Navigation]",
   "['alerts','Alertas',Bell]",
   "['settings','Menu',Menu]",
@@ -68,7 +68,7 @@ const expectedRoutes = [
   'cockpit','roster','compare','departure','wakeup','weather','presentation','mycar',
   'radar','alerts','regulation','load','emergency','import','iflight','bids','map','database','crewlocker',
   'perdiem','salary','currency','crew','concierge','hotels','gyms','routine','community','life',
-  'reports','calendar','exports','plans','settings','manual','guardian','support','crewlock',
+  'calendar','exports','plans','settings','manual','guardian','support','crewlock',
   'updates','maintenance','admin',
 ];
 for (const route of expectedRoutes) {

@@ -27,7 +27,7 @@ if (!source.includes(marker)) {
 
   replaceRequired(
     `  let restTotal = 0;\n  let restCount = 0;\n  let consecutiveWorkPeriods = 0;`,
-    `  let restTotal = 0;\n  let restCount = 0;\n\n  const consecutiveWindow = analyzeConsecutiveOperationalWindow(sortedDays);\n  if (consecutiveWindow.hours > limits.maxConsecutiveWorkPeriods * 24) {\n    pushAlert(alerts, {\n      severity: 'warning',\n      title: 'Mais de 6 períodos de 24h sem folga formal — revisar',\n      description: consecutiveWindow.startDate + ' a ' + consecutiveWindow.endDate + ': ' + consecutiveWindow.hours.toFixed(1) + 'h entre a primeira apresentação e o início da recuperação publicada.',\n      details: 'O cálculo usa tempo civil real desde a primeira apresentação. Múltiplas atividades no mesmo dia, MCK e continuidades (+1/+2/+3) não são contadas como novos períodos. Dias realmente em branco não viram atividade nem folga.',\n      legalReference: 'RBAC 117, Apêndice A, A117.25(a)',\n      date: consecutiveWindow.endDate,\n      confidence: 'media',\n      classification: 'atencao',\n      evidence: consecutiveWindow.periods + ' período(s) civil(is) estimado(s); limite automático: ' + limits.maxConsecutiveWorkPeriods + '.',\n    });\n  }`,
+    `  let restTotal = 0;\n  let restCount = 0;\n\n  const consecutiveWindow = analyzeConsecutiveOperationalWindow(sortedDays);\n  if (consecutiveWindow.minutes > limits.maxConsecutiveWorkPeriods * 24 * 60) {\n    pushAlert(alerts, {\n      severity: 'warning',\n      title: 'Mais de 6 períodos de 24h sem folga formal — revisar',\n      description: consecutiveWindow.startDate + ' a ' + consecutiveWindow.endDate + ': ' + Math.floor(consecutiveWindow.minutes / 60) + 'h' + String(consecutiveWindow.minutes % 60).padStart(2, '0') + ' entre a primeira apresentação e o início da recuperação publicada.',\n      details: 'O cálculo usa tempo civil real desde a primeira apresentação. Múltiplas atividades no mesmo dia, MCK e continuidades (+1/+2/+3) não são contadas como novos períodos. Dias realmente em branco não viram atividade nem folga.',\n      legalReference: 'Lei 13.475/2017, art. 50, § 1º',\n      date: consecutiveWindow.endDate,\n      confidence: 'media',\n      classification: 'atencao',\n      evidence: consecutiveWindow.periods + ' período(s) civil(is) estimado(s); limite automático: ' + limits.maxConsecutiveWorkPeriods + '.',\n    });\n  }`,
     'estado da sequência operacional',
   );
 
@@ -47,7 +47,7 @@ if (!source.includes(marker)) {
           title: 'Mais de 6 atividades consecutivas sem folga formal — revisar',
           description: \`\${day.date}: identificados \${consecutiveWorkPeriods} períodos consecutivos de atividade sem folga periódica.\`,
           details: 'O sistema agora conta apenas atividades efetivas; DOP/DOPR/DO/DR/DOF/VC contam como folga formal; OFF e inativo/pernoite interrompem a sequência operacional, mas não entram como folga formal mensal.',
-          legalReference: 'RBAC 117, Apêndice A, A117.25(a)',
+          legalReference: 'Lei 13.475/2017, art. 50, § 1º',
           date: day.date,
         });
       }

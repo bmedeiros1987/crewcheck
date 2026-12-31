@@ -41,11 +41,11 @@ public final class NotificationLedger {
     public boolean schedule(String key,long at,Arm arm) {
         synchronized(LOCK) {
             try {
-                if(uncertain||store.scope().isEmpty()||store.epoch().isEmpty()||at<=device.now()||at>Long.MAX_VALUE-120_000)return false;
+                if(uncertain||store.scope().isEmpty()||store.epoch().isEmpty()||at<=device.now()||at>Long.MAX_VALUE-NotificationTiming.REMINDER_GRACE_MILLIS)return false;
                 Map<String,Long> entries=new HashMap<>(store.entries());
                 entries.entrySet().removeIf(e->e.getValue()<device.now());
                 if(entries.size()>=256&&!entries.containsKey(key))return false;
-                String epoch=store.epoch();entries.put(key,at+120_000);
+                String epoch=store.epoch();entries.put(key,at+NotificationTiming.REMINDER_GRACE_MILLIS);
                 store.commit(store.scope(),epoch,entries);
                 try{arm.run(epoch);return true;}
                 catch(Exception error){entries.remove(key);store.commit(store.scope(),epoch,entries);device.cancel(key);return false;}
@@ -59,7 +59,8 @@ public final class NotificationLedger {
                 if(uncertain||key==null||epoch==null||store.scope().isEmpty()||!epoch.equals(store.epoch()))return false;
                 Map<String,Long> entries=new HashMap<>(store.entries());
                 Long until=entries.get(key);long now=device.now();
-                if(until==null||until!=at+120_000||!NotificationTiming.shouldAttempt(at,now,true))return false;
+                // Jobs armed by the previous app version carry the old two-minute limit.
+                if(until==null||(until!=at+NotificationTiming.REMINDER_GRACE_MILLIS&&until!=at+NotificationTiming.ON_TIME_MILLIS)||!NotificationTiming.shouldRemind(at,now))return false;
                 entries.remove(key);store.commit(store.scope(),epoch,entries);return true;
             }catch(Exception error){uncertain=true;return false;}
         }

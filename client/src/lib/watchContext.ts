@@ -88,6 +88,8 @@ export type WatchEventLike = {
     kind?: string;
     startDateTime?: string;
     endDateTime?: string;
+    localReading?: { startDateTime: string; endDateTime: string };
+    clockUnproven?: ('start' | 'end')[];
     journeyId?: string;
     journeyBoundary?: string | null;
     groundBeforeMinutes?: number | null;
@@ -196,8 +198,13 @@ function clockOnEventDate(event: WatchEventLike, clock: string): number {
   const wall = new Date(reference - 3 * HOUR_MS);
   return Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate(), 3, minute);
 }
+/** The source clock is not proven at the start: no countdown, boarding or time to leave is claimed. */
+function startUnproven(event: WatchEventLike): boolean {
+  const { clockUnproven, localReading, startDateTime } = event.canonical || {};
+  return Boolean(clockUnproven?.includes('start') || localReading && localReading.startDateTime !== startDateTime);
+}
 function presentationInstant(event: WatchEventLike, clock: string): number {
-  if (!clock) return NaN;
+  if (!clock || startUnproven(event)) return NaN;
   return event.kind === 'flight'
     ? clockBeforeOrAt(instant(event.canonical?.startDateTime), clock)
     : clockOnEventDate(event, clock);
@@ -288,7 +295,7 @@ export function buildCrewCheckWatchSnapshot(
     ? (event.kind === 'stay' && now < startMs) || now < focusStartMs || (restToday && now < startMs)
     : event.kind === 'duty' && Number.isFinite(sourceDayMs) && now < sourceDayMs;
   const expired = Number.isFinite(endMs) && now >= endMs;
-  const boardingMs = event.kind === 'flight' && departure && provenDomestic(event) ? startMs - 40 * 60_000 : NaN;
+  const boardingMs = event.kind === 'flight' && departure && provenDomestic(event) && !startUnproven(event) ? startMs - 40 * 60_000 : NaN;
 
   // Published schedule gates are planning, not current operational confirmation.
   // applyNextFlightToWatchSnapshot supplies only the admitted/manual decision.
