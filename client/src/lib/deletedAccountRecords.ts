@@ -31,6 +31,7 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck:life:account:v2:', 'encodedLower', ':'],
   ['crewcheck:guardian:form:v2:', 'encodedLower', 'end'],
   ['crewcheck:amil:v2:', 'encodedLower', ':'],
+  ['crewcheck:manual-places:v2:', 'encodedLower', 'end'],
   ['crewcheck_roster_choice_v1_', 'encodedLower', 'end|_clear_epoch'],
   ['crewcheck:notification-preferences:v1:', 'raw', 'end'],
   ['crewcheck_duty_choices_v1:', 'raw', 'end'],
@@ -62,6 +63,8 @@ const MANUAL_ORIGIN_OWNER = 'crewcheck_manual_route_account';
 const OWNED_VALUES = [
   ['crewcheck_last_address'],
   ['crewcheck_departure_area'],
+  ['crewcheck_my_car_parking_position_v1'],
+  ['crewcheck_platform_gym_checkins_local_v2'],
   [MANUAL_ORIGIN_OWNER, 'crewcheck_manual_route_origin'],
   ['crewcheck_last_geo_meta', 'crewcheck_last_geo'],
   ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode'],
@@ -122,13 +125,14 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
   let cleared = true, unidentified = false;
   try {
     const forms = ownerForms(owner, typeof email === 'string' ? email : '');
-    // Saved under the e-mail while the stored account had no id yet.
-    const names = [owner, email].map(value => String(value || '').trim().toLowerCase()).filter(Boolean);
+    const name = owner.trim().toLowerCase();
     for (const [record, ...paired] of OWNED_VALUES) {
       let saved = '';
       const raw = storage.getItem(record) || '';
       try { saved = record === MANUAL_ORIGIN_OWNER ? raw : ownerIn(JSON.parse(raw || 'null')); } catch {}
-      if (!names.includes(saved.trim().toLowerCase())) continue;
+      saved = saved.trim().toLowerCase();
+      // 'session:' is the label of a page the server had not answered yet: nobody can read it any more.
+      if (saved !== name && !saved.startsWith('session:')) continue;
       for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
     }
     const keys: string[] = [];

@@ -9,7 +9,7 @@ if (!source.includes('// positioning-session-isolation')) {
   const start = source.indexOf('function positioningEventKey('), end = source.indexOf('function positioningLocalIsoDate(', start);
   source = source.slice(0, start) + `// positioning-session-isolation
 function positioningContext(event: ZeroLeg): string {
-  return JSON.stringify([getStoredUser()?.id || null, event.id, event.origin, event.destination, event.presentation, event.departure, event.canonical?.startDateTime || '', eventRouteOrigin(event)]);
+  return JSON.stringify([recordOwner(), event.id, event.origin, event.destination, event.presentation, event.departure, event.canonical?.startDateTime || '', eventRouteOrigin(event)]);
 }
 function positioningEventKey(event: ZeroLeg, contextId = positioningContext(event)): string {
   return 'crewcheck_positioning_flight:' + contextId;

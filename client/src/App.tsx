@@ -1,3 +1,4 @@
+import { CabinWindow } from '@/components/roster/CabinWindow';
 import BackToTop from './components/BackToTop';
 import WhatsNewNotice from './components/WhatsNewNotice';
 import { useStartupCopy } from './components/startupCopy';
@@ -24,6 +25,7 @@ import SystemStatusPage from "./pages/SystemStatusPage";
 import TelegramConnectPage from "./pages/TelegramConnectPage";
 import GuardianPublicPage from './pages/GuardianPublicPage';
 import VoyagePublicPage from './pages/VoyagePublicPage';
+import { rememberConfirmedAccount } from "./lib/confirmedAccount";
 import { captureAuthSession, getMe, getStoredUser, isAuthenticated } from "./lib/authClient";
 import { applyDocumentLanguage, installGlobalStaticTranslations } from "./lib/i18n";
 import { installPwaUpdateCoordinator } from "./lib/pwaUpdateCoordinator";
@@ -61,7 +63,7 @@ function applyCrewThemeMode(mode: CrewThemeMode) {
 
 function CrewCheckOpeningSplash({ label, stage = "session" }: { label?: string; stage?: StartupStage }) {
   const copy = useStartupCopy();
-  return <div className="cc1270-loader cc-startup-shell" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="async" fetchPriority="high" onLoad={revealStartupBrand} /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
+  return <div className="cc1270-loader cc-startup-shell" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><CabinWindow variant="startup"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="async" fetchPriority="high" onLoad={revealStartupBrand} /></CabinWindow><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
 }
 
 async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: string) {
@@ -123,6 +125,7 @@ function Protected({ children }: { children: ReactNode }) {
         expired = true;
       } }).then(() => {
         if (!isCurrent()) return;
+        rememberConfirmedAccount();
         setStartupStage("profile");
         return enablePartnerDemoRoster(isCurrent, session.owner);
       }).catch(() => {

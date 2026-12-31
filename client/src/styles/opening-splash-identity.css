@@ -155,3 +155,27 @@ html.dark .cc1270-loader,
 .cc1270-loader.cc-startup-shell .cc-startup-progress[data-delayed="false"] ol {
   position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
 }
+
+/* Same unobstructed status on the access and consent checks, even without an image. */
+.cc1270-loader.cc-startup-shell { background: var(--cc-splash-bg); overflow-y: auto; padding: 14px 10px; }
+.cc1270-loader.cc-startup-shell .cc1270-loader-card {
+  background: transparent; border: 0; padding: 0; box-shadow: none;
+  width: min(94vw, 390px); min-width: 0; grid-template-columns: minmax(0,1fr); gap: 10px;
+}
+.cc-startup-shell .cc1270-loader-card strong {
+  font-size: min(calc(26px * var(--cc-text-scale, 1)), 14vw);
+  margin-top: 8px; line-height: 1.12; letter-spacing: -.035em;
+}
+.cc-startup-shell .cc-startup-progress {
+  width: min(320px, 88vw); overflow-wrap: anywhere;
+  font-size: calc(14px * var(--cc-text-scale, 1));
+}
+.cc-startup-shell .cc-startup-progress > p { margin: 0 0 12px; }
+.cc-startup-shell .cc-startup-track { max-width: 168px; margin: auto; }
+.cc-startup-shell .cc-startup-track span { animation: none; width: 40%; margin-inline: auto; }
+.cc-startup-shell .cc-startup-help { font-size: inherit; }
+@media (max-height: 390px) {
+  .cc1270-loader.cc-startup-shell { padding-block: 6px; }
+  .cc1270-loader.cc-startup-shell .cc1270-loader-card { gap: 4px; }
+  .cc-startup-shell .cc1270-loader-card strong { margin: 2px 0; }
+}

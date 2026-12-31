@@ -31,10 +31,10 @@ const CURRENT_GEO_META_KEY = 'crewcheck_last_geo_meta';
 export const NEARBY_PLACES_LAYOVER_MAX_AGE_MS = 24 * 60 * 60_000;
 export const NEARBY_PLACES_CURRENT_GEO_MAX_AGE_MS = 30 * 60_000;
 
-/** The hotel or position kept on the device is read only by the account that saved it; 'demo' is the session without an account. */
-function currentAccount(storage: NearbyPlacesStorage): string {
-  try { const user = JSON.parse(storage.get('crewcheck_auth_user', 'null')); return String(user?.id || user?.email || 'demo').trim().toLowerCase(); } catch { return 'demo'; }
-}
+/** The hotel or position kept on the device is read only by the account that saved it. The app binds the real owner (confirmedAccount). */
+type NearbyPlacesOwner = { current: () => string; owns: (owner: unknown) => boolean; settled: () => boolean };
+let owner: NearbyPlacesOwner = { current: () => 'demo', owns: name => name === 'demo', settled: () => true };
+export function bindNearbyPlacesOwner(value: NearbyPlacesOwner): void { owner = value; }
 
 function normalizedLocation(value: unknown): string {
   return String(value || '').trim().slice(0, 240);
@@ -79,7 +79,8 @@ export function loadFreshNearbyCurrentGeo(
       && Number.isFinite(metaLng)
       && Math.abs(metaLat - lat) < 0.000001
       && Math.abs(metaLng - lng) < 0.000001;
-    if (String(meta?.accountId ?? '').trim().toLowerCase() !== currentAccount(storage)) {
+    if (!owner.owns(meta?.accountId)) {
+      if (!owner.settled()) return null;
       storage.set(CURRENT_GEO_KEY, '');
       storage.set(CURRENT_GEO_META_KEY, '');
       return null;
@@ -107,7 +108,7 @@ export function saveNearbyPlacesOrigin(
   const selectedAt = now.toISOString();
   storage.set(MODE_KEY, mode);
   storage.set(LOCATION_KEY, savedLocation);
-  storage.set(META_KEY, JSON.stringify({ mode, location: savedLocation, selectedAt, accountId: currentAccount(storage) }));
+  storage.set(META_KEY, JSON.stringify({ mode, location: savedLocation, selectedAt, accountId: owner.current() }));
   return { mode, location: savedLocation, selectedAt, migrated: false };
 }
 
@@ -132,7 +133,7 @@ export function loadNearbyPlacesOrigin(
     && Boolean(storedLocation)
     && meta?.mode === 'layover'
     && meta.location === storedLocation
-    && meta.accountId === currentAccount(storage)
+    && owner.owns(meta.accountId)
     && Number.isFinite(selectedAtMs)
     && ageMs >= 0
     && ageMs <= Math.max(0, layoverMaxAgeMs);
@@ -146,6 +147,8 @@ export function loadNearbyPlacesOrigin(
     };
   }
 
+  // Not known yet whose hotel it is: left as it is, and not shown.
+  if (meta?.accountId && !owner.settled()) return { mode: 'current', location: '', selectedAt: now.toISOString(), migrated: false };
   const current = saveNearbyPlacesOrigin(storage, 'current', '', now);
   return {
     ...current,

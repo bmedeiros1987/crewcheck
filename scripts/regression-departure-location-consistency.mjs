@@ -8,7 +8,7 @@ const compile = (names, env) => new Function(...Object.keys(env), ts.transpileMo
 let account = 'synthetic-A';
 const values = new Map();
 const storage = { get: (key, fallback) => values.get(key) ?? fallback, set: (key, value) => values.set(key, value) };
-const env = { storage, getStoredUser: () => ({ id: account }), CURRENT_GEO_META_KEY: 'meta', CURRENT_GEO_MAX_AGE_MS: 75000, coordsLabel: (lat, lng) => `${lat},${lng}` };
+const env = { storage, getStoredUser: () => ({ id: account }), recordOwner: () => account, ownsRecord: owner => owner === account, CURRENT_GEO_META_KEY: 'meta', CURRENT_GEO_MAX_AGE_MS: 75000, coordsLabel: (lat, lng) => `${lat},${lng}` };
 const geo = compile(['coordinatePair', 'validCurrentGeo', 'persistCurrentGeoPosition', 'loadFreshCurrentGeo'], env);
 const fix = { lat: 1, lng: 2, accuracy: 20, capturedAt: new Date(Date.now() - 1000).toISOString(), source: 'browser' };
 geo.persistCurrentGeoPosition(fix);
@@ -28,7 +28,7 @@ for (const code of [1, 2, 3]) {
   const denied = compile(['requestBrowserCurrentGeoPosition'], { ...env, validCurrentGeo: geo.validCurrentGeo, navigator: { geolocation: { getCurrentPosition: (ok, fail) => fail({ code }) } } });
   await assert.rejects(denied.requestBrowserCurrentGeoPosition());
 }
-const origin = compile(['eventRouteOrigin', 'departureOriginCoordinates'], { storage, getStoredUser: env.getStoredUser, loadFreshCurrentGeo: geo.loadFreshCurrentGeo, coordsLabel: env.coordsLabel, coordinatePair: geo.coordinatePair, loadNearbyAddress: () => ({ coordinates: { latitude: 9, longitude: 9 } }) });
+const origin = compile(['eventRouteOrigin', 'departureOriginCoordinates'], { storage, ownsRecord: env.ownsRecord, getStoredUser: env.getStoredUser, loadFreshCurrentGeo: geo.loadFreshCurrentGeo, coordsLabel: env.coordsLabel, coordinatePair: geo.coordinatePair, loadNearbyAddress: () => ({ coordinates: { latitude: 9, longitude: 9 } }) });
 assert.equal(origin.eventRouteOrigin({}), '', 'unknown position is never a Maps query pretending to be current');
 assert.equal(origin.departureOriginCoordinates('Synthetic hotel'), null, 'manual/hotel origin cannot inherit cached address coordinates');
 const plan = compile(['departurePositioningPlan'], { eventRouteOrigin: () => '1,2', SMART_DEPARTURE_FLIGHT_THRESHOLD_KM: 250, departureConfirmedSameDayPositioning: () => false, departurePresentationDateTime: () => new Date('2030-01-02T12:00:00Z'), nearestDepartureAirport: value => ({ code: value }) }).departurePositioningPlan;

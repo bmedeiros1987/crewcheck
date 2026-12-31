@@ -1,5 +1,6 @@
 // CrewCheck v14.3.43 — runtime premium para permissões explícitas, notificações locais e radar privado.
 import { captureAuthSession } from './authClient';
+import { recordOwner } from './confirmedAccount';
 
 // Browser timers belong to the session that admitted them. A ticket also fences
 // a callback retained after clearTimeout, including timer-ID reuse.
@@ -36,11 +37,6 @@ function crewcheckAuthHeader(): Record<string, string> {
 
 function bridge(): any {
   return window.CrewCheckNative || window.AndroidCrewCheckNative || null;
-}
-
-/** Who the position belongs to; it is read back only by this account. */
-function storedAccount(): string {
-  try { const user = JSON.parse(localStorage.getItem('crewcheck_auth_user') || 'null'); return user?.id || user?.email || 'demo'; } catch { return 'demo'; }
 }
 
 function persistLocation(lat?: number, lng?: number, accuracy?: number, capturedAt = Date.now()) {

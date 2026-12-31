@@ -25,7 +25,7 @@ function versionAtLeast(actual, expected) {
 }
 
 function memoryStorage(initial = {}) {
-  const values = new Map(Object.entries({ crewcheck_auth_user: JSON.stringify({ id: 'crew' }), ...initial }));
+  const values = new Map(Object.entries(initial));
   return {
     get(key, fallback = '') { return values.has(key) ? String(values.get(key)) : fallback; },
     set(key, value) { values.set(key, String(value)); },
@@ -68,7 +68,7 @@ const freshGeo = memoryStorage({
     lng: -47.882778,
     accuracy: 12,
     capturedAt: '2026-07-29T14:50:00.000Z',
-    accountId: 'crew',
+    accountId: 'demo',
   }),
 });
 expect(loadFreshNearbyCurrentGeo(freshGeo, { now })?.lat === -15.793889, 'GPS recente e coerente não foi aceito.');

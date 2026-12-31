@@ -20,13 +20,13 @@ if (!source.includes('function homeDepartureFor(')) {
   replace('function positioningContext(', `const DEPARTURE_AREA_KEY = 'crewcheck_departure_area';
 /** Só o código do aeroporto mais próximo fica guardado, por conta e por 12 h. */
 function departureArea(event: ZeroLeg): { origin: string; airport: AirportMapPoint | null } {
-  const origin = eventRouteOrigin(event), account = String(getStoredUser()?.id || getStoredUser()?.email || 'demo');
+  const origin = eventRouteOrigin(event), account = recordOwner();
   const airport = nearestDepartureAirport(origin);
   if (airport) { storage.set(DEPARTURE_AREA_KEY, JSON.stringify({ account, code: airport.code, at: Date.now() })); return { origin, airport }; }
   if (origin) return { origin, airport: null };
   try {
     const saved = JSON.parse(storage.get(DEPARTURE_AREA_KEY, 'null'));
-    if (saved?.account === account && Date.now() - saved.at >= 0 && Date.now() - saved.at < 12 * 60 * 60_000) return { origin: '', airport: airportPoint(saved.code) };
+    if (ownsRecord(saved?.account) && Date.now() - saved.at >= 0 && Date.now() - saved.at < 12 * 60 * 60_000) return { origin: '', airport: airportPoint(saved.code) };
   } catch {}
   return { origin: '', airport: null };
 }

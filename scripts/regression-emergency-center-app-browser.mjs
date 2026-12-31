@@ -28,6 +28,8 @@ try {
       if (route.request().method() === 'POST') writes.push(url.pathname);
       return route.fulfill({ json: { ok: true, sent: 1, recipients: [], preferences: { includeLocation: false }, profile: route.request().headers().authorization?.includes('synthetic-A') ? { healthPlanProvider: 'Amil', healthPlanCode: 'S450' } : {} } });
     }
+    const owner = /synthetic-(A|B)$/.exec(route.request().headers().authorization || '')?.[1];
+    if (url.pathname === '/api/auth/me' && owner) return route.fulfill({ json: { ok: true, authenticated: true, user: { id: 'SYNTHETIC-' + owner, name: 'Fictional', role: 'user' }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } } });
     return route.fulfill({ status: 503, json: { ok: false } });
   });
   await context.addInitScript(() => {
