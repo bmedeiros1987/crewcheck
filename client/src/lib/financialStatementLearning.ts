@@ -1,4 +1,5 @@
 import { draftPayrollDsrEvidence, validPayrollDsrEvidence, payrollDsrContext, type PayrollDsrEvidence } from './payrollDsrEvidence';
+import {reconcileAllowanceOccurrences,type AllowanceReconciliation} from './allowanceStatementReconciliation';
 import { extractPrivatePayroll, type PayrollPage, type PrivatePayrollExtraction, type PayrollSourceOrigin } from './privatePayrollExtraction';
 import { getStoredUser, getToken } from './authClient';
 import { payrollMonthBounds, payrollCompetences, PAYROLL_CYCLE_SOURCE } from './financialPayrollPeriods';
@@ -30,6 +31,7 @@ export interface LearnedRate {
 }
 
 export interface StatementLearningResult {
+  allowanceReconciliation?:AllowanceReconciliation;
   payrollDsrDraft?: PayrollDsrEvidence;
   payrollExtraction?: PrivatePayrollExtraction;
   kind: StatementKind;
@@ -91,10 +93,11 @@ export function detectFinancialStatement(text: string): StatementKind | null {
   const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
   if (normalized.includes('DEMONSTRATIVO DE DIARIAS')) return 'per_diem';
   if (normalized.includes('DEMONSTRATIVO DE PAGAMENTO') && normalized.includes('RUBRICA')) return 'payroll';
+  if (normalized.includes('DEMONSTRATIVO DE FERIAS') && normalized.includes('RUBRICAS')) return 'payroll';
   return null;
 }
 
-export function learnPerDiemStatement(text: string, sourceDocument: string): StatementLearningResult {
+export function learnPerDiemStatement(text: string, sourceDocument: string,pages?:readonly PayrollPage[]): StatementLearningResult {
   const period = text.match(/De\s+(\d{4}-\d{2}-\d{2})\s+at[eé]\s+(\d{4}-\d{2}-\d{2})/i);
   const paymentDates = new Set<string>();
   let invalidPaymentDate = false;
@@ -109,19 +112,10 @@ export function learnPerDiemStatement(text: string, sourceDocument: string): Sta
   const end = period?.[2] || '';
   const fp = fingerprint(text);
   const observations = new Map<string, number[]>();
-  const aliases: Record<string, string> = { CAFE: 'breakfast', ALMOCO: 'lunch', JANTAR: 'dinner', CEIA: 'supper', TAXI: 'taxi' };
-  const normalized = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  let invalidRate = false;
-  for (const match of normalized.matchAll(/\b(CAFE|ALMOCO|JANTAR|CEIA|TAXI)\b[^\n\r]{0,40}?R\$[^\S\n\r]*([^\s;:()]+)/gi)) {
-    const key = aliases[match[1].toUpperCase()];
-    const token = match[2];
-    const strict = /^(?:\d+|\d{1,3}(?:\.\d{3})+),\d{2}$/.test(token);
-    const cents = strict ? Number(token.replace(/\./g, '').replace(',', '')) : NaN;
-    if (!strict || !Number.isSafeInteger(cents) || cents < 0) { invalidRate = true; continue; }
-    const values = observations.get(key) || [];
-    values.push(cents / 100);
-    observations.set(key, values);
-  }
+  const occurrencePages=pages||text.split('\f').map((text,index)=>({text,page:index+1,origin:'document-logical' as const}));
+  const dated=reconcileAllowanceOccurrences(occurrencePages,start,end,null);
+  const invalidRate = dated.state==='conflict';
+  for(const row of dated.unitCandidates){const values=observations.get(row.rubric)||[];values.push(row.amountMinor/100);observations.set(row.rubric,values);}
   const rates: LearnedRate[] = [];
   const conflictingMeals: string[] = [];
   for (const [key, values] of observations) {
@@ -172,7 +166,9 @@ export function learnPerDiemStatement(text: string, sourceDocument: string): Sta
   if (invalidDepositedTotal) warnings.push('Total depositado com formato inválido; revisão obrigatória.');
   if (!depositedTotals.size) warnings.push('Total depositado não identificado.');
   const deposited = !paymentIssue && !invalidDepositedTotal && depositedTotals.size === 1 ? [...depositedTotals][0] / 100 : undefined;
-  return { kind: 'per_diem', competence: start.slice(0, 7), periodStart: start || undefined, periodEnd: end || undefined, paymentDate, rates, totals: deposited === undefined ? {} : { deposited }, warnings };
+  const allowanceReconciliation=reconcileAllowanceOccurrences(occurrencePages,start,end,deposited===undefined?null:[...depositedTotals][0]);
+  if(['mismatch','conflict'].includes(allowanceReconciliation.state))warnings.push('Conciliação das ocorrências de diárias divergente; revisão obrigatória.');
+  return { kind: 'per_diem', competence: start.slice(0, 7), periodStart: start || undefined, periodEnd: end || undefined, paymentDate, rates, totals: deposited === undefined ? {} : { deposited }, warnings,allowanceReconciliation };
 }
 
 const PAYROLL_KEYS: Array<[RegExp, string, string, LearnedRate['unit']]> = [
@@ -255,6 +251,9 @@ export function learnPayrollStatement(text: string, sourceDocument: string, page
     const candidate = base.candidates[0];
     rates.push({ ...rate('salary.base', 'Salário-base', candidate.value, 'month', effectiveFrom, sourceDocument, fp, 'review'), valueOrigin: 'printed', evidence: candidate.sources.map(source => ({ page: source.page, origin: source.origin, line: source.line, field: 'monthlyBase', value: candidate.value })) });
   }
+  // Positioned tables expose printed quantity/rate only for private review.
+  // Do not infer/adopt a KM or hourly tariff from this single document.
+  if (payrollExtraction.layout !== 'positioned-table') {
   for (const [pattern, key, label, unit] of PAYROLL_KEYS) {
     const matches = [...text.matchAll(new RegExp(pattern.source, 'gi'))];
     const m = validateOccurrences(matches, key, label);
@@ -279,6 +278,7 @@ export function learnPayrollStatement(text: string, sourceDocument: string, page
     const hourlyValue = m && quantity > 0 ? Number((money(m[2]) / quantity).toFixed(6)) : NaN;
     if (Number.isFinite(hourlyValue)) rates.push({ ...rate(key, label, hourlyValue, 'hour', effectiveFrom, sourceDocument, fp, 'review'), valueOrigin: 'derived', evidence: matches.flatMap(match => rateEvidence(match, hourlyValue)) });
   }
+  }
   // The legacy rate pass can add ambiguity after the pure extractor checked the printed totals.
   if (payrollExtraction.incomplete) payrollExtraction.reconciliation = 'unavailable';
   const warnings: string[] = [...payrollExtraction.warnings];
@@ -286,7 +286,7 @@ export function learnPayrollStatement(text: string, sourceDocument: string, page
   if (!effectiveFrom) warnings.push('Competência não identificada; revisão obrigatória.');
   if (!rates.length) warnings.push('Nenhuma tarifa salarial identificada.');
   const dsrOwner = financialRateOwner();
-  const payrollDsrDraft = dsrOwner ? draftPayrollDsrEvidence({ ownerId:dsrOwner, sourceFingerprint:fp, sourceText:text, extraction:payrollExtraction, pages:pages || [{page:1,text,origin:'document-logical'}] }) : null;
+  const payrollDsrDraft = dsrOwner && payrollExtraction.layout !== 'positioned-table' ? draftPayrollDsrEvidence({ ownerId:dsrOwner, sourceFingerprint:fp, sourceText:text, extraction:payrollExtraction, pages:pages || [{page:1,text,origin:'document-logical'}] }) : null;
   return {
     ...(payrollDsrDraft ? {payrollDsrDraft} : {}),
     payrollExtraction, paymentDate: payrollExtraction.creditDate.state === 'candidate' ? payrollExtraction.creditDate.candidates[0].value : undefined,
@@ -297,7 +297,7 @@ export function learnPayrollStatement(text: string, sourceDocument: string, page
 
 export function learnFinancialStatement(text: string, sourceDocument: string, pages?: readonly PayrollPage[]): StatementLearningResult {
   const kind = detectFinancialStatement(text);
-  if (kind === 'per_diem') return learnPerDiemStatement(text, sourceDocument);
+  if (kind === 'per_diem') return learnPerDiemStatement(text, sourceDocument,pages);
   if (kind === 'payroll') return learnPayrollStatement(text, sourceDocument, pages);
   throw new Error('O arquivo não foi reconhecido como demonstrativo de diárias ou de pagamento.');
 }

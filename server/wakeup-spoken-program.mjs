@@ -47,8 +47,9 @@ async function profile(db, account) {
   if (rows.length !== 1 || !rows[0].public_id || (account.id && rows[0].public_id !== account.id) || ![false, 0, '0'].includes(rows[0].must_change_password)) throw Error('WAKEUP_PROFILE_UNAVAILABLE');
   return rows[0];
 }
-async function source(db, account, now, readPreview) {
-  const result = await readPreview({ ok: true, db, email: account.email, publicId: account.id }, { now: () => now, includeInternal: true });
+async function source(db, account, now, readPreview, lockSource=false) {
+  if(lockSource)await db.query('SELECT id FROM crewcheck_platform_rosters WHERE owner_email=? AND active=TRUE FOR UPDATE',[account.email]);
+  const result = await readPreview({ ok: true, db, email: account.email, publicId: account.id }, { now: () => now, includeInternal: true,lockSource });
   const { preview, authority } = result?.internal || {};
   if (result.status !== 200 || !preview?.duty || !authority || !Array.isArray(preview.duty.eventIds)) return null;
   return { duty: preview.duty, stamp: digest([authority.ownerScope, authority.rosterId, authority.fingerprint, authority.activeRevision, preview.duty]) };
@@ -56,10 +57,10 @@ async function source(db, account, now, readPreview) {
 
 // User explicitly opts into external narration for this authenticated alarm.
 // Persist identifiers/digest only, never a client roster or a monthly narrative.
-export async function createWakeupSpokenEnvelope({ db, account, eventId, scheduledAt, now = Date.now(), readPreview = readOperationalBriefingPreview }) {
+export async function createWakeupSpokenEnvelope({ db, account, eventId, scheduledAt, now = Date.now(), readPreview = readOperationalBriefingPreview,lockSource=false }) {
   if (typeof eventId !== 'string' || !eventId || eventId.length > 160) throw Error('WAKEUP_SOURCE_UNAVAILABLE');
   await profile(db, account);
-  const current = await source(db, account, now, readPreview);
+  const current = await source(db, account, now, readPreview,lockSource);
   const boundary = Date.parse(current?.duty.presentationAt || current?.duty.legs?.[0]?.departureAt);
   if (!current?.duty.eventIds.includes(eventId) || !Number.isSafeInteger(scheduledAt) || scheduledAt <= now || !Number.isFinite(boundary) || scheduledAt >= boundary) throw Error('WAKEUP_SOURCE_UNAVAILABLE');
   return prefix + JSON.stringify({ v: 1, owner: account.id, event: digest(eventId), source: current.stamp, at: scheduledAt, consent: true });
@@ -69,7 +70,7 @@ export function isReservedWakeupMessage(value) { return String(value || '').star
 // Called by the existing deliverJob after its binding/cancellation/CAS checks.
 // A changed or unavailable roster produces only the neutral wakeup, never stale
 // details. Missing/recreated/restricted owner blocks the complete attempt.
-export async function prepareScheduledWakeup(job, { getPool, now = Date.now(), readPreview = readOperationalBriefingPreview }) {
+export async function prepareScheduledWakeup(job, { getPool, now = Date.now(), readPreview = readOperationalBriefingPreview,lockSource=false }) {
   if (!String(job.job_key || '').startsWith('wakeup:')) return { ok: true, text: job.message };
   try {
     const db = await getPool();
@@ -80,7 +81,7 @@ export async function prepareScheduledWakeup(job, { getPool, now = Date.now(), r
     const envelope = JSON.parse(job.message.slice(prefix.length));
     if (envelope.v !== 1 || envelope.owner !== account.id || envelope.consent !== true || !Number.isSafeInteger(envelope.at) || envelope.at !== Number(job.scheduled_epoch) || !/^[a-f0-9]{64}$/.test(envelope.event) || !/^[a-f0-9]{64}$/.test(envelope.source)) throw Error('WAKEUP_OWNER_CHANGED');
     let current;
-    try { current = await source(db, account, now, readPreview); } catch { current = null; }
+    try { current = await source(db, account, now, readPreview,lockSource); } catch { current = null; }
     const verified = current && current.stamp === envelope.source && current.duty.eventIds.some(id => digest(id) === envelope.event);
     return { ok: true, ...buildSpokenWakeup({ ...options, ...(verified ? { duty: current.duty } : {}) }), sourceCurrent: Boolean(verified) };
   } catch { return { ok: false, configured: false, uncertain: true, delivered: null, provider: 'wakeup', code: 'WAKEUP_CONTEXT_UNAVAILABLE' }; }

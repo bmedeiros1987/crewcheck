@@ -1,4 +1,6 @@
-import { rosterCardPresentation, rosterSourceSignature } from '@/lib/rosterPresentation';
+import { RosterClockValue, RosterDateSuffix } from './RosterClockBoundary';
+import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
+import { rosterCardPresentation, rosterMemoSignature, rosterSourceSignature } from '@/lib/rosterPresentation';
 import { RosterActivityIcon } from './RosterLegend';
 import { StayOperationalDetails } from './StayOperationalDetails';
 import { rosterDisplayIso, rosterLabelDate, rosterUnconfirmedDateText, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
@@ -9,6 +11,7 @@ import { PublicationChangeDetail } from './PublicationChangeDetail';
 import './aims-vertical.css';
 type AimsRosterEvent = {
   id: string;
+  restContinuation?: { sourceDate: string; start: string; end: string };
   operationalTimeZone?: string;
   kind?: string;
   title?: string;
@@ -52,7 +55,7 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
   useEffect(() => { setHistoryOpen(null); setExpandedKey(null); }, [owner]);
   const titleId = `cc-aims-roster-${useId()}`;
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const sourceSignature = rosterSourceSignature(events), operationalSignature = rosterSourceSignature(operationalEvents);
+  const sourceSignature = rosterMemoSignature(events), operationalSignature = rosterMemoSignature(operationalEvents);
   const eventRenderKeys = useMemo(() => {
     const occurrences = new Map<AimsRosterEvent, number>();
     return events.map((event, index) => {
@@ -88,6 +91,7 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
   }, [review?.version]);
   function openDetails(key: string) { setExpandedKey(current => current === key ? null : key); }
 
+  const publishedCount = events.filter(event => !event.restContinuation).length;
   return <section className="cc-aims-roster cc-aims-vertical" data-day-view={dayView} aria-labelledby={titleId}>
     <header>
       <div>
@@ -95,7 +99,7 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
         <h2 id={titleId}>{title}</h2>
         <p>Dias em colunas, com as atividades na vertical. Horários publicados.</p>
       </div>
-      <span>{events.length} {events.length === 1 ? 'atividade' : 'atividades'}</span>
+      <span>{publishedCount} {publishedCount === 1 ? 'atividade' : 'atividades'}</span>
     </header>
     {events.length === 0 && <p className="cc-aims-empty" role="status">{filtered ? 'Nenhum item deste filtro no período selecionado.' : 'Nenhuma programação no período selecionado.'}</p>}
     <ol className="cc-aims-days" aria-label="Programações publicadas por dia">
@@ -108,7 +112,7 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
             const iso = isoOf(event);
             const card = rosterCardPresentation(event, iso);
             const expanded = expandedKey === renderKey && review?.version === observedVersion.current;
-            const item = event.canonical ? publication([event.canonical as PublishedEvent]).items[0] : null;
+            const item = !event.restContinuation && event.canonical ? publication([event.canonical as PublishedEvent]).items[0] : null;
             const changes = item && review ? review.history.filter(change => change.after && JSON.stringify(change.after) === JSON.stringify(item)) : [];
             const unread = changes.some(change => !change.seen);
             const detailId = `${titleId}-detail-${eventRenderKeys.indexOf(renderKey)}`;
@@ -119,7 +123,7 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
                 aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
                 aria-label={`${card.title} em ${dateLabel(event)}. ${expanded ? 'Fechar' : 'Abrir'} detalhes`}
                 onClick={() => openDetails(renderKey)}>
-                <small>Atividade</small>
+                <small>{event.restContinuation ? 'Continuação' : 'Atividade'}</small>
                 <strong className="cc-roster-card-heading"><RosterActivityIcon mode={card.mode}/>{card.title}</strong>
                 {unread && <span className="cc-aims-change-badge">Alteração não vista</span>}
                 <span className="cc-aims-detail-label">{expanded ? 'Fechar detalhes −' : 'Ver detalhes +'}</span>
@@ -127,17 +131,18 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
               {!iso && <p className="cc-aims-unconfirmed-date">{rosterUnconfirmedDateText(event)}</p>}
               <dl className="cc-aims-published-fields">
                 {card.presentation && <div><dt>Apresentação</dt><dd>{card.presentation}</dd></div>}
-                <div><dt>Partida / início{card.startDate && ` · ${card.startDate}`}</dt><dd>{card.start}</dd></div>
+                <div><dt>Partida / início<RosterDateSuffix date={card.startDate} clock={card.start}/></dt><dd><RosterClockValue clock={card.start} date={card.startDate}/></dd></div>
                 {card.nonOperational ? card.context && <div><dt>Local</dt><dd>{card.context}</dd></div> : <><div><dt>Origem</dt><dd>{event.origin || '—'}</dd></div><div><dt>Destino</dt><dd>{event.destination || '—'}</dd></div></>}
-                <div><dt>Chegada / fim{card.endDate && ` · ${card.endDate}`}</dt><dd>{card.end}</dd></div>
+                <div><dt>Chegada / fim<RosterDateSuffix date={card.endDate} clock={card.end}/></dt><dd><RosterClockValue clock={card.end} date={card.endDate}/></dd></div>
                 {card.datesUnconfirmed && <div><dt>Datas</dt><dd>Virada de dia indicada; datas a confirmar</dd></div>}
                 {card.hotel && <div><dt>Hotel publicado</dt><dd>{card.hotel}</dd></div>}
                 <div className="cc-aims-source-details"><dt>Dados da fonte · {card.code}</dt><dd>{details(event)}</dd></div>
               </dl>
               {expanded && <div id={detailId} className="cc-aims-activity-detail">
                 {card.mode === 'stay' ? <StayOperationalDetails event={event} events={operationalEvents}/> : <>
-                  <strong>Detalhes publicados</strong>
+                  <strong>{event.restContinuation ? 'Continuação de horário publicado' : 'Detalhes publicados'}</strong>
                   <p>{details(event)}</p>
+                  {['operating','extra'].includes(card.mode) && <FlightCrewDetails leg={event.leg}/>}
                 </>}
                 {review && changes.map(change => <PublicationChangeDetail key={`${review.owner}:${change.id}`} owner={review.owner} change={change}/>)}
               </div>}

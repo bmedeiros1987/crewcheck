@@ -1,0 +1,6 @@
+.cc-whats-new-notice{position:fixed;z-index:70;left:50%;transform:translateX(-50%);bottom:calc(var(--cc-bottom-nav-space,132px) + 8px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);padding:8px 8px 8px 16px;border:1px solid #9baec2;border-radius:16px;background:#fff;color:#172b42;font-family:Inter,system-ui,sans-serif;box-shadow:0 8px 24px rgba(3,12,24,.25)}
+.cc-whats-new-notice a,.cc-whats-new-notice button{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:44px;min-height:44px;padding:8px 16px;border:0;border-radius:10px;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.cc-whats-new-notice a{background:#145d87;color:#fff}
+.cc-whats-new-notice button{padding:0;background:transparent;color:inherit;font-size:1.5em}
+.cc-whats-new-notice :focus-visible{outline:3px solid #b45309;outline-offset:2px}
+html[data-crew-theme="dark"] .cc-whats-new-notice{background:#0b1c31;color:#f8fbff;border-color:#52708e}

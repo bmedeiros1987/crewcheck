@@ -1,7 +1,12 @@
+import { hasMainSessionClaims, matchesSessionProfile } from './v139/common.mjs';
+import {resolveOwnedGatePublication} from './radar-publication-authority.mjs';
 import { PLATFORM_PLAN_IDS as PLAN_IDS, readPlatformEntitlement } from './platform-entitlement.mjs';
 import { asaasEnvelope, receiveAsaasEvent, asaasInboxSummary } from './asaas-webhook-inbox.mjs';
+import { checkAsaas } from './asaas-check.mjs';
+import { requestPeerConnection } from './peer-connection.mjs';
 import {createFinancialFxHandler,FINANCIAL_FX_PATH} from './financial-fx.mjs';
-import {createFinancialLedgerHandler, FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
+import {FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH} from './financial-ledger-route.mjs';
+import {createOwnerRecordHandlers, rosterArchiveErasureStatements, ROSTER_ARCHIVE_PATH} from './roster-archive.mjs';
 import {financialLedgerErasureStatements} from './financial-ledger-erasure.mjs';
 import {verifiedMysqlTls} from './mysql-verified-tls.mjs';
 import {eraseWhatsAppAccountState} from './whatsapp-lifecycle.mjs';
@@ -16,20 +21,32 @@ import { readFileSync } from 'node:fs';
 import { diagnoseCirium, diagnoseCiriumFlight } from './cirium-diagnostic.mjs';
 
 /** Read-only Radar source: token identity owns the active publication, never URL email. */
-export async function loadOwnedPlatformRoster(req, expectedEmail) {
+export async function loadOwnedPlatformRoster(req, expectedEmail, occurrence, canonical) {
   const token = verifyJwt(requestToken(req));
   const email = safeEmail(token?.email);
   if (token?.aud === 'crewcheck-visitor' || token?.role === 'visitor')
     throw Object.assign(new Error('Sessão de visitante não autoriza publicação pessoal.'), { status:403, code:'ROSTER_OWNER_MISMATCH' });
-  if (!email || email !== safeEmail(expectedEmail))
+  if (!hasMainSessionClaims(token) || !email || email !== safeEmail(expectedEmail))
     throw Object.assign(new Error('Sessão não confirmada.'), { status:401, code:'AUTH_REQUIRED' });
   const db = await pool();
   if (!db) throw Object.assign(new Error('Publicação indisponível.'), { status:503, code:'DATABASE_OFFLINE' });
-  const result = await db.query('SELECT id,owner_email,roster,updated_at FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC,created_at DESC,id DESC LIMIT 1', [email]);
+  // Bind the roster and the verified session generation to the same read.
+  // The legacy dispatch guard may have admitted the request before account replacement.
+  if (occurrence !== undefined) {
+    const result = await db.query('SELECT r.id,r.owner_email,r.roster_key,r.roster,r.updated_at,r.active,p.email AS session_email,p.public_id AS session_public_id FROM crewcheck_platform_rosters r JOIN crewcheck_platform_profiles p ON p.email=r.owner_email WHERE r.owner_email=$1 AND p.public_id=$2 ORDER BY r.updated_at DESC,r.created_at DESC,r.id DESC LIMIT 73', [email,token.sub]);
+    if (result.rows.some(row => safeEmail(row.owner_email) !== email))
+      throw Object.assign(new Error('Publicação de outra conta.'), { status:403, code:'ROSTER_OWNER_MISMATCH' });
+    if (result.rows.some(row => !matchesSessionProfile(token, {email:row.session_email,public_id:row.session_public_id})))
+      throw Object.assign(new Error('Sessão não confirmada.'), { status:401, code:'AUTH_REQUIRED' });
+    return resolveOwnedGatePublication(result.rows, email, occurrence, canonical);
+  }
+  const result = await db.query('SELECT r.id,r.owner_email,r.roster,r.updated_at,p.email AS session_email,p.public_id AS session_public_id FROM crewcheck_platform_rosters r JOIN crewcheck_platform_profiles p ON p.email=r.owner_email WHERE r.owner_email=$1 AND p.public_id=$2 AND r.active=TRUE ORDER BY r.updated_at DESC,r.created_at DESC,r.id DESC LIMIT 1', [email,token.sub]);
   const row = result.rows[0];
   if (!row) return null;
   if (safeEmail(row.owner_email) !== email)
     throw Object.assign(new Error('Publicação de outra conta.'), { status:403, code:'ROSTER_OWNER_MISMATCH' });
+  if (!matchesSessionProfile(token, {email:row.session_email,public_id:row.session_public_id}))
+    throw Object.assign(new Error('Sessão não confirmada.'), { status:401, code:'AUTH_REQUIRED' });
   if (row.id === null || row.id === undefined || !Number.isFinite(Date.parse(String(row.updated_at || '')))) return null;
   let roster = row.roster;
   if (typeof roster === 'string') { try { roster = JSON.parse(roster); } catch { return null; } }
@@ -461,6 +478,16 @@ function isPublicIdConflict(error) {
   return (code === 'ER_DUP_ENTRY' || Number(error?.errno) === 1062) && detail.includes('public_id');
 }
 
+function revokedPlatformSession() {
+  return Object.assign(new Error('Sessão da conta não é mais válida.'), { status: 401, code: 'AUTH_REQUIRED' });
+}
+
+async function existingPlatformSessionProfile(db, token, email) {
+  if (!email || !hasMainSessionClaims(token)) return null;
+  const result = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [email]);
+  return matchesSessionProfile(token, result.rows[0]) ? result.rows[0] : null;
+}
+
 async function ensureProfile(db, identity, patch = {}) {
   const forcedUnlimited = identity.admin || unlimitedEmails().includes(identity.email);
   const requestedPlan = PLAN_IDS.has(patch.plan) ? patch.plan : null;
@@ -472,6 +499,9 @@ async function ensureProfile(db, identity, patch = {}) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const existing = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [identity.email]);
     const current = existing.rows[0] || null;
+    // A signed session is not a request to create a new identity. Bind both
+    // the read and any profile update to the exact account incarnation.
+    if (identity.token && !matchesSessionProfile(identity.token, current)) throw revokedPlatformSession();
     const candidate = current?.public_id || publicId();
     try {
       if (current) {
@@ -484,10 +514,11 @@ async function ensureProfile(db, identity, patch = {}) {
             share_presence=IF($13, $7, share_presence),
             plan=IF($9, 'premium_unlimited', IF($10, $6, plan)),
             updated_at=CURRENT_TIMESTAMP(3)
-          WHERE email=$1`, [
+          WHERE email=$1${identity.token ? ' AND public_id=$14' : ''}`, [
           identity.email, candidate, displayName, locale, timezone, requestedPlan || defaultPlan,
           Boolean(patch.sharePresence), Boolean(patch.apply && Object.hasOwn(patch, 'displayName')), forcedUnlimited, Boolean(requestedPlan && identity.admin),
           Boolean(patch.apply && Object.hasOwn(patch, 'locale')), Boolean(patch.apply && Object.hasOwn(patch, 'timezone')), Boolean(patch.apply && Object.hasOwn(patch, 'sharePresence')),
+          ...(identity.token ? [identity.token.sub] : []),
         ]);
       } else {
         await db.query(`
@@ -499,6 +530,7 @@ async function ensureProfile(db, identity, patch = {}) {
       }
       const result = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [identity.email]);
       const profile = result.rows[0];
+      if (identity.token && !matchesSessionProfile(identity.token, profile)) throw revokedPlatformSession();
       if (!profile?.public_id) throw Object.assign(new Error('O perfil não recebeu um ID público.'), { code: 'PROFILE_ID_MISSING' });
       return profile;
     } catch (error) {
@@ -641,11 +673,21 @@ function hotelKey(value) {
 function sanitizeRoster(roster) {
   const clone = JSON.parse(JSON.stringify(roster || {}));
   clone.rawText = '';
-  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => ({
-    ...day,
-    rawText: '',
-    legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [],
-  })) : [];
+  clone.days = Array.isArray(clone.days) ? clone.days.slice(0, 370).map((day) => {
+    const sanitized = { ...day, rawText: '', legs: Array.isArray(day?.legs) ? day.legs.slice(0, 16) : [] };
+    // Keep the canonical and legacy sanitizers equivalent. A spacer marker
+    // survives only if the source agrees; absent/invalid markers stay absent.
+    delete sanitized.continuityPlaceholder;
+    if (((day?.continuityPlaceholder === true && !String(day?.rawText || '').trim())
+      || day?.rawText === 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.')
+      && day.type === 'OTHER' && !day.pairingCode && Array.isArray(day.legs) && !day.legs.length
+      && !day.dutyReport && !day.dutyDebrief && !day.hotel && !day.publishedRestWindow
+      && !day.freeDayStartEvidence && !day.publishedWithoutClock
+      && (day.dutyHours == null || day.dutyHours === 0) && (day.flyingHours == null || day.flyingHours === 0) && !day.isNextDay) {
+      sanitized.continuityPlaceholder = true;
+    }
+    return sanitized;
+  }) : [];
   return clone;
 }
 
@@ -1474,6 +1516,14 @@ async function handleAdminAsaasInbox(req, res) {
   catch { return sendJson(res, 503, { ok: false, code: 'ASAAS_INBOX_UNAVAILABLE' }); }
 }
 
+async function handleAdminAsaasCheck(req, res) {
+  if (req.method !== 'GET') return sendJson(res, 405, { ok: false });
+  const identity = mainIdentity(req);
+  if (!identity.authenticated || !identity.token || identity.token.aud === 'crewcheck-visitor' || identity.role === 'visitor') return sendJson(res, 401, { ok: false });
+  if (!identity.admin) return sendJson(res, 403, { ok: false });
+  return sendJson(res, 200, await checkAsaas({ key: env('ASAAS_API_KEY'), base: env('ASAAS_API_BASE_URL', 'https://api.asaas.com/v3'), webhookToken: env('ASAAS_WEBHOOK_TOKEN') }));
+}
+
 async function handleGoogleRtdn(req, res) {
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'Método não permitido.' });
   await verifyGooglePubSubIdentity(req);
@@ -1548,6 +1598,17 @@ function rosterSummary(row) {
     storageUploadedAt: null,
     storageReady: true,
   };
+}
+
+async function activeRosterForSession(context) {
+  // The roster and the admitted generation must be read in one snapshot.
+  // LEFT JOIN distinguishes a valid, empty account from a revoked generation.
+  const result = await context.db.query('SELECT r.*,p.email AS session_email,p.public_id AS session_public_id FROM crewcheck_platform_profiles p LEFT JOIN crewcheck_platform_rosters r ON r.owner_email=p.email AND r.active=TRUE WHERE p.email=$1 AND p.public_id=$2 ORDER BY r.updated_at DESC,r.created_at DESC,r.id DESC LIMIT 1', [context.identity.email, context.profile.public_id]);
+  const snapshot = result.rows[0];
+  if (!snapshot || safeEmail(snapshot.session_email) !== context.identity.email || snapshot.session_public_id !== context.profile.public_id
+      || (context.identity.token && !matchesSessionProfile(context.identity.token, { email:snapshot.session_email, public_id:snapshot.session_public_id }))) throw revokedPlatformSession();
+  const {session_email,session_public_id,...row} = snapshot;
+  return row.id == null ? null : row;
 }
 
 async function saveRosterMysql(context, { id, key, roster, compliance, gym, sourceName, fingerprint, stays }) {
@@ -1653,8 +1714,13 @@ async function handleRosterSync(req, res) {
 async function handleRosterActive(req, res) {
   const context = await requireMain(req, res);
   if (!context) return;
-  const result = await context.db.query('SELECT id,roster_key,roster,compliance,gym,source_name,updated_at FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
-  return sendJson(res, 200, { ok: true, roster: result.rows[0] || null, databasePrimary: true });
+  const row = await activeRosterForSession(context);
+  return sendJson(res, 200, {
+    ok: true,
+    roster: rosterSummary(row),
+    data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null,
+    databasePrimary: true,
+  });
 }
 
 
@@ -2067,6 +2133,7 @@ async function handleConnections(req, res) {
   const context = await requireMain(req, res, body);
   if (!context) return;
   if (!await requirePremium(context, res, 'Comparação de escala')) return;
+  let message;
   if (req.method === 'POST') {
     const targetEmail = safeEmail(body.email || body.publicId);
     const targetId = normalizeText(body.publicId, 20).toUpperCase();
@@ -2074,12 +2141,7 @@ async function handleConnections(req, res) {
       ? await context.db.query('SELECT email,display_name,public_id FROM crewcheck_platform_profiles WHERE email=$1 LIMIT 1', [targetEmail])
       : await context.db.query('SELECT email,display_name,public_id FROM crewcheck_platform_profiles WHERE public_id=$1 LIMIT 1', [targetId]);
     if (!target.rows[0] || target.rows[0].email === context.identity.email) return sendJson(res, 404, { ok: false, message: 'ID CrewCheck não localizado.' });
-    await context.db.query(
-      `INSERT INTO crewcheck_platform_connections(id,requester_email,target_email,status,permissions)
-       VALUES($1,$2,$3,'pending',$4)
-       ON DUPLICATE KEY UPDATE status='pending',permissions=VALUES(permissions),updated_at=NOW()`,
-      [crypto.randomUUID(), context.identity.email, target.rows[0].email, JSON.stringify({ compareRoster: true, chat: Boolean(body.chat !== false) })],
-    );
+    message = (await requestPeerConnection(context.db, context.identity.email, target.rows[0].email, { compareRoster: true, chat: Boolean(body.chat !== false) })).message;
   }
   if (req.method === 'PATCH') {
     const id = normalizeText(body.id, 80);
@@ -2087,7 +2149,7 @@ async function handleConnections(req, res) {
     await context.db.query('UPDATE crewcheck_platform_connections SET status=$3,updated_at=NOW() WHERE id=$1 AND target_email=$2', [id, context.identity.email, status]);
   }
   const result = await context.db.query(`SELECT c.*,pr.display_name requester_name,pr.public_id requester_id,pt.display_name target_name,pt.public_id target_id FROM crewcheck_platform_connections c JOIN crewcheck_platform_profiles pr ON pr.email=c.requester_email JOIN crewcheck_platform_profiles pt ON pt.email=c.target_email WHERE c.requester_email=$1 OR c.target_email=$1 ORDER BY c.updated_at DESC`, [context.identity.email]);
-  return sendJson(res, 200, { ok: true, connections: result.rows.map((row) => ({ id: row.id, direction: row.requester_email === context.identity.email ? 'outgoing' : 'incoming', status: row.status, person: row.requester_email === context.identity.email ? { displayName: row.target_name, publicId: row.target_id } : { displayName: row.requester_name, publicId: row.requester_id }, permissions: row.permissions })) });
+  return sendJson(res, 200, { ok: true, ...(message ? { message } : {}), connections: result.rows.map((row) => ({ id: row.id, direction: row.requester_email === context.identity.email ? 'outgoing' : 'incoming', status: row.status, person: row.requester_email === context.identity.email ? { displayName: row.target_name, publicId: row.target_id } : { displayName: row.requester_name, publicId: row.requester_id }, permissions: row.permissions })) });
 }
 async function handleCompare(req, res, url) {
   const context = await requireMain(req, res);
@@ -2364,8 +2426,7 @@ async function handleLegacyDatabase(req, res, url) {
     return sendJson(res, 200, { ok: true, rosters: result.rows.map(rosterSummary) });
   }
   if (url.pathname === '/api/rosters/active') {
-    const result = await context.db.query('SELECT * FROM crewcheck_platform_rosters WHERE owner_email=$1 AND active=TRUE ORDER BY updated_at DESC LIMIT 1', [context.identity.email]);
-    const row = result.rows[0] || null;
+    const row = await activeRosterForSession(context);
     return sendJson(res, 200, { ok: true, roster: rosterSummary(row), data: row ? { roster: row.roster, compliance: row.compliance, gym: row.gym || [] } : null });
   }
   const activate = url.pathname.match(/^\/api\/rosters\/([^/]+)\/activate$/);
@@ -2403,38 +2464,45 @@ async function handleAccountDeletion(req, res) {
   const context = await requireMain(req, res, body);
   if (!context) return;
   if (normalizeText(body.confirmation, 30).toUpperCase() !== 'EXCLUIR') return sendJson(res, 400, { ok: false, message: 'Digite EXCLUIR para confirmar a remoção permanente.' });
-  const subscriptionResult = await context.db.query('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
-  const subscription = subscriptionResult.rows[0] || null;
+  let subscription = null;
   let externalCancellation = null;
-  if (subscription?.provider === 'asaas' && subscription.provider_ref) {
-    const alreadyInactive = ['canceled', 'expired', 'refunded'].includes(subscription.status);
-    if (alreadyInactive) {
-      externalCancellation = true;
-    } else {
-      try {
-        await asaasRequest(`/subscriptions/${encodeURIComponent(subscription.provider_ref)}`, { method: 'DELETE' });
+  const client = await context.db.connect();
+  let discard = false;
+  try {
+    await client.query('BEGIN');
+    // Same first lock as financial append and credential mutation. Acquire it
+    // before reading the subscription: an admitted stale token must never
+    // cancel the subscription of a replacement account with the same email.
+    const lockedProfile = await client.query('SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);
+    if (!lockedProfile.rows[0] || lockedProfile.rows[0].public_id !== context.profile.public_id
+        || (context.identity.token && !matchesSessionProfile(context.identity.token, lockedProfile.rows[0]))) {
+      throw revokedPlatformSession();
+    }
+    const subscriptionResult = await client.query('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
+    subscription = subscriptionResult.rows[0] || null;
+    if (subscription?.provider === 'asaas' && subscription.provider_ref) {
+      const alreadyInactive = ['canceled', 'expired', 'refunded'].includes(subscription.status);
+      if (alreadyInactive) {
         externalCancellation = true;
-      } catch (error) {
-        if (error?.providerStatus === 404) {
+      } else {
+        try {
+          // External cancellation cannot be separated from this generation
+          // lock without reopening a check/dispatch race. Limit the provider
+          // wait; cancellation is idempotent (404 means already absent).
+          await asaasRequest(`/subscriptions/${encodeURIComponent(subscription.provider_ref)}`, { method: 'DELETE', signal: AbortSignal.timeout(12_000) });
           externalCancellation = true;
-        } else {
-          console.error('[CrewCheck] Falha ao cancelar a assinatura Asaas antes da exclusão:', error?.message || error);
-          return sendJson(res, error?.status === 503 ? 503 : 502, {
-            ok: false,
-            deleted: false,
-            retryable: true,
-            code: 'ASAAS_CANCELLATION_REQUIRED',
-            message: 'Não foi possível confirmar o cancelamento da cobrança no Asaas. Nenhum dado foi excluído; tente novamente em alguns minutos.',
-          });
+        } catch (error) {
+          if (error?.providerStatus === 404) {
+            externalCancellation = true;
+          } else {
+            console.error('[CrewCheck] Falha ao cancelar a assinatura Asaas antes da exclusão:', error?.message || error);
+            throw Object.assign(new Error('Cancelamento de cobrança não confirmado.'), {
+              status: error?.status === 503 ? 503 : 502, code: 'ASAAS_CANCELLATION_REQUIRED',
+            });
+          }
         }
       }
     }
-  }
-  const client = await context.db.connect();
-  try {
-    await client.query('BEGIN');
-    // Same first lock as financial append: erasure cannot race new history.
-    await client.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE', [context.identity.email]);
     await eraseWhatsAppAccountState(context.identity.email, {client});
     const visitorRows = await client.query('SELECT id FROM crewcheck_platform_visitors WHERE owner_email=$1 OR email=$1', [context.identity.email]);
     const visitorKeys = new Set(visitorRows.rows.map((row) => `visitor:${row.id}`));
@@ -2470,6 +2538,10 @@ async function handleAccountDeletion(req, res) {
     }
     if (subscription?.provider === 'asaas' && subscription.provider_ref) await deleteIfTableExists(client, 'DELETE FROM crewcheck_asaas_webhook_inbox WHERE subscription_ref=$1', [subscription.provider_ref]);
     if (subscription?.provider === 'asaas' && subscription.provider_ref) await deleteIfTableExists(client, 'DELETE FROM crewcheck_asaas_subscription_locks WHERE subscription_ref=$1', [subscription.provider_ref]);
+    // Reset artifacts and verification state belong to the erased identity.
+    // Delete under the same profile lock as reset issuance/consumption.
+    await deleteIfTableExists(client, 'DELETE FROM crewcheck_platform_auth_artifacts WHERE email=$1', [context.identity.email]);
+    await deleteIfTableExists(client, 'DELETE FROM crewcheck_platform_email_identity_state WHERE email=$1', [context.identity.email]);
     await client.query('DELETE FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
     await client.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1', [context.identity.email]);
     for (const [sql, params] of notificationStateDeletionStatements(context.identity.email)) {
@@ -2478,15 +2550,20 @@ async function handleAccountDeletion(req, res) {
     await client.query('DELETE FROM crewcheck_telegram_state WHERE state_key IN ($1,$2,$3,$4)', [`link-email:${context.identity.email}`, `snapshot:${context.identity.email}`, `profile:${context.identity.email}`, `weather-consent:${context.identity.email}`]);
     // Perfil médico de emergência, preferências, sessões com localização, alertas e cartões
     // Guardian são dados de saúde do titular: a exclusão da conta precisa alcançá-los.
-    for (const [sql, params] of accountHealthDeletionStatements(context.identity.email)) {
+    for (const [sql, params] of [...accountHealthDeletionStatements(context.identity.email), ...rosterArchiveErasureStatements(context.identity.email)]) {
       await deleteIfTableExists(client, sql, params);
     }
     await client.query('COMMIT');
   } catch (error) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); }
+    catch { discard = true; client.discard?.(); }
+    if (error?.code === 'ASAAS_CANCELLATION_REQUIRED') return sendJson(res, error.status, {
+      ok: false, deleted: false, retryable: true, code: error.code,
+      message: 'Não foi possível confirmar o cancelamento da cobrança no Asaas. Nenhum dado foi excluído; tente novamente em alguns minutos.',
+    });
     throw error;
   } finally {
-    client.release();
+    if (!discard) client.release();
   }
   const secure = env('NODE_ENV').toLowerCase() === 'production' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `crewcheck_auth_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
@@ -2529,13 +2606,20 @@ export async function deleteIfTableExists(client, sql, params) {
 
 // Financial storage stays off until a separately operated additive migration.
 // Unlike legacy development routes, this path never accepts an email header/body.
-const financialLedgerRoute = createFinancialLedgerHandler({
+const financialLedgerRoute = createOwnerRecordHandlers({
   enabled: () => env('CREWCHECK_FINANCIAL_LEDGER_ENABLED', 'false') === 'true',
-  identityProvider: (req) => {
+  identityProvider: async (req, { disabled = false } = {}) => {
     const claims = verifyJwt(requestToken(req));
     const email = safeEmail(claims?.email);
-    if (!email || claims?.aud === 'crewcheck-visitor' || claims?.role === 'visitor') return null;
-    return { authenticated: true, role: 'owner', ownerId: email };
+    if (!hasMainSessionClaims(claims)) return null;
+    // Only the ledger handler passes disabled=true, captured from its feature
+    // gate. This branch returns the unavailable response without reading data.
+    if (disabled) return { authenticated: true, role: 'owner', ownerId: email };
+    const db = await pool();
+    if (!db) throw Object.assign(new Error('Banco indisponível.'), { status: 503, code: 'DATABASE_OFFLINE' });
+    const profile = await existingPlatformSessionProfile(db, claims, email);
+    if (!profile) return null;
+    return { authenticated: true, role: 'owner', ownerId: email, publicId: profile.public_id };
   },
   poolProvider: pool,
   allowedOrigin: () => {
@@ -2557,13 +2641,14 @@ export async function handlePlatformRoute(req, res, url) {
     if (legacy) { await handleLegacyDatabase(req, res, url); return true; }
     if(url.pathname===RELEASE_JOURNAL_PATH)return releaseJournalRoute(req,res,url);
     if(url.pathname===FINANCIAL_FX_PATH)return financialFxRoute(req,res,url);
-    if ([FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH].includes(url.pathname)) return financialLedgerRoute(req, res, url);
+    if ([FINANCIAL_LEDGER_PATH, FINANCIAL_UPCOMING_PATH, FINANCIAL_CAPTURE_PATH, ROSTER_ARCHIVE_PATH].includes(url.pathname) || url.pathname.startsWith(`${ROSTER_ARCHIVE_PATH}/`)) return financialLedgerRoute(req, res, url);
     if (url.pathname === '/api/platform/catalog') { await handleCatalog(req, res); return true; }
     if (url.pathname === '/api/platform/terms/current') { await handleTermsCurrent(req, res); return true; }
     if (url.pathname === '/api/platform/terms/accept') { await handleTermsAccept(req, res); return true; }
     if (url.pathname === '/api/platform/admin/terms') { await handleAdminTerms(req, res); return true; }
     if (url.pathname === '/api/platform/admin/unlimited') { await handleAdminUnlimited(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/asaas-webhooks') { await handleAdminAsaasInbox(req, res); return true; }
+    if (url.pathname === '/api/platform/admin/diagnostics/asaas') { await handleAdminAsaasCheck(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/cirium') { await handleAdminCiriumDiagnostic(req, res); return true; }
     if (url.pathname === '/api/platform/admin/diagnostics/cirium/flight') { await handleAdminCiriumFlightDiagnostic(req, res, url); return true; }
     if (url.pathname === '/api/platform/health/amil') { await handleAmilHealth(req, res); return true; }
@@ -2604,7 +2689,7 @@ export async function handlePlatformRoute(req, res, url) {
     if (url.pathname === '/api/platform/chat') { await handleChat(req, res, url); return true; }
     if (url.pathname === '/api/platform/gyms/checkins') { await handleGym(req, res, url); return true; }
     if (url.pathname === '/api/platform/parking') { await handleParking(req, res); return true; }
-    if (url.pathname === '/api/platform/account/delete') { await handleAccountDeletion(req, res); return true; }
+    if (url.pathname === '/api/platform/account/delete') { if (!await financialLedgerRoute(req, res, url)) await handleAccountDeletion(req, res); return true; }
     sendJson(res, 404, { ok: false, message: 'Recurso da plataforma não localizado.' });
     return true;
   } catch (error) {

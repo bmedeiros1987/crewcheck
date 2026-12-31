@@ -40,6 +40,11 @@ messaging initialization, analytics and data collection metadata are false.
 The SDK's new c2dm RECEIVE permission is removed; the existing permission set is
 asserted against the actual signed AAB manifest in CI. No permission prompt,
 token acquisition, installation write, registry I/O or message display occurs OFF.
+The JS host returns an inert lifecycle before installation: no additional auth,
+focus, storage or native event listeners, and no login bearer or stored-user
+reads (including explicit host calls and browser boot). The app's own
+authentication bookkeeping remains independent. OFF does not claim a remote
+retirement was confirmed; no registry operation occurred.
 
 The native session journal records an opaque installation/owner hint, token,
 generation and token revision in private app preferences, never a login bearer.
@@ -49,7 +54,7 @@ generation; callbacks from a prior account/logout cannot update its replacement.
 onNewToken marks a new revision pending enrollment. Request acceptance, registry
 acceptance and external receipt are distinct. A failed local commit is unconfirmed.
 
-The actual JS auth-will-change event invalidates pending operations and attempts
+In the separately gated lifecycle, the JS auth-will-change event invalidates pending operations and attempts
 native cancellation synchronously before the old account token is replaced. A
 future registry revoke uses the captured OLD authenticated session, not the new
 account's bearer. Late registry results, native generations and token revisions

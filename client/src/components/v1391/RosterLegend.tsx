@@ -9,7 +9,7 @@ const modeIcons = { operating: Plane, extra: Luggage, stay: BedDouble, rest: Sun
 export function RosterActivityIcon({ mode }: { mode: RosterMode }) { const Icon = modeIcons[mode]; return <Icon aria-hidden="true"/>; }
 function session() { try { return captureAuthSession(); } catch { return null; } }
 function publicationRevision() { try { return currentPublicationReview()?.publication.revision || ''; } catch { return ''; } }
-type Scope = { signature: string; revision: string; session: ReturnType<typeof session> };
+type Scope = { key: symbol; signature: string; revision: string; session: ReturnType<typeof session> };
 
 /** Transient view selection, never an account preference or an operational input. */
 export function useRosterCategoryFilter(events: readonly RosterPresentationEvent[]) {
@@ -19,7 +19,7 @@ export function useRosterCategoryFilter(events: readonly RosterPresentationEvent
   const [, refresh] = useState(0);
   const [selection, setSelection] = useState<{ scope: Scope; filter: RosterFilter } | null>(null);
   if (!scope.current || scope.current.signature !== signature || scope.current.revision !== revision || (scope.current.session && !scope.current.session.isCurrent())) {
-    scope.current = { signature, revision, session: session() };
+    scope.current = { key: Symbol(), signature, revision, session: session() };
   }
   const current = scope.current;
   const filter = selection?.scope === current ? selection.filter : 'all';
@@ -36,11 +36,12 @@ export function useRosterCategoryFilter(events: readonly RosterPresentationEvent
     });
     return () => { names.forEach(name => window.removeEventListener(name, invalidate)); window.removeEventListener('storage', storage); stop(); mounted.current = false; };
   }, []);
+  const isCurrentScope = () => mounted.current && scope.current === current && (!current.session || current.session.isCurrent());
   function choose(filter: RosterFilter) {
-    if (!mounted.current || scope.current !== current || (current.session && !current.session.isCurrent())) return;
+    if (!isCurrentScope()) return;
     setSelection({ scope: current, filter });
   }
-  return { filter, choose, reset: () => choose('all'), signature };
+  return { filter, choose, reset: () => choose('all'), signature, scopeKey: current.key, isCurrentScope };
 }
 
 export function RosterLegend({ events, selected, onSelect, periodLabel }: {
@@ -63,10 +64,10 @@ export function RosterLegend({ events, selected, onSelect, periodLabel }: {
   }, [selected]);
   const pick = (filter: RosterFilter, target: HTMLElement) => { if (filter !== selected) tapped.current = target; onSelect(filter); };
   const status = selected === 'all' ? `Todas as ${total} ocorrências do período.` : `${rosterModeMeta[selected].shortLabel}: ${counts[selected]} de ${total} ocorrências no período.`;
-  // Collapsed by default near the footer; the summary always shows the active filter.
+  // Collapsed by default at the top of the roster; the summary always shows the active filter.
   return <section className="cc-roster-filter" aria-label="Legenda das programações">
     <details>
-      <summary><span>Legenda</span><small>{selected === 'all' ? `Tudo (${total})` : `${rosterModeMeta[selected].shortLabel} · ${counts[selected]} de ${total}`}</small><ChevronDown className="cc-roster-disclosure" aria-hidden="true"/></summary>
+      <summary><Layers3 aria-hidden="true"/><span>Legenda</span><small>{selected === 'all' ? `Tudo (${total})` : `${rosterModeMeta[selected].shortLabel} · ${counts[selected]} de ${total}`}</small><ChevronDown className="cc-roster-disclosure" aria-hidden="true"/></summary>
       <div className="cc-roster-filter-options" role="group" aria-label={`Filtrar cartões por categoria · ${periodLabel}`}>
         <button type="button" data-roster-filter="all" aria-pressed={selected === 'all'} onClick={event => pick('all', event.currentTarget)}><Layers3 aria-hidden="true"/><span>Tudo</span><b>({total})</b></button>
         {rosterModes.map(mode => <button key={mode} type="button" className="cc-roster-token" data-roster-mode={mode} data-roster-filter={mode} title={rosterModeMeta[mode].label} aria-pressed={selected === mode} onClick={event => pick(mode, event.currentTarget)}><RosterActivityIcon mode={mode}/><span>{rosterModeMeta[mode].shortLabel}</span><b>({counts[mode]})</b></button>)}

@@ -14,6 +14,9 @@ function replaceRequired(source, before, after, label) {
 }
 
 patchFile('server.mjs', (source) => {
+  // Strict owner-bound link status must never restore the email-only
+  // username discovery/cache writer during source preparation.
+  if (source.includes('createTelegramOwnerBinding(createOwnerGenerationFence())')) return source;
   let next = source;
 
   if (!next.includes('async function refreshLinkedTelegramUsername(')) {

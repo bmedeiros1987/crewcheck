@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { dueKind, notifyBidRows } from '../server/v139/bidsNotify.mjs';
+import { dueKind, handleBidsScheduler, notifyBidRows } from '../server/v139/bidsNotify.mjs';
 import { buildBidsCalendar } from '../server/v139/bidsCalendar.mjs';
 import { sendTelegram } from '../server/v139/delivery.mjs';
 
@@ -30,6 +30,11 @@ db.getConnection=async()=>({query:db.query,beginTransaction:async()=>{},commit:a
 const findLink = async (_db, email) => { assert.equal(email,row.owner_email); return {chatId:'fake-recipient'}; };
 assert.deepEqual(await notifyBidRows(db,[row],{now,findLink,send:async()=>({ok:false,uncertain:false})}),[]);
 assert.equal(current.open_notified_at,undefined,'explicit rejection cannot acknowledge');
+// Without a bot token the message never left: the notice stays pending and is sent once the token is back.
+delete process.env.TELEGRAM_BOT_TOKEN; delete process.env.CREWCHECK_TELEGRAM_BOT_TOKEN;
+assert.deepEqual(await notifyBidRows(db,[row],{now,findLink}),[]);
+assert.deepEqual([...states.values()].map(state=>state.status),['pending']);
+assert.equal(current.open_notified_at,undefined,'a server without a token cannot acknowledge');
 let recipients=[];
 const accepted=await notifyBidRows(db,[row],{now,findLink,send:async recipient=>{recipients.push(recipient);return {ok:true}}});
 assert.deepEqual(recipients,['fake-recipient']); assert.equal(accepted[0].status,'accepted'); assert.equal(accepted[0].delivered,null);
@@ -51,4 +56,9 @@ for (const payload of [{}, { ok: false }, { ok: true }]) {
   assert.equal((await sendTelegram('fake-recipient', 'fixture')).ok, payload.ok === true);
 }
 globalThis.fetch = () => { throw new Error('Real network forbidden in this test'); };
+// The scheduler call is refused before the database is opened: DATABASE_URL is not set here either, and that answer differs.
+delete process.env.DATABASE_URL; process.env.CREWCHECK_SCHEDULER_SECRET = 'synthetic';
+const call = async secret => { let status, body = ''; await handleBidsScheduler({ headers: { 'x-crewcheck-scheduler-secret': secret } }, { setHeader() {}, writeHead(code) { status = code; }, end(text) { body = text; }, set statusCode(code) { status = code; } }, new URL('http://local/api/platform/bids/notifications/run')); return [status, JSON.parse(body).configured]; };
+assert.deepEqual(await call('synthetic'), [503, undefined], 'with a token the call goes on to the database');
+for (const value of ['', ' ']) { process.env.TELEGRAM_BOT_TOKEN = value; assert.deepEqual(await call('synthetic'), [503, false]); assert.deepEqual(await call('wrong'), [403, undefined]); }
 console.log('BIDS delivery regression passed: failures/reconnection, expiry, preferences, owner, dedup, timezone and calendar.');

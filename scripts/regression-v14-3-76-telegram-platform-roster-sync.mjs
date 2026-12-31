@@ -23,6 +23,7 @@ function createFakeDatabase({ email = 'pilot@example.test' } = {}) {
     rosters: [],
     writeCount: 0,
     forceInvariantFailure: false,
+    replaceBeforeLock: false,
   };
 
   const query = async (sql, params = []) => {
@@ -32,9 +33,10 @@ function createFakeDatabase({ email = 'pilot@example.test' } = {}) {
       const row = state.profiles.get(params[0]);
       return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
     }
-    if (/SELECT email FROM crewcheck_platform_profiles WHERE email=\$1 FOR UPDATE/.test(normalized)) {
+    if (/SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=\$1 FOR UPDATE/.test(normalized)) {
+      if (state.replaceBeforeLock) state.profiles.set(params[0], {email:params[0], public_id:"CC-NEW"});
       const row = state.profiles.get(params[0]);
-      return { rows: row ? [{ email: row.email }] : [], rowCount: row ? 1 : 0 };
+      return { rows: row ? [{ email: row.email, public_id:row.public_id }] : [], rowCount: row ? 1 : 0 };
     }
     if (/UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=\$1/.test(normalized)) {
       state.writeCount += 1;
@@ -144,6 +146,15 @@ const roster = {
   assert.equal(result.ok, false, 'falha da invariante #279 precisa falhar fechada');
   assert.equal(result.code, 'ACTIVE_ROSTER_INVARIANT');
   assert.equal(result.retryable, true);
+}
+
+{
+  const { db, state } = createFakeDatabase();
+  state.replaceBeforeLock = true;
+  const result = await syncLinkedTelegramRoster({ email: 'pilot@example.test', roster, sourceName: 'escala.pdf' }, { db });
+  assert.equal(result.ok, false, 'replacement between initial profile and lock must reject');
+  assert.equal(result.code, 'AUTH_REQUIRED');
+  assert.equal(state.writeCount, 0, 'no roster write against new generation');
 }
 
 console.log('[v14.3.76] OK — Telegram vinculado ativa a mesma escala canônica; não vinculado não escreve; invariante falha fechada.');

@@ -15,7 +15,7 @@ replace('scheduleJob', 'listJobs', `async function scheduleJob(req, res) {
 replace('cancelJob', 'registerCommuteMonitor', `async function cancelJob(req, res) {
   return safeCancelJob({ req, res, identity, readJson, dbPool, sendJson });
 }`);
-if (!source.includes('dispatchClaimedJob(db, job') || !source.includes("status IN ('processing','dispatching')")) throw new Error('Notification dispatch safety lost during preparation');
+if (!source.includes('dispatchClaimedJob(db, claimed') || !source.includes('claimDueNotificationJob(db,job)') || !source.includes('deliverManual:deliverManualJob') || !source.includes('deliverBriefing:deliverBriefingJob') || !source.includes("status IN ('processing','dispatching')")) throw new Error('Notification dispatch safety lost during preparation');
 fs.writeFileSync(path, source);
 
 const platformPath = 'server/platform.mjs';

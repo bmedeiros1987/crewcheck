@@ -10,6 +10,7 @@ on:
       - 'scripts/v14359/**'
       - 'scripts/fixtures/official-roster-2026-08-compliance-anonymized.json'
       - 'scripts/regression-v14-3-59-official-roster-compliance.mjs'
+      - 'scripts/regression-consecutive-work-minutes.mjs'
       - 'package.json'
       - '.github/workflows/v14359-official-roster-compliance.yml'
   workflow_dispatch:
@@ -31,6 +32,9 @@ jobs:
         run: node scripts/v14359/apply.mjs
       - name: Official August roster regression
         run: node scripts/regression-v14-3-59-official-roster-compliance.mjs
+      - name: Six-period limit compared in minutes
+        run: |
+          for zone in UTC America/Sao_Paulo Asia/Tokyo; do TZ="$zone" node scripts/regression-consecutive-work-minutes.mjs; done
       - name: TypeScript
         run: npx tsc --noEmit
       - name: Web build

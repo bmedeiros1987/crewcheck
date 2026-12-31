@@ -78,7 +78,12 @@ patchFile('server.mjs', (source) => {
   let next = source;
 
   const throttleStart = next.indexOf('const crewcheckLiveLocationThrottle = new Map();');
-  const throttleEnd = throttleStart >= 0 ? next.indexOf('\n\n// CrewCheck Reliability crash guard', throttleStart) : -1;
+  // Replace only the generated location throttle block, not unrelated declarations
+  // between it and the global crash guard (e.g. Radar quota/source singletons).
+  const decisionStart = throttleStart >= 0 ? next.indexOf('function crewcheckLiveLocationDecision(', throttleStart) : -1;
+  const decisionClose = decisionStart >= 0 ? next.indexOf('\n}', decisionStart) : -1;
+  const throttleEnd = decisionClose >= 0 ? decisionClose + 2 : -1;
+  if (throttleStart >= 0 && throttleEnd <= throttleStart) throw new Error('[v1424] Bloco de localização incompleto; preparação cancelada.');
   const improvedThrottle = `const crewcheckLiveLocationThrottle = new Map();
 const crewcheckTelegramUpdateClaims = new Map();
 
@@ -162,7 +167,8 @@ ${originalRoute.replace('sendTelegramMessage', 'crewcheckLocationReplySender')}`
   );
 
   if (!next.includes('crewcheckTelegramUpdateClaim(update)')) {
-    const readUpdateAnchor = '  const update = await readJsonBody(req);';
+    const strictBindingAnchor = "  if (await telegramTryBindFromWebhook(ownerLinkMessage,String(ownerLinkMessage.text||''))) return sendJson(res,200,{ok:true,handled:true});";
+    const readUpdateAnchor = next.includes(strictBindingAnchor) ? strictBindingAnchor : '  const update = await readJsonBody(req);';
     if (!next.includes(readUpdateAnchor)) throw new Error('[v1424] Leitura do update do webhook não encontrada.');
     next = next.replace(
       readUpdateAnchor,

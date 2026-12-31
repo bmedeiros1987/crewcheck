@@ -7,7 +7,7 @@ import com.google.firebase.messaging.RemoteMessage;
 public final class CrewCheckFirebaseMessagingService extends FirebaseMessagingService {
     @Override public void onNewToken(String token) {
         if (!NativePushPolicy.configured()) return;
-        NativePushRuntime.rotated(this, token);
+        NativePushRuntime.rotated(this); // Only an installation-wide dirty hint; discard callback token.
     }
     @Override public void onMessageReceived(RemoteMessage message) {
         // No local account hint/token ACK can authorize display. Authenticated

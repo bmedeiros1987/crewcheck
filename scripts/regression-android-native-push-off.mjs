@@ -7,13 +7,15 @@ const source = fs.readFileSync('client/src/lib/androidPushLifecycle.ts', 'utf8')
 const context = { exports: {} };
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, context);
 const target = new EventTarget();
-let identity = { ownerId: 'A', session: 'fake-session-A' }, enabled = false, generation = 0, tokenRevision = 0, nativeOwner = '', token = '', calls = [], delay;
+let identity = { ownerId: 'A', session: 'fake-session-A' }, enabled = false, generation = 0, tokenRevision = 0, nativeOwner = '', token = '', retired = '', retiredGeneration = 0, retiredTokenRevision = 0, calls = [], delay;
 const host = {
-  nativePushStatus: () => JSON.stringify({ enabled, installationId: 'fake-installation', ownerId: nativeOwner, generation: String(generation), tokenRevision: String(tokenRevision), token }),
-  setNativePushSession: owner => { calls.push(['scope', owner]); if (owner !== nativeOwner) { nativeOwner = owner; generation++; tokenRevision = 0; token = ''; } return true; },
+  nativePushStatus: () => JSON.stringify({ enabled, installationId: 'fake-installation', ownerId: nativeOwner, generation: String(generation), tokenRevision: String(tokenRevision), token, tokenDirty: false, rotationRevision:String(tokenRevision), retiredOwnerId:retired, retiredGeneration:String(retiredGeneration), retiredTokenRevision:String(retiredTokenRevision) }),
+  setNativePushSession: owner => { calls.push(['scope', owner]); if (owner !== nativeOwner) { if (retired) return false; if (!owner) { retired=nativeOwner; retiredGeneration=generation; retiredTokenRevision=tokenRevision; } nativeOwner = owner; generation++; tokenRevision = 0; token = ''; } return true; },
   requestNativePushToken: () => { calls.push(['token']); token = 'fake-not-a-real-token'; tokenRevision++; return true; },
+  acknowledgeNativePushRetirement: (id, owner, g, rev) => { if(id!=='fake-installation'||owner!==retired||g!==String(retiredGeneration)||rev!==String(retiredTokenRevision))return false; retired='';return true; },
 };
 const lifecycle = context.exports.createAndroidPushLifecycle({ target, identity: () => identity, host: () => host,
+  beginRetirement:()=>{},finishRetirement:()=>{},recoverRetirement:()=>null,canActivate:async()=>true,resume:async()=>false,
   register: async (snapshot, account) => { calls.push(['register', snapshot.ownerId, account.session]); if (delay) await delay; return { registered: true }; },
   revoke: async (snapshot, account) => { calls.push(['revoke', snapshot.ownerId, account.session]); },
 });

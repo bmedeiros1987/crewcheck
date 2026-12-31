@@ -85,7 +85,7 @@ assert.match(canonical, /physicalDayOffset/);
 assert.match(canonical, /completeContinuityDays/);
 assert.match(home, /acionamento: voo calculado normalmente/);
 assert.match(home, /domingo\/feriado na tarifa dobrada/);
-assert.match(home, /Garantia da planejada/);
+assert.match(home, /Garantia da publicada/);
 assert.match(menuCss, /min-width:768px/);
 assert.match(menuCss, /pointer:coarse/);
 assert.match(rosterView, /groupPendingCurrencies/);

@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { createTelegramMenu, requestedWeatherAirport } from '../../server/concierge/telegram-menu.mjs';
 import { interpretConciergeNaturalTextV14341 as interpretConciergeNaturalTextV14338 } from '../../server/v14341/concierge-semantic.mjs';
 import * as policy from '../../server/weather/monitor-readiness.mjs';
-import { evaluateCriticalWeatherDelivery } from '../../server/weather/critical-observation.mjs';
+import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from '../../server/weather/critical-observation.mjs';
 
 const source = fs.readFileSync(new URL('../../server.mjs', import.meta.url), 'utf8');
 const section = (start, end) => {
@@ -502,6 +502,7 @@ test('existing candidate selector expires origin after its real 30-minute post-d
     conciergeProgramDate: (_day, time) => new Date(`2026-10-04T${time}:00Z`),
     conciergeRecordDateKey: () => '2026-10-04', airportIcao: value => value,
   });
+  f.context.weatherFlightWindow = weatherFlightWindow;
   vm.runInContext(section('function conciergeWeatherCandidates(', 'function weatherAlertStateKey('), f.context);
   const write = f.lease.writeState;
   f.lease.writeState = async (key, value) => {

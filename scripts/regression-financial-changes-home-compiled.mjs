@@ -1,8 +1,7 @@
 // Actual compiled Home routes and changesDetails slots. Synthetic local state;
 // every API/external request is intercepted. No delivery or provider calls.
 import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import http from 'node:http';import vm from 'node:vm';import ts from 'typescript';import {createRequire} from 'node:module';import {build} from 'esbuild';
-// Format sits under the collapsed "Exibição" expander of the roster.
-const openView=async p=>{const d=p.locator('details.cc-roster-view-options');await d.waitFor({state:'attached'});if(!await d.evaluate(e=>e.open))await d.locator(':scope > summary').click();};
+const {chooseRosterFormat}=createRequire(import.meta.url)('./lib/roster-format-controls.cjs');
 const {chromium}=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||import.meta.url)('playwright');
 const root=path.resolve(process.env.FINANCIAL_CHANGES_COMPILED_ROOT||process.cwd()),dist=path.join(root,'dist');assert(fs.existsSync(path.join(dist,'index.html')),'Build the actual candidate first');
 const source=fs.readFileSync(path.join(root,'scripts/regression-financial-payment-preview.cjs'),'utf8'),ast=ts.createSourceFile('fixture.cjs',source,99,true,ts.ScriptKind.JS);
@@ -32,7 +31,7 @@ try{
   await page.getByRole('combobox',{name:'Filtro financeiro',exact:true}).selectOption('month');
   for(const layout of ['aims','calendar']){
    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'roster'})));
-   await openView(page);await page.getByRole('combobox',{name:'Formato da escala',exact:true}).selectOption(layout);
+   await chooseRosterFormat(page,layout,{close:false});
    assert.equal(await page.locator('.cc-publication-history').count(),0,'publication history is absent from actual roster '+layout);
    const link=page.getByRole('link',{name:'Alterações',exact:true});assert.equal(await link.count(),1);
    assert.equal(await link.getAttribute('href'),'?view=perdiem&fmode=allowance&fscreen=changes');
@@ -40,8 +39,8 @@ try{
    assert.equal(await page.getByRole('region',{name:'Início de folga',exact:true}).count(),1,'actual roster link reaches Home changesDetails');
   }
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'compare'})));
-  await page.getByRole('heading',{name:'Planejado x atual',exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Marcar atual como planejada',exact:true}).count(),1,'published versus actual workflow remains available');
+  await page.getByRole('heading',{name:'Publicada x executada',exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Marcar atual como publicada',exact:true}).count(),1,'published versus actual workflow remains available');
   await open('perdiem');
   const newRequests=requests.slice(baselineRequests);assert.equal(newRequests.filter(r=>/send|dispatch|telegram|notification.*test|free.day/i.test(r.path)&&r.method!=='GET').length,0,'navigation must not request delivery');
   await page.getByRole('region',{name:'Início de folga',exact:true}).getByRole('button',{name:'Selecionar',exact:true}).click();

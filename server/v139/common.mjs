@@ -256,6 +256,10 @@ export async function ensureProfile(db, email, name = '') {
 
 export async function userFromAccount(db, email, mustChangePassword = false) {
   const profile = await ensureProfile(db, email);
+  return userFromProfile(profile, email, mustChangePassword);
+}
+
+export function userFromProfile(profile, email, mustChangePassword = false) {
   const admin = isAdminEmail(email);
   const plan = admin ? 'premium_unlimited' : String(profile.plan || 'free');
   return {
@@ -269,6 +273,51 @@ export async function userFromAccount(db, email, mustChangePassword = false) {
     verified: true,
     mustChangePassword: Boolean(mustChangePassword),
   };
+}
+
+// Shape validation is not authentication: callers must verify the signature first.
+export function hasMainSessionClaims(payload) {
+  return Boolean(payload?.iss === 'crewcheck' && payload?.aud === 'crewcheck-web'
+    && payload?.role !== 'visitor' && typeof payload?.sub === 'string' && payload.sub
+    && safeEmail(payload.email)
+    && Number.isFinite(payload.exp) && payload.exp > Math.floor(Date.now() / 1000));
+}
+
+// Only a verified, current main-account session may identify an existing profile.
+export function matchesSessionProfile(payload, profile) {
+  return Boolean(hasMainSessionClaims(payload)
+    && profile && safeEmail(profile.email) === safeEmail(payload.email)
+    && String(profile.public_id || '') === payload.sub);
+}
+
+export async function currentSessionProfile(db, payload) {
+  const email = safeEmail(payload?.email);
+  if (!hasMainSessionClaims(payload)) return null;
+  const [rows] = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1', [email]);
+  return matchesSessionProfile(payload, rows[0]) ? rows[0] : null;
+}
+
+// Keep session identity, credential state and optional rank in one statement
+// snapshot. An account may be erased/recreated between independent email
+// lookups; a JWT for the old generation must never receive the replacement's
+// fields. No schema writes or locks are needed for this read-only endpoint.
+export async function currentSessionAccountView(db, payload) {
+  if (!hasMainSessionClaims(payload)) return null;
+  const email = safeEmail(payload.email);
+  const select = 'SELECT p.*, a.must_change_password AS session_must_change_password, ';
+  const from = ' FROM crewcheck_platform_profiles p LEFT JOIN crewcheck_platform_accounts a ON a.email=p.email';
+  const where = ' WHERE p.email=? LIMIT 1';
+  let rows;
+  try {
+    [rows] = await db.query(select + 'f.crew_function AS session_crew_function' + from +
+      ' LEFT JOIN crewcheck_platform_profile_functions f ON f.email=p.email' + where, [email]);
+  } catch (error) {
+    // Older deployments may not have initialized the optional rank table.
+    // Retry as another complete snapshot, never reuse data from an earlier read.
+    if (error?.code !== 'ER_NO_SUCH_TABLE') throw error;
+    [rows] = await db.query(select + 'NULL AS session_crew_function' + from + where, [email]);
+  }
+  return matchesSessionProfile(payload, rows[0]) ? rows[0] : null;
 }
 
 export async function requireIdentity(req, res) {
@@ -295,7 +344,10 @@ export async function requireIdentity(req, res) {
     sendJson(res, 401, { ok: false, message: 'Faça login para continuar.' });
     return null;
   }
-  const profile = await ensureProfile(db, email, payload?.name);
+  let profile;
+  try { profile = await currentSessionProfile(db, payload); }
+  catch { sendJson(res, 503, { ok: false, message: 'Banco Aiven indisponível.' }); return null; }
+  if (!profile) { sendJson(res, 401, { ok: false, message: 'Sessão da conta não é mais válida.' }); return null; }
   return { db, email, profile, admin: Boolean(payload?.admin || isAdminEmail(email)), payload };
 }
 
@@ -307,10 +359,9 @@ export async function requireExistingIdentity(req, res) {
   catch (error) { sendJson(res, Number(error?.status || 503), { ok: false, message: error?.message || 'Autenticação indisponível.' }); return null; }
   const db = await dbPool();
   if (!db) { sendJson(res, 503, { ok: false, message: 'Banco Aiven indisponível.' }); return null; }
-  const email = safeEmail(payload?.email), ownerId = String(payload?.sub || '');
-  if (!email || !ownerId) { sendJson(res, 401, { ok: false, message: 'Faça login para continuar.' }); return null; }
-  const [rows] = await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1', [email]);
-  const profile = rows[0];
-  if (!profile || String(profile.public_id || '') !== ownerId) { sendJson(res, 401, { ok: false, message: 'Sessão da conta não é mais válida.' }); return null; }
+  const email = safeEmail(payload?.email);
+  if (!email || !payload?.sub) { sendJson(res, 401, { ok: false, message: 'Faça login para continuar.' }); return null; }
+  const profile = await currentSessionProfile(db, payload);
+  if (!profile) { sendJson(res, 401, { ok: false, message: 'Sessão da conta não é mais válida.' }); return null; }
   return { db, email, profile, admin: Boolean(payload?.admin || isAdminEmail(email)), payload };
 }

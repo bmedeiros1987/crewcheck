@@ -1,10 +1,18 @@
+import { captureAuthSession } from './authClient';
 import { requestBlobDownload } from './blobDownload';
+import { buildRosterFridgePdf } from './rosterFridgePdf';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { CrewRoster } from './pdfParser';
 import type { ComplianceResult, GymRecommendation } from './complianceEngine';
+import { daysOffText } from './monthDaysOff';
 import { isActionableComplianceAlert } from './complianceAlertSemantics';
 import { CREWCHECK_BRAND, crewCheckLogoDataUrl, addCrewCheckPdfLogo } from './brand';
+
+/** The account changed while the PDF was being made. Nothing was published; callers stay silent. */
+export class PdfExportSessionChanged extends Error {
+  constructor() { super('A conta mudou. A exportação foi cancelada.'); this.name = 'PdfExportSessionChanged'; }
+}
 
 export type CrewCheckPdfExportResult = {
   fileName: string;
@@ -12,8 +20,13 @@ export type CrewCheckPdfExportResult = {
   url: string;
   sizeKb: number;
   createdAt: string;
+  /** False once the account that asked for the PDF is no longer the open one. */
+  isCurrent: () => boolean;
+  /** Throws PdfExportSessionChanged instead, for steps that send the file. */
+  assertCurrent: () => void;
   open: () => void;
-  download: () => void;
+  /** Saves to Downloads and tells the user; false when it could not be saved. */
+  download: () => Promise<boolean>;
 };
 
 type RGB = [number, number, number];
@@ -234,16 +247,31 @@ function addDocumentFooter(doc: jsPDF, pageWidth: number, logo: string) {
   }
 }
 
+function pendingWindow(day: CrewRoster['days'][number]): boolean {
+  return (!day.dutyReport || !day.dutyDebrief) && (day.dutyReportSource === 'unknown' || day.dutyDebriefSource === 'unknown');
+}
+
 export async function exportReport(
   roster: CrewRoster,
   compliance: ComplianceResult,
   gymRecommendations: GymRecommendation[],
+  options: { mode?: 'regular' | 'fridge' } = {},
 ): Promise<CrewCheckPdfExportResult> {
+  // Taken before any await: a roster never reaches the session that comes after its own.
+  const session = captureAuthSession();
+  if (options.mode && !['regular', 'fridge'].includes(options.mode)) throw new Error('Formato de PDF inválido.');
+  if (options.mode === 'fridge') {
+    const doc = buildRosterFridgePdf(roster, await crewCheckLogoDataUrl());
+    return pdfExportResult(doc, `CrewCheck_${roster.year}-${String(roster.month).padStart(2, '0')}_geladeira.pdf`, session);
+  }
   const logo = await crewCheckLogoDataUrl();
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   const pageWidth = doc.internal.pageSize.getWidth();
 
   const actionableAlerts = compliance.alerts.filter(isActionableComplianceAlert);
+  const alertTableRow = ({ explain, title, description, legalReference }: ComplianceResult['alerts'][number]) => explain
+    ? [explain.headline, [explain.fact, explain.programming].filter(Boolean).join('\n'), explain.rule || '-']
+    : [title, description, legalReference || '-'];
   const irregularities = actionableAlerts.filter((alert) => alert.severity === 'error');
   const warnings = actionableAlerts.filter((alert) => alert.severity === 'warning');
 
@@ -262,7 +290,7 @@ export async function exportReport(
     autoTable(doc, {
       startY: y,
       head: [['Problema', 'Descrição', 'Base legal']],
-      body: irregularities.map((item) => [item.title, item.description, item.legalReference || '-']),
+      body: irregularities.map(alertTableRow),
       ...premiumTableDefaults(COLOR.red),
       columnStyles: {
         0: { cellWidth: 43, fontStyle: 'bold' },
@@ -279,7 +307,7 @@ export async function exportReport(
     autoTable(doc, {
       startY: y,
       head: [['Ponto', 'Descrição', 'Base legal']],
-      body: warnings.map((item) => [item.title, item.description, item.legalReference || '-']),
+      body: warnings.map(alertTableRow),
       ...premiumTableDefaults(COLOR.amber),
       columnStyles: {
         0: { cellWidth: 43, fontStyle: 'bold' },
@@ -306,7 +334,7 @@ export async function exportReport(
   const metricsData = [
     ['Horas de voo', compliance.metrics.totalFlightHours === null ? 'Reimporte a origem' : `${compliance.metrics.totalFlightHours.toFixed(0)}h`, `${compliance.legalProfile.flightLimit28Days}h/28d`, compliance.legalProfile.actName],
     ['Horas de trabalho', compliance.metrics.totalDutyHours === null ? 'Dados pendentes' : `${compliance.metrics.totalDutyHours.toFixed(0)}h`, '176h (máx.)', 'Art. 41 - Lei 13.475'],
-    ['Folgas no mês', `${compliance.metrics.totalDaysOff} dias`, `${compliance.metrics.minDaysOffRequired} parâmetro / 9 atenção`, compliance.legalProfile.actName],
+    ['Folgas no mês', `${daysOffText(compliance.metrics.totalDaysOff, compliance.metrics.daysOffYearEnd)} dias${compliance.metrics.daysOffMissingDates?.length || compliance.metrics.daysOffConflictingDates?.length ? ' (contagem incompleta)' : ''}`, `${compliance.metrics.minDaysOffRequired} parâmetro / 9 atenção`, compliance.legalProfile.actName],
     ['Sobreavisos', `${compliance.metrics.totalStandby}`, `${compliance.metrics.maxStandbyMonth} máx.`, compliance.legalProfile.actName],
     ['Operações na madrugada', `${compliance.metrics.nightOperations}`, `${compliance.metrics.maxNightOps168h} por 168h`, compliance.legalProfile.actName],
     ['Folgas em fim de semana', `${compliance.metrics.weekendPairs} dia(s)`, '2 (mín.)', 'Art. 51 - Lei 13.475'],
@@ -325,16 +353,16 @@ export async function exportReport(
   const timelineData = roster.days.map((day) => {
     let details = '';
     if (day.type === 'VOO' && day.legs?.length) details = day.legs.map((leg) => `${leg.origin}-${leg.destination}`).join(', ');
-    else if (['HSB', 'HSBE'].includes(day.type)) details = `Sobreaviso ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
-    else if (day.type === 'ASB') details = `Reserva aeroportuária ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
+    else if (['HSB', 'HSBE'].includes(day.type)) details = pendingWindow(day) ? 'Sobreaviso · horário pendente (sem estação)' : `Sobreaviso ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
+    else if (day.type === 'ASB') details = pendingWindow(day) ? 'Reserva aeroportuária · horário pendente (sem estação)' : `Reserva aeroportuária ${day.dutyReport || ''} - ${day.dutyDebrief || ''}`;
     else if (day.type === 'LAYOVER') details = `Pernoite ${day.hotel || ''}`.trim();
     else if (day.type === 'OFF') details = 'Folga / repouso';
     return [
       day.date,
       day.dayOfWeek,
       day.type,
-      day.dutyReport || '-',
-      day.dutyDebrief || '-',
+      day.dutyReport || (pendingWindow(day) ? 'pendente' : '-'),
+      day.dutyDebrief || (pendingWindow(day) ? 'pendente' : '-'),
       day.dutyHours ? `${day.dutyHours.toFixed(1)}h` : '-',
       details,
     ];
@@ -360,6 +388,16 @@ export async function exportReport(
   doc.addPage();
   drawContinuationHeader(doc, pageWidth, 'Planejamento de bem-estar', logo);
   y = sectionHeading(doc, 28, 'Planejamento de academia e bem-estar', COLOR.cyan);
+  // Dates with unknown availability get no suggested time; say so instead of leaving them silently out.
+  const pendingGymDates = compliance.loadAnalysis?.pendingAvailabilityDates || [];
+  if (pendingGymDates.length) {
+    text(doc, COLOR.muted);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const note = doc.splitTextToSize(`Sem sugestão em ${pendingGymDates.join(', ')}: disponibilidade pendente (horários sem estação).${compliance.loadAnalysis?.aggregateStatus === 'indeterminate' ? ' Carga da escala indeterminada.' : compliance.loadAnalysis?.aggregateStatus === 'partial' ? ' Indicadores de carga parciais.' : ''}`, pageWidth - 28);
+    doc.text(note, 14, y + 3);
+    y += 3 + note.length * 4.2;
+  }
   if (gymRecommendations.length) {
     const gymData = gymRecommendations.map((recommendation) => {
       const status = recommendation.availability === 'ideal' ? 'IDEAL'
@@ -413,9 +451,19 @@ export async function exportReport(
 
   const safeName = String(roster.crewName || 'Tripulante').split(' ')[0].replace(/[^A-Za-z0-9_-]/g, '') || 'Tripulante';
   const fileName = `CrewCheck_${MONTHS[roster.month - 1]}_${roster.year}_${safeName}.pdf`;
+  return pdfExportResult(doc, fileName, session);
+}
+
+function pdfExportResult(doc: jsPDF, fileName: string, session: ReturnType<typeof captureAuthSession>): CrewCheckPdfExportResult {
+  if (!session.isCurrent()) throw new PdfExportSessionChanged();
   const blob = doc.output('blob');
   const url = URL.createObjectURL(blob);
   rememberLastPdfExport(fileName, blob);
+  const current = () => {
+    if (session.isCurrent()) return true;
+    URL.revokeObjectURL(url);
+    return false;
+  };
 
   return {
     fileName,
@@ -423,7 +471,13 @@ export async function exportReport(
     url,
     sizeKb: Math.max(1, Math.round(blob.size / 1024)),
     createdAt: new Date().toISOString(),
-    open: () => window.open(url, '_blank', 'noopener,noreferrer'),
-    download: () => { requestBlobDownload(blob, fileName); rememberLastPdfExport(fileName, blob); },
+    isCurrent: current,
+    assertCurrent: () => { if (!current()) throw new PdfExportSessionChanged(); },
+    open: () => { if (current()) window.open(url, '_blank', 'noopener,noreferrer'); },
+    download: async () => {
+      if (!current()) return false;
+      rememberLastPdfExport(fileName, blob);
+      return requestBlobDownload(blob, fileName, { isCurrent: current });
+    },
   };
 }

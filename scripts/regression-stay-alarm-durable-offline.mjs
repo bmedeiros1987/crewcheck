@@ -57,7 +57,8 @@ test('dedicated physical artifact uses native synthetic launcher and separate st
  assert.match(fixture,/if\(!StayAlarmHostAndroid\.testHostEnabled\(context\)\)return false/);
  assert.match(host,/if\(StayAlarmPhysicalFixture\.enabled\(context\)\)return null/);
  assert.match(activity,/if\(!StayAlarmPhysicalFixture\.enabled\(this\)\)\{finish\(\);return;\}/);
- assert.match(workflow,/MainActivity" tools:node="remove"/);
+ assert.match(workflow, /<activity tools:node="removeAll"/);
+ assert.match(workflow, /<uses-permission tools:node="removeAll"/);
  assert.match(workflow,/sourceSets\.getByName\('debug'\)\.manifest\.srcFile/);
  assert.match(workflow,/assert launcher and launcher\[1\]=='com\.crewcheck\.app\.StayAlarmPhysicalFixtureActivity'/);
  assert.match(workflow,/archive\.read\('assets\/crewcheck-stay-synthetic\.txt'\)==b'crewcheck-stay-synthetic-v1'/);
@@ -72,7 +73,8 @@ test('acceptance identity is per run/attempt; verified artifact cannot replace p
  assert.ok(workflow.includes("application-label:'CrewCheck Teste Offline Isolado'"));
  assert.ok(workflow.includes('artifacts/stay-alarm-test/CrewCheck-Teste-Offline-Isolado.apk'));
  assert.ok(workflow.includes("package[1] not in ('com.crewcheck.app','com.crewcheck.app.mcctest')"));
- assert.ok(workflow.includes("value.startswith(expected+'.')"));
+ assert.match(workflow, /apkanalyzer" manifest print/);
+ assert.match(workflow, /python3 scripts\/ci\/assert-stay-qa-manifest\.py/);
  assert.ok(host.includes('acceptancePackage(context.getPackageName())&&StayAlarmPhysicalFixture.hasMarker(context)'));
  assert.doesNotMatch(workflow,/keytool|CREWCHECK_STORE_PASSWORD|signingConfigs\.release|installDebug|adb install/);
 });
@@ -90,4 +92,43 @@ test('read-only diagnostic identifies individual missing capabilities without gr
  assert.doesNotMatch(diagnostic,/requestPermissions|startActivity|createNotificationChannel|setExact|\.notify\(|PowerManager|ACTION_REQUEST/);
  assert.ok(fixture.includes('button(box,"Atualizar diagnóstico",this::render)'));
  assert.ok(fixture.includes('permissions.describe(android.os.Build.VERSION.SDK_INT>=33,android.os.Build.VERSION.SDK_INT>=31)'));
+});
+
+test('QA notification controls use the private receiver and report independent channel settings',()=>{
+ const root='android-wrapper/app/src/main/java/com/crewcheck/app/';
+ const qa=readFileSync(root+'StayAlarmQaAlerts.java','utf8');
+ const driver=readFileSync(root+'StayAlarmAndroid.java','utf8');
+ const receiver=readFileSync(root+'StayAlarmReceiver.java','utf8');
+ assert.match(qa,/acceptancePackage\(context\.getPackageName\(\)\)\s*&& StayAlarmPhysicalFixture\.enabled\(context\)/);
+ assert.match(qa,/getNotificationChannel\(CHANNEL_ID\) != null\) return/);
+ assert.match(qa,/channel\.getSound\(\) == null/);
+ assert.match(qa,/channel\.shouldVibrate\(\)/);
+ assert.match(qa,/channel\.getImportance\(\) == NotificationManager\.IMPORTANCE_NONE/);
+ assert.match(qa,/new Intent\(context, StayAlarmReceiver\.class\)/);
+ assert.match(qa,/getBroadcast\(context, 0, intent, PendingIntent\.FLAG_IMMUTABLE\)/);
+ assert.match(receiver,/StayAlarmQaAlerts\.handle\(app,intent\)/);
+ assert.match(driver,/getNotificationChannel\(channelId\(\)\)/);
+ assert.match(driver,/new Notification\.Builder\(context,channelId\(\)\)/);
+ assert.doesNotMatch(qa,/requestPermissions|setInterruptionFilter|setBypassDnd|Vibrator|startForeground|startActivity|https?:|WAKE_ACK/i);
+});
+
+test('QA alarm channel uses native alarm sound and vibration without touching release channels',()=>{
+ const root='android-wrapper/app/src/main/java/com/crewcheck/app/';
+ const qa=readFileSync(root+'StayAlarmQaAlerts.java','utf8');
+ const driver=readFileSync(root+'StayAlarmAndroid.java','utf8');
+ const fixture=readFileSync(root+'StayAlarmPhysicalFixtureActivity.java','utf8');
+ const main=readFileSync(root+'MainActivity.java','utf8');
+ const host=readFileSync(root+'StayAlarmHostAndroid.java','utf8');
+ assert.match(driver,/CHANNEL="crewcheck_alerts"/);
+ assert.match(qa,/CHANNEL_ID = "crewcheck_stay_qa_alarm_v1"/);
+ assert.match(driver,/return StayAlarmQaAlerts\.enabled\(context\) \? StayAlarmQaAlerts\.CHANNEL_ID : CHANNEL/);
+ assert.match(qa,/if \(!enabled\(context\)\) return;/);
+ assert.match(qa,/setUsage\(AudioAttributes\.USAGE_ALARM\)/);
+ assert.match(qa,/setSound\(RingtoneManager\.getDefaultUri\(RingtoneManager\.TYPE_ALARM\), alarmAudio\)/);
+ assert.match(qa,/channel\.enableVibration\(true\)/);
+ assert.match(qa,/notification\.setCategory\(Notification\.CATEGORY_ALARM\)/);
+ assert.match(fixture,/if\(!StayAlarmPhysicalFixture\.enabled\(this\)\)\{finish\(\);return;\}\s*if\(StayAlarmQaAlerts\.enabled\(this\)\)StayAlarmQaAlerts\.createChannel\(this\)/);
+ assert.match(host,/PREPARED_HOST_ENABLED=false/);
+ assert.match(host,/PREPARED_OVERNIGHT_LEASE_ENABLED=false/);
+ assert.doesNotMatch(main,/StayAlarmQaAlerts|crewcheck_stay_qa_alarm_v1/);
 });

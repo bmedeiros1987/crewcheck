@@ -21,6 +21,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.Looper;
 import android.util.Base64;
 import android.view.Gravity;
@@ -41,6 +42,7 @@ import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.GeolocationPermissions;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -76,6 +78,8 @@ public class MainActivity extends Activity {
     private static final long LIFE_COMPANION_REFRESH_SETTLE_MS = 1800L;
 
     private FrameLayout rootLayout;
+    private static final long RENDERER_REOPEN_GUARD_MS = 30_000L;
+    private static long lastRendererGoneAt = 0L;
     private WebView webView;
     private StayAlarmHostAndroid stayAlarmHost;
     private WebView portalWebView;
@@ -132,6 +136,23 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    /**
+     * Android can end the page process to free memory. Without an answer here the whole app
+     * closes. Reopen the screen instead; the saved session and roster stay on the device.
+     * A second loss right after reopening is left to the system, so this never loops.
+     */
+    private boolean reopenAfterRendererGone(WebView view) {
+        if (view == null || view != webView) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (lastRendererGoneAt > 0 && now - lastRendererGoneAt < RENDERER_REOPEN_GUARD_MS) return false;
+        lastRendererGoneAt = now;
+        if (rootLayout != null) rootLayout.removeView(view);
+        // A shared PDF already delivered must not be imported again by the new screen.
+        setIntent(new Intent(this, MainActivity.class));
+        recreate();
+        return true;
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,6 +182,10 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 super.onPageStarted(view, url, icon);
                 if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
+            }
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return reopenAfterRendererGone(view);
             }
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -563,9 +588,26 @@ public class MainActivity extends Activity {
                 if (channel != null) channelEnabled = channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
             }
             boolean unrestricted = isCrewCheckBatteryUnrestricted();
-            return "{\"location\":" + loc + ",\"notifications\":" + notif + ",\"notificationAppEnabled\":" + appEnabled + ",\"notificationChannelEnabled\":" + channelEnabled + ",\"background\":" + unrestricted + ",\"batteryUnrestricted\":" + unrestricted + "}";
+            boolean exact = canScheduleExactCrewCheckAlarms();
+            return "{\"location\":" + loc + ",\"notifications\":" + notif + ",\"notificationAppEnabled\":" + appEnabled + ",\"notificationChannelEnabled\":" + channelEnabled + ",\"background\":" + unrestricted + ",\"batteryUnrestricted\":" + unrestricted + ",\"exactAlarms\":" + exact + "}";
         } catch (Exception ex) {
             return "{\"location\":false,\"notifications\":false,\"background\":false,\"batteryUnrestricted\":false}";
+        }
+    }
+
+    private boolean canScheduleExactCrewCheckAlarms() {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        android.app.AlarmManager alarm = (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        return alarm != null && alarm.canScheduleExactAlarms();
+    }
+
+    /** Opens the Android screen for this app; the grant itself is always the person's tap. */
+    private void openExactAlarmSettings() {
+        if (canScheduleExactCrewCheckAlarms()) return;
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
+        } catch (Exception unavailable) {
+            Toast.makeText(this, "Abra Configurações, Apps, CrewCheck, Alarmes e lembretes.", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -703,7 +745,7 @@ public class MainActivity extends Activity {
                 "try{AndroidCrewCheckIFlight.openPortalAndImport(String(url),JSON.stringify(options||{}),id);}catch(e){resolve({ok:false,error:String(e&&e.message||e)});}" +
                 "});" +
                 "}};" +
-                "window.CrewCheckNative={openExternal:function(url){try{return AndroidCrewCheckNative.openExternal(String(url));}catch(e){return false;}},requestLocation:function(){try{return AndroidCrewCheckNative.requestLocation();}catch(e){return false;}},requestCurrentLocation:function(callbackId){try{return AndroidCrewCheckNative.requestCurrentLocation(String(callbackId||''));}catch(e){return false;}},requestNotifications:function(){try{return AndroidCrewCheckNative.requestNotifications();}catch(e){return false;}},requestBackgroundMode:function(){try{return AndroidCrewCheckNative.requestBackgroundMode();}catch(e){return false;}},openPowerSettings:function(){try{return AndroidCrewCheckNative.openPowerSettings();}catch(e){return false;}},permissionStatus:function(){try{return JSON.parse(AndroidCrewCheckNative.permissionStatus());}catch(e){return {location:false,notifications:false};}},watchSyncAvailable:function(){try{return AndroidCrewCheckNative.watchSyncAvailable();}catch(e){return false;}},syncWatchSnapshot:function(snapshot){try{var raw=(typeof snapshot==='string')?snapshot:JSON.stringify(snapshot||{});return AndroidCrewCheckNative.syncWatchSnapshot(String(raw));}catch(e){return false;}},requestWatchSnapshot:function(){try{return AndroidCrewCheckNative.requestWatchSnapshot();}catch(e){return false;}},notify:function(title,body){try{return AndroidCrewCheckNative.notify(String(title||'CrewCheck'),String(body||''));}catch(e){return false;}},scheduleNotification:function(title,body,epochMillis){try{return AndroidCrewCheckNative.scheduleNotification(String(title||'CrewCheck'),String(body||''),String(epochMillis||Date.now()));}catch(e){return false;}}};" +
+                "window.CrewCheckNative={openExternal:function(url){try{return AndroidCrewCheckNative.openExternal(String(url));}catch(e){return false;}},requestLocation:function(){try{return AndroidCrewCheckNative.requestLocation();}catch(e){return false;}},requestCurrentLocation:function(callbackId){try{return AndroidCrewCheckNative.requestCurrentLocation(String(callbackId||''));}catch(e){return false;}},requestNotifications:function(){try{return AndroidCrewCheckNative.requestNotifications();}catch(e){return false;}},requestExactAlarms:function(){try{return AndroidCrewCheckNative.requestExactAlarms();}catch(e){return false;}},requestBackgroundMode:function(){try{return AndroidCrewCheckNative.requestBackgroundMode();}catch(e){return false;}},openPowerSettings:function(){try{return AndroidCrewCheckNative.openPowerSettings();}catch(e){return false;}},permissionStatus:function(){try{return JSON.parse(AndroidCrewCheckNative.permissionStatus());}catch(e){return {location:false,notifications:false};}},watchSyncAvailable:function(){try{return AndroidCrewCheckNative.watchSyncAvailable();}catch(e){return false;}},syncWatchSnapshot:function(snapshot){try{var raw=(typeof snapshot==='string')?snapshot:JSON.stringify(snapshot||{});return AndroidCrewCheckNative.syncWatchSnapshot(String(raw));}catch(e){return false;}},requestWatchSnapshot:function(){try{return AndroidCrewCheckNative.requestWatchSnapshot();}catch(e){return false;}},notify:function(title,body){try{return AndroidCrewCheckNative.notify(String(title||'CrewCheck'),String(body||''));}catch(e){return false;}},scheduleNotification:function(title,body,epochMillis){try{return AndroidCrewCheckNative.scheduleNotification(String(title||'CrewCheck'),String(body||''),String(epochMillis||Date.now()));}catch(e){return false;}}};" +
                 "if(!window.__crewcheckWatchSnapshotListener){window.__crewcheckWatchSnapshotListener=true;window.addEventListener(\'crewcheck:watch-snapshot\',function(event){try{window.CrewCheckNative.syncWatchSnapshot(event&&event.detail?event.detail:{});}catch(e){}});}" +
                 "window.CrewCheckPremium=window.CrewCheckNative;" +
                 "try{window.dispatchEvent(new CustomEvent('crewcheck:native-ready',{detail:window.CrewCheckNative.permissionStatus()}));}catch(e){}" +
@@ -998,11 +1040,36 @@ public class MainActivity extends Activity {
         public boolean setNativePushSession(String ownerHint) { return NativePushRuntime.scope(MainActivity.this, ownerHint); }
 
         @JavascriptInterface
-        public boolean requestNativePushToken() { return NativePushRuntime.requestToken(MainActivity.this); }
+        public boolean requestNativePushToken() {
+            return NativePushRuntime.requestToken(MainActivity.this, () -> runOnUiThread(() -> {
+                if (webView != null && isCrewCheckWebUrl(webView.getUrl())) {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('crewcheck:native-push-token-ready'));", null);
+                }
+            }));
+        }
+
+        @JavascriptInterface
+        public boolean acknowledgeNativePushRetirement(String installationId, String ownerId, String generation, String tokenRevision) {
+            return NativePushRuntime.acknowledgeRetirement(MainActivity.this, installationId, ownerId, generation, tokenRevision);
+        }
 
         @JavascriptInterface
         public boolean openExternal(final String url) {
             runOnUiThread(() -> openExternalUrl(url));
+            return true;
+        }
+
+        @JavascriptInterface
+        public String saveDownload(final String fileName, final String mimeType, final String base64) {
+            return CrewCheckDownloads.save(MainActivity.this, fileName, mimeType, base64);
+        }
+
+        @JavascriptInterface
+        public boolean openDownload(final String uri) {
+            runOnUiThread(() -> {
+                try { CrewCheckDownloads.open(MainActivity.this, uri); }
+                catch (Exception ex) { Toast.makeText(MainActivity.this, "Nenhum app encontrado para abrir este arquivo.", Toast.LENGTH_LONG).show(); }
+            });
             return true;
         }
 
@@ -1034,6 +1101,12 @@ public class MainActivity extends Activity {
         public boolean requestNotifications() {
             runOnUiThread(() -> requestNotificationPermissionIfNeeded());
             return hasCrewCheckNotificationPermission();
+        }
+
+        @JavascriptInterface
+        public boolean requestExactAlarms() {
+            runOnUiThread(() -> openExactAlarmSettings());
+            return true;
         }
 
         @JavascriptInterface

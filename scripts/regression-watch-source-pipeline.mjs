@@ -11,14 +11,14 @@ import {pathToFileURL} from 'node:url';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'watch-source-'));
 try {
  const root=process.cwd();
- fs.writeFileSync(path.join(dir,'entry.ts'),`export {normalizeRosterDays,buildCanonicalRosterEvents,selectNextRosterEvent,isOperationalCanonicalEvent} from ${JSON.stringify(root+'/client/src/lib/canonicalRoster.ts')}; export * from ${JSON.stringify(root+'/client/src/lib/scheduleActivityClassification.ts')}; export {resolveNextFlightGate} from ${JSON.stringify(root+'/client/src/lib/nextFlightGate.ts')}; export {applyNextFlightToWatchSnapshot} from ${JSON.stringify(root+'/client/src/lib/nextFlightWatch.ts')}; export {buildCrewCheckWatchSnapshot} from ${JSON.stringify(root+'/client/src/lib/watchContext.ts')};`);
+ fs.writeFileSync(path.join(dir,'entry.ts'),`export {isAbsenceDay} from ${JSON.stringify(root+'/client/src/lib/absenceImpact.ts')}; export {normalizeRosterDays,buildCanonicalRosterEvents,selectNextRosterEvent,isOperationalCanonicalEvent} from ${JSON.stringify(root+'/client/src/lib/canonicalRoster.ts')}; export * from ${JSON.stringify(root+'/client/src/lib/scheduleActivityClassification.ts')}; export {resolveNextFlightGate} from ${JSON.stringify(root+'/client/src/lib/nextFlightGate.ts')}; export {applyNextFlightToWatchSnapshot} from ${JSON.stringify(root+'/client/src/lib/nextFlightWatch.ts')}; export {buildCrewCheckWatchSnapshot} from ${JSON.stringify(root+'/client/src/lib/watchContext.ts')};`);
  await build({entryPoints:[path.join(dir,'entry.ts')],outfile:path.join(dir,'bundle.mjs'),bundle:true,alias:{'@':root+'/client/src'},platform:'node',format:'esm',logLevel:'silent'});
  const lib=await import(pathToFileURL(path.join(dir,'bundle.mjs')).href);
  let now=Date.parse('2032-10-18T21:00:00Z');
  class FixtureDate extends Date {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}}
  const source=fs.readFileSync('client/src/pages/Home.tsx','utf8');
  const ast=ts.createSourceFile('Home.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
- const names=['buildLegs','applyPresentationManagement','managedPresentationForEvent','parseTimeStrict','presentationLearningKey','presentationOverrideKey','projectedFlightQuality','dedupeProjectedLegs','eventStartDateTime','eventEndDateTime','isOperationalEvent','eventIsNow','noFutureLeg','nextFlight','chronologicalNextRosterLeg'];
+ const names=['buildLegs','applyPresentationManagement','managedPresentationForEvent','parseTimeStrict','presentationLearningKey','presentationOverrideKey','durationHours','projectedFlightQuality','dedupeProjectedLegs','eventStartDateTime','eventEndDateTime','isOperationalEvent','eventIsNow','noFutureLeg','nextFlight','chronologicalNextRosterLeg'];
  const functions=names.map(name=>{const node=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert(node,`Real Home function ${name}`);return node.getText(ast);}).join('\n');
  let overrides={};
  const ctx=vm.createContext({...lib,Date:FixtureDate,

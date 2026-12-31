@@ -18,6 +18,8 @@ on:
       - 'client/src/lib/complianceAlertSemantics.ts'
       - 'client/src/lib/navigationContext.ts'
       - 'client/src/lib/nightAlertEvidence.ts'
+      - 'client/src/lib/nightMonitor*.ts'
+      - 'client/src/lib/alertPhoneNotice.ts'
       - 'client/src/lib/i18n.ts'
       - 'scripts/pulse-alert-experience/**'
       - 'scripts/regression-pulse-alert-experience.mjs'
@@ -37,7 +39,7 @@ concurrency:
 
 jobs:
   pulse-live:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
