@@ -53,7 +53,7 @@ export async function telegramChatMovedAway(db, email, chatId) {
 const PUT = 'INSERT INTO crewcheck_telegram_state (state_key,payload,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE payload=VALUES(payload),updated_at=NOW()';
 const linkKeys = (link) => [`link-email:${accountKey(link.email)}`, `link-chat:${link.chatId}`, ...(link.code ? [`link-code:${link.code}`] : [])];
 // MySQL picks a victim when two links are saved at once; it rolled back, so running it again is safe.
-async function inTransaction(pool, run, retries = 3) {
+export async function inTransaction(pool, run, retries = 3) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -68,14 +68,36 @@ async function inTransaction(pool, run, retries = 3) {
   return inTransaction(pool, run, retries - 1);
 }
 
+// When the person sent the /start. Telegram may deliver a late one after a newer one, and the order of
+// sending is what counts. A link saved without `requestedAt` only has the time it was processed.
+const sentTime = (link) => { const time = Date.parse(link?.requestedAt); return Number.isFinite(time) ? time : null; };
+export function telegramLinkSuperseded(links, link) {
+  const sent = sentTime(link);
+  if (sent === null || !isPrivateTelegramChat(link.chatId)) return false;
+  return links.some((other) => {
+    const sameChat = String(other?.chatId ?? '') === String(link.chatId), before = sentTime(other);
+    if (!sameChat && (linkAccount(other) !== accountKey(link.email) || !isPrivateTelegramChat(other?.chatId))) return false;
+    if (before === null) return sent < Math.floor(linkedTime(other) / 1000) * 1000;
+    // Two messages in the same second: the number tells the order, but only inside one chat.
+    return before > sent || (before === sent && sameChat && Number(other.messageId) > Number(link.messageId));
+  });
+}
+
 // Records a confirmed /start. In one transaction, every address that still points other accounts to
 // this private chat goes away and the new link is written. Rosters and preferences of the other
 // accounts stay; only the chat is removed. `link-code` stays: it is the proof of who came last. Throws when the database refuses: nothing changes.
+// Returns false, using up the code but changing no link, when a /start sent later was already recorded.
 export async function moveTelegramChat(pool, link) {
   const chat = String(link.chatId), owner = accountKey(link.email);
   const sameChat = "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.chatId'))=?";
-  await inTransaction(pool, async (connection) => {
+  return inTransaction(pool, async (connection) => {
     if (isPrivateTelegramChat(chat)) {
+      const [rows] = await connection.query(`SELECT payload FROM crewcheck_telegram_state WHERE state_key LIKE 'link-%' AND (${sameChat}
+        OR LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.account'))))=?) FOR UPDATE`, [chat, owner]);
+      if (telegramLinkSuperseded(rows.map((row) => parsed(row.payload)), link)) {
+        await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?', [`pending:${link.code}`]);
+        return false;
+      }
       await connection.query(`DELETE FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%'
         AND ${sameChat} AND LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),''))<>?`, [chat, owner]);
       await connection.query(`UPDATE crewcheck_telegram_state SET payload=JSON_SET(payload,'$.chatId',''),updated_at=updated_at
@@ -83,6 +105,7 @@ export async function moveTelegramChat(pool, link) {
     }
     for (const key of linkKeys(link)) await connection.query(PUT, [key, JSON.stringify(link)]);
     await connection.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?', [`pending:${link.code}`]);
+    return true;
   });
 }
 

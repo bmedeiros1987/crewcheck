@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import mysql from 'mysql2/promise';
 import { bidTelegramLink } from '../server/v139/bidsNotify.mjs';
 import { telegramLink } from '../server/v139/delivery.mjs';
+import { mysqlAdapter } from '../server/mysql-platform-adapter.mjs';
+import * as calls from '../server/telegram-call-confirmation.mjs';
 
 // Real server.mjs and scheduler functions against a disposable MySQL. Fictional accounts, no network.
 const socketPath = '/tmp/crewcheck-notification-qa-socket/mysqld.sock';
@@ -15,7 +17,7 @@ await db.query('DELETE FROM crewcheck_telegram_state');
 
 const owners = await import('../server/telegram-chat-owner.mjs').catch(() => ({}));
 const extract = (file, name) => {
-  const source = fs.readFileSync(file, 'utf8');
+  const source = fs.readFileSync(file, 'utf8').replaceAll('\nexport async function ', '\nasync function ');
   const start = Math.max(source.indexOf(`\nasync function ${name}(`), source.indexOf(`\nfunction ${name}(`)) + 1, end = source.indexOf('\n}\n', start) + 3;
   assert(start > 0 && end > start, name);
   return source.slice(start, end);
@@ -342,6 +344,85 @@ if (prepared) await check('a late reply of the previous account does not take th
   assert.equal(await app.refreshLinkedTelegramUsername({ ...mine, username: '' }, clone(app.files.links)), '');
   assert.deepEqual(await destinations(app, NEW), all(null)); assert.deepEqual(await destinations(app, THIRD), all(CHAT));
 });
+const started = async (email, code, chat, date, id) => { await put(`pending:${code}`, { code, email }); return { chat: { id: Number(chat) }, from: { username: 'synthetic' }, date, message_id: id }; };
+await check('a late /start does not take the chat back from the one sent after it', async () => {
+  const app = server(), now = Math.floor(Date.now() / 1000);
+  const say = async (email, code, chat, date, id) => { const message = await started(email, code, chat, date, id); app.sent.length = 0; await app.telegramTryBindFromWebhook(message, `/start ${code}`); return app.sent[0]?.[1] || ''; };
+  await say(NEW, 'cc_new', CHAT, now - 100, 8);
+  assert.match(await say(OLD, 'cc_late', CHAT, now - 200, 5), /mais antigo/); assert.equal(await get('pending:cc_late'), null);
+  assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+  assert.match(await say(OLD, 'cc_same', CHAT, now - 100, 7), /mais antigo/, 'same second, lower message number');
+  assert.match(await say(NEW, 'cc_other', '9000077777', now - 300, 1), /mais antigo/, 'the account already uses a newer chat');
+  assert.doesNotMatch(await say(OLD, 'cc_back', CHAT, now - 50, 9), /mais antigo/);
+  assert.deepEqual(await destinations(app, OLD), all(CHAT)); assert.deepEqual(await destinations(app, NEW), all(null));
+});
+await check('a late /start also loses to a link saved without the sending time, and without a database', async () => {
+  const app = server(), linked = Date.parse(link().linkedAt) / 1000; await seedLink(NEW, CHAT, 'cc_new');
+  await app.telegramTryBindFromWebhook(await started(OLD, 'cc_late', CHAT, linked - 60, 1), '/start cc_late'); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+  await app.telegramTryBindFromWebhook(await started(OLD, 'cc_next', CHAT, linked + 60, 2), '/start cc_next'); assert.deepEqual(await destinations(app, OLD), all(CHAT));
+  const local = server({ pool: null, configured: false }), bind = async (email, code, date) => local.telegramTryBindFromWebhook(await started(email, code, CHAT, date, date), `/start ${code}`);
+  await bind(NEW, 'cc_l1', 2000); await bind(OLD, 'cc_l2', 1000); assert.deepEqual(Object.keys(local.files.links.linked), [NEW]);
+});
+await check('two /start at the same time: the one sent later always wins', async () => {
+  for (let round = 0; round < 12; round++) {
+    await db.query('DELETE FROM crewcheck_telegram_state'); const app = server();
+    const first = await started(OLD, 'cc_first', CHAT, 1000, 1), second = await started(NEW, 'cc_second', CHAT, 1001, 2);
+    const run = [() => app.telegramTryBindFromWebhook(first, '/start cc_first'), () => app.telegramTryBindFromWebhook(second, '/start cc_second')];
+    await Promise.all((round % 2 ? run.reverse() : run).map(go => go()));
+    assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
+  }
+});
+
+// The /ligacao button, with the real charge of server/platform.mjs.
+await db.query('DROP TABLE IF EXISTS crewcheck_platform_usage');
+await db.query(`CREATE TABLE crewcheck_platform_usage (email VARCHAR(190), month_key CHAR(7), usage_kind VARCHAR(40), used INT NOT NULL DEFAULT 0, limit_value INT,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), PRIMARY KEY (email,month_key,usage_kind)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+const platform = build('server/platform.mjs', ['consumePlatformUsage'], { mainIdentity: () => null, pool: async () => mysqlAdapter(db), ensureProfile: async () => ({ timezone: 'UTC' }), subscriptionStatus: async () => ({ plan: 'synthetic' }), currentMonthKey: () => '2026-12', planLimit: () => 5 });
+const used = async email => { const [rows] = await db.query('SELECT used FROM crewcheck_platform_usage WHERE email=?', [email]); return rows[0]?.used || 0; };
+const waiting = async () => { const [rows] = await db.query("SELECT COUNT(*) AS n FROM crewcheck_telegram_state WHERE state_key LIKE 'call-confirm:%'"); return rows[0].n; };
+const age = minutes => db.query("UPDATE crewcheck_telegram_state SET updated_at=NOW(3) - INTERVAL ? MINUTE WHERE state_key LIKE 'call-confirm:%'", [minutes]);
+function phone({ answer = async () => ({ ok: true }), owner = () => OLD, admin = false } = {}) {
+  const sent = [], made = [];
+  const api = build('server.mjs', ['conciergeCallConfirmationKeyboard', 'requestConciergeCallConfirmation', 'handleTelegramCallCallback'], { ...calls, ...platform, conciergeKeyboard: {}, conciergeDbPool: async () => db,
+    sendTelegramMessage: async (chat, text, extra) => { sent.push({ text, extra }); }, answerTelegramCallback: async () => {}, telegramProfileForChatAsync: async () => ({ email: owner() }), cc1371IsAdmin: () => admin,
+    telegramLinkedUsernameForEmailAsync: async () => 'synthetic', sendTelegramVoiceCall: async user => { made.push(user); return answer(); } });
+  const press = data => api.handleTelegramCallCallback({ callback_query: { id: '1', data, from: { username: 'synthetic' }, message: { chat: { id: Number(CHAT) } } } });
+  const ask = async () => { await api.requestConciergeCallConfirmation(Number(CHAT), { email: owner() }); return sent.at(-1).extra.reply_markup.inline_keyboard[0][0].callback_data; };
+  return { sent, made, press, ask };
+}
+const call = (name, run) => check(name, async () => { await db.query('DELETE FROM crewcheck_platform_usage'); await run(); });
+await call('a call button works once, also when two processes get it at the same time', async () => {
+  const one = phone(), two = phone(), button = await one.ask(); assert(Buffer.byteLength(button) <= 64);
+  await Promise.all([one.press(button), two.press(button), one.press(button), two.press(button)]);
+  assert.equal(one.made.length + two.made.length, 1); assert.equal(await used(OLD), 1); assert.equal(await waiting(), 0);
+  await two.press(button); assert.equal(one.made.length + two.made.length, 1); assert.match(two.sent.at(-1).text, /Nada foi cobrado agora/);
+});
+await call('an expired, unmarked or made-up call button neither calls nor charges', async () => {
+  const app = phone(), button = await app.ask(); await age(6);
+  for (const data of [button, 'cc_call:confirm', 'cc_call:confirm:', 'cc_call:confirm:%']) await app.press(data);
+  assert.equal(app.made.length, 0); assert.equal(await used(OLD), 0);
+  await calls.settleInterruptedCalls(db); assert.equal(await waiting(), 0);
+});
+await call('a call button of the previous account does nothing after the chat changed accounts', async () => {
+  let owner = OLD; const app = phone({ owner: () => owner }), button = await app.ask(); owner = NEW; await app.press(button);
+  assert.equal(app.made.length, 0); assert.equal(await used(OLD), 0); assert.equal(await used(NEW), 0);
+});
+await call('a refused call gives the unit back', async () => {
+  await db.query("INSERT INTO crewcheck_platform_usage(email,month_key,usage_kind,used) VALUES(?,'2026-12','wakeup_call',2)", [OLD]);
+  const app = phone({ answer: async () => ({ ok: false }) }); await app.press(await app.ask()); assert.equal(app.made.length, 1); assert.equal(await used(OLD), 2); assert.equal(await waiting(), 0);
+});
+await call('a call cut by the end of the process is given back once and never repeated', async () => {
+  const stopped = phone({ answer: () => new Promise(() => {}) }), other = phone(); await other.press(await other.ask());
+  void stopped.press(await stopped.ask()); for (let i = 0; i < 100 && await used(OLD) < 2; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(await used(OLD), 2); assert.equal(await calls.settleInterruptedCalls(db), 0, 'still inside the provider time');
+  await age(4); const settled = await Promise.all([calls.settleInterruptedCalls(db), calls.settleInterruptedCalls(db)]);
+  assert.equal(settled[0] + settled[1], 1); assert.equal(await used(OLD), 1); assert.equal(stopped.made.length, 1); assert.equal(await waiting(), 0);
+});
+await call('an administrator call also works once, with nothing charged or given back', async () => {
+  const app = phone({ admin: true, answer: async () => ({ ok: false }) }), button = await app.ask(); await app.press(button); await app.press(button);
+  assert.equal(app.made.length, 1); assert.equal(await used(OLD), 0); assert.equal(await waiting(), 0);
+});
+await db.query('DROP TABLE crewcheck_platform_usage');
 await db.query('DELETE FROM crewcheck_telegram_state');
 await db.end();
 assert.deepEqual(failures, []);

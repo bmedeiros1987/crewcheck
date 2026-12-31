@@ -565,10 +565,16 @@ async function subscriptionStatus(db, profile) {
   };
 }
 
-export async function consumePlatformUsage(reqOrIdentity, kind = 'wakeup_call', amount = 1) {
+// `claim(db, monthKey)` runs in the same transaction as the charge. When it answers false, nothing is charged.
+export async function consumePlatformUsage(reqOrIdentity, kind = 'wakeup_call', amount = 1, { claim = null } = {}) {
   const identity = reqOrIdentity?.headers ? mainIdentity(reqOrIdentity) : reqOrIdentity;
   if (!identity?.email) return { allowed: false, status: 401, message: 'Faça login para usar ligações.' };
-  if (identity.admin) return { allowed: true, admin: true, used: 0, limit: null, remaining: null };
+  const unclaimed = { allowed: false, status: 409, unclaimed: true, message: 'Este pedido já foi usado ou venceu. Nada foi cobrado agora.' };
+  if (identity.admin) {
+    const claimDb = claim && await pool();
+    if (claim && !(claimDb && await claim(claimDb))) return unclaimed;
+    return { allowed: true, admin: true, used: 0, limit: null, remaining: null };
+  }
   const db = await pool();
   if (!db) return { allowed: false, status: 503, message: 'O controle de custos está aguardando o banco. Nenhuma ligação foi cobrada.' };
   const profile = await ensureProfile(db, identity);
@@ -580,6 +586,10 @@ export async function consumePlatformUsage(reqOrIdentity, kind = 'wakeup_call', 
   const client = await db.connect();
   try {
     await client.query('BEGIN');
+    if (claim && !await claim(client, monthKey)) {
+      await client.query('ROLLBACK');
+      return unclaimed;
+    }
     const current = await client.query(
       'SELECT used FROM crewcheck_platform_usage WHERE email=$1 AND month_key=$2 AND usage_kind=$3 FOR UPDATE',
       [identity.email, monthKey, kind],

@@ -29,7 +29,8 @@ import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
 import { handleV139Route, handleV139Telegram } from './server/v139/index.mjs';
-import { holdPreviousVersionWeather, isPrivateTelegramChat, moveTelegramChat, releaseLocalTelegramChat, retireStaleTelegramAddresses, telegramChatHolder, telegramChatMovedAway, updateLocalTelegramLink, updateTelegramLinkIfCurrent, withoutWeatherHold } from './server/telegram-chat-owner.mjs';
+import { holdPreviousVersionWeather, isPrivateTelegramChat, moveTelegramChat, releaseLocalTelegramChat, retireStaleTelegramAddresses, telegramChatHolder, telegramChatMovedAway, telegramLinkSuperseded, updateLocalTelegramLink, updateTelegramLinkIfCurrent, withoutWeatherHold } from './server/telegram-chat-owner.mjs';
+import { claimCallConfirmation, finishCallConfirmation, openCallConfirmation, refundCallConfirmation, settleInterruptedCalls } from './server/telegram-call-confirmation.mjs';
 import { buildInfobipTtsRequest, infobipConfiguration, infobipPublicStatus } from './server/v1396/infobip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -3391,11 +3392,13 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
     username: message?.from?.username || message?.chat?.username || '',
     accessKeyHash: pending.accessKeyHash || '',
     linkedAt: new Date().toISOString(),
+    ...(Number(message?.date) > 0 ? { requestedAt: new Date(Number(message.date) * 1000).toISOString(), messageId: Number(message.message_id) || 0 } : {}),
   };
   // The chat moves to this account: no notice of the previous one may keep arriving here.
+  let moved;
   try {
     const pool = await conciergeDbPool();
-    if (pool) await moveTelegramChat(pool, link);
+    if (pool) moved = await moveTelegramChat(pool, link);
     else if (conciergeDbConfigured()) throw new Error('database unavailable');
   } catch {
     await sendTelegramMessage(chatId, 'Não foi possível concluir o vínculo agora. Nada foi alterado. Tente de novo em instantes.');
@@ -3403,6 +3406,12 @@ async function telegramTryBindFromWebhook(message = {}, text = '') {
   }
   // Read the files again after waiting: another link may have been saved meanwhile.
   data = telegramLinksRead();
+  if (moved === false || (moved === undefined && telegramLinkSuperseded(Object.values(data.linked), link))) {
+    delete data.pending[code];
+    telegramLinksWrite(data);
+    await sendTelegramMessage(chatId, 'Este pedido de vínculo é mais antigo que o vínculo atual. Nada foi alterado. Para trocar de conta, gere um novo vínculo no CrewCheck.');
+    return true;
+  }
   const rosters = telegramRostersRead();
   releaseLocalTelegramChat(data.linked, rosters.snapshots, chatId, email);
   data.linked[email] = link;
@@ -3741,14 +3750,17 @@ async function handleTelegramWeatherCallback(update = {}) {
   await sendTelegramMessage(chatId, reply, { reply_markup: conciergeWeatherKeyboard(station, type) });
   return true;
 }
-function conciergeCallConfirmationKeyboard() {
+function conciergeCallConfirmationKeyboard(token) {
   return { inline_keyboard: [[
-    { text: '📞 Confirmar ligação', callback_data: 'cc_call:confirm' },
+    { text: '📞 Confirmar ligação', callback_data: `cc_call:confirm:${token}` },
     { text: 'Cancelar', callback_data: 'cc_call:cancel' },
   ]] };
 }
-async function requestConciergeCallConfirmation(chatId) {
-  return sendTelegramMessage(chatId, 'Posso acionar o bot auxiliar de ligação para o seu usuário do Telegram. Isso não é uma chamada nativa do Telegram e pode consumir uma unidade da franquia mensal. Deseja continuar?', { reply_markup: conciergeCallConfirmationKeyboard() });
+async function requestConciergeCallConfirmation(chatId, profile) {
+  let token = '';
+  try { token = await openCallConfirmation(await conciergeDbPool(), { email: String(profile?.email || '').trim().toLowerCase(), chatId }); }
+  catch { return sendTelegramMessage(chatId, 'Não consigo pedir ligações agora. Nada foi cobrado. Tente de novo em instantes.', { reply_markup: conciergeKeyboard }); }
+  return sendTelegramMessage(chatId, 'Posso acionar o bot auxiliar de ligação para o seu usuário do Telegram. Isso não é uma chamada nativa do Telegram e pode consumir uma unidade da franquia mensal. Deseja continuar?', { reply_markup: conciergeCallConfirmationKeyboard(token) });
 }
 async function handleTelegramCallCallback(update = {}) {
   const callback = update?.callback_query;
@@ -3771,13 +3783,19 @@ async function handleTelegramCallCallback(update = {}) {
     await sendTelegramMessage(chatId, 'Para receber a ligação, vincule sua conta do CrewCheck e defina um nome de usuário no Telegram.', { reply_markup: conciergeKeyboard });
     return true;
   }
-  const usage = await consumePlatformUsage({ email, admin }, 'wakeup_call', 1);
+  const token = data.slice('cc_call:confirm:'.length);
+  const usage = await consumePlatformUsage({ email, admin }, 'wakeup_call', 1, { claim: claimCallConfirmation(token, { email, chatId, admin }) });
+  if (usage.unclaimed) {
+    await sendTelegramMessage(chatId, 'Este pedido de ligação já foi usado ou venceu. Nada foi cobrado agora. Envie /ligacao para pedir outra.', { reply_markup: conciergeKeyboard });
+    return true;
+  }
   if (!usage.allowed) {
     await sendTelegramMessage(chatId, usage.message || 'Sua franquia mensal de ligações foi atingida. As mensagens e notas de voz continuam disponíveis.', { reply_markup: conciergeKeyboard });
     return true;
   }
   const result = await sendTelegramVoiceCall(username, 'CrewCheck chamando. Esta é a ligação solicitada pelo Concierge.');
-  if (!result.ok) await refundPlatformUsage({ email, admin }, 'wakeup_call', 1);
+  // If the database refuses this write, settleInterruptedCalls gives the unit back later.
+  try { await (result.ok ? finishCallConfirmation : refundCallConfirmation)(await conciergeDbPool(), token); } catch {}
   await sendTelegramMessage(chatId, result.ok ? 'Ligação solicitada ao bot auxiliar. Atenda a chamada recebida no Telegram.' : `${result.message || 'A ligação não foi aceita agora.'} A franquia não foi consumida.`, { reply_markup: conciergeKeyboard });
   return true;
 }
@@ -3805,7 +3823,7 @@ async function processTelegramUpdate(update = {}) {
     const snapshot = await conciergeLoadSnapshot(profile);
     const normalizedText = normalizeConciergeButtonText(text);
     if (/^\/ligacao(?:@\S+)?\b/i.test(normalizedText)) {
-      await requestConciergeCallConfirmation(chatId);
+      await requestConciergeCallConfirmation(chatId, profile);
     } else {
       await sendTelegramChatAction(chatId, 'typing');
       const reply = await buildTelegramConciergeReply(normalizedText, profile, snapshot);
@@ -4542,7 +4560,12 @@ const handleDownloadRelay = createDownloadRelay({
     return cc1371AuthRequired() ? '' : String(req.socket?.remoteAddress || 'local');
   },
 });
+async function settleInterruptedTelegramCalls() {
+  try { const pool = await conciergeDbPool(); if (pool) await settleInterruptedCalls(pool); } catch {}
+  setTimeout(settleInterruptedTelegramCalls, 60_000).unref?.();
+}
 await startPreviousTelegramVersionGuard();
+settleInterruptedTelegramCalls();
 http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const incomingHost = String(req.headers.host || '').split(':')[0].toLowerCase();

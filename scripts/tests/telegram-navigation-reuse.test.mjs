@@ -56,7 +56,7 @@ function fixture({publicProfile='linked'}={}) {
   const reply = async command => { producers.push(command); await replyHook?.(); return command === '/historico_pernoites' ? 'Histórico sintético: registro salvo.' : `Resultado útil ${command}`; };
   const answer = async (id, text) => answers.push(text);
   const apiUrl = method => `https://fixture.invalid/${method}`;
-  const producerContext = vm.createContext({ airportIcao: value => value, conciergeKeyboard: menuTemplate() });
+  const producerContext = vm.createContext({ airportIcao: value => value, conciergeKeyboard: menuTemplate(), conciergeDbPool: async () => ({}), openCallConfirmation: async () => 'synthetic' });
   vm.runInContext([extract(producerSource,'conciergeWeatherKeyboard'), extract(producerSource,'conciergeCallConfirmationKeyboard'), extract(producerSource,'requestConciergeCallConfirmation')].join('\n'),producerContext);
   let root, dispatch, input, emit;
 
@@ -305,7 +305,7 @@ for(const kind of ['🌤️ METAR','🌤️ TAF']) test(`real ${kind} keyboard e
 test('real call confirmation return is ticketed without invoking a call',async()=>{
   const f=fixture(); await f.callPrompt(); const result=structuredClone(f.latest());
   const buttons=result.reply_markup.inline_keyboard.flat();
-  assert(buttons.some(x=>x.callback_data==='cc_call:confirm'));
+  assert(buttons.some(x=>x.callback_data==='cc_call:confirm:synthetic'));
   assert(buttons.some(x=>x.callback_data==='cc_call:cancel'));
   const back=buttons.find(x=>/Voltar ao menu/.test(x.text)); assert(back.callback_data.startsWith('cc_nav:v1:'));
   await f.press(result,back.text); assert(f.latest().reply_markup.inline_keyboard.flat().some(x=>x.text==='📅 Programação'));
