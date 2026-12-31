@@ -256,6 +256,8 @@ syntheticPDF('partial', ['LA1234'], true);
         } return r.continue(); });
         await c.addInitScript(() => { if (!localStorage.getItem('crewcheck_auth_user'))
             localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'publication-QA-A', name: 'TESTE SINTETICO', role: 'user' })); localStorage.setItem('crewcheck_auth_token', 'synthetic-not-valid-outside-local-QA-' + JSON.parse(localStorage.getItem('crewcheck_auth_user')).id); localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1'); localStorage.setItem('crewcheck_demo_mode_seen', '1'); sessionStorage.setItem('crewcheck_initial_view', 'import'); });
+        const {openingProof} = await import('./lib/opening-proof.mjs');
+        await openingProof(b,origin,dist,out);
         await checkImportWindows(c, b);
         const p = await c.newPage();
         p.setDefaultTimeout(15000);
