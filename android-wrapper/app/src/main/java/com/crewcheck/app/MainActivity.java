@@ -95,9 +95,11 @@ public class MainActivity extends Activity {
     private boolean iflightPdfReceived = false;
     private String lastIFlightUrl = IFLIGHT_CREW_MAIN_URL;
     private final SharedPdfDelivery sharedPdf = new SharedPdfDelivery(() -> webView, 60_000, new SharedPdfDelivery.Listener() {
-        @Override public void confirmed() {
+        @Override public void settled() {
             // Recreating the screen must not import the same share again. A newer share still waiting keeps its intent.
             if (!MainActivity.this.sharedPdf.pending()) setIntent(new Intent(MainActivity.this, MainActivity.class));
+        }
+        @Override public void confirmed() {
             Toast.makeText(getApplicationContext(), "PDF recebido pelo CrewCheck.", Toast.LENGTH_LONG).show();
         }
         @Override public void problem(String message) {
@@ -2815,7 +2817,9 @@ try{
 
     @Override
     protected void onDestroy() {
-        sharedPdf.abandon(false);
+        // A recreated screen reads a share again from its intent; a picked file, or a closed app, cannot.
+        String action = getIntent() == null ? null : getIntent().getAction();
+        sharedPdf.abandon(isFinishing() || !(Intent.ACTION_SEND.equals(action) || Intent.ACTION_VIEW.equals(action)));
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

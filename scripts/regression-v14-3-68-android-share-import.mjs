@@ -1,4 +1,7 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
 
 function read(path) {
   if (!fs.existsSync(path)) throw new Error(`[v14.3.68] Arquivo ausente: ${path}`);
@@ -50,14 +53,35 @@ expect(delivery.includes('.put("shareId",sending)'), 'Payload nativo não envia 
 const dispatchBody = javaMethodBody(delivery, 'private void deliver()');
 expect(dispatchBody, 'Não foi possível isolar a entrega.');
 expect(!dispatchBody.includes('confirmed'), 'Android ainda declara sucesso logo após disparar o evento.');
-expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(sending))listener.problem(TOO_LARGE);'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');
+expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(sending)){listener.settled();listener.problem(TOO_LARGE);}'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');
 const ackBody = javaMethodBody(delivery, 'boolean acknowledge(String received)');
-expect(ackBody.includes('!release(received.trim())') && ackBody.includes('listener::confirmed'), 'ACK precisa liberar o PDF com a mesma identidade antes de confirmar.');
-expect(delivery.split('listener::confirmed').length === 2 && !delivery.includes('listener.confirmed'), 'Só o ACK confirma.');
+expect(ackBody.includes('!release(received.trim())') && ackBody.includes('listener.confirmed()'), 'ACK precisa liberar o PDF com a mesma identidade antes de confirmar.');
+expect(delivery.split('listener.confirmed(').length === 2 && !delivery.includes('listener::confirmed'), 'Só o ACK confirma.');
 expect(javaMethodBody(delivery, 'private synchronized boolean release(String share)').includes('!id.equals(share)'), 'ACK de outro PDF não pode liberar este.');
 
 expect(manifest.includes('android:mimeType="application/pdf"'), 'Manifest perdeu suporte a application/pdf.');
 expect(manifest.includes('android:mimeType="application/octet-stream"'), 'Manifest não aceita compartilhadores que enviam PDF como octet-stream.');
 expect(chain.includes("await import('../v14368/apply.mjs');"), 'Hotfix v14.3.68 não está na preparação canônica.');
+
+// The prepared code itself, with a synthetic app object and importer.
+const effect = home.slice(home.indexOf('    let alive = true;\n    // On window'), home.indexOf('    const onNativePdf = '));
+expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
+const code = ts.transpileModule(`function mount(){${effect}return consumeNativePdf;}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+async function share(outcome, { old = false, waiting, twice = false } = {}) {
+  const calls = [];
+  const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64') };
+  const window = { atob, __crewcheckPendingNativePdf: waiting || payload, AndroidCrewCheckNative: { acknowledgeSharedPdf: (id) => calls.push(`ack ${id}`) } };
+  if (!old) window.AndroidCrewCheckNative.declineSharedPdf = (id) => calls.push(`decline ${id}`);
+  const scope = vm.createContext({ window, File, Uint8Array, setView() {}, toast: { message() {}, error() {} }, handleFile: async () => { calls.push('import'); return outcome(); } });
+  vm.runInContext(code, scope);
+  await Promise.all([scope.mount()(payload), ...(twice ? [scope.mount()(payload)] : [])]);
+  return { calls, left: window.__crewcheckPendingNativePdf?.shareId };
+}
+assert.deepEqual(await share(() => true), { calls: ['import', 'ack share_a'], left: undefined });
+assert.deepEqual(await share(() => undefined), { calls: ['import', 'decline share_a'], left: undefined });
+assert.deepEqual(await share(() => { throw new Error('synthetic'); }), { calls: ['import', 'decline share_a'], left: undefined });
+assert.deepEqual(await share(() => undefined, { old: true }), { calls: ['import', 'ack share_a'], left: undefined });
+assert.deepEqual(await share(() => true, { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }), { calls: ['import', 'ack share_a'], left: 'share_b' });
+assert.deepEqual(await share(() => true, { twice: true }), { calls: ['import', 'ack share_a'], left: undefined });
 
 console.log('[v14.3.68] OK — PDF compartilhado permanece pendente até ACK, usa handleFile e sincroniza Telegram/plataforma.');

@@ -13,12 +13,15 @@ import java.util.function.Supplier;
  * gets the file at most once; the next official page gets it again while there is no answer. */
 final class SharedPdfDelivery {
     interface Listener {
+        /** The file was let go, for whatever reason. Comes before the message that explains it. */
+        void settled();
         void confirmed();
         void problem(String message);
     }
     static final String TOO_LARGE="PDF grande demais para a memória deste aparelho. Importe um arquivo menor.";
     static final String NOT_CONFIRMED="O PDF ainda não foi importado. Conclua a importação no CrewCheck. Se ela não aparecer, compartilhe de novo.";
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
+    static final String REPLACED="O PDF anterior ainda não tinha sido importado. Vou usar o novo.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final int NONE=-1;
 
@@ -36,7 +39,9 @@ final class SharedPdfDelivery {
 
     void offer(String filename,String base64){
         String offered="share_"+UUID.randomUUID();
-        synchronized(this){id=offered;name=filename;data=base64;sentTo=NONE;}
+        boolean replaced;
+        synchronized(this){replaced=data!=null;id=offered;name=filename;data=base64;sentTo=NONE;}
+        if(replaced)listener.problem(REPLACED);
         main.postDelayed(()->{if(waitingFor(offered))listener.problem(NOT_CONFIRMED);},patience);
         deliver();
     }
@@ -57,19 +62,19 @@ final class SharedPdfDelivery {
                 .concat("\";window.__crewcheckPendingNativePdf=payload;window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END);
             web.evaluateJavascript(script,ran->{if(!"true".equals(ran))notDelivered(sending,to);});
         }catch(OutOfMemoryError tooLarge){
-            if(release(sending))listener.problem(TOO_LARGE);
+            if(release(sending)){listener.settled();listener.problem(TOO_LARGE);}
         }catch(JSONException|RuntimeException failed){notDelivered(sending,to);}
     }
     /** From the page, on the bridge thread, once the roster was imported. */
     boolean acknowledge(String received){
         if(received==null||!release(received.trim()))return false;
-        main.post(listener::confirmed);
+        main.post(()->{listener.settled();listener.confirmed();});
         return true;
     }
     /** From the page: cancelled, unreadable or no longer allowed. The file is let go, without claiming success. */
     boolean decline(String received){
         if(received==null||!release(received.trim()))return false;
-        main.post(()->listener.problem(NOT_IMPORTED));
+        main.post(()->{listener.settled();listener.problem(NOT_IMPORTED);});
         return true;
     }
     /** The screen is going away: say so if a file was still waiting. */

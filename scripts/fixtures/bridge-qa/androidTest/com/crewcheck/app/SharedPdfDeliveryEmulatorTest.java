@@ -99,9 +99,10 @@ public class SharedPdfDeliveryEmulatorTest {
         load(OFFICIAL);settle();assertEquals(1,taken.size());
         main(()->delivery.offer("primeira.pdf",file(10)));waitForTaken(2);
         main(()->delivery.offer("segunda.pdf",file(20)));waitForTaken(3);
+        assertTrue(said.toString(),said.contains(SharedPdfDelivery.REPLACED));
         assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
-        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,"confirmed"));
+        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.REPLACED,"confirmed"));
     }
     @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
         main(()->{delivery.abandon(false);web.destroy();});start(1500);
@@ -141,6 +142,7 @@ public class SharedPdfDeliveryEmulatorTest {
             web=new CrewCheckGuardedWebView(activity);web.getSettings().setJavaScriptEnabled(true);
             web.addJavascriptInterface(new Bridge(),"AndroidCrewCheckNative");
             delivery=new SharedPdfDelivery(()->web,patience,new SharedPdfDelivery.Listener(){
+                @Override public void settled(){assertFalse(delivery.pending());}
                 @Override public void confirmed(){said.add("confirmed");}
                 @Override public void problem(String message){said.add(message);}
             });

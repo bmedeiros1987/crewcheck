@@ -33,6 +33,7 @@ public class ShareReceiveHarness extends ShareLifecycle {
  static final byte[] PDF="%PDF-1.7\\nSynthetic roster fixture only\\n%%EOF".getBytes(StandardCharsets.UTF_8);
  void setIntent(Intent i){current=i;}Intent getIntent(){return current;}
  void cold(Intent i){setIntent(i);handleIncomingPdfIntent(getIntent());}
+ static class SharedPdfDelivery {static final String TOO_LARGE="synthetic";}
  class Delivery {void offer(String name,String base64){pendingSharedPdfName=name;pendingSharedPdfBase64=base64;dispatches++;}}final Delivery sharedPdf=new Delivery();
  class Resolver {InputStream openInputStream(Uri u){reads++;if((current.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("synthetic grant denied");if(u.toString().contains("bad"))return new ByteArrayInputStream(new byte[]{1,2,3,4,5});return new ByteArrayInputStream(PDF);}}
  Resolver getContentResolver(){return new Resolver();}
