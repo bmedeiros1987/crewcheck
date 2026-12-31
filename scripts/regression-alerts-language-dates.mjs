@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+import { testRosterCatalogs } from './regression-i18n-catalogs.mjs';
+
+await testRosterCatalogs();
 const require = createRequire(import.meta.url);
 const { JSDOM, VirtualConsole } = require(process.env.CREWCHECK_QA_JSDOM_PACKAGE ? path.dirname(process.env.CREWCHECK_QA_JSDOM_PACKAGE) : 'jsdom');
 

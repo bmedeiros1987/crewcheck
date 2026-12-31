@@ -30,12 +30,15 @@ async function check(page,state,label){
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});const results=[];
- try{for(const theme of ['light','dark']){
+ try{
+  const {testRosterLanguage}=await import('./regression-i18n-catalogs.mjs');
+  await testRosterLanguage(browser);
+  for(const theme of ['light','dark']){
   const context=await browser.newContext({viewport:{width:320,height:740},locale:'en-US',hasTouch:true,isMobile:true,timezoneId:'Pacific/Auckland',serviceWorkers:'block'});
   const external=[];await context.route('**/*',route=>{const url=new URL(route.request().url());if(url.origin!==origin){external.push(url.origin+url.pathname);return route.abort();}if(url.pathname.startsWith('/api/'))return route.fulfill({status:503,contentType:'application/json',body:'{"ok":false,"items":[],"data":[],"enabled":false}'});return route.request().method()==='GET'?route.continue():route.abort();});
   await context.addInitScript(fixtures.seed,{theme,kind,amount:0});
   // Device English and no saved language: the first access follows the device.
-  await context.addInitScript(()=>{localStorage.removeItem('crewcheck_language');window.Notification=class{static permission='denied';constructor(){throw Error('No real notification allowed')}};});
+  await context.addInitScript(()=>{localStorage.removeItem('crewcheck_language');localStorage.setItem('crewcheck_timezone','America/Sao_Paulo');window.Notification=class{static permission='denied';constructor(){throw Error('No real notification allowed')}};});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(12000);
   await page.goto(origin+'/app');await page.locator('.cz-app[data-version]').waitFor();
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'settings'})));
@@ -61,6 +64,56 @@ async function check(page,state,label){
   await check(page,'en','settings en-US');await shot('3-settings-en');
   await page.evaluate(()=>{localStorage.setItem('crewcheck_language','pt-BR');window.dispatchEvent(new CustomEvent('crewcheck:locale-change',{detail:{locale:'pt-BR'}}));});await settle(page);
   await check(page,'pt','settings pt-BR');await shot('4-settings-pt');
+  // In the compiled app, exercise the existing device preference channel. The
+  // server profile supports only PT/EN/ES, so do not submit FR/DE to the server.
+  const timezone = 'America/Sao_Paulo';
+  const navigation = {
+    pt: states.pt.nav,
+    fr: ['FlightDeck','Planning','Départ','Alertes','Menu'],
+    de: ['FlightDeck','Dienstplan','Abfahrt','Warnungen','Menu'],
+  };
+  for (const [code, roster, heading, dates] of [
+    ['pt','Escala','Alertas','Dias a revisar'],
+    ['fr','Planning','Alertes','Jours à examiner'],
+    ['de','Dienstplan','Hinweise','Zu prüfende Tage'],
+    ['pt','Escala','Alertas','Dias a revisar'],
+  ]) {
+    await page.evaluate(language => {
+      localStorage.setItem('crewcheck_language', language);
+      window.dispatchEvent(new CustomEvent('crewcheck:language-change', {detail:{language}}));
+    }, code);
+    await settle(page);
+    await page.waitForFunction(([roster,heading,dates]) =>
+      document.querySelector('body > nav.cz-bottom-nav > button:nth-child(2) span')?.textContent === roster &&
+      document.querySelector('.cc-alert-center h1')?.textContent.trim() === heading &&
+      document.querySelector('[data-alert-dates="review"]')?.textContent.includes(dates),
+    [roster, heading, dates]);
+    assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_timezone')), timezone);
+    assert.deepEqual(await page.locator('body > nav.cz-bottom-nav > button span').allTextContents(), navigation[code]);
+    const dateLine = await page.locator('[data-alert-dates="review"]').first().innerText();
+    const datesByCode = {
+      pt: /do dia 30\/09 ao dia 02\/10/,
+      fr: /du 30 sept\.? au 2 oct\.?/i,
+      de: /30\. Sept?\.? bis 2\. Okt\.?/i,
+    };
+    assert.match(dateLine.replace(/\s+/g, ' '), datesByCode[code]);
+    const metrics = await page.evaluate(() => {
+      const root = document.documentElement;
+      const cropped = [...document.querySelectorAll('body > nav.cz-bottom-nav > button')].filter(button => {
+        const span = button.querySelector('span'), bounds = button.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(span);
+        const rects = [...range.getClientRects()];
+        return !rects.length || rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
+          rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1) ||
+          span.scrollHeight > span.clientHeight + 1 || span.scrollWidth > span.clientWidth + 1;
+      }).map(button => button.textContent.trim());
+      return [root.dataset.crewTextSize, root.style.getPropertyValue('--cc-text-scale'), cropped];
+    });
+    assert.deepEqual(metrics, ['200', '2', []], code + ' labels fit at 320 px with 200% preference');
+    if (code !== 'pt') await shot('device-' + code);
+  }
+  console.log('PASS compiled /app device events PT -> FR -> DE -> PT: navigation, AlertCenter, dates and unchanged zone', theme);
   // The navigation is part of the layout: the five targets stay usable and inside the viewport.
   const nav=await page.locator('body > nav.cz-bottom-nav').evaluate(el=>{const r=el.getBoundingClientRect();return{inside:r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1,buttons:[...el.querySelectorAll('button')].map(b=>{const x=b.getBoundingClientRect();return x.width>=44&&x.height>=44;})};});
   assert(nav.inside&&nav.buttons.every(Boolean),'real BottomNav inside the viewport with usable targets');

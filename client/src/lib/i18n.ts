@@ -1,6 +1,12 @@
 export type CrewLanguage = 'pt' | 'en' | 'es' | 'fr' | 'it' | 'de';
 
-const SUPPORTED: CrewLanguage[] = ['pt', 'en', 'es', 'fr', 'it', 'de'];
+export const CREW_LANGUAGES = ['pt', 'en', 'es', 'fr', 'it', 'de'] as const satisfies readonly CrewLanguage[];
+
+export function crewLanguage(value: unknown): CrewLanguage | undefined {
+  if (typeof value !== 'string') return undefined;
+  const code = value.trim().toLowerCase().split(/[-_]/)[0] as CrewLanguage;
+  return CREW_LANGUAGES.includes(code) ? code : undefined;
+}
 
 const dictionaries = {
   pt: {
@@ -308,11 +314,15 @@ const extendedDictionaries = {
 
 type TranslationKey = keyof typeof dictionaries.pt;
 
+// Keep an explicit choice for this document if the device refuses the write.
+let unsavedLanguage: CrewLanguage | undefined;
+
 export function getSavedLanguage(): CrewLanguage {
+  if (unsavedLanguage) return unsavedLanguage;
   try {
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('crewcheck_language') : null;
-    const language = String(saved || '').toLowerCase().split(/[-_]/)[0] as CrewLanguage;
-    if (SUPPORTED.includes(language)) return language;
+    const language = crewLanguage(saved);
+    if (language) return language;
   } catch {
     // mantém idioma do dispositivo
   }
@@ -320,8 +330,11 @@ export function getSavedLanguage(): CrewLanguage {
 }
 
 export function saveCrewLanguage(language: CrewLanguage): CrewLanguage {
-  const next = SUPPORTED.includes(language) ? language : 'pt';
-  try { localStorage.setItem('crewcheck_language', next); } catch { /* noop */ }
+  const next = crewLanguage(language) ?? 'pt';
+  try {
+    localStorage.setItem('crewcheck_language', next);
+    unsavedLanguage = undefined;
+  } catch { unsavedLanguage = next; }
   if (typeof document !== 'undefined') document.documentElement.lang = next === 'pt' ? 'pt-BR' : next;
   try { window.dispatchEvent(new CustomEvent('crewcheck:language-change', { detail: { language: next } })); } catch {}
   return next;
@@ -330,27 +343,29 @@ export function saveCrewLanguage(language: CrewLanguage): CrewLanguage {
 export function getDeviceLanguage(): CrewLanguage {
   const candidates = typeof navigator !== 'undefined' ? [navigator.language, ...(navigator.languages || [])] : [];
   for (const raw of candidates) {
-    const lang = String(raw || '').toLowerCase().split('-')[0] as CrewLanguage;
-    if (SUPPORTED.includes(lang)) return lang;
+    const lang = crewLanguage(raw);
+    if (lang) return lang;
   }
   return 'pt';
 }
 
 type TranslationDictionary = Record<TranslationKey, string>;
-const dictionaryLookup = extendedDictionaries as unknown as Record<CrewLanguage, TranslationDictionary>;
+const dictionaryLookup: Record<CrewLanguage, TranslationDictionary> = extendedDictionaries;
 
 export function getTranslations(language: CrewLanguage = getSavedLanguage()) {
-  return dictionaryLookup[language] || dictionaryLookup.pt;
+  return dictionaryLookup[crewLanguage(language) ?? 'pt'];
 }
 
 export function t(key: TranslationKey, language: CrewLanguage = getSavedLanguage()): string {
+  if (!Object.prototype.hasOwnProperty.call(dictionaries.pt, key)) return key;
   return getTranslations(language)[key] || dictionaries.pt[key] || key;
 }
 
 export function applyDocumentLanguage(): CrewLanguage {
   const language = getSavedLanguage();
   if (typeof document !== 'undefined') {
-    document.documentElement.lang = language === 'pt' ? 'pt-BR' : language;
+    const next = language === 'pt' ? 'pt-BR' : language;
+    if (document.documentElement.lang !== next) document.documentElement.lang = next;
   }
   return language;
 }
@@ -388,14 +403,77 @@ const staticUiTranslations: Partial<Record<CrewLanguage, Record<string, string>>
   },
 };
 
+// New UI should render explicit keys. Keep the legacy text map confined to fixed
+// controls while Home and the generated navigation are migrated separately.
+const staticLabels = [
+  'nav.cz-bottom-nav > button > span',
+  'nav.cc-bottom-nav > button > .cc-bottom-nav-label',
+  'button.cc-menu-destination[data-menu-label] > span > strong',
+  'button.cc-menu-favorite-chip[data-menu-label] > span',
+  '.cz-menu-group > h3',
+  '.cz-database-status > header h2',
+  '.cz-database-status > header p',
+  '.cz-database-status > .cz-routine-strip > span',
+  '.cz-database-status > .cz-tool-actions > button',
+  '.cz-report-grid > article > h2',
+  '.cz-report-grid > article:nth-child(2) > p',
+  '.cz-feature-grid > button > strong',
+  '.cz-feature-grid > button',
+  '.cz-settings > h3',
+  '.cz-settings-actions > button',
+  'button[data-crewcheck-fast-logout="true"] > span',
+  '.cz-toolbox > .cz-form-grid > label > span:first-child',
+  '.cz-compare-tabs > button',
+  '.cz-empty-real > button',
+  '.cz-info-duo > div > span:first-of-type',
+  '.cc-next-gate-facts > small',
+  '.cc-next-gate-details dt',
+  'nav.cc-financial-screen-links > button',
+  '.cc-payment-overview > header.cc-financial-screen-head > h2[data-financial-screen-heading]',
+  '.cc-roster-heading > .cc139-head > h1',
+  '.cc-recap-track > article[data-card="total"] dt',
+  '.cv-public > .cv-section > header > div > h2',
+  '.cc-history-card-v14339 > button.primary',
+].join(', ');
+
+const protectedCopy = [
+  '[translate="no" i]', '[data-i18n-skip]', '[contenteditable]', '[data-user-content]',
+  '[data-i18n-key]', 'input', 'textarea', 'select', 'script', 'style', 'code', 'pre',
+  '[lang]:not(html)', '[role="textbox"]',
+].join(', ');
+
+// Some API messages may coincide with ordinary labels or user-entered data.
+// Only recognized status sentences are copy in the database message slot.
+const databaseMessages = new Set([
+  'Banco indisponível. Dados deste dispositivo continuam aqui; sincronização pendente.',
+  'Banco indisponível e sem login. Dados deste dispositivo ficam só aqui.',
+  'Banco principal disponível. Faça login para sincronizar esta conta.',
+  'Login expirado. Histórico local ativo; entre novamente para sincronizar.',
+  'Sincronização em nuvem indisponível. O histórico local continua ativo neste dispositivo.',
+  'Sincronização segura disponível para os módulos internos.',
+  'Banco aguardando configuração.',
+]);
+
 function translateNodeText(value: string, language: CrewLanguage): string {
-  if (language === 'pt') return value;
-  const table = staticUiTranslations[language] || staticUiTranslations.en || {};
-  const trimmed = value.replace(/\s+/g, ' ').trim();
-  if (!trimmed || trimmed.length > 90) return value;
-  const translated = table[trimmed];
-  if (!translated) return value;
-  return value.replace(trimmed, translated);
+  const table = staticUiTranslations[language];
+  const trimmed = value.trim();
+  if (!table || !trimmed || trimmed.length > 90 || !Object.prototype.hasOwnProperty.call(table, trimmed)) return value;
+  return value.replace(trimmed, () => table[trimmed]);
+}
+
+export function subscribeCrewLanguage(refresh: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const change = (event: Event) => {
+    if (event.type === 'storage') {
+      const { key } = event as StorageEvent;
+      if (key != null && key !== 'crewcheck_language') return;
+    }
+    if (event.type !== 'crewcheck:language-change') unsavedLanguage = undefined;
+    refresh();
+  };
+  const events = ['crewcheck:language-change', 'crewcheck:locale-change', 'storage'];
+  for (const name of events) window.addEventListener(name, change);
+  return () => { for (const name of events) window.removeEventListener(name, change); };
 }
 
 export function installGlobalStaticTranslations() {
@@ -403,55 +481,37 @@ export function installGlobalStaticTranslations() {
   const win = window as Window & { __crewcheckStaticTranslatorInstalled?: boolean };
   if (win.__crewcheckStaticTranslatorInstalled) return;
   win.__crewcheckStaticTranslatorInstalled = true;
-  let busy = false;
-  // Every node this translator rewrote keeps its Portuguese source. Switching language (back to
-  // Portuguese included) re-renders from the source, so no label stays in the previous language
-  // when React does not re-render it. A text changed by the app itself becomes the new source.
-  const translated = new Map<Text, { source: string; applied: string }>();
-  const sourceOf = (node: Text) => {
-    const record = translated.get(node);
-    if (record && node.nodeValue === record.applied) return record.source;
-    translated.delete(node);
-    return node.nodeValue || '';
-  };
-  const apply = () => {
-    if (busy) return;
-    busy = true;
+  const sources = new WeakMap<Text, { source: string; applied: string }>();
+  let scheduled = false;
+  function apply() {
+    if (scheduled) return;
+    scheduled = true;
     window.requestAnimationFrame(() => {
-      try {
-        const language = getSavedLanguage();
-        document.documentElement.lang = language === 'pt' ? 'pt-BR' : language;
-        for (const node of [...translated.keys()]) if (!node.isConnected) translated.delete(node);
-        if (language === 'pt') {
-          for (const [node, record] of translated) if (node.nodeValue === record.applied) node.nodeValue = record.source;
-          translated.clear();
-        } else {
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-            acceptNode(node) {
-              const parent = node.parentElement;
-              if (!parent) return NodeFilter.FILTER_REJECT;
-              const tag = parent.tagName.toLowerCase();
-              if (['script', 'style', 'textarea', 'input', 'option'].includes(tag)) return NodeFilter.FILTER_REJECT;
-              if (parent.closest('[data-i18n-skip="true"]')) return NodeFilter.FILTER_REJECT;
-              return NodeFilter.FILTER_ACCEPT;
-            },
-          });
-          const nodes: Text[] = [];
-          while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-          nodes.forEach((node) => {
-            const source = sourceOf(node), next = translateNodeText(source, language);
-            if (next !== node.nodeValue) node.nodeValue = next;
-            if (next !== source) translated.set(node, { source, applied: next }); else translated.delete(node);
-          });
+      scheduled = false;
+      const language = applyDocumentLanguage();
+      for (const label of document.querySelectorAll(staticLabels)) {
+        if (label.closest(protectedCopy)) continue;
+        for (const node of label.childNodes) {
+          if (node.nodeType !== Node.TEXT_NODE) continue;
+          const text = node as Text;
+          const record = sources.get(text);
+          const source = record && text.data === record.applied ? record.source : text.data;
+          if (label.matches('.cz-database-status > header p') && !databaseMessages.has(source.trim())) continue;
+          // The last admin chip may contain the actual database name.
+          if (label.matches('.cz-database-status .cz-routine-strip > span:nth-child(3)') &&
+              !['Banco principal', 'Verifique conexão e migração', 'módulo(s) aguardando migração'].includes(source.trim())) continue;
+          const next = translateNodeText(source, language);
+          if (next !== text.data) text.data = next;
+          if (next === source) sources.delete(text);
+          else sources.set(text, { source, applied: next });
         }
-      } finally { busy = false; }
+      }
     });
-  };
-  const observer = new MutationObserver(() => apply());
-  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  // Both the language menu and the account settings (pt-BR/en-US values) announce a change.
-  window.addEventListener('crewcheck:language-change', apply);
-  window.addEventListener('crewcheck:locale-change', apply);
-  window.addEventListener('storage', apply);
+  }
+  new MutationObserver(apply).observe(document.documentElement, {
+    childList: true, subtree: true, characterData: true,
+    attributeFilter: ['translate', 'data-i18n-skip', 'contenteditable', 'data-user-content', 'data-i18n-key', 'lang', 'role'],
+  });
+  subscribeCrewLanguage(apply);
   apply();
 }
