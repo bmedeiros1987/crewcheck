@@ -1132,6 +1132,10 @@ function saveRoster(roster: CrewRoster, source: string): ComplianceResult {
   } catch {}
   return compliance;
 }
+function rosterIsStored(roster: CrewRoster): boolean {
+  // Reads as the next opening will, whatever saveRoster could not write.
+  try { return JSON.stringify(loadRoster().roster) === JSON.stringify(roster); } catch { return false; }
+}
 
 type PlannedRosterSnapshot = OwnedPlannedRoster;
 
@@ -6516,11 +6520,14 @@ export default function Home() {
       syncPlatformRoster(roster, newCompliance, file.name).catch(() => toast.message('Escala salva neste dispositivo; a sincronização com o banco será tentada novamente.'));
       sessionStorage.setItem('crewcheck_force_view_once', opensComparison ? 'compare' : 'roster');
       setView(opensComparison ? 'compare' : 'roster');
-      toast.success(`${decision.toastText || 'Escala real importada e detalhes liberados.'}${parsed.source === 'server-fallback' ? ' Leitura alternativa concluída.' : ''}`);
+      // Full storage is silent: the file is only done with once the roster is really kept.
+      const kept = rosterIsStored(roster);
+      if (!kept) toast.error('A escala abriu, mas não foi guardada neste aparelho. Libere espaço e importe de novo.');
+      else toast.success(`${decision.toastText || 'Escala real importada e detalhes liberados.'}${parsed.source === 'server-fallback' ? ' Leitura alternativa concluída.' : ''}`);
       if (opensComparison) toast.info(`${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala publicada.`);
       if (!decision.hasFuture) toast.error('A escala importada não possui programação futura após agora.');
       setLocation('/result');
-      return true;
+      return kept;
     } catch (error) {
       if (plannedImport.canCommit()) toast.error(sanitizePdfImportError(error));
     } finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }

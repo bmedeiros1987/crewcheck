@@ -18,7 +18,7 @@ import java.util.function.Supplier;
 /** PDFs shared with the app, each kept until the official CrewCheck page says, with the same id, that it was imported
  * or that it was not. Running the script is not an answer: the page may have changed, and then nothing ran.
  * The page asks about one import at a time, so a second file waits for the first. Each page gets a file once; the next
- * official page gets it again while there is no answer. A file nobody took in ten minutes, or left behind when the
+ * official page gets it again while there is no answer, and a page left behind can no longer take or refuse it. A file nobody took in ten minutes, or left behind when the
  * account changes, is let go here and in the page: whoever uses the phone next must not be asked to import it. */
 final class SharedPdfDelivery {
     interface Listener {
@@ -61,8 +61,13 @@ final class SharedPdfDelivery {
     synchronized boolean pending(){return !waiting.isEmpty();}
 
     void offer(String filename,String base64,Intent source){
-        boolean busy=false,queued=false;
-        for(SharedPdfDelivery screen:SCREENS)if(screen!=this)screen.handOver(base64);
+        boolean busy=false,queued=false,elsewhere=false;
+        for(SharedPdfDelivery screen:SCREENS)if(screen!=this)elsewhere|=screen.handOver(base64);
+        if(elsewhere){
+            // One import is enough. If it fails, that screen says so.
+            if(source!=null)source.setAction(Intent.ACTION_MAIN);
+            listener.problem(IN_PROGRESS);return;
+        }
         if(!SCREENS.contains(this))SCREENS.add(this);
         synchronized(this){
             Share share=null;
@@ -79,15 +84,17 @@ final class SharedPdfDelivery {
         if(queued)listener.problem(QUEUED);
         deliver();
     }
-    /** The same file is now with another screen of the app, so this one stops waiting for it, unless its import is under way. */
-    private void handOver(String base64){
+    /** The same file is now with another screen of the app, so this one stops waiting for it, unless its import is under way: then true. */
+    private boolean handOver(String base64){
         synchronized(this){
+            for(Share share:waiting)if(share.taken&&share.data.equals(base64))return true;
             Share first=waiting.peek();
-            for(Share share:new ArrayList<>(waiting))if(!share.taken&&share.data.equals(base64)){forget(share);waiting.remove(share);}
-            if(waiting.peek()==first)return;
+            for(Share share:new ArrayList<>(waiting))if(share.data.equals(base64)){forget(share);waiting.remove(share);}
+            if(waiting.peek()==first)return false;
             arm();
         }
         main.post(this::deliver);
+        return false;
     }
     synchronized void pageStarted(){
         current++;ready=false;
@@ -129,7 +136,7 @@ final class SharedPdfDelivery {
     }
     private void send(WebView web,Share share,int to,long left){
         try{
-            String about=new JSONObject().put("ok",true).put("filename",share.name).put("sourceFileName",share.name).put("shareId",share.id).toString();
+            String about=new JSONObject().put("ok",true).put("filename",share.name).put("sourceFileName",share.name).put("shareId",share.id).put("document",String.valueOf(to)).toString();
             // concat allocates each result once at its exact size; a builder would hold more copies of a large file.
             String script=(CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.dataBase64=\"").concat(share.data)
                 .concat("\";payload.expiresAt=Date.now()+"+left+";window.__crewcheckPendingNativePdf=payload;"
@@ -148,21 +155,23 @@ final class SharedPdfDelivery {
             if(release(share.id)){listener.problem(TOO_LARGE);main.post(this::deliver);}
         }catch(JSONException|RuntimeException failed){notDelivered(share,to);}
     }
-    /** From the page, on the bridge thread, right before it imports. False when the app no longer holds the file: then it must not. */
-    synchronized boolean take(String received){
-        if(received==null||waiting.isEmpty()||!waiting.peek().id.equals(received.trim()))return false;
+    /** From the page, on the bridge thread, right before it imports. False when the app no longer holds the file, or sent it to a
+     * later page: then it must not. */
+    synchronized boolean take(String received,String document){
+        if(received==null||!fromCurrentPage(document)||waiting.isEmpty()||!waiting.peek().id.equals(received.trim()))return false;
         expireIn(waiting.peek(),3*life);
         return waiting.peek().taken=true;
     }
-    /** From the page, on the bridge thread, once the roster was imported. */
+    /** From the page, on the bridge thread, once the roster was imported and stored. True of any page, also one already left behind. */
     boolean acknowledge(String received){
         if(received==null||!release(received.trim())&&!wasLate(received.trim()))return false;
         main.post(()->{listener.confirmed();deliver();});
         return true;
     }
-    /** From the page: cancelled, unreadable or no longer allowed. The file is let go, without claiming success. */
-    boolean decline(String received){
-        if(received==null||!release(received.trim()))return false;
+    /** From the page: cancelled, unreadable or no longer allowed. The file is let go, without claiming success. The page
+     * left behind cancels its own import; the one after it still has the file. */
+    synchronized boolean decline(String received,String document){
+        if(received==null||!fromCurrentPage(document)||!release(received.trim()))return false;
         main.post(()->{listener.problem(NOT_IMPORTED);deliver();});
         return true;
     }
@@ -178,6 +187,7 @@ final class SharedPdfDelivery {
         }
         if(lost)listener.problem(LOST);
     }
+    private boolean fromCurrentPage(String document){return String.valueOf(current).equals(document);}
     private synchronized boolean wasLate(String id){return late.remove(id);}
     private synchronized void notDelivered(Share share,int to){if(waiting.peek()==share&&sentTo==to)sentTo=NONE;}
     private synchronized boolean release(String share){

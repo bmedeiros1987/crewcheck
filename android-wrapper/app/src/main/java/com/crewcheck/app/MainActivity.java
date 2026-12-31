@@ -1082,13 +1082,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean declineSharedPdf(final String shareId) {
-            return sharedPdf.decline(shareId);
+        public boolean declineSharedPdf(final String shareId, final String document) {
+            return sharedPdf.decline(shareId, document);
         }
 
         @JavascriptInterface
-        public boolean takeSharedPdf(final String shareId) {
-            return sharedPdf.take(shareId);
+        public boolean takeSharedPdf(final String shareId, final String document) {
+            return sharedPdf.take(shareId, document);
         }
 
         @JavascriptInterface

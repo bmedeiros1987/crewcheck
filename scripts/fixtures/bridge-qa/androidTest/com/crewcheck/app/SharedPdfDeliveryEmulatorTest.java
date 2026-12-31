@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class SharedPdfDeliveryEmulatorTest {
     private static final String OFFICIAL="https://crewcheck.online/",OTHER="https://example.com/";
     /** Takes a file as the CrewCheck page does: the event, or the one already waiting; each id once. Confirms only when told to. */
-    private static final String PAGE="<script>window.taken=[];function take(p){if(!p||taken.indexOf(p.shareId)>=0)return;taken.push(p.shareId);"
+    private static final String PAGE="<script>window.taken=[];window.at='';function take(p){if(!p||taken.indexOf(p.shareId)>=0)return;taken.push(p.shareId);at=p.document;"
         +"AndroidCrewCheckNative.took(p.shareId,String(p.dataBase64.length));}"
         +"addEventListener('crewcheck:native-pdf',function(e){take(e.detail);});take(window.__crewcheckPendingNativePdf);"
         +"function confirmLast(){return AndroidCrewCheckNative.acknowledgeSharedPdf(taken[taken.length-1]);}</script>";
@@ -40,9 +40,9 @@ public class SharedPdfDeliveryEmulatorTest {
     public final class Bridge {
         @JavascriptInterface public void took(String id,String size){taken.add(id+":"+size);}
         @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.acknowledge(id);}
-        @JavascriptInterface public boolean takeSharedPdf(String id){return delivery.take(id);}
+        @JavascriptInterface public boolean takeSharedPdf(String id,String page){return delivery.take(id,page);}
         @JavascriptInterface public void discardSharedPdfs(){delivery.discard();}
-        @JavascriptInterface public boolean declineSharedPdf(String id){return delivery.decline(id);}
+        @JavascriptInterface public boolean declineSharedPdf(String id,String page){return delivery.decline(id,page);}
     }
     @Before public void setup(){
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().startsWith("com.crewcheck.app.bridgeqa"));
@@ -96,14 +96,14 @@ public class SharedPdfDeliveryEmulatorTest {
     /** Cancelled or unreadable: let go without claiming success, and not sent again. A late answer does not touch a newer file. */
     @Test public void aFileThatWasNotImportedIsNeverReportedAsReceived() throws Exception {
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
-        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0])"));settle();
+        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0],at)"));settle();
         assertEquals("["+SharedPdfDelivery.NOT_IMPORTED+"]",said.toString());assertFalse(delivery.pending());
         load(OFFICIAL);settle();assertEquals(1,taken.size());
         assertEquals("a recreated screen finds nothing to read",Intent.ACTION_MAIN,source.getAction());
         main(()->{offer("primeira.pdf",file(10));offer("segunda.pdf",file(20));});
         waitForTaken(2);settle();
         assertEquals("the second file waits for the first",2,taken.size());assertTrue(taken.get(1),taken.get(1).endsWith(":10"));
-        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[1])"));waitForTaken(3);
+        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[1],at)"));waitForTaken(3);
         assertTrue(taken.get(2),taken.get(2).endsWith(":20"));
         assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
@@ -135,7 +135,7 @@ public class SharedPdfDeliveryEmulatorTest {
     @Test public void aFileBeingImportedDoesNotExpire() throws Exception {
         main(()->web.destroy());start(1000,2500);
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0])"));
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
         SystemClock.sleep(3500);
         assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
         load(OFFICIAL);waitForTaken(2);
@@ -163,23 +163,52 @@ public class SharedPdfDeliveryEmulatorTest {
     /** A share usually opens another screen: the first one lets the same file go, without a late "not imported". */
     @Test public void theSameFileOnAnotherScreenIsNotWaitedForTwice() throws Exception {
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
-        String[] id={taken.get(0).split(":")[0]};SharedPdfDelivery first=delivery;List<String> other=new CopyOnWriteArrayList<>();
+        String[] id={taken.get(0).split(":")[0]},page={js("at").replace("\"","")};SharedPdfDelivery first=delivery;List<String> other=new CopyOnWriteArrayList<>();
         main(()->{
             SharedPdfDelivery second=new SharedPdfDelivery(()->null,600_000,new SharedPdfDelivery.Listener(){
                 @Override public void confirmed(){other.add("confirmed");}
                 @Override public void problem(String message){other.add(message);}
             });
             second.offer("escala.pdf",file(10),null);
-            assertFalse(first.pending());assertFalse("the first page may no longer import it",first.take(id[0]));assertTrue(second.pending());
+            assertFalse(first.pending());assertFalse("the first page may no longer import it",first.take(id[0],page[0]));assertTrue(second.pending());
             second.abandon(null);
         });
         settle();assertTrue(said.toString(),said.isEmpty());assertEquals("["+SharedPdfDelivery.LOST+"]",other.toString());
+    }
+    /** The first screen is importing it: the second says so and starts nothing, and a refusal of the first leaves nothing behind. */
+    @Test public void aFileBeingImportedOnAnotherScreenIsNotStartedAgain() throws Exception {
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        Intent again=new Intent(Intent.ACTION_SEND);List<String> other=new CopyOnWriteArrayList<>();
+        main(()->{
+            SharedPdfDelivery second=new SharedPdfDelivery(()->null,600_000,new SharedPdfDelivery.Listener(){
+                @Override public void confirmed(){other.add("confirmed");}
+                @Override public void problem(String message){other.add(message);}
+            });
+            second.offer("escala.pdf",file(10),again);assertFalse(second.pending());assertTrue(delivery.pending());second.abandon(null);
+        });
+        assertEquals("["+SharedPdfDelivery.IN_PROGRESS+"]",other.toString());assertEquals(Intent.ACTION_MAIN,again.getAction());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[confirmed]",said.toString());assertEquals(1,taken.size());
+    }
+    /** An answer still on its way from the page before: it can no longer take or refuse the file, but a finished import counts. */
+    @Test public void thePageLeftBehindCannotRefuseTheFileOfTheNext() throws Exception {
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        String id=taken.get(0).split(":")[0],before=js("at").replace("\"","");
+        assertTrue(delivery.take(id,before));
+        load(OFFICIAL);waitForTaken(2);
+        assertEquals("the same file, with the same id",1,taken.stream().distinct().count());
+        assertFalse(delivery.take(id,before));assertFalse(delivery.decline(id,before));assertFalse(delivery.decline(id,null));settle();
+        assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        assertTrue(delivery.acknowledge(id));settle();
+        assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
     }
     /** The review was left open past the limit and then confirmed: the last word is that it was imported. */
     @Test public void aLateImportStillCorrectsTheMessage() throws Exception {
         main(()->web.destroy());start(600_000,700);
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0])"));SystemClock.sleep(3000);
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));SystemClock.sleep(3000);
         assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("["+SharedPdfDelivery.LOST+", confirmed]",said.toString());assertEquals("false",js("confirmLast()"));
@@ -191,7 +220,7 @@ public class SharedPdfDeliveryEmulatorTest {
         main(()->offer("escala.pdf",file(5000)));waitForTaken(2);
         assertEquals(1,taken.stream().distinct().count());
         assertEquals(Intent.ACTION_MAIN,first.getAction());assertEquals(Intent.ACTION_SEND,source.getAction());
-        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0])"));
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
         main(()->offer("escala.pdf",file(5000)));settle();
         assertEquals("["+SharedPdfDelivery.IN_PROGRESS+"]",said.toString());assertEquals(2,taken.size());
         assertEquals("true",js("confirmLast()"));settle();
