@@ -217,13 +217,21 @@ public class SharedPdfDeliveryEmulatorTest {
         load(OFFICIAL);stored(ANA,"synthetic");main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);said.clear();
         stored("'{\"id\":\"other\"}'","synthetic");load(OFFICIAL);settle();
         assertEquals(1,taken.size());assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
-        // The first was answered, and only then the account changed: the second is asked about.
-        stored(ANA,"synthetic");main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(2);
+        // The first was answered, and only then the account changed: the second was Ana's too.
+        said.clear();stored(ANA,"synthetic");load(OFFICIAL);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(2);
         String id=taken.get(1).split(":")[0],page=js("at").replace("\"","");stored("'{\"id\":\"other\"}'","synthetic");
         finished=new CountDownLatch(1);
         main(()->{String receipt=delivery.take(id,page,"Ana");web.loadUrl(OFFICIAL);delivery.pageStarted();assertTrue(delivery.acknowledge(id,receipt));});
-        assertTrue(finished.await(60,TimeUnit.SECONDS));waitForTaken(3);
-        assertEquals("\"\"",owner());main(()->delivery.abandon());stored("'null'",null);
+        assertTrue(finished.await(60,TimeUnit.SECONDS));settle();
+        assertEquals(2,taken.size());assertFalse(delivery.pending());assertTrue(said.toString(),said.contains(SharedPdfDelivery.LOST));stored("'null'",null);
+    }
+    /** The app fell over while the file waited, and nothing was saved: opened again, it says so, once. */
+    @Test public void aFileLostWithTheAppIsSaidToBeLost() throws Exception {
+        load(OFFICIAL);main(()->offer("queda.pdf",file(10)));waitForTaken(1);main(()->delivery.pause());said.clear();
+        assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("[]",remaining(SharedPdfDelivery.LOST));said.clear();
+        assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("[]",remaining());
+        main(()->offer("queda.pdf",file(10)));waitForTaken(2);assertEquals("true",js("confirmLast()"));settle();said.clear();
+        assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("answered: nothing to say","[]",remaining());
     }
     /** Answered after Android asked what to keep, and then the whole app was closed: only the phone remembers. */
     @Test public void anAnswerSurvivesTheEndOfTheApp() throws Exception {

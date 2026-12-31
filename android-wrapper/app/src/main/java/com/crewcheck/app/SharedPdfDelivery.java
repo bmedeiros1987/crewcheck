@@ -35,6 +35,7 @@ final class SharedPdfDelivery {
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
     static final String QUEUED="Outro PDF ainda está à espera. Este vem em seguida.";
+    private static final String OPEN="open:";
     static final String ELSEWHERE="Outra importação está aberta em outra tela do CrewCheck. Conclua ou cancele, e este PDF vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final String FILES="shared_pdf_waiting",UNTIL="shared_pdf_waiting_until",OWNERS="shared_pdf_owners";
@@ -104,7 +105,8 @@ final class SharedPdfDelivery {
                 restoredOwner=owners==null||owners.size()!=files.size()?"":owners.get(files.indexOf(waited));
             }else lost=true;
         }
-        if(!again)opened.setAction(Intent.ACTION_MAIN);
+        // The app fell over while the file waited, and nothing was saved: only the phone remembers.
+        if(!again){lost|=wasOpen(file)&&saved==null;opened.setAction(Intent.ACTION_MAIN);}
         if(lost)listener.problem(LOST);
     }
     /** What an intent shares, the same after Android stores and restores it; empty for nothing or a picked file. */
@@ -235,8 +237,11 @@ final class SharedPdfDelivery {
         Share share=held(received);
         if(share==null||!fromCurrentPage(document))return REFUSED;
         String now=account==null?"":account.trim();
-        if(share.fresh&&share.born==current&&signedIn&&share.owner.isEmpty())share.owner=now;
-        share.fresh=false;
+        // Also those behind it: their turn may come on a later page, with someone else.
+        for(Share each:waiting){
+            if(each.fresh&&each.born==current&&signedIn&&each.owner.isEmpty())each.owner=now;
+            each.fresh=false;
+        }
         if(share.owner.isEmpty()||share.owner.equals(now))return share.owner;
         loseAll();return REFUSED;
     }
@@ -335,7 +340,15 @@ final class SharedPdfDelivery {
         SharedPreferences.Editor edit=kept.edit();long now=System.currentTimeMillis();
         for(java.util.Map.Entry<String,?> old:kept.getAll().entrySet())if(!recent(old.getValue(),now))edit.remove(old.getKey());
         if(over)edit.putLong(hash(key),now);else edit.remove(hash(key));
+        String file=file(share.source);
+        if(!file.isEmpty()){if(over)edit.remove(OPEN+hash(file));else edit.putLong(OPEN+hash(file),now);}
         edit.apply();
+    }
+    /** Once: the notice is given and the mark is gone. */
+    private boolean wasOpen(String file){
+        SharedPreferences kept=kept();String mark=OPEN+hash(file);
+        if(kept==null||!recent(kept.getAll().get(mark),System.currentTimeMillis()))return false;
+        kept.edit().remove(mark).apply();return true;
     }
     private boolean settled(String key){
         SharedPreferences kept=kept();

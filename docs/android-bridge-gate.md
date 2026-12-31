@@ -51,6 +51,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
 
   Se o Android fechar o app e reabrir a tela, só o PDF que a abriu e ainda estava à espera é lido de novo; um já
   respondido, descartado ou vencido não é oferecido a quem abrir, e o que não puder ser lido é avisado como perdido.
+  Para isso o aparelho guarda por até 40 minutos só um código e a hora, nunca o nome nem o conteúdo do arquivo; se o app
+  cair com um PDF à espera, a próxima abertura avisa que ele se perdeu.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os
   aplicativos já instalados seguem o contrato antigo, e uma cópia antiga do site em cache solta o arquivo sem que o app

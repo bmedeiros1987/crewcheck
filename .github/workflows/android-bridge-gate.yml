@@ -75,7 +75,7 @@ jobs:
           timeout 600 adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
           cat "$RUNNER_TEMP/bridge-gate.txt"
           timeout 20 adb logcat -d -s BridgeParity:I BridgeRace:I SharedPdf:I
-          grep -q '^OK (41 tests)' "$RUNNER_TEMP/bridge-gate.txt"
+          grep -q '^OK (42 tests)' "$RUNNER_TEMP/bridge-gate.txt"
       - name: Diagnostics
         if: failure()
         run: |
