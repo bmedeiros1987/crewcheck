@@ -173,6 +173,8 @@ try {
   const noUser = expectDialog('nouser-A', 'Recipient A old', true);
   await card('nouser-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await noUser; await empty();
   assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
+  await page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_token' })); });
+  assert.equal(await page.evaluate(() => window.toasts.at(-1).type), 'dismiss', 'sign-out in another tab removes contact names without a stored user');
   posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
   await card('already-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await empty(); assert.equal(posts.length, 2, 'already closed preflight cannot close a different alert');

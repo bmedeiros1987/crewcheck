@@ -75,7 +75,7 @@ function warnUnconfirmedNotice(message: string) {
   const owner = signedInOwner();
   const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'storage'];
   const leave = (event: Event) => {
-    if (event.type === 'storage' && owner === signedInOwner()) return;
+    if (event.type === 'storage' && getToken() && owner === signedInOwner()) return;
     toast.dismiss(id);
     for (const name of events) window.removeEventListener(name, leave);
   };
