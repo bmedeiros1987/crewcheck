@@ -103,6 +103,10 @@ try {
     assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); const plan = page.locator('.cc-amil-filter-grid select').first(); await plan.selectOption('S450'); await page.waitForTimeout(300); assert.ok(state.plans.length && state.plans.every(query => query.includes('S450')), 'the plan the person chose is searched'); await city.focus(); await city.blur(); assert.deepEqual(await amil(), kept);
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === 'City of A');
     assert.equal(await plan.inputValue(), 'S450', 'a choice made meanwhile is not lost'); assert.deepEqual(await amil(), { ...kept, 'crewcheck:amil:v2:synthetic-a:plan': 'S450' });
+    // Searching with the plan on screen is a choice too: later filters search again.
+    state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open(); await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); const region = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first();
+    await page.getByRole('button', { name: /^Pesquisar/ }).first().click(); await page.waitForTimeout(300); const asked = state.plans.length; assert.ok(asked); await region.selectOption('RJ'); await page.waitForTimeout(300); assert.ok(state.plans.length > asked);
+    await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); }); // forgets that region
     // Leaving the screen before the answer keeps the choice; a region set meanwhile is never mixed with the saved one.
     state.offline = true; await page.goto(origin + '/app'); await open();
     const uf = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first(); await uf.selectOption('SP'); await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' });

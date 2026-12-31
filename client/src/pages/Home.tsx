@@ -5469,7 +5469,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const [regionRevision, setRegionRevision] = useState(0);
   const saveRegion = (state: string, city: string) => { amilRegion.current.edited = true; saveAmil('crewcheck:amil-state', state); saveAmil('crewcheck:amil-city', city); };
   // The plan on screen is not the person's yet: no automatic search shows its hospitals as covered.
-  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token));
+  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token) && !['visitor', 'guest'].includes(getStoredUser()?.role || '')); // the server never confirms visitors
   useEffect(() => whenAccountConfirmed(accountKnown, account.isCurrent, () => {
     planPending.current = false;
     const region = amilRegion.current;
@@ -5524,6 +5524,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     }
   }
   async function search() {
+    planPending.current = false; // asked by the person, with the plan on screen
     if (!location || (locationMode === 'current' && !coordinates)) return;
     const request = ++searchRequest.current, latest = () => request === searchRequest.current && account.isCurrent();
     if (!latest()) return;
@@ -5592,8 +5593,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
 
   // Gym searches are explicit: changing a filter never starts another request.
   useEffect(() => {
-    if (category === 'hospital' && planPending.current) setAmilMessage('Confirmando sua conta para usar o plano salvo. Se preferir, escolha o plano e toque em Pesquisar.');
-    else if (category !== 'gym') void search();
+    if (category === 'hospital' && planPending.current) {
+      searchRequest.current++; setLoading(false); setPlaces([]);
+      setAmilMessage('Confirmando sua conta para usar o plano salvo. Se preferir, escolha o plano e toque em Pesquisar.');
+    } else if (category !== 'gym') void search();
   }, [location, category, plan, amilPlan, amilCare, amilState, category === 'hospital' ? regionRevision : 0]);
 
   // Current location is requested by the explicit location button, not mounting.
