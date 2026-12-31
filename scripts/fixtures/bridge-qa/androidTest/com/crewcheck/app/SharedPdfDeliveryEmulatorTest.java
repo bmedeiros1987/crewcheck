@@ -41,6 +41,7 @@ public class SharedPdfDeliveryEmulatorTest {
         @JavascriptInterface public void took(String id,String size){taken.add(id+":"+size);}
         @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.acknowledge(id);}
         @JavascriptInterface public boolean takeSharedPdf(String id,String page){return delivery.take(id,page);}
+        @JavascriptInterface public boolean returnSharedPdf(String id,String page){return delivery.giveBack(id,page);}
         @JavascriptInterface public void discardSharedPdfs(){delivery.discard();}
         @JavascriptInterface public boolean declineSharedPdf(String id,String page){return delivery.decline(id,page);}
     }
@@ -190,6 +191,22 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("["+SharedPdfDelivery.IN_PROGRESS+"]",other.toString());assertEquals(Intent.ACTION_MAIN,again.getAction());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[confirmed]",said.toString());assertEquals(1,taken.size());
+    }
+    /** The session ended during the import: the same page gets the file again, with a new wait, past the page's first limit too. */
+    @Test public void aFileGivenBackIsSentAgain() throws Exception {
+        main(()->web.destroy());start(600_000,7000);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
+        assertEquals("not taken yet","false",js("AndroidCrewCheckNative.returnSharedPdf(taken[0],at)"));
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0],at)"));
+        SystemClock.sleep(4000);
+        assertFalse(delivery.giveBack(taken.get(0).split(":")[0],"another page"));
+        js("(delete window.__crewcheckPendingNativePdf,taken.length=0)");
+        assertTrue(delivery.giveBack(taken.get(0).split(":")[0],js("at").replace("\"","")));waitForTaken(2);
+        SystemClock.sleep(3500);
+        assertEquals("the first limit does not drop the second copy","\"object\"",js("typeof __crewcheckPendingNativePdf"));
+        assertTrue(said.toString(),said.isEmpty());assertEquals(1,taken.stream().distinct().count());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[confirmed]",said.toString());
     }
     /** An answer still on its way from the page before: it can no longer take or refuse the file, but a finished import counts. */
     @Test public void thePageLeftBehindCannotRefuseTheFileOfTheNext() throws Exception {

@@ -141,9 +141,9 @@ final class SharedPdfDelivery {
             String script=(CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.dataBase64=\"").concat(share.data)
                 .concat("\";payload.expiresAt=Date.now()+"+left+";window.__crewcheckPendingNativePdf=payload;"
                     // These stay after the answer, so they hold the id and never the file.
-                    +"var id=payload.shareId;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===id)delete window.__crewcheckPendingNativePdf;}"
+                    +"var id=payload.shareId,until=payload.expiresAt;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===id)delete window.__crewcheckPendingNativePdf;}"
                     +"function who(){try{var u=JSON.parse(localStorage.getItem('crewcheck_auth_user'))||{};return [u.id,u.email].map(function(v){return String(v||'').toLowerCase();});}catch(e){return ['',''];}}"
-                    +"var owner=who();setTimeout(drop,"+left+");"
+                    +"var owner=who();setTimeout(function(){var p=window.__crewcheckPendingNativePdf;if(p&&p.expiresAt===until)drop();},"+left+");"
                     // Signing in, or again as the same person, keeps the file. Signing out or another account drops it, also
                     // when it happened on another screen of the app, which this one only learns from storage.
                     +"function changed(){var now=who();if(!(owner[0]||owner[1])||owner[0]&&now[0]===owner[0]||owner[1]&&now[1]===owner[1]){owner=now;return;}"
@@ -173,6 +173,12 @@ final class SharedPdfDelivery {
     synchronized boolean decline(String received,String document){
         if(received==null||!fromCurrentPage(document)||!release(received.trim()))return false;
         main.post(()->{listener.problem(NOT_IMPORTED);deliver();});
+        return true;
+    }
+    /** From the page: its session ended during the import. Sent again, to wait for the same person to sign in. */
+    synchronized boolean giveBack(String received,String document){
+        if(received==null||!fromCurrentPage(document)||waiting.isEmpty()||!waiting.peek().id.equals(received.trim())||!waiting.peek().taken)return false;
+        arm();main.post(this::deliver);
         return true;
     }
     /** From the page, on sign-out or another account. */

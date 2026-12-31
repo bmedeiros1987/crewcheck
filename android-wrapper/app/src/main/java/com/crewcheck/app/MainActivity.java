@@ -1092,6 +1092,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean returnSharedPdf(final String shareId, final String document) {
+            return sharedPdf.giveBack(shareId, document);
+        }
+
+        @JavascriptInterface
         public void discardSharedPdfs() {
             sharedPdf.discard();
         }

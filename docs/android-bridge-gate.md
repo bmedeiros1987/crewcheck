@@ -39,8 +39,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   sem espaço conta como não importado. Importação cancelada ou com erro solta o arquivo e o app diz
   que não importou. Até lá o app guarda o arquivo. Cada página recebe o arquivo uma vez; se a
   página mudar ou recarregar antes da confirmação, a próxima página oficial recebe de novo, com o mesmo identificador, e a
-  página anterior não pode mais pegar nem recusar o arquivo. Se a sessão vencer no meio da importação, o arquivo espera a
-  mesma pessoa entrar de novo.
+  página anterior não pode mais pegar nem recusar o arquivo. Se a sessão vencer no meio da importação, o app entrega de
+  novo e o arquivo espera a mesma pessoa entrar.
   Um segundo PDF espera a resposta do primeiro; o mesmo PDF compartilhado de novo não vira outra importação. Se a
   página não começar a importar em 10 minutos, não terminar em 30, ou se a pessoa sair ou trocar de conta, o arquivo é descartado com aviso.
   Limite aceito: quem compartilha sem entrar e passa o aparelho em menos de 10 minutos ainda depende da revisão da escala. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
