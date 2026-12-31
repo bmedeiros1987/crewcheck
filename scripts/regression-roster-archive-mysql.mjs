@@ -416,7 +416,11 @@ try {
       await holderAccount.commit();
     } finally { clearTimeout(timer); observeCredentialLock=null; }
     const stale=await pending;
-    assert.deepEqual([stale.status,stale.body.code,stale.body.token],[401,'password_mismatch',undefined]);
+    // The replacement intentionally has must_change_password=1. The
+    // established login contract classifies a wrong password for that state
+    // as account_state, not password_mismatch; either way it must not issue
+    // a session or change the replacement's last-login state.
+    assert.deepEqual([stale.status,stale.body.code,stale.body.token],[401,'account_state',undefined]);
     const [[updated]]=await admin.query('SELECT last_login_at FROM crewcheck_platform_accounts WHERE email=?',[eEmail]);
     assert.equal(updated.last_login_at,null,'old password cannot update replacement');
     const activeLogin=await login(eEmail,newPassword);
@@ -436,6 +440,9 @@ try {
     assert.deepEqual([controlView.status,controlView.body.user.id,controlView.body.user.mustChangePassword,controlView.body.user.rank],
       [200,control.body.user.id,false,'Chefe de cabine']);
     console.log('PASS me snapshot: old consistent read during uncommitted replacement, fresh view after commit, old token denied and independent account unchanged.');
+    const wrongControl=await login(fEmail,oldPassword);
+    assert.deepEqual([wrongControl.status,wrongControl.body.code,wrongControl.body.token],[401,'password_mismatch',undefined],
+      'normal credential wrong password remains distinguishable and issues no token');
     assert.equal((await login(fEmail,newPassword)).body.user.id,control.body.user.id,'independent account untouched');
   } finally { await holderAccount.rollback(); await holderAccount.end(); }
   const [[stillIssued]]=await admin.query('SELECT used_at,invalidated_at FROM crewcheck_platform_auth_artifacts WHERE email=?',[eEmail]);
