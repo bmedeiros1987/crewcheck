@@ -49,7 +49,8 @@ const modules = {
 };
 window.dispatchEvent = () => true;
 vm.runInNewContext(code,{ window, exports:api, Date:Clock, CustomEvent:class {}, require:name => modules[name] });
-const schedule=async()=>{ calls.length=0;return api.scheduleLifeRemindersForToday(); };
+let confirmed=true;
+const schedule=async()=>{ calls.length=0;const plan=await api.scheduleLifeRemindersForToday();confirmed=plan.confirmed;return plan.count; };
 const water='hydration:2026-12-22:daily';
 const other='hydration:2026-12-22:evening';
 const at=clock+7200000;
@@ -81,7 +82,7 @@ for (const phase of ['arm_pending','cancel_pending','failed','cancelled']) {
   records[water].phase=phase;
   fault='';assert.equal(await schedule(),3,phase+' does not block the slot');assert.deepEqual(revisions(),[2]);
   for (const status of ['uncertain','partial','revision_conflict','failed']) {
-    fault=status; assert.equal(await schedule(),0); assert.deepEqual(revisions(),[2]);
+    fault=status; assert.equal(await schedule(),0); assert.deepEqual(revisions(),[2]); assert.equal(confirmed,!['uncertain','partial'].includes(status));
   }
 }
 records[water].phase='armed';fault='';
@@ -99,11 +100,11 @@ fault='';calls.length=0;for (const id of Object.keys(records)) delete records[id
 const update=bridge.updateLifeReminder;
 bridge.updateLifeReminder=raw=>{const r=JSON.parse(raw),reply=update(raw);records[r.id]={revision:r.revision,phase:r.op==='cancel'?'cancelled':'armed',at:r.at??at};return reply;};
 const [armed,off]=await Promise.all([api.scheduleLifeRemindersForToday(),api.cancelDailyLifeReminders()]);
-assert.equal(armed,3);assert.equal(off,true);assert.ok(Object.values(records).every(r=>r.phase==='cancelled'));
+assert.equal(armed.count,3);assert.equal(off,true);assert.ok(Object.values(records).every(r=>r.phase==='cancelled'));
 bridge.updateLifeReminder=update;
 // The account changes while Android answers: nothing is armed, cancelled or marked for the next one.
 records[water].phase='armed';calls.length=0;marked=undefined;onState=()=>{owner='B';};
-assert.equal(await api.scheduleLifeRemindersForToday(),0);owner='A';
+assert.equal((await api.scheduleLifeRemindersForToday()).count,0);owner='A';
 assert.equal(await api.cancelDailyLifeReminders(),false);
 assert.equal(calls.length,0);assert.equal(marked,undefined);onState=()=>{};owner='A';
 fault='';clock=Date.parse('2026-12-23T00:03:00+14:00');
@@ -116,7 +117,7 @@ await schedule();assert.ok(calls.some(r=>r.id==='hydration:2026-12-23:daily'));
 bridge.updateLifeReminder=()=>JSON.stringify({ok:true,status:'accepted',deliveryConfirmed:true});
 assert.equal(await schedule(),0);
 bridge.lifeReminderState=()=>{throw Error('timeout');};
-assert.equal(await schedule(),0);
+assert.equal(await schedule(),0);assert.equal(confirmed,false,'earlier alarms may still be armed');
 assert.equal(legacy,0);
 connected=false;
 assert.ok(await schedule()>0 && legacy>0,'unchanged legacy path only without the port');

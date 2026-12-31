@@ -41,7 +41,7 @@ update('client/src/lib/lifeConcierge.ts', (source) => {
 }`);
 
   if (!next.includes('function isLifeQuietTime(')) {
-    const anchor = 'export function scheduleLifeRemindersForToday(): Promise<number> {';
+    const anchor = 'export function scheduleLifeRemindersForToday(): Promise<LifeReminderPlan> {';
     if (!next.includes(anchor)) throw new Error('[v14313-hardening] Agenda de lembretes não encontrada.');
     const helper = `function minutesOfDay(value: string): number {
   const [hour, minute] = String(value || '').split(':').map(Number);

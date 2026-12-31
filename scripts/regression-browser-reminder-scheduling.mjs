@@ -32,7 +32,7 @@ function setup({ permission = 'granted', supported = true, throws = false, nativ
   Notification.permission = permission;
   const window = { setTimeout(callback, delay) { if (throws) throw new Error('timer unavailable'); timers.push({ callback, delay }); return timers.length; }, ...(native ? { CrewCheckNative: native } : {}) };
   if (supported) window.Notification = Notification;
-  const context = vm.createContext({ lifeSession: {isCurrent:()=>sessionCurrent}, window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => 1, toast: { warning: message => messages.push({ kind: 'warning', message }), info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
+  const context = vm.createContext({ lifeSession: {isCurrent:()=>sessionCurrent}, window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => ({ count: 1, confirmed: true }), toast: { warning: message => messages.push({ kind: 'warning', message }), info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
   vm.runInContext(runtime + '\n' + feedback, context);
   return { context, timers, notifications, messages, schedule: epoch => context.scheduleNotification('Reminder', 'Body', epoch) };
 }
@@ -59,13 +59,14 @@ for (const result of [true, false]) {
   });
 }
 await check('browser feedback explains tab lifetime without success toast', async () => { const s = setup(); await s.context.scheduleReminders(); assert.equal(s.messages[0].kind, 'info'); assert.match(s.messages[0].message, /nesta aba/); assert.match(s.messages[0].message, /não são um alarme em segundo plano/); assert.match(s.messages[0].message, /fechar ou recarregar/); });
-await check('zero scheduled is not reported as unnecessary', async () => { const s = setup(); s.context.scheduleLifeRemindersForToday = () => 0; await s.context.scheduleReminders(); assert.match(s.messages[0].message, /Nenhum lembrete foi programado/); assert.doesNotMatch(s.messages[0].message, /foi necessário/); });
-await check('missing permission feedback explains browser settings', async () => { const s = setup({ permission: 'default' }); s.context.scheduleLifeRemindersForToday = () => 0; await s.context.scheduleReminders(); assert.match(s.messages[0].message, /permitidas nas configurações do navegador/); });
-await check('disabled reminder feedback', async () => { const s = setup(); s.context.preferences.remindersEnabled = false; s.context.scheduleLifeRemindersForToday = () => 0; await s.context.scheduleReminders(); assert.match(s.messages[0].message, /Ative os lembretes/); });
+await check('zero scheduled is not reported as unnecessary', async () => { const s = setup(); s.context.scheduleLifeRemindersForToday = () => ({ count: 0, confirmed: true }); await s.context.scheduleReminders(); assert.match(s.messages[0].message, /Nenhum lembrete foi programado/); assert.doesNotMatch(s.messages[0].message, /foi necessário/); });
+await check('missing permission feedback explains browser settings', async () => { const s = setup({ permission: 'default' }); s.context.scheduleLifeRemindersForToday = () => ({ count: 0, confirmed: true }); await s.context.scheduleReminders(); assert.match(s.messages[0].message, /permitidas nas configurações do navegador/); });
+await check('disabled reminder feedback', async () => { const s = setup(); s.context.preferences.remindersEnabled = false; s.context.scheduleLifeRemindersForToday = () => ({ count: 0, confirmed: true }); await s.context.scheduleReminders(); assert.match(s.messages[0].message, /Ative os lembretes/); });
 await check('native feedback retained', async () => { const s = setup({ native: { scheduleNotification() { return true; } } }); await s.context.scheduleReminders(); assert.equal(s.messages[0].kind, 'success'); assert.doesNotMatch(s.messages[0].message, /nesta aba/); });
 
 await check('stale account never schedules or reports reminder success',async () => {const s=setup({sessionCurrent:false});s.context.scheduleLifeRemindersForToday=()=>{throw Error('stale scheduler invoked')};await s.context.scheduleReminders();assert.equal(s.timers.length,0);assert.equal(s.messages.length,0);});
 
+await check('unconfirmed scheduling never claims that none exist', async () => { const s = setup({ native: { scheduleNotification() { return true; } } }); s.context.scheduleLifeRemindersForToday = () => ({ count: 0, confirmed: false }); await s.context.scheduleReminders(); assert.equal(s.messages[0].kind, 'warning'); assert.match(s.messages[0].message, /podem chegar/); });
 // Switching reminders off must cancel what was already scheduled, and never claim it when it is not confirmed.
 for (const { name, before, after, cancelled, olderJobs, cancels, kind } of [
   { name: 'off cancels and confirms', before: true, after: false, cancelled: true, olderJobs: false, cancels: 1, kind: 'success' },

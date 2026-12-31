@@ -183,8 +183,12 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
 
   async function scheduleReminders() {
     if (!lifeSession.isCurrent()) return;
-    const count = await scheduleLifeRemindersForToday();
+    const { count, confirmed } = await scheduleLifeRemindersForToday();
     if (!lifeSession.isCurrent()) return;
+    if (!confirmed) {
+      toast.warning('O Android não confirmou todos os lembretes de hoje. Alguns podem chegar. Programe de novo ou desative para cancelar.');
+      return;
+    }
     const native = (window as any).CrewCheckNative || (window as any).AndroidCrewCheckNative;
     if (typeof native?.scheduleNotification === 'function') {
       if (count) toast.success(`${count} lembrete${count > 1 ? 's' : ''} discreto${count > 1 ? 's' : ''} programado${count > 1 ? 's' : ''} para hoje.`);

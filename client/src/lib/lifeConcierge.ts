@@ -657,6 +657,8 @@ async function nativeLifeReminders(session: ReturnType<typeof captureAuthSession
     if (!Number.isSafeInteger(revision) || !session.isCurrent()) return false;
     const payload = item ? { op: 'replace', at: item.time.getTime(), title: item.title, body: item.body } : { op: 'cancel' };
     const reply = await host!('update', JSON.stringify({ schemaVersion: 1, context: state.context, id, revision, ...payload }));
+    // The reply is lost or Android could not settle it: an alarm may or may not remain.
+    if (item && (!reply?.status || ['uncertain', 'partial'].includes(reply.status))) throw new Error('Life reminder unconfirmed');
     return reply?.schemaVersion === 1 && reply.module === 'life' && reply.id === id && reply.revision === revision &&
       reply.deliveryConfirmed === false && reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled');
   }
@@ -700,20 +702,25 @@ export function cancelDailyLifeReminders(): Promise<boolean> {
   });
 }
 
-export function scheduleLifeRemindersForToday(): Promise<number> {
-  if (typeof window === 'undefined') return Promise.resolve(0);
+/** `confirmed: false` means Android may hold reminders beyond `count`, so never report that none exist. */
+export type LifeReminderPlan = { count: number; confirmed: boolean };
+
+export function scheduleLifeRemindersForToday(): Promise<LifeReminderPlan> {
+  if (typeof window === 'undefined') return Promise.resolve({ count: 0, confirmed: true });
   const session = captureAuthSession();
   return inReminderOrder(() => scheduleDailyReminders(session));
 }
 
-async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSession>): Promise<number> {
-  if (!session.isCurrent()) return 0;
+async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSession>): Promise<LifeReminderPlan> {
+  const none = { count: 0, confirmed: true };
+  if (!session.isCurrent()) return none;
   const preferences = getLifeAdaptivePreferences();
-  if (!preferences.remindersEnabled) return 0;
+  if (!preferences.remindersEnabled) return none;
   const runtime = (window as any).CrewCheckPremium;
   let life: Awaited<ReturnType<typeof nativeLifeReminders>>;
-  try { life = await nativeLifeReminders(session); } catch { return 0; }
-  if (!life && !runtime?.scheduleNotification) return 0;
+  try { life = await nativeLifeReminders(session); }
+  catch { return { count: 0, confirmed: !nativeReminderMark()?.pending }; }
+  if (!life && !runtime?.scheduleNotification) return none;
   const context = getLifeRoutineContext();
   const now = new Date();
   const planned: DailyReminder[] = [];
@@ -729,16 +736,16 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   }
   // Remembered before arming, so even an interrupted request is known to need a cancel.
   // If that cannot be stored, do not arm what could later look cancelled.
-  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return 0;
-  let count = 0;
+  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return none;
+  let count = 0, confirmed = true;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime());
   for (const item of planned.slice(0, 3)) {
     if (item.time.getTime() <= now.getTime() + 60_000) continue;
     try {
       if (life ? await life.update(dailyReminderId(item), item) : runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
-    } catch { /* A failed native write must not also schedule a legacy timer. */ }
+    } catch { confirmed = false; /* A failed native write must not also schedule a legacy timer. */ }
   }
-  return count;
+  return { count, confirmed };
 }
 
 export function shareGymCheckInText(gymName = ''): string {
