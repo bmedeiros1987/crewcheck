@@ -81,7 +81,7 @@ assert.equal(await schedule(),3);assert.deepEqual(revisions(),[2]);
 for (const phase of ['arm_pending','cancel_pending','failed','cancelled']) {
   records[water].phase=phase;
   fault='';assert.equal(await schedule(),3,phase+' does not block the slot');assert.deepEqual(revisions(),[2]);
-  for (const status of ['uncertain','partial','revision_conflict','failed']) {
+  for (const status of ['uncertain','partial','revision_conflict','rejected','failed']) {
     fault=status; assert.equal(await schedule(),0); assert.deepEqual(revisions(),[2]); assert.equal(confirmed,status==='failed');
   }
 }
@@ -118,6 +118,11 @@ await schedule();assert.ok(!calls.some(r=>r.id===movement));
 clock=due+600_000;await schedule();assert.ok(!calls.some(r=>r.id===movement),'late but still planned');
 stored='{"remindersEnabled":true,"preferredExercisePeriod":"manha"}';await schedule();
 assert.deepEqual(calls.filter(r=>r.id===movement).map(r=>r.op),['cancel'],'late and no longer planned');
+if (code.includes('function isLifeQuietTime(')) {
+  stored='{"remindersEnabled":true,"preferredExercisePeriod":"tarde","quietStart":"15:00","quietEnd":"07:00"}';clock=due+600_000;await schedule();
+  assert.deepEqual(calls.filter(r=>r.id===movement).map(r=>r.op),['cancel'],'late inside new quiet hours');
+  stored='{"remindersEnabled":true}';
+}
 // 19:10: a new hydration would be 21:10, so the one already set for 19:30 stays.
 const waterDue=Date.parse('2026-12-22T19:30:00-03:00');clock=waterDue-1_200_000;
 for (const id of Object.keys(records)) delete records[id];records[water]={revision:1,phase:'armed',at:waterDue};

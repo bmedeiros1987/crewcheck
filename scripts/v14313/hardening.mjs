@@ -64,6 +64,11 @@ function isLifeQuietTime(date: Date, preferences: LifeAdaptivePreferences): bool
     "    if (item.time.getTime() <= now.getTime() + 60_000 || isLifeQuietTime(item.time, preferences)) continue;",
   );
 
+  const keepLate = 'if (at <= now.getTime() + 60_000 && life?.records[id]?.at === at) outdated.delete(id);';
+  const keepLateOutsideQuiet = keepLate.replace('?.at === at)', '?.at === at && !isLifeQuietTime(item.time, preferences))');
+  next = next.replace(keepLate, keepLateOutsideQuiet);
+  if (!next.includes(keepLateOutsideQuiet)) throw new Error('[v14313-hardening] Lembrete atrasado ignora o horário de silêncio.');
+
   const accountReader = next.includes('return readLifeAccountJson(key, fallback);') && fs.readFileSync('client/src/lib/lifeAccountStorage.ts', 'utf8').includes('if(Array.isArray(fallback))');
   if ((!accountReader && !next.includes('if (Array.isArray(fallback))')) || !next.includes('isLifeQuietTime(item.time, preferences)')) {
     throw new Error('[v14313-hardening] Armazenamento ou silêncio dos lembretes não foi endurecido.');

@@ -657,8 +657,8 @@ async function nativeLifeReminders(session: ReturnType<typeof captureAuthSession
     if (!Number.isSafeInteger(revision) || !session.isCurrent()) return false;
     const payload = item ? { op: 'replace', at: item.time.getTime(), title: item.title, body: item.body } : { op: 'cancel' };
     const reply = await host!('update', JSON.stringify({ schemaVersion: 1, context: state.context, id, revision, ...payload }));
-    // The reply is lost or Android could not settle it: an alarm may or may not remain.
-    if (item && !['accepted', 'failed', 'expired', 'rejected'].includes(reply?.status)) throw new Error('Life reminder unconfirmed');
+    // The reply is lost, unsettled or refused before the old job was removed: an alarm may remain.
+    if (item && !['accepted', 'failed', 'expired'].includes(reply?.status)) throw new Error('Life reminder unconfirmed');
     return reply?.schemaVersion === 1 && reply.module === 'life' && reply.id === id && reply.revision === revision &&
       reply.deliveryConfirmed === false && reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled');
   }
