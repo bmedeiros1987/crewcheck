@@ -1087,6 +1087,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean takeSharedPdf(final String shareId) {
+            return sharedPdf.take(shareId);
+        }
+
+        @JavascriptInterface
+        public void discardSharedPdfs() {
+            sharedPdf.discard();
+        }
+
+        @JavascriptInterface
         public boolean requestLocation() {
             runOnUiThread(() -> requestCrewCheckLocationPermission());
             return true;

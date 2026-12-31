@@ -38,8 +38,9 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   mesmo identificador, no fim de uma importação concluída. Importação cancelada ou com erro solta o arquivo e o app diz
   que não importou. Até lá o app guarda o arquivo. Cada página recebe o arquivo uma vez; se a
   página mudar ou recarregar antes da confirmação, a próxima página oficial recebe de novo, com o mesmo identificador.
-  Um segundo PDF espera a resposta do primeiro; o mesmo PDF compartilhado de novo não vira outra importação. Sem
-  resposta em 10 minutos, o arquivo é descartado com aviso, no app e na página. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
+  Um segundo PDF espera a resposta do primeiro; o mesmo PDF compartilhado de novo não vira outra importação. Se a
+  página não começar a importar em 10 minutos, ou se a pessoa sair ou trocar de conta, o arquivo é descartado com aviso.
+  Limite aceito: quem compartilha sem entrar e passa o aparelho em menos de 10 minutos ainda depende da revisão da escala. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.

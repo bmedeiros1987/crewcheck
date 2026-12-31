@@ -3,6 +3,7 @@ package com.crewcheck.app;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.WebView;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -10,19 +11,20 @@ import java.util.ArrayDeque;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** A PDF shared with the app, kept until the official CrewCheck page says, with the same id, that it was imported
- * or that it was not. Running the script is not an answer: the page may have changed, and then nothing ran. Each page
- * gets the file at most once; the next official page gets it again while there is no answer. A second file waits for
- * the first one: the page asks about one import at a time. After ten minutes without an answer a file is let go, here and in the page:
- * whoever uses the phone next must not be asked to import it. */
+/** PDFs shared with the app, each kept until the official CrewCheck page says, with the same id, that it was imported
+ * or that it was not. Running the script is not an answer: the page may have changed, and then nothing ran.
+ * The page asks about one import at a time, so a second file waits for the first. Each page gets a file once; the next
+ * official page gets it again while there is no answer. A file nobody took in ten minutes, or left behind when the
+ * account changes, is let go here and in the page: whoever uses the phone next must not be asked to import it. */
 final class SharedPdfDelivery {
     interface Listener {
         void confirmed();
         void problem(String message);
     }
     static final String TOO_LARGE="PDF grande demais para a memória deste aparelho. Importe um arquivo menor.";
-    static final String NOT_CONFIRMED="O PDF ainda não foi importado. Conclua a importação no CrewCheck. Se ela não aparecer, compartilhe de novo.";
+    static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck para concluir. Se nada aparecer, compartilhe de novo.";
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
+    static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
@@ -30,6 +32,9 @@ final class SharedPdfDelivery {
         final String id="share_"+UUID.randomUUID(),name,data;
         /** Where a recreated screen would read the file again; null for a picked file, which it cannot. */
         Intent source;
+        /** The page is importing it, perhaps waiting for the person to review: no notice and no expiry until it reloads. */
+        boolean taken;
+        long deadline;int armed;
         Share(String name,String data,Intent source){this.name=name;this.data=data;this.source=source;}
     }
 
@@ -47,41 +52,73 @@ final class SharedPdfDelivery {
     synchronized boolean pending(){return !waiting.isEmpty();}
 
     void offer(String filename,String base64,Intent source){
+        boolean busy=false;
         synchronized(this){
-            // The same file shared again, as the notice suggests, is still one import.
-            for(Share same:waiting)if(same.data.equals(base64)){
-                if(same.source!=source)forget(same);
-                same.source=source;return;
+            Share share=null;
+            for(Share same:waiting)if(same.data.equals(base64))share=same;
+            if(share==null)waiting.add(share=new Share(filename,base64,source));
+            else{
+                // Shared again, as the notice suggests: still one import, sent once more unless it is under way.
+                if(share.source!=source)forget(share);
+                share.source=source;busy=share.taken;
             }
-            Share share=new Share(filename,base64,source);
-            waiting.add(share);
-            // Only the id: the file must not stay in memory after its answer.
-            String id=share.id;
-            main.postDelayed(()->{if(find(id)!=null)listener.problem(NOT_CONFIRMED);},patience);
-            main.postDelayed(()->expire(id),life);
+            if(waiting.peek()==share&&!busy)arm();
         }
+        if(busy)listener.problem(IN_PROGRESS);
         deliver();
     }
-    synchronized void pageStarted(){current++;ready=false;}
+    synchronized void pageStarted(){
+        current++;ready=false;
+        if(!waiting.isEmpty()&&waiting.peek().taken)arm();
+    }
     /** An official page finished loading. */
     void pageReady(){synchronized(this){ready=true;}deliver();}
+
+    /** The first file starts waiting for an answer, from now. */
+    private synchronized void arm(){
+        sentTo=NONE;Share share=waiting.peek();if(share==null)return;
+        share.taken=false;share.deadline=SystemClock.elapsedRealtime()+life;
+        // Only the id: the file must not stay in memory after its answer.
+        String id=share.id;int turn=++share.armed;
+        main.postDelayed(()->{if(unanswered(id,turn))listener.problem(NOT_CONFIRMED);},patience);
+        main.postDelayed(()->{if(unanswered(id,turn))deliver();},life);
+    }
+    private synchronized boolean unanswered(String id,int turn){
+        Share share=waiting.peek();
+        return share!=null&&share.id.equals(id)&&share.armed==turn&&!share.taken;
+    }
     /** Never before an official page is ready: a blank page could only refuse a large file. */
     private void deliver(){
-        WebView web=page.get();Share share;int to;
+        boolean expired=false;WebView web=page.get();Share share;int to;long left;
         synchronized(this){
-            share=waiting.peek();
-            if(web==null||!ready||share==null||sentTo==current)return;
-            to=sentTo=current;
+            // Real time, sleep included; the timer alone stops while the phone sleeps.
+            while(!waiting.isEmpty()&&!waiting.peek().taken&&SystemClock.elapsedRealtime()>=waiting.peek().deadline){release(waiting.peek().id);expired=true;}
+            share=waiting.peek();to=current;
+            left=share==null?0:share.deadline-SystemClock.elapsedRealtime();
+            if(web==null||!ready||sentTo==current)share=null;
+            else if(share!=null)sentTo=current;
         }
+        if(expired)listener.problem(LOST);
+        if(share!=null)send(web,share,to,left);
+    }
+    private void send(WebView web,Share share,int to,long left){
         try{
             String about=new JSONObject().put("ok",true).put("filename",share.name).put("sourceFileName",share.name).put("shareId",share.id).toString();
             // concat allocates each result once at its exact size; a builder would hold more copies of a large file.
             String script=(CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.dataBase64=\"").concat(share.data)
-                .concat("\";window.__crewcheckPendingNativePdf=payload;setTimeout(function(){if(window.__crewcheckPendingNativePdf===payload)delete window.__crewcheckPendingNativePdf;},"+life+");window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END);
+                .concat("\";payload.expiresAt=Date.now()+"+left+";window.__crewcheckPendingNativePdf=payload;"
+                    +"function drop(){if(window.__crewcheckPendingNativePdf===payload)delete window.__crewcheckPendingNativePdf;}setTimeout(drop,"+left+");"
+                    +"window.addEventListener('crewcheck:auth-will-change',function(){drop();try{AndroidCrewCheckNative.discardSharedPdfs();}catch(e){}},{once:true});"
+                    +"window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END);
             web.evaluateJavascript(script,ran->{if(!"true".equals(ran))notDelivered(share,to);});
         }catch(OutOfMemoryError tooLarge){
             if(release(share.id)){listener.problem(TOO_LARGE);main.post(this::deliver);}
         }catch(JSONException|RuntimeException failed){notDelivered(share,to);}
+    }
+    /** From the page, on the bridge thread, when it starts importing. */
+    synchronized boolean take(String received){
+        if(received==null||waiting.isEmpty()||!waiting.peek().id.equals(received.trim()))return false;
+        return waiting.peek().taken=true;
     }
     /** From the page, on the bridge thread, once the roster was imported. */
     boolean acknowledge(String received){
@@ -95,7 +132,9 @@ final class SharedPdfDelivery {
         main.post(()->{listener.problem(NOT_IMPORTED);deliver();});
         return true;
     }
-    /** The screen is going away: say so if a file was still waiting, unless the next screen reads it again from its intent. */
+    /** From the page, on sign-out or another account. */
+    void discard(){main.post(()->abandon(null));}
+    /** Say so if a file was still waiting, unless the next screen reads it again from its intent. */
     void abandon(Intent next){
         boolean lost=false;
         synchronized(this){
@@ -104,19 +143,10 @@ final class SharedPdfDelivery {
         }
         if(lost)listener.problem(LOST);
     }
-    private synchronized Share find(String id){for(Share share:waiting)if(share.id.equals(id))return share;return null;}
-    private void expire(String id){
-        synchronized(this){
-            Share share=find(id);if(share==null)return;
-            if(waiting.peek()==share)sentTo=NONE;
-            forget(share);waiting.remove(share);
-        }
-        listener.problem(LOST);deliver();
-    }
     private synchronized void notDelivered(Share share,int to){if(waiting.peek()==share&&sentTo==to)sentTo=NONE;}
     private synchronized boolean release(String share){
         if(waiting.isEmpty()||!waiting.peek().id.equals(share))return false;
-        forget(waiting.remove());sentTo=NONE;return true;
+        forget(waiting.remove());arm();return true;
     }
     /** At once, on the calling thread: a screen recreated right after must not find the same share again. */
     private static void forget(Share share){if(share.source!=null)share.source.setAction(Intent.ACTION_MAIN);}

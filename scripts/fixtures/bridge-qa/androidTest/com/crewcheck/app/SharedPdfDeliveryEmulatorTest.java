@@ -40,6 +40,8 @@ public class SharedPdfDeliveryEmulatorTest {
     public final class Bridge {
         @JavascriptInterface public void took(String id,String size){taken.add(id+":"+size);}
         @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.acknowledge(id);}
+        @JavascriptInterface public boolean takeSharedPdf(String id){return delivery.take(id);}
+        @JavascriptInterface public void discardSharedPdfs(){delivery.discard();}
         @JavascriptInterface public boolean declineSharedPdf(String id){return delivery.decline(id);}
     }
     @Before public void setup(){
@@ -129,12 +131,36 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
         load(OFFICIAL);settle();assertEquals(1,taken.size());
     }
+    /** Under review for longer than its life: still waiting for the answer. A reload starts the wait again. */
+    @Test public void aFileBeingImportedDoesNotExpire() throws Exception {
+        main(()->web.destroy());start(1000,2500);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0])"));
+        SystemClock.sleep(3500);
+        assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+        load(OFFICIAL);waitForTaken(2);
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[confirmed]",said.toString());
+    }
+    @Test public void signingOutDropsEveryWaitingFile() throws Exception {
+        load(OFFICIAL);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);
+        js("dispatchEvent(new Event('crewcheck:auth-will-change'))");settle();
+        assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));
+        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
+        load(OFFICIAL);settle();assertEquals(1,taken.size());
+    }
+    /** The page did not take it: sharing it again sends the same id again, and it is still one import. */
     @Test public void theSameFileSharedAgainIsOneImport() throws Exception {
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);Intent first=source;
-        main(()->offer("escala.pdf",file(5000)));settle();
+        js("(delete window.__crewcheckPendingNativePdf,taken.length=0)");
+        main(()->offer("escala.pdf",file(5000)));waitForTaken(2);
+        assertEquals(1,taken.stream().distinct().count());
         assertEquals(Intent.ACTION_MAIN,first.getAction());assertEquals(Intent.ACTION_SEND,source.getAction());
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0])"));
+        main(()->offer("escala.pdf",file(5000)));settle();
+        assertEquals("["+SharedPdfDelivery.IN_PROGRESS+"]",said.toString());assertEquals(2,taken.size());
         assertEquals("true",js("confirmLast()"));settle();
-        assertEquals(1,taken.size());assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
+        assertEquals("[]",remaining(SharedPdfDelivery.IN_PROGRESS,"confirmed"));assertFalse(delivery.pending());
         assertEquals(Intent.ACTION_MAIN,source.getAction());
     }
     @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
