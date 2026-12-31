@@ -82,7 +82,7 @@ for (const phase of ['arm_pending','cancel_pending','failed','cancelled']) {
   records[water].phase=phase;
   fault='';assert.equal(await schedule(),3,phase+' does not block the slot');assert.deepEqual(revisions(),[2]);
   for (const status of ['uncertain','partial','revision_conflict','failed']) {
-    fault=status; assert.equal(await schedule(),0); assert.deepEqual(revisions(),[2]); assert.equal(confirmed,!['uncertain','partial'].includes(status));
+    fault=status; assert.equal(await schedule(),0); assert.deepEqual(revisions(),[2]); assert.equal(confirmed,status==='failed');
   }
 }
 records[water].phase='armed';fault='';
@@ -102,6 +102,17 @@ bridge.updateLifeReminder=raw=>{const r=JSON.parse(raw),reply=update(raw);record
 const [armed,off]=await Promise.all([api.scheduleLifeRemindersForToday(),api.cancelDailyLifeReminders()]);
 assert.equal(armed.count,3);assert.equal(off,true);assert.ok(Object.values(records).every(r=>r.phase==='cancelled'));
 bridge.updateLifeReminder=update;
+// A slot that left the plan is cancelled when rescheduling; an unconfirmed cancel is reported.
+const evening=Date.parse('2026-12-22T19:30:00-03:00'),movement='movement:2026-12-22:daily';
+for (const id of Object.keys(records)) delete records[id];
+records[movement]={revision:4,phase:'armed',at:evening};records['study:2026-12-22:daily']={revision:2,phase:'consumed',at:clock-1};
+stored='{"remindersEnabled":true,"preferredExercisePeriod":"manha"}'; // 09:00 has passed.
+await schedule();assert.equal(confirmed,true);
+assert.deepEqual(calls.filter(r=>r.op==='cancel').map(r=>[r.id,r.revision]),[[movement,5]]);
+fault='partial';await schedule();assert.equal(confirmed,false);fault='';
+full=true;assert.equal(await schedule(),0);assert.equal(confirmed,false,'an older alarm remains when nothing can be stored');full=false;
+stored='{"remindersEnabled":true}';for (const id of Object.keys(records)) delete records[id];
+records[water]={revision:1,phase:'armed',at};
 // The account changes while Android answers: nothing is armed, cancelled or marked for the next one.
 records[water].phase='armed';calls.length=0;marked=undefined;onState=()=>{owner='B';};
 assert.equal((await api.scheduleLifeRemindersForToday()).count,0);owner='A';
@@ -110,7 +121,7 @@ assert.equal(calls.length,0);assert.equal(marked,undefined);onState=()=>{};owner
 fault='';clock=Date.parse('2026-12-23T00:03:00+14:00');
 process.env.TZ='Pacific/Kiritimati';
 if (code.includes('function isLifeQuietTime(')) {
-  await schedule();assert.ok(!calls.some(r=>r.id.startsWith('hydration:')), 'quiet time suppresses 02:03');
+  await schedule();assert.ok(!calls.some(r=>r.op==='replace'&&r.id.startsWith('hydration:')), 'quiet time suppresses 02:03');
 }
 clock=Date.parse('2026-12-23T07:03:00+14:00'); // 09:03 local, still the previous date in UTC.
 await schedule();assert.ok(calls.some(r=>r.id==='hydration:2026-12-23:daily'));

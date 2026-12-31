@@ -658,7 +658,7 @@ async function nativeLifeReminders(session: ReturnType<typeof captureAuthSession
     const payload = item ? { op: 'replace', at: item.time.getTime(), title: item.title, body: item.body } : { op: 'cancel' };
     const reply = await host!('update', JSON.stringify({ schemaVersion: 1, context: state.context, id, revision, ...payload }));
     // The reply is lost or Android could not settle it: an alarm may or may not remain.
-    if (item && (!reply?.status || ['uncertain', 'partial'].includes(reply.status))) throw new Error('Life reminder unconfirmed');
+    if (item && !['accepted', 'failed', 'expired', 'rejected'].includes(reply?.status)) throw new Error('Life reminder unconfirmed');
     return reply?.schemaVersion === 1 && reply.module === 'life' && reply.id === id && reply.revision === revision &&
       reply.deliveryConfirmed === false && reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled');
   }
@@ -680,6 +680,8 @@ export function olderLifeRemindersPossible(): boolean {
   return !since || since === localDay(new Date());
 }
 
+const DAILY_REMINDER_ID = /^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/;
+
 /** False means the cancellation could not be confirmed for the account that asked. */
 export function cancelDailyLifeReminders(): Promise<boolean> {
   const session = captureAuthSession();
@@ -692,7 +694,7 @@ export function cancelDailyLifeReminders(): Promise<boolean> {
     if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
     let ok = true;
     for (const [id, record] of Object.entries(life.records)) {
-      if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
+      if (!DAILY_REMINDER_ID.test(id) || record.phase === 'cancelled') continue;
       try { if (!await life.update(id)) ok = false; } catch { ok = false; }
     }
     if (!session.isCurrent()) return false;
@@ -734,16 +736,23 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   if (context.study.targetSessions > 0 && context.study.sessions7Days < context.study.targetSessions) {
     planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
+  // Still to come from an earlier plan. Whatever this plan does not replace is cancelled below.
+  const outdated = new Set(Object.entries(life?.records ?? {}).filter(([id, record]) => DAILY_REMINDER_ID.test(id) &&
+    record.at > now.getTime() && ['armed', 'arm_pending', 'cancel_pending'].includes(record.phase)).map(([id]) => id));
   // Remembered before arming, so even an interrupted request is known to need a cancel.
   // If that cannot be stored, do not arm what could later look cancelled.
-  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return none;
+  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return { count: 0, confirmed: !outdated.size };
   let count = 0, confirmed = true;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime());
   for (const item of planned.slice(0, 3)) {
     if (item.time.getTime() <= now.getTime() + 60_000) continue;
+    outdated.delete(dailyReminderId(item));
     try {
       if (life ? await life.update(dailyReminderId(item), item) : runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
     } catch { confirmed = false; /* A failed native write must not also schedule a legacy timer. */ }
+  }
+  for (const id of outdated) {
+    try { if (!await life!.update(id)) confirmed = false; } catch { confirmed = false; }
   }
   return { count, confirmed };
 }

@@ -1,6 +1,6 @@
 import LifeConciergePanel from '@/components/v14313/LifeConciergePanel';
 import {companionLink,linkCompanion,unlinkCompanion} from '@/lib/lifeCompanionLink';
-import {cancelDailyLifeReminders,clearLifeConciergeData,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,olderLifeRemindersPossible,saveLifeGoals} from '@/lib/lifeConcierge';
+import {cancelDailyLifeReminders,clearLifeConciergeData,getLifeAdaptivePreferences,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,olderLifeRemindersPossible,saveLifeGoals} from '@/lib/lifeConcierge';
 import {readLifeAccountJson,writeLifeAccountJson,removeLifeAccountValue} from '@/lib/lifeAccountStorage';
 import {withLifeAccountBoundary} from '@/components/life/LifeAccountBoundary';
 import {captureAuthSession} from '@/lib/authClient';
@@ -206,10 +206,10 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     }
   }
 
-  // While Life is paused or erased its controls are hidden, so finish here any
-  // reminder cancellation that could not be confirmed at that moment.
+  // Finish here any reminder cancellation that was interrupted or could not be
+  // confirmed when Life was paused or erased or reminders were switched off.
   useEffect(() => {
-    if (!consent.active && lifeSession.isCurrent()) void cancelDailyLifeReminders();
+    if (lifeSession.isCurrent() && (!consent.active || !getLifeAdaptivePreferences().remindersEnabled)) void cancelDailyLifeReminders();
   }, [consent.active]);
 
   useEffect(() => {

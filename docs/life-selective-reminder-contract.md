@@ -138,8 +138,8 @@ The generated app keeps the quiet-time filter. Saving disabled preferences
 cancels current Life daily slots individually, including recovery of failed
 cleanup. Pausing Life and erasing its local data do the same. Each reports an
 unconfirmed cancellation if any operation fails.
-Planning replaces eligible slots. It does not infer cancellation of a previous
-slot solely because the next plan omits it.
+Planning replaces eligible slots and cancels a still pending slot that the new
+plan no longer includes.
 
 Without the port, older apps and browsers keep the old route. A missing
 answer, invalid state or failed operation never also schedules via the older
@@ -150,8 +150,8 @@ a force stop or refuses when notification permission is gone. A pending or
 failed record never blocks its slot. No receipt causes an automatic retry.
 A local per-account mark records that a job may exist. Without it, an unavailable
 native state is not reported as a failed cancellation. While Life is paused or
-erased, opening the Life screen repeats any unconfirmed
-cancellation, because the other controls are hidden.
+erased, or its reminders are off, opening the Life screen repeats any
+unconfirmed or interrupted cancellation.
 
 ## Coordination with held #1085/#1088
 
