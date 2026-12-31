@@ -46,10 +46,15 @@ const PAIRED: Record<string, string[]> = {
   crewcheck_last_geo_meta: ['crewcheck_last_geo'],
   'crewcheck:places-origin-meta': ['crewcheck:places-location', 'crewcheck:places-mode'],
 };
+/** When a flight search was made; 0 for none or unreadable, just above it for a record that does not say. */
+function checkedAt(record: string | null): number {
+  if (record === null) return 0;
+  try { return Date.parse(JSON.parse(record)?.checkedAt) || 1; } catch { return 1; }
+}
 /** Typed lists are joined, not replaced: the account may already have its own. */
 const PLACES = 'crewcheck:manual-places:v2:';
 /** What this very token saved before being proven passes to its account. What other tokens left unproven can no longer be read: it is erased. */
-function adoptRecords(label: string, id: string, again: boolean): boolean {
+function adoptRecords(label: string, id: string): boolean {
   let complete = true;
   // Some records keep their own key, a JSON text, inside the value: there the quotes are escaped.
   const forms = (text: string) => { const quoted = JSON.stringify(text); return [JSON.stringify(quoted).slice(1, -1), quoted]; };
@@ -70,8 +75,8 @@ function adoptRecords(label: string, id: string, again: boolean): boolean {
       if (key.includes(from[1]) && value.includes('"status":"checking"')) { localStorage.removeItem(key); continue; }
       const name = rename(key), next = value === label ? id : rename(value);
       if (name === key && next === value) continue;
-      // What was saved before the proof is the newest, except when it is tried again: the account may have saved another since.
-      if (name === key || !again || localStorage.getItem(name) === null) localStorage.setItem(name, next);
+      // The account may already have a record of the same search: the newer one stays.
+      if (name === key || checkedAt(next) > checkedAt(localStorage.getItem(name))) localStorage.setItem(name, next);
       if (name !== key) localStorage.removeItem(key);
     } catch { complete = false; }
   }
@@ -90,7 +95,7 @@ function provenId(): string | null {
     const adopt = !linked || (saved.pending && adoptedAt !== provedAt); // what is pending is tried once per proof
     if (now && (adopt || provedAt > saved.provedAt + 60_000)) { // never back in time: two tabs would answer each other forever
       if (adopt) adoptedAt = provedAt;
-      const link = { session: label, accountId: stored, provedAt: linked ? Math.max(provedAt, saved.provedAt) : provedAt, pending: adopt ? !adoptRecords(label, stored, linked) : saved.pending };
+      const link = { session: label, accountId: stored, provedAt: linked ? Math.max(provedAt, saved.provedAt) : provedAt, pending: adopt ? !adoptRecords(label, stored) : saved.pending };
       try { localStorage.setItem(LINK, JSON.stringify(link)); unsaved = null; } catch { unsaved = link; }
     }
     if (!now && !linked) return null;
