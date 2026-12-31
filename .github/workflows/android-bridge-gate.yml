@@ -4,8 +4,15 @@ on:
     branches: [main]
     paths:
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java'
-      - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckBridgeGate.java'
+      - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheck*Bridge*'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckGuardedWebView.java'
+      - 'android-wrapper/app/src/store/**'
+      - 'android-wrapper/app/build.gradle'
+      - 'android-wrapper/store-policy.gradle'
+      # The build preparation rewrites MainActivity.
+      - 'scripts/v*/apply.mjs'
+      - 'scripts/mobile-play-update/**'
+      - 'scripts/android-play/**'
       - 'scripts/fixtures/bridge-qa/**'
       - 'scripts/ci/bridge-gate-qa.init.gradle'
       - 'scripts/regression-android-bridge-gate.mjs'
@@ -67,7 +74,7 @@ jobs:
           timeout 600 adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
           cat "$RUNNER_TEMP/bridge-gate.txt"
           timeout 20 adb logcat -d -s BridgeParity:I
-          grep -q '^OK (9 tests)' "$RUNNER_TEMP/bridge-gate.txt"
+          grep -q '^OK (10 tests)' "$RUNNER_TEMP/bridge-gate.txt"
       - name: Diagnostics
         if: failure()
         run: |

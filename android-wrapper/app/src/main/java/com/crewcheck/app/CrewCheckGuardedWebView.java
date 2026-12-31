@@ -2,6 +2,7 @@ package com.crewcheck.app;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import androidx.webkit.ScriptHandler;
@@ -42,7 +43,12 @@ public final class CrewCheckGuardedWebView extends WebView {
     /** Answers from the app (purchase, location, health, imported roster) can come back after the page changed.
      * The page itself decides at the moment the script runs, so another site gets nothing and reports null. */
     @Override public void evaluateJavascript(String script,ValueCallback<String> result){
-        super.evaluateJavascript("if("+CrewCheckBridgeGate.onlyAt(ORIGINS)+"){"+script+"\n}",result);
+        super.evaluateJavascript("if("+CrewCheckBridgeGate.onlyAt(ORIGINS)+localDevelopment()+"){"+script+"\n}",result);
+    }
+    /** MainActivity lets a debuggable build open a local server and checks that its page mounted. It still gets no bridge. */
+    private String localDevelopment(){
+        return (getContext().getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0?""
+            :"||location.protocol==='http:'&&(location.hostname==='localhost'||location.hostname==='10.0.2.2')";
     }
     static boolean official(String url){
         if(url==null)return false;

@@ -127,6 +127,11 @@ public class BridgeGateEmulatorTest {
     /** The path for a WebView without document-start scripts. */
     @Test public void leavingAndReturningInTheSameOldWebView() throws Exception {leaveAndReturn(false);}
 
+    /** Debuggable builds only, like this one: the app can see that a local page mounted, and the page still has no bridge. */
+    @Test public void aLocalDevelopmentPageAnswersButHasNoBridge() throws Exception {
+        open(true,"http://localhost:5173/","");
+        assertEquals("\"undefined\"",js("typeof AndroidCrewCheckNative"));
+    }
     @Test public void onlyExactOfficialAddressesCount(){
         assertTrue(CrewCheckGuardedWebView.official("https://crewcheck.online?app=1"));
         assertTrue(CrewCheckGuardedWebView.official("https://crewcheck.online/painel#x"));
