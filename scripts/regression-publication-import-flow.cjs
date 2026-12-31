@@ -66,10 +66,28 @@ async function checkImportWindows(context, browser) {
                 return read.call(this);
             };
         });
-        await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
-        await page.goto(origin + '/app');
-        await page.locator('.cz-app').waitFor();
-        const previous = await chosen();
+        const previous = null;
+        const openDay = async date => {
+            // Do not jump through months in a live authenticated document.
+            await page.clock.setFixedTime(new Date(date+'T12:00:00Z'));
+            await page.goto(origin + '/app');
+            await page.locator('.cz-app').waitFor();
+            assert.equal(await chosen(),previous);
+        };
+        const closed = async () => {
+            await page.locator('.cz-busy').waitFor({state:'detached'});
+            await page.waitForFunction(()=>!history.state?.crewcheckOverlay);
+        };
+        const confirm = async () => {
+            await page.locator('.cc-import-confirm-overlay').waitFor().catch(async e=>{
+                console.error('Synthetic import did not reach review', await page.evaluate(()=>({
+                    reading:!!document.querySelector('.cz-busy'), attempts:window.readAttempts,
+                    overlay:!!history.state?.crewcheckOverlay, home:!!document.querySelector('.cz-app'),
+                    toasts:[...document.querySelectorAll('[data-sonner-toast]')].map(n=>n.textContent?.slice(0,100))
+                })));
+                throw e;
+            });
+        };
         const cases = [...themes, ['day','reduced','2026-10-31'],['new-year','zoom','2027-01-01']];
         for (const [index, [key, label, date]] of cases.entries()) {
             const width = [320,360,390,430,390,430,160][index];
@@ -77,7 +95,7 @@ async function checkImportWindows(context, browser) {
             const dark = index % 2 === 1;
             await page.setViewportSize({width,height:label==='zoom'?284:reduced?280:720});
             await page.emulateMedia({reducedMotion:reduced?'reduce':'no-preference',colorScheme:dark?'dark':'light'});
-            await page.clock.setFixedTime(new Date(date+'T12:00:00Z'));
+            await openDay(date);
             await page.evaluate(({dark,scale}) => {
                 const root = document.documentElement;
                 root.dataset.crewTheme = dark?'dark':'light';
@@ -111,21 +129,30 @@ async function checkImportWindows(context, browser) {
             if (reduced) assert.deepEqual(geometry.animations,[]);
             else assert.ok(['cc-high-cloud','cc-low-cloud'].every(name=>geometry.animations.includes(name)),JSON.stringify(geometry));
             if (index < themes.length) samples.set(key,await scene.evaluate(node=>node.outerHTML));
-            if(index===0) await page.screenshot({path:path.join(out,'CrewCheck-reading.png')});
+            if(index===0) {
+                await scene.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.animationName==='cc-window-lift').map(a=>a.finished)));
+                await page.screenshot({path:path.join(out,'CrewCheck-reading.png')});
+            }
+            // Keep the production PDF and its time-dependent validation in the fixture's October.
+            await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
             await page.evaluate(()=>window.finishRead());
-            await page.locator('.cc-import-confirm-overlay').waitFor();
+            await confirm();
             await scene.waitFor({state:'detached'});
             assert.equal(await page.locator('.cz-busy').isVisible(),false);
             assert.equal(await page.evaluate(()=>window.readAttempts),1,'single PDF read');
             assert.equal(await chosen(),previous,'confirmation remains explicit');
             await page.keyboard.press('Escape');
-            await page.locator('.cz-busy').waitFor({state:'detached'});
+            await closed();
             assert.equal(await chosen(),previous,'cancel preserves history');
         }
         await gallery(browser,out,samples);
         await page.setViewportSize({width:390,height:844});
-        await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
-        await page.evaluate(()=>{window.holdRead=null;});
+        await openDay('2026-10-31');
+        // Warm the parser in the measurement document before taking samples.
+        await input.setInputFiles(path.join(out,'first.pdf'));
+        await confirm();
+        await cancel.click();
+        await closed();
         // Compare immediate reads on this runner with and without decorative motion.
         // Warm PDF.js above, then interleave the two modes and measure to dialog, not activation.
         const timing={normal:[],reduced:[]};
@@ -141,10 +168,10 @@ async function checkImportWindows(context, browser) {
                 observer.observe(document.body,{childList:true});
             },{once:true,capture:true}));
             await input.setInputFiles(path.join(out,'first.pdf'));
-            await page.locator('.cc-import-confirm-overlay').waitFor();
+            await confirm();
             timing[mode].push(await page.evaluate(()=>Math.round(window.elapsed)));
             await cancel.click();
-            await page.locator('.cz-busy').waitFor({state:'detached'});
+            await closed();
         }
         assert.equal(await chosen(),previous);
         // Local failure cannot leave a spinning window or open confirmation.
