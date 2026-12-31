@@ -20,7 +20,7 @@ const bundled = await build({
     builder.onResolve({ filter: /^sonner$/ }, () => ({ path: 'toast', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: name === 'css' ? '' : name === 'shell'
       ? 'export const V139Header = () => null;'
-      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:(t,o)=>{if(o?.duration!==Infinity||!o.closeButton)throw new Error('warning must stay until dismissed');record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
+      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:(t,o)=>{if(o?.duration!==Infinity||!o.closeButton)throw new Error('warning must stay until dismissed');window.closeWarning=o.onDismiss;record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
     builder.onResolve({ filter: /^@\// }, ({ path: name }) => ({ path: path.resolve('client/src', name.slice(2) + '.ts') }));
   } }],
 });
@@ -139,8 +139,13 @@ try {
   const assisted = expectDialog('recent-A', 'Recipient A recent', true);
   await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted; await empty();
   assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
-  await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-will-change')));
-  assert.deepEqual(await page.evaluate(() => window.toasts.at(-1)), { type: 'dismiss', text: 'warning-id' }, 'contact names leave with the account');
+  // Session expiry hides the names; the same person signing in again sees them, until they close the warning.
+  const expire = () => page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); window.dispatchEvent(new Event('crewcheck:auth-expired')); });
+  const signIn = token => page.evaluate(token => { localStorage.setItem('crewcheck_auth_token', token); window.dispatchEvent(new Event('crewcheck:auth-changed')); }, token);
+  const trail = () => page.evaluate(() => window.toasts.filter(item => ['warning', 'dismiss'].includes(item.type)).map(item => item.type).join(' '));
+  await expire(); assert.equal(await trail(), 'warning dismiss', 'contact names leave with the session');
+  await signIn('A-again'); assert.equal(await trail(), 'warning dismiss warning', 'the same person sees it again');
+  await page.evaluate(() => window.closeWarning()); await expire(); await signIn('A'); assert.equal(await trail(), 'warning dismiss warning', 'closed by the person stays closed');
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
   // Leaving the screen while the closure is sent: the same account still gets the warning, another account never does.
@@ -190,6 +195,26 @@ try {
     assert.equal(await shown('warning'), moment === 'open' || kept ? 1 : 0, label); assert.equal(await shown('dismiss'), moment === 'open' && !kept ? 1 : 0, label);
     delayedClose = null; closeNotice = {};
   }
+  // Expiry while the closure is in flight: nothing without a session, back for the same person, never for another.
+  for (const next of ['A', 'B']) {
+    accounts.A = [fixtureAlert('expired-A', 'Recipient A old')]; await switchAccount('A'); await page.reload(); await card('expired-A').waitFor();
+    closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
+    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
+    const accepted = expectDialog('expired-A', 'Recipient A old', true);
+    await card('expired-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending; await expire();
+    const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
+    delayedClose.resume(); await answered; await page.waitForTimeout(50); assert.equal(await shown('warning'), 0);
+    if (next === 'B') { await switchAccount('B'); assert.equal(await shown('warning'), 0); await switchAccount('A'); assert.equal(await shown('warning'), 0, 'dropped once another account signs in'); }
+    else { await signIn('A-again'); assert.equal(await shown('warning'), 1); }
+    delayedClose = null; closeNotice = {};
+  }
+  // Identity completed in two steps, in this tab and then in another one.
+  accounts.A = [fixtureAlert('steps-A', 'Recipient A old')]; await switchAccount('A'); await storeUser({ id: null, email: 'a@fixture.invalid' }); await page.reload(); await card('steps-A').waitFor();
+  closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
+  const steps = expectDialog('steps-A', 'Recipient A old', true);
+  await card('steps-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await steps; await empty(); closeNotice = {};
+  await page.evaluate(() => { localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: '42', email: 'a@fixture.invalid' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); });
+  await storeUser({ id: '42', email: 'new@fixture.invalid' }); assert.equal(await trail(), 'warning');
   // A session whose stored user is missing still gets the warning on the open screen.
   accounts.A = [fixtureAlert('nouser-A', 'Recipient A old')]; await switchAccount('A');
   await page.evaluate(() => localStorage.removeItem('crewcheck_auth_user')); await page.reload(); await card('nouser-A').waitFor();

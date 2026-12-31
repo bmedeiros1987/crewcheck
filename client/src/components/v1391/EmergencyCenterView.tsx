@@ -80,17 +80,29 @@ function isStillSignedIn(owner: ReturnType<typeof signedInOwner>) {
 }
 
 // Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.
-// It names contacts, so it leaves with the account, including a sign-out made in another tab.
-function warnUnconfirmedNotice(message: string) {
-  const id = toast.warning(message, { duration: Infinity, closeButton: true });
-  const owner = signedInOwner();
-  const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'storage'];
-  const leave = (event: Event) => {
-    if (event.type === 'storage' && isStillSignedIn(owner)) return;
-    toast.dismiss(id);
-    for (const name of events) window.removeEventListener(name, leave);
+// It names contacts, so it is on screen only while the same person is signed in: hidden when the session ends
+// (also in another tab), back if that person returns, dropped for another account. Memory only, nothing is saved.
+function warnUnconfirmedNotice(message: string, owner: ReturnType<typeof signedInOwner>) {
+  const events = ['crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage'];
+  let shown: string | number | undefined;
+  const stop = () => { for (const name of events) window.removeEventListener(name, sync); };
+  const sync = () => {
+    const now = signedInOwner();
+    if (isStillSignedIn(owner)) {
+      owner = { token: now.token, id: now.id || owner.id, email: now.email || owner.email };
+      if (shown === undefined) {
+        const id = toast.warning(message, { duration: Infinity, closeButton: true, onDismiss: () => { if (shown === id) stop(); } });
+        shown = id;
+      }
+      return;
+    }
+    const hidden = shown;
+    shown = undefined;
+    if (hidden !== undefined) toast.dismiss(hidden);
+    if (now.token) stop();
   };
-  for (const name of events) window.addEventListener(name, leave);
+  for (const name of events) window.addEventListener(name, sync);
+  sync();
 }
 
 export default function EmergencyCenterView() {
@@ -248,7 +260,7 @@ export default function EmergencyCenterView() {
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
       const unconfirmed = payload.notice?.confirmed === false;
       // The closure cannot be repeated, so the same account must see this even after leaving the screen.
-      if (unconfirmed && (current() || isStillSignedIn(owner))) warnUnconfirmedNotice(payload.message);
+      if (unconfirmed) warnUnconfirmedNotice(payload.message, owner);
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);
