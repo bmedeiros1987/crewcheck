@@ -63,16 +63,20 @@ function currentLocationUrl(): Promise<string> {
 }
 
 function signedInOwner() {
-  const user = getToken() ? getStoredUser() : null;
+  const token = getToken() || '';
+  const user = token ? getStoredUser() : null;
   const key = (value: unknown) => String(value || '').trim().toLowerCase();
-  return { id: key(user?.id), email: key(user?.email) };
+  return { token, id: key(user?.id), email: key(user?.email) };
 }
 
 // A new session of the same person is still the same person, also when the stored user gains its id.
-// Two different ids are always two accounts; the e-mail only decides while one side has no id.
+// Two different ids are always two accounts; the e-mail only decides while one side has no id,
+// and the unchanged session token only when no stored user was known. Nothing here is saved.
 function isStillSignedIn(owner: ReturnType<typeof signedInOwner>) {
   const now = signedInOwner();
-  return owner.id && now.id ? owner.id === now.id : Boolean(owner.email) && owner.email === now.email;
+  if (owner.id && now.id) return owner.id === now.id;
+  if (owner.id || owner.email) return Boolean(owner.email) && owner.email === now.email;
+  return Boolean(owner.token) && owner.token === now.token;
 }
 
 // Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.

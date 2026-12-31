@@ -175,6 +175,7 @@ try {
     [{ id: '42', email: 'a@fixture.invalid' }, { id: '42', email: 'new@fixture.invalid' }, true],
     [{ id: '42', email: 'a@fixture.invalid' }, { id: '43', email: 'a@fixture.invalid' }, false],
     [{ id: null, email: 'a@fixture.invalid' }, { id: '43', email: 'b@fixture.invalid' }, false],
+    [null, { id: '42', email: 'a@fixture.invalid' }, true],
   ]) for (const moment of ['open', 'in flight']) {
     const label = JSON.stringify([before, after, moment]);
     accounts.A = [fixtureAlert('id-A', 'Recipient A old')]; await switchAccount('A'); await storeUser(before); await page.reload(); await card('id-A').waitFor();
