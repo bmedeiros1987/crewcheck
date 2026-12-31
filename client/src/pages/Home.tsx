@@ -439,7 +439,7 @@ async function reverseGeocodePosition(lat: number, lng: number, isLatest = () =>
     if (!session.isCurrent() || !isLatest()) return null;
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
     // State and city are one region: a new state never keeps the city of the old one.
-    if (address.city || (address.state && address.state !== readHealthPlanSetting('crewcheck:amil-state', ''))) writeHealthPlanSetting('crewcheck:amil-city', address.city || '');
+    if (address.city || (address.state && confirmedAccountId() && address.state !== readHealthPlanSetting('crewcheck:amil-state', ''))) writeHealthPlanSetting('crewcheck:amil-city', address.city || '');
     if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
     return address;
   } catch {
