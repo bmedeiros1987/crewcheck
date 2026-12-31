@@ -166,6 +166,13 @@ try {
       await switchAccount('B'); assert.equal(await dismissed(), 1, 'account change in another tab removes contact names');
     }
   }
+  // A session whose stored user is missing still gets the warning on the open screen.
+  accounts.A = [fixtureAlert('nouser-A', 'Recipient A old')]; await switchAccount('A');
+  await page.evaluate(() => localStorage.removeItem('crewcheck_auth_user')); await page.reload(); await card('nouser-A').waitFor();
+  closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
+  const noUser = expectDialog('nouser-A', 'Recipient A old', true);
+  await card('nouser-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await noUser; await empty();
+  assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
   posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
   await card('already-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await empty(); assert.equal(posts.length, 2, 'already closed preflight cannot close a different alert');

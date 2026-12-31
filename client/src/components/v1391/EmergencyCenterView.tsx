@@ -237,7 +237,7 @@ export default function EmergencyCenterView() {
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
       const unconfirmed = payload.notice?.confirmed === false;
       // The closure cannot be repeated, so the same account must see this even after leaving the screen.
-      if (unconfirmed && owner && owner === signedInOwner()) warnUnconfirmedNotice(payload.message);
+      if (unconfirmed && (current() || (owner && owner === signedInOwner()))) warnUnconfirmedNotice(payload.message);
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);
