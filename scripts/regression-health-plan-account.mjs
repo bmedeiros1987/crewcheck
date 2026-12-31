@@ -63,19 +63,22 @@ await signIn('token-P', 'P', 'p@fixture.invalid'); write('plan', 'S450'); accoun
 const kept = JSON.stringify([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter(key => key.startsWith('crewcheck:amil:v2:')).map(key => [key, localStorage.getItem(key)]));
 const untouched = message => assert.equal(JSON.stringify([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter(key => key.startsWith('crewcheck:amil:v2:')).map(key => [key, localStorage.getItem(key)])), kept, message);
 const nobody = message => { assert.equal(read('plan'), 'none', message); assert.equal(write('plan', 'S750'), false, message); plan.rememberProfilePlan({ healthPlanProvider: 'Amil', healthPlanCode: 'S750' }, true); untouched(message); };
-storeToken('token-Q'); nobody('token of Q, user of P');
+storeToken('token-Q'); nobody('token of Q, user of P'); storeToken('token-other'); assert.equal(plan.confirmedAccountId(), null);
+assert.equal(write('plan', 'S450'), false); storeToken('token-Q'); // a choice waits only for its own token
 online = false; await confirm(); nobody('and the server does not answer'); online = true;
-await confirm(); assert.equal(plan.getStoredUser().id, 'Q'); nobody('the answer that corrects the user is not yet a proof'); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('plan'), 'none');
+await confirm(); assert.equal(plan.getStoredUser().id, 'Q'); assert.equal(read('plan'), 'none', 'the answer that corrects the user is not yet a proof'); untouched('nor a reason to write');
+assert.equal(write('care', 'pediatric'), false); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('care'), 'pediatric', 'a choice of this very token is kept once proven'); assert.equal(plan.readHealthPlanSetting('crewcheck:amil-state', 'none'), 'none');
+plan.eraseDeletedAccountRecords('Q', 'q@fixture.invalid', localStorage); untouched('nothing of P changed');
 await signIn('token-P', 'P', 'p@fixture.invalid'); storeUser('Q', 'q@fixture.invalid'); nobody('token of P, user of Q');
 // Same person again, with another token; then an expired session, the demonstration, and an unconfirmed return.
 await signIn('token-P2', 'P', 'p@fixture.invalid'); assert.equal(read('plan'), 'S450', 'same person, new session');
 plan.expireSession(); assert.equal(plan.getStoredUser().id, 'P'); nobody('expired session still names P on the device');
 sessionStorage.setItem('crewcheck_demo_active', '1'); nobody('demonstration after an expired session');
-storeToken('token-P3'); accounts.set('token-P3', { id: 'P', email: 'p@fixture.invalid' }); nobody('a new token is not confirmed yet'); await confirm(); assert.equal(read('plan'), 'S450');
+storeToken('token-P3'); accounts.set('token-P3', { id: 'P', email: 'p@fixture.invalid' }); assert.equal(read('plan'), 'none', 'a new token is not confirmed yet'); untouched('and writes nothing'); await confirm(); assert.equal(read('plan'), 'S450');
 // The answer about P arrives after Q signed in.
 let release; hold = new Promise(resolve => { release = resolve; }); const late = confirm();
 storeToken('token-Q'); storeUser('Q', 'q@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); hold = null; release(); await late;
-nobody('late answer about the previous account'); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('plan'), 'none');
+assert.equal(read('plan'), 'none', 'late answer about the previous account'); await confirm(); assert.equal(plan.confirmedAccountId(), 'q'); assert.equal(read('plan'), 'none');
 // The proof belongs to the token, so the screen does not lose the plan when the five minutes of getMe pass.
 await signIn('token-P2', 'P', 'p@fixture.invalid'); const realNow = Date.now; Date.now = () => realNow() + 3_000_000; assert.equal(plan.captureConfirmedGetMe(), null); assert.equal(read('plan'), 'S450'); Date.now = realNow;
 

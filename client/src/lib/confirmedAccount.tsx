@@ -25,13 +25,16 @@ export function confirmedAccountId(): string | null {
   } catch { return null; }
 }
 
-let asking: Promise<unknown> | null = null;
+let asking: { token: string; answer: Promise<unknown> } | null = null;
 /** True when the account of the token in use is proven, asking the server if it is not known yet. */
 export async function confirmAccount(): Promise<boolean> {
   if (confirmedAccountId()) return true;
-  if (!getToken()) return false;
-  asking ||= getMe().finally(() => { asking = null; });
-  try { await asking; } catch { return false; }
+  const token = getToken();
+  if (!token) return false;
+  if (asking?.token !== token) {
+    const mine = asking = { token, answer: getMe().finally(() => { if (asking === mine) asking = null; }) };
+  }
+  try { await asking.answer; } catch { return false; }
   return confirmedAccountId() !== null;
 }
 

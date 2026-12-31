@@ -60,15 +60,15 @@ try {
   };
 
   await scenario('typed city', 'hospital', async ({ page, state, amil, halfway, otherTab, open, city }) => {
-    await city.fill('First city'); await city.blur(); assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:city': 'First city' });
+    await city.fill('First city'); await city.blur(); assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:state': '', 'crewcheck:amil:v2:synthetic-a:city': 'First city' });
     await city.fill('Typed by A'); await halfway(); await city.blur(); await page.locator('.cc-amil-filter-grid select').first().selectOption('S450');
-    assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:city': 'First city' }, 'half a change neither writes for A nor for B');
+    assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:state': '', 'crewcheck:amil:v2:synthetic-a:city': 'First city' }, 'half a change neither writes for A nor for B');
     state.offline = true; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === '');
     assert.equal(await page.locator('.cc-amil-filter-grid select').first().inputValue(), 'S750', 'token of B with user of A reads nothing of A');
     state.offline = false;
     await otherTab(); await page.waitForFunction(() => JSON.parse(localStorage.getItem('crewcheck_auth_user')).id === 'SYNTHETIC-B'); await open();
     assert.equal(await city.inputValue(), ''); await city.fill('City of B'); await city.blur();
-    assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:city': 'First city', 'crewcheck:amil:v2:synthetic-b:city': 'City of B' });
+    assert.deepEqual(await amil(), { 'crewcheck:amil:v2:synthetic-a:state': '', 'crewcheck:amil:v2:synthetic-a:city': 'First city', 'crewcheck:amil:v2:synthetic-b:state': '', 'crewcheck:amil:v2:synthetic-b:city': 'City of B' });
   });
   await scenario('list on screen', 'pharmacy', async ({ page, state, halfway, otherTab, open, text }) => {
     await page.getByText('Synthetic place of A').first().waitFor(); state.places = 'Synthetic place of B'; state.hold = true;
@@ -98,12 +98,16 @@ try {
   });
   await scenario('account confirmed only later', 'hospital', async ({ page, state, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); state.offline = true; await page.goto(origin + '/app'); await open();
-    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); const plan = page.locator('.cc-amil-filter-grid select').first(); await plan.selectOption('S450'); assert.deepEqual(await amil(), kept);
+    assert.equal(await city.inputValue(), '', 'the server has not said whose session it is'); const plan = page.locator('.cc-amil-filter-grid select').first(); await plan.selectOption('S450'); await city.focus(); await city.blur(); assert.deepEqual(await amil(), kept);
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForFunction(() => document.querySelector('input[placeholder="Ex.: Brasília"]')?.value === 'City of A');
     assert.equal(await plan.inputValue(), 'S450', 'a choice made meanwhile is not lost'); assert.deepEqual(await amil(), { ...kept, 'crewcheck:amil:v2:synthetic-a:plan': 'S450' });
+    // Leaving the screen before the answer keeps the choice; a region set meanwhile is never mixed with the saved one.
+    state.offline = true; await page.goto(origin + '/app'); await open();
+    const uf = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first(); await uf.selectOption('SP'); await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' });
+    state.offline = false; await open(); await page.waitForFunction(() => Object.values(localStorage).includes('SP')); assert.equal(await uf.inputValue(), 'SP'); assert.equal(await city.inputValue(), '', 'not the saved city of another state');
   });
   await scenario('expired session and demonstration', 'hospital', async ({ page, amil, open, city }) => {
-    await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 1);
+    await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(Object.keys(kept).length, 2);
     await page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); localStorage.setItem('crewcheck_demo_mode_seen', '1'); }); await page.goto(origin + '/app'); await open();
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('crewcheck_auth_user')).id), 'SYNTHETIC-A', 'the expired session leaves its user on the device');
     assert.equal(await city.inputValue(), ''); await city.fill('Typed in the demonstration'); await city.blur(); assert.deepEqual(await amil(), kept);

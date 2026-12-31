@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
 import { getStoredUser, getToken } from '@/lib/authClient';
-import { rememberProfilePlanWhenConfirmed } from '@/lib/healthPlanPreference';
+import { rememberProfilePlan } from '@/lib/healthPlanPreference';
 import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
@@ -217,7 +217,7 @@ export default function EmergencyCenterView() {
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || {}) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       setLoadedScope(scope);
-      if (sos.isCurrent()) void rememberProfilePlanWhenConfirmed(sos.isCurrent, profilePayload.profile);
+      if (sos.isCurrent()) rememberProfilePlan(profilePayload.profile);
     }).catch(() => { if (current && scope === emergencyAccountScope()) sos.show('error', 'Não consegui carregar a Central de Emergência.'); }).finally(sos.release);
     return () => { current = false; ++operation.current; answer(false); };
   }, [active.scope]);
@@ -265,7 +265,7 @@ export default function EmergencyCenterView() {
         method: 'POST', headers, body: JSON.stringify(preferenceInput),
       });
       if (!current()) return;
-      void rememberProfilePlanWhenConfirmed(sos.isCurrent, profilePayload.profile || profile, true);
+      rememberProfilePlan(profilePayload.profile || profile, true);
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || profile) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       sos.show('success', profilePayload.message || 'Preferências e perfil médico protegidos.');

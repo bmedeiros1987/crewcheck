@@ -5427,8 +5427,7 @@ function coordinateDistanceMeters(a: { lat: number; lon: number }, b: { lat: num
 
 function GymsView({ events }: { events: ZeroLeg[] }) {
   const account = useAccountSession(), searchRequest = useRef(0), locateRequest = useRef(0);
-  const unsavedAmil = useRef<Record<string, string>>({});
-  const saveAmil = (key: string, value: string) => { if (account.isCurrent() && !writeHealthPlanSetting(key, value)) unsavedAmil.current[key] = value; };
+  const saveAmil = (key: string, value: string) => { if (account.isCurrent()) writeHealthPlanSetting(key, value); };
   const now = Date.now();
   const stays = events.filter((event) => event.kind === 'stay' || event.hotel)
     .sort((a, b) => eventStartDateTime(a).getTime() - eventStartDateTime(b).getTime());
@@ -5463,14 +5462,20 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const [amilState, setAmilState] = useState(() => readHealthPlanSetting('crewcheck:amil-state', ''));
   const [amilCity, setAmilCity] = useState(() => readHealthPlanSetting('crewcheck:amil-city', ''));
   const [amilQuery, setAmilQuery] = useState('');
-  // Opened before the server said whose session it is: then the choices made meanwhile are saved, and the others come from the account.
+  // Opened before the server said whose session it is: the account's choices arrive later. State and city are one region:
+  // the one the person set meanwhile stays whole, otherwise the saved one comes whole.
+  const amilRegion = useRef({ state: '', city: '', edited: false });
+  amilRegion.current.state = amilState; amilRegion.current.city = amilCity;
+  const [regionRevision, setRegionRevision] = useState(0);
+  const saveRegion = (state: string, city: string) => { amilRegion.current.edited = true; saveAmil('crewcheck:amil-state', state); saveAmil('crewcheck:amil-city', city); };
   useEffect(() => whenAccountConfirmed(account.isCurrent, () => {
-    for (const [key, value] of Object.entries(unsavedAmil.current)) writeHealthPlanSetting(key, value);
-    unsavedAmil.current = {};
+    const region = amilRegion.current;
+    if (region.edited) saveRegion(region.state, region.city);
     setAmilPlan(readHealthPlanSetting('crewcheck:amil-plan', 'S750') === 'S450' ? 'S450' : 'S750');
     setAmilCare(readHealthPlanSetting('crewcheck:amil-care', 'adult_emergency'));
     setAmilState(readHealthPlanSetting('crewcheck:amil-state', ''));
-    setAmilCity(typed => typed || readHealthPlanSetting('crewcheck:amil-city', ''));
+    setAmilCity(readHealthPlanSetting('crewcheck:amil-city', ''));
+    setRegionRevision(value => value + 1);
   }), []);
   const [plan, setPlan] = useState(() => storage.get('crewcheck:gym-provider-plan', 'wellhub'));
   const [onlyOpen, setOnlyOpen] = useState(() => storage.get('crewcheck:gym-only-open', '1') !== '0');
@@ -5504,8 +5509,11 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
       storage.set('crewcheck:places-location', '');
       const address = await reverseGeocodePosition(position.lat, position.lng, latest);
       if (!latest()) return;
-      if (address?.state) { setAmilState(address.state); saveAmil('crewcheck:amil-state', address.state); }
-      if (address?.city) { setAmilCity(address.city); saveAmil('crewcheck:amil-city', address.city); }
+      if (address?.state || address?.city) {
+        const { state, city } = { state: address.state || amilRegion.current.state, city: address.city || amilRegion.current.city };
+        setAmilState(state); setAmilCity(city); saveRegion(state, city);
+        setRegionRevision(value => value + 1);
+      }
       toast.success('Busca ajustada à sua localização atual.'); // no address: the message outlives this screen
     } catch (error) {
       if (!latest()) return;
@@ -5580,7 +5588,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   }
 
   // Gym searches are explicit: changing a filter never starts another request.
-  useEffect(() => { if (category !== 'gym') void search(); }, [location, category, plan, amilPlan, amilCare, amilState]);
+  useEffect(() => { if (category !== 'gym') void search(); }, [location, category, plan, amilPlan, amilCare, amilState, regionRevision]);
 
   // Current location is requested by the explicit location button, not mounting.
 
@@ -5659,8 +5667,8 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     <div className="cc-amil-filter-grid">
       <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; setAmilPlan(value); saveAmil('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
       <label><span>Tipo de atendimento</span><select value={amilCare} onChange={(event) => { setAmilCare(event.target.value); saveAmil('crewcheck:amil-care', event.target.value); }}><option value="adult_emergency">Pronto atendimento adulto</option><option value="adult_hospital">Hospital adulto</option><option value="clinic">Clínicas e diagnóstico</option><option value="obstetric">Obstetrícia</option><option value="pediatric">Pediatria</option><option value="all">Toda a rede coberta</option></select></label>
-      <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); saveAmil('crewcheck:amil-state', event.target.value); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
-      <label><span>Cidade</span><input value={amilCity} onChange={(event) => setAmilCity(event.target.value)} onBlur={() => saveAmil('crewcheck:amil-city', amilCity)} placeholder="Ex.: Brasília"/></label>
+      <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); saveRegion(event.target.value, amilCity); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
+      <label><span>Cidade</span><input value={amilCity} onChange={(event) => { amilRegion.current.edited = true; setAmilCity(event.target.value); }} onBlur={() => { if (amilRegion.current.edited) saveRegion(amilState, amilCity); }} placeholder="Ex.: Brasília"/></label>
       <label className="cc-amil-query"><span>Nome do hospital ou clínica</span><input value={amilQuery} onChange={(event) => setAmilQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && search()} placeholder="Opcional"/></label>
       <button className="primary" onClick={search} disabled={loading}><Search/> {loading ? 'Consultando…' : 'Pesquisar cobertura'}</button>
     </div>
