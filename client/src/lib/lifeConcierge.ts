@@ -729,7 +729,9 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   const nextHydration = new Date(now.getTime() + 2 * 3_600_000);
   // Too late for a new hydration time today: one already pending keeps its own time.
   const pendingHydration = life?.records[`hydration:${localDay(now)}:daily`];
-  const hydrationTime = nextHydration.getHours() < 21 ? nextHydration
+  // About to arrive, or late but still within Android's hour: planning again must not push it away.
+  const hydrationDue = pendingHydration?.phase === 'armed' && pendingHydration.at <= now.getTime() + 60_000 && pendingHydration.at > now.getTime() - 3_600_000;
+  const hydrationTime = hydrationDue ? new Date(pendingHydration!.at) : nextHydration.getHours() < 21 ? nextHydration
     : pendingHydration && ['armed', 'arm_pending'].includes(pendingHydration.phase) ? new Date(pendingHydration.at) : null;
   if (context.hydration.progress < 0.8 && hydrationTime) {
     planned.push({ kind: 'hydration', title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: hydrationTime });

@@ -130,6 +130,11 @@ if (code.includes('function isLifeQuietTime(')) {
 const waterDue=Date.parse('2026-12-22T19:30:00-03:00');clock=waterDue-1_200_000;
 for (const id of Object.keys(records)) delete records[id];records[water]={revision:1,phase:'armed',at:waterDue};
 await schedule();assert.deepEqual(calls.filter(r=>r.id===water).map(r=>[r.op,r.at]),[['replace',waterDue]]);
+// Due now or a little late: planning again leaves it alone. Past Android's hour, a new time is planned.
+for (const [offset,op] of [[-30_000,[]],[600_000,[]],[3_600_000,['replace']]]) {
+  clock=noon;for (const id of Object.keys(records)) delete records[id];records[water]={revision:1,phase:'armed',at:noon-offset};
+  await schedule();assert.deepEqual(calls.filter(r=>r.id===water).map(r=>r.op),op,`hydration ${offset}`);assert.equal(confirmed,offset!==600_000);
+}
 clock=noon;
 stored='{"remindersEnabled":true}';for (const id of Object.keys(records)) delete records[id];
 records[water]={revision:1,phase:'armed',at};
