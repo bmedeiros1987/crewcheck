@@ -50,6 +50,8 @@ const PAIRED: Record<string, string[]> = {
   crewcheck_last_geo_meta: ['crewcheck_last_geo'],
   'crewcheck:places-origin-meta': ['crewcheck:places-location', 'crewcheck:places-mode'],
 };
+/** Typed lists are joined, not replaced: the account may already have its own. */
+const PLACES = 'crewcheck:manual-places:v2:';
 /** What this very token saved before being proven passes to its account. What other tokens left unproven can no longer be read: it is erased. */
 function adoptRecords(label: string, id: string): void {
   // Some records keep their own key, a JSON text, inside the value: there the quotes are escaped.
@@ -61,6 +63,14 @@ function adoptRecords(label: string, id: string): void {
       if ((key.includes('["' + UNPROVEN) || key.includes(encodeURIComponent(UNPROVEN))) && !key.includes(from[1]) && !key.endsWith(encodeURIComponent(label))) { localStorage.removeItem(key); continue; }
       const value = localStorage.getItem(key) || '', owner = value.startsWith(UNPROVEN) ? value : /"account(?:Id)?":"(session:[a-z0-9-]+)"/.exec(value)?.[1];
       if (owner && owner !== label) { for (const gone of [key, ...(PAIRED[key] || [])]) localStorage.removeItem(gone); continue; }
+      if (key === PLACES + encodeURIComponent(label)) {
+        const own = PLACES + encodeURIComponent(id.toLowerCase());
+        localStorage.setItem(own, JSON.stringify([...JSON.parse(value || '[]'), ...JSON.parse(localStorage.getItem(own) || '[]')].slice(0, 120)));
+        localStorage.removeItem(key);
+        continue;
+      }
+      // A search in progress answers to the old name and is discarded there: it must not block the next one.
+      if (key.includes(from[1]) && value.includes('"status":"checking"')) { localStorage.removeItem(key); continue; }
       const name = rename(key), next = value === label ? id : rename(value);
       if (name === key && next === value) continue;
       localStorage.setItem(name, next);

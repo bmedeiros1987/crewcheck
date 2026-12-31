@@ -430,24 +430,25 @@ export async function listGymCrowding(gymKey = '') {
 
 const keepParking = (position: PlatformParkingPosition) => writeLocal(LOCAL_PARKING_KEY, { ...position, accountId: recordOwner() });
 
-export async function getParkingPosition(): Promise<{ ok: boolean; position: PlatformParkingPosition | null; localOnly?: boolean }> {
+/** `isLatest`: false once the person marked or deleted the car, or left the account. */
+export async function getParkingPosition(isLatest = () => true): Promise<{ ok: boolean; position: PlatformParkingPosition | null; localOnly?: boolean }> {
   const saved = readLocal<(PlatformParkingPosition & { accountId?: string }) | null>(LOCAL_PARKING_KEY, null);
   const local = ownsRecord(saved?.accountId) ? saved : null, session = captureAuthSession();
   try {
     const payload = await authFetch<{ ok: boolean; position: PlatformParkingPosition | null }>('/api/platform/parking');
-    if (payload.position && session.isCurrent()) keepParking(payload.position);
+    if (payload.position && session.isCurrent() && isLatest()) keepParking(payload.position);
     return payload;
   } catch {
     return { ok: true, position: local ? { ...local, localOnly: true } : null, localOnly: true };
   }
 }
 
-export async function saveParkingPosition(position: PlatformParkingPosition): Promise<{ ok: boolean; position: PlatformParkingPosition; localOnly?: boolean }> {
+export async function saveParkingPosition(position: PlatformParkingPosition, isLatest = () => true): Promise<{ ok: boolean; position: PlatformParkingPosition; localOnly?: boolean }> {
   const session = captureAuthSession();
   keepParking({ ...position, localOnly: true });
   try {
     const payload = await authFetch<{ ok: boolean; position: PlatformParkingPosition }>('/api/platform/parking', { method: 'POST', body: JSON.stringify(position) });
-    if (session.isCurrent()) keepParking({ ...payload.position, localOnly: false });
+    if (session.isCurrent() && isLatest()) keepParking({ ...payload.position, localOnly: false });
     return payload;
   } catch {
     return { ok: true, position: { ...position, localOnly: true }, localOnly: true };

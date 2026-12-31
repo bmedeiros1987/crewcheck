@@ -3238,10 +3238,11 @@ function YearRecapView({ roster, setView }: { roster: CrewRoster; setView: (view
   return <><Brand back/><section className="cz-panel-head"><h1>Retrospectiva</h1></section><YearRecap roster={roster} pointOf={airportPoint} renderMap={yearRecapMap} compareMonth={recapMonthChange} onAddRosters={() => setView('database')}/></>;
 }
 
+/** Last mark or deletion of the car, shared by every opening of the screen: an earlier answer never undoes it. */
+const parkingAction = { current: 0, deleted: 0 };
 function CarView({ event }: { event: ZeroLeg }) {
   const [parking, setParking] = useState<ParkingPosition | null>(() => loadCarParkingPosition());
   const [busy, setBusy] = useState(false);
-  const action = useRef(0); // marking or deleting here wins over a late answer
   const [routeOrigin, setRouteOrigin] = useState(() => storage.get('crewcheck_last_geo', ''));
   const [details, setDetails] = useState(() => ({
     level: loadCarParkingPosition()?.level || '',
@@ -3254,8 +3255,9 @@ function CarView({ event }: { event: ZeroLeg }) {
   useEffect(() => {
     const session = captureAuthSession();
     let open = true;
-    const restore = async () => { if (!action.current) await getParkingPosition().then((payload: any) => {
-      if (!open || action.current || !session.isCurrent()) return;
+    const opened = parkingAction.current, latest = () => parkingAction.current === opened;
+    const restore = async () => { if (latest()) await getParkingPosition(latest).then((payload: any) => {
+      if (!open || !latest() || !session.isCurrent()) return;
       const cloud = payload?.position;
       if (!cloud || !Number.isFinite(Number(cloud.lat)) || !Number.isFinite(Number(cloud.lng))) return;
       const restored: ParkingPosition = { ...cloud, lat: Number(cloud.lat), lng: Number(cloud.lng), savedAt: cloud.savedAt || new Date().toISOString(), localOnly: Boolean(payload.localOnly) };
@@ -3275,23 +3277,26 @@ function CarView({ event }: { event: ZeroLeg }) {
 
   async function markCar() {
     const session = captureAuthSession();
-    const before = action.current, mine = action.current = before + 1;
+    const before = parkingAction.current;
     setBusy(true);
     try {
       const position = await getCurrentGeoPosition();
-      if (!session.isCurrent() || action.current !== mine) return;
+      if (!session.isCurrent() || parkingAction.current !== before) return;
+      const mine = ++parkingAction.current, latest = () => parkingAction.current === mine;
       const saved: ParkingPosition = { lat: position.lat, lng: position.lng, accuracy: position.accuracy, level: details.level.trim(), spot: details.spot.trim(), reference: details.reference.trim(), notes: details.notes.trim(), label: details.reference.trim(), savedAt: new Date().toISOString(), localOnly: true };
       setRouteOrigin(coordsLabel(position.lat, position.lng));
-      const synced = await saveParkingPosition(saved).catch(() => ({ localOnly: true }));
+      const synced = await saveParkingPosition(saved, latest).catch(() => ({ localOnly: true }));
       if (!session.isCurrent()) return;
-      // Deleted while this was being saved: the save that arrived later leaves too, here and in the account.
-      if (action.current !== mine) { clearCarParkingPosition(); await deleteParkingPosition().catch(() => undefined); return; }
+      if (!latest()) {
+        // Deleted while this was being saved: the save that arrived later leaves the account too.
+        if (parkingAction.deleted === parkingAction.current) await deleteParkingPosition().catch(() => undefined);
+        return;
+      }
       const next = { ...saved, localOnly: Boolean((synced as any)?.localOnly) };
       saveCarParkingPosition(next);
       setParking(next);
       toast.success(next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
     } catch (error) {
-      if (action.current === mine) action.current = before; // nothing was marked
       toast.error(error instanceof Error ? error.message : 'Não consegui marcar a posição.');
     } finally {
       setBusy(false);
@@ -3308,7 +3313,7 @@ function CarView({ event }: { event: ZeroLeg }) {
     }
   }
   async function resetCar() {
-    action.current++;
+    parkingAction.deleted = ++parkingAction.current;
     clearCarParkingPosition();
     setParking(null);
     await deleteParkingPosition().catch(() => undefined);
