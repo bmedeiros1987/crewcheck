@@ -10,7 +10,7 @@ fs.mkdirSync(output, { recursive: true });
 const source = fs.readFileSync('server.mjs', 'utf8');
 const ast = ts.createSourceFile('server.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 const responder = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'serveStatic');
-const scope = vm.createContext({ fs, path, Buffer, distDir: path.resolve('dist'), sendJson: (r,s,b) => { r.writeHead(s); r.end(JSON.stringify(b)); } });
+const scope = vm.createContext({guardStaticHtml: require('../server/static-html-guard.mjs').guardStaticHtml, fs, path, Buffer, distDir: path.resolve('dist'), sendJson: (r,s,b) => { r.writeHead(s); r.end(JSON.stringify(b)); } });
 vm.runInContext(responder.getText(ast) + ';globalThis.respond=serveStatic', scope);
 const server = http.createServer((q,r) => scope.respond(q,r,new URL(q.url,'http://localhost')));
 const fixtureText = fs.readFileSync('scripts/regression-financial-ui-browser.cjs','utf8');
@@ -48,7 +48,7 @@ async function measure(page) {
       const fonts=[];
       for(const size of [100,200]) {
         await page.locator('#cc-text-size').selectOption(String(size));await settle(page);const m=await measure(page);
-        assert.equal(m.rows.length,5);assert.deepEqual(m.rows.map(r=>r.text),language==='pt-BR'?['FlightDeck','Escala','Saída','Alertas','Menu']:['FlightDeck','Roster','Saída','Alerts','Menu']);
+        assert.equal(m.rows.length,5);assert.deepEqual(m.rows.map(r=>r.text),language==='pt-BR'?['FlightDeck','Escala','Saída','Alertas','Menu']:['FlightDeck','Roster','Depart','Alerts','Menu']);
         for(const row of m.rows) {
           assert(row.button.width>=44&&row.button.height>=44&&row.hit,'Five usable navigation targets');
           assert(row.glyphs.every(g=>g.x>=row.button.x-1&&g.right<=row.button.right+1&&g.y>=row.button.y-1&&g.bottom<=row.button.bottom+1),`Whole label fits: ${JSON.stringify(row)}`);

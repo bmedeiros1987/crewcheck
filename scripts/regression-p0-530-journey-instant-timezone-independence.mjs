@@ -2,19 +2,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 
 // P0 #530: every assertion below must remain invariant across process.env.TZ.
-const root = process.cwd();
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-p0-530-tz-'));
-const bundle = path.join(tmp, 'canonical.mjs');
-execFileSync(path.join(root, 'node_modules', '.bin', 'esbuild'), [
-  'client/src/lib/canonicalRoster.ts', '--bundle', '--platform=node', '--format=esm',
-  '--outfile=' + bundle,
-], { stdio: 'inherit' });
+async function loadBundledModule(entryPoint) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crewcheck-p0-530-tz-'));
+  const bundle = path.join(tmp, 'module.mjs');
+  try {
+    await build({ entryPoints: [entryPoint], bundle: true, platform: 'node', format: 'esm', outfile: bundle });
+    return await import(pathToFileURL(bundle).href);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
-const mod = await import(pathToFileURL(bundle).href + '?v=' + Date.now());
+const mod = await loadBundledModule('client/src/lib/canonicalRoster.ts');
 const roster = {
   crewName: 'Synthetic Crew', base: 'AAA', month: 9, year: 2026, rawText: '',
   days: [{
@@ -32,12 +35,7 @@ const active = mod.selectNextRosterEvent(events, new Date('2026-09-10T22:00:00.0
 assert.equal(active?.flightNumber, 'LA9001');
 console.log(JSON.stringify({ start: events[0].startDateTime, end: events[0].endDateTime, active: active?.flightNumber }));
 
-const continuityBundle = path.join(tmp, 'continuity.mjs');
-execFileSync(path.join(root, 'node_modules', '.bin', 'esbuild'), [
-  'client/src/lib/rosterContinuity.ts', '--bundle', '--platform=node', '--format=esm',
-  '--outfile=' + continuityBundle,
-], { stdio: 'inherit' });
-const continuity = await import(pathToFileURL(continuityBundle).href + '?v=' + Date.now());
+const continuity = await loadBundledModule('client/src/lib/rosterContinuity.ts');
 const continuityRoster = {
   crewName: 'Synthetic Crew', base: 'AAA', month: 9, year: 2026, rawText: '',
   days: [
@@ -66,12 +64,7 @@ assert.equal(inferred.continuityEnd, '2026-09-11T13:30:00.000Z');
 assert.equal(inferred.isNextDay, true);
 console.log(JSON.stringify({ tz: process.env.TZ, continuityDate: inferred.date, continuityStart: inferred.continuityStart, continuityEnd: inferred.continuityEnd }));
 
-const complianceBundle = path.join(tmp, 'compliance.mjs');
-execFileSync(path.join(root, 'node_modules', '.bin', 'esbuild'), [
-  'client/src/lib/complianceEngine.ts', '--bundle', '--platform=node', '--format=esm',
-  '--outfile=' + complianceBundle,
-], { stdio: 'inherit' });
-const compliance = await import(pathToFileURL(complianceBundle).href + '?v=' + Date.now());
+const compliance = await loadBundledModule('client/src/lib/complianceEngine.ts');
 const boundaryRoster = {
   crewName: 'Synthetic Crew', base: 'AAA', month: 9, year: 2026, rawText: '',
   days: [

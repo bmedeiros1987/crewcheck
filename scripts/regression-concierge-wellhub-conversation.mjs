@@ -1,10 +1,12 @@
+import {restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly} from '../server/concierge-read-only-scope.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import test from 'node:test';
-import { createTelegramMenu, menuTemplate, requestedWeatherAirport } from '../server/concierge/telegram-menu.mjs';
+import { createTelegramMenuTransport } from '../server/concierge/telegram-menu-transport.mjs';
+import { createTelegramMenu, menuTemplate, requestedWeatherAirport, missingFinanceReply, financeUrl } from '../server/concierge/telegram-menu.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   normalizeConciergeNaturalTextV14341 as normalizeConciergeNaturalTextV14338,
@@ -13,6 +15,11 @@ import {
   isConciergeContextFreshV14341 as isConciergeContextFreshV14338,
 } from '../server/v14341/concierge-semantic.mjs';
 import { stayMenuReply } from '../server/concierge/stay-menu.mjs';
+import { replyToRestQuestion } from '../server/concierge/rest-questions.mjs';
+import * as radarEvidence from '../shared/radar-field-evidence.mjs';
+import { parseManualFlightQuery, matchManualFlightQuery } from '../shared/concierge-flight-query.mjs';
+import { ciriumRadarInjectionEnabled } from '../server/cirium-radar-injection.mjs';
+import { ciriumFlexRadarOptions } from '../server/radar-paid-sources.mjs';
 import * as wellhub from '../server/v14407/wellhub.mjs';
 import * as preferences from '../server/v14410/wellhub-concierge.mjs';
 import * as personality from '../server/v14336/concierge-personality.mjs';
@@ -81,6 +88,10 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
   const partner = { id: 'synthetic', name: 'Synthetic gym', city: 'Guarulhos', state: 'SP', minimumPlan: 'basic', activities: ['Pilates'], openingHours: [], sourceUrl: 'https://example.invalid/synthetic' };
   let appResponse;
   const context = vm.createContext({
+    replyToRestQuestion,
+    restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly,
+    ...radarEvidence,
+    parseManualFlightQuery, matchManualFlightQuery,
     crewcheckMenu: createTelegramMenu({}),
     requestedWeatherAirport,
     normalizeConciergeNaturalTextV14338, interpretConciergeNaturalTextV14338, buildConciergeContextV14338, isConciergeContextFreshV14338,
@@ -150,18 +161,21 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
       findPublishedGateLeg: (_roster, query) => ({ identity: { eventId: 'synthetic-event', flight: query.flight }, leg: { flightNumber: query.flight, origin: 'SBGR', destination: 'SBSP' } }),
       originFlightDate: () => '2026-10-19', gateQueryDay: () => ({ allowed: true }),
       gateQuerySuppressed: () => ({ message: 'Dados sintéticos insuficientes' }),
-      runRadarRace: async query => { trace.search.push({ boundary: 'radar', flight: query.raw }); return { ok: true, status: 'SYNTHETIC', gate: '', departure: '09:00', arrival: '10:00' }; },
+      // The real paid-routing builder with this harness's env (Flex OFF): the Concierge keeps the legacy race.
+      defaultCiriumRadarOptions: () => ciriumFlexRadarOptions(context.process.env), ciriumRadarInjectionEnabled,
+      runRadarRace: async query => { assert.equal(query.ciriumRadarOptions, undefined, 'Flex OFF: no paid routing'); assert.equal(query.radarReadAdmission, undefined, 'Flex OFF: no paid admission'); trace.search.push({ boundary: 'radar', flight: query.raw }); return { ok: true, status: 'SYNTHETIC', gate: '', departure: '09:00', arrival: '10:00' }; },
       conciergeApplyRadar: () => {}, airportIcao: value => /^[A-Z]{4}$/.test(value) ? value : '',
       fetchAviationWeatherReport: async (station, type) => { trace.search.push({ boundary: 'weather', station, type }); return { ok: true, raw: 'SYNTHETIC REPORT', source: 'fixture', cache: 'live' }; },
       decodeTafPtBr: () => ['Fixture TAF'], decodeMetarPtBr: () => ['Fixture METAR'],
       buildCrewCheckAtis: station => `ATIS meteorológico ${station} · fixture`,
       crewCheckAtisVoiceText: reply => `Voz: ${reply}`,
       sendHumanTelegramVoiceReply: async (chat, text, _query, snapshot) => trace.voices.push({ chat, text, owner: snapshot.email }),
-      answerTelegramCallback: async () => {}, createTelegramMenu, requestedWeatherAirport,
+      answerTelegramCallback: async () => {}, createTelegramMenu, requestedWeatherAirport, createTelegramMenuTransport, missingFinanceReply,
+      telegramApiUrl: () => '', // This harness probes producers; edit I/O is covered by telegram-navigation-reuse.
       openEmergencyTelegramMenu: async () => { throw Error('emergency entry is tested separately with its actual handler'); },
       conciergeKeyboard: menuTemplate(),
     });
-    for (const name of ['conciergeExtractFlight', 'conciergeRadarReply', 'conciergeWeatherReply', 'conciergeAtisReply', 'conciergeWeatherKeyboard']) vm.runInContext(extract(source, name), context);
+    for (const name of ['conciergeExtractFlight', 'conciergeRadarReply', 'conciergeWeatherReply', 'conciergeAtisReply', 'conciergeWeatherKeyboard', 'conciergePerDiemReply']) vm.runInContext(extract(source, name), context);
     const runtimeStart = source.indexOf('const crewcheckMenu = createTelegramMenu(');
     const runtimeEnd = source.indexOf('\n});', runtimeStart) + 4;
     assert.ok(runtimeStart >= 0 && runtimeEnd > runtimeStart, 'actual prepared menu runtime');
@@ -173,7 +187,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
   }
   const actualSave = context.conciergeSaveSnapshotAsync;
   context.conciergeSaveSnapshotAsync = (...args) => { trace.saves.push(clone(args[2] || {})); return actualSave(...args); };
-  const binding = source.match(/configureWhatsAppConcierge\(async \(\{ email, text(?:, location)? \}\) => \{[\s\S]*?\n\}\);/);
+  const binding = source.match(/configureWhatsAppConcierge\(async \(\{ email, text(?:, location)?(?:, signal)? \}\) => \{[\s\S]*?\n\}\);/);
   assert.ok(binding, 'real WhatsApp binding is present');
   vm.runInContext(binding[0], context);
   vm.runInContext(extract(whatsapp, 'handleInboundMessage'), context);
@@ -185,7 +199,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
     openInline: () => context.sendTelegramMessage(profile.chatId, 'Menu de teste', { reply_markup: menuTemplate() }),
     tap: async label => {
       const last = trace.transports.at(-1);
-      const button = last.extra.reply_markup.inline_keyboard.flat().find(item => item.text === label);
+      const button = last.extra.reply_markup.inline_keyboard.flat().find(item => item.text.replace(/^[^\p{L}]+/u, '') === label);
       assert.ok(button?.callback_data, label);
       await context.processTelegramUpdate({ callback_query: { id: `callback-${sequence}`, data: button.callback_data, from: { id: profile.chatId }, message: { chat: { id: profile.chatId, type: 'private' }, ...last.result } } });
     },
@@ -278,7 +292,7 @@ test('preserving gym text also preserves location and prevents negated/third-par
 
 test('prepared full handler preserves explicit flight/station and weather kind through normalizer, semantics and actual producers', { skip: !materialized }, async () => {
   const cases = [
-    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'],
+    ['/radar LA1234', 'radar', 'LA1234'], ['/portao LA1234', 'radar', 'LA1234'], ['portão do voo LA1234', 'radar', 'LA1234'],
     ['/metar SBGR raw', 'weather', 'SBGR', 'metar'], ['/taf SBGR raw', 'weather', 'SBGR', 'taf'],
     ['/atis SBGR', 'atis', 'SBGR'], ['radar do voo LA1234', 'radar', 'LA1234'], ['ATIS de SBGR', 'atis', 'SBGR'],
     ['/metar KJFK raw', 'weather', 'KJFK', 'metar'], ['/taf SCEL raw', 'weather', 'SCEL', 'taf'],
@@ -303,13 +317,25 @@ test('prepared Telegram slash and guided buttons call the same actual producers,
     const slash = harness({ operationalProbe: true });
     await slash.send('telegram', `/${command} ${input}`);
     const guided = harness({ operationalProbe: true });
-    await guided.openInline(); await guided.tap('Mais');
+    await guided.openInline(); await guided.tap(['radar', 'portao'].includes(command) ? 'Programação' : 'Mais');
     if (['metar', 'taf', 'atis'].includes(command)) await guided.tap('Meteorologia');
-    await guided.tap(label); await guided.send('telegram', input);
+    await guided.tap(label);
+    if (command === 'portao') await guided.tap('Digitar outro voo');
+    await guided.send('telegram', input);
     assert.deepEqual(guided.trace.search.filter(item => item.boundary), slash.trace.search.filter(item => item.boundary), `${command} IO-boundary arguments`);
     assert.equal(guided.trace.output.at(-1), slash.trace.output.at(-1), `${command} actual formatted response`);
     assert.deepEqual(guided.trace.voices, slash.trace.voices, `${command} deterministic voice effect parity`);
-    if (['metar', 'taf'].includes(command)) assert.deepEqual(clone(guided.trace.transports.at(-1).extra.reply_markup), clone(slash.trace.transports.at(-1).extra.reply_markup), `${command} Bruto/Decodificado/ATIS follow-up keyboard`);
+    if (['metar', 'taf'].includes(command)) {
+      const stableKeyboard = markup => {
+        const copy=clone(markup);
+        for(const button of copy.inline_keyboard.flat()) if(button.callback_data?.startsWith('cc_nav:')) {
+          assert.match(button.callback_data,/^cc_nav:v1:[a-f0-9]{24}:home$/, 'fresh return must be an issued ticket');
+          button.callback_data='cc_nav:v1:<nonce>:home';
+        }
+        return copy;
+      };
+      assert.deepEqual(stableKeyboard(guided.trace.transports.at(-1).extra.reply_markup), stableKeyboard(slash.trace.transports.at(-1).extra.reply_markup), `${command} exact weather controls and ticketed return`);
+    }
     assert.equal(slash.trace.voices.length, command === 'atis' ? 1 : 0);
   }
 });
@@ -460,4 +486,28 @@ test('Fortaleza official catalog through actual Telegram, WhatsApp and app routi
       assert.equal(h.trace.search.at(-1).plan, 'silver-plus');
     }
   }
+});
+
+
+test('prepared typed Diárias and callback share financial content and app destination', {skip:!materialized}, async () => {
+  const typed = harness({operationalProbe:true});
+  const typedReply = await typed.send('telegram', '/diarias');
+  assert(typedReply.includes(financeUrl), 'actual typed route retains its app link');
+  const button = harness({operationalProbe:true}); await button.openInline(); await button.tap('Diárias');
+  assert.equal(button.trace.output.at(-1), missingFinanceReply());
+  // Preserve the existing text-wrapper footer; compare the complete response
+  // rather than stripping arbitrary content or changing the shared decorator.
+  assert.equal(typedReply, `${missingFinanceReply()}\n\nSe houver divergência, vale a escala oficial.`);
+  assert.equal(button.trace.transports.at(-1).extra.reply_markup.inline_keyboard.flat().find(x=>x.url)?.url, financeUrl);
+  assert.deepEqual(typed.trace.search, []); assert.deepEqual(button.trace.search, []);
+});
+
+test('prepared revoked binding denies Diárias callback and grants no private controls to typed reply', {skip:!materialized}, async () => {
+  const h = harness({operationalProbe:true}); await h.openInline();
+  h.profile.linked = false; h.profile.authenticated = false;
+  const before = h.trace.transports.length; await h.tap('Diárias'); assert.equal(h.trace.transports.length, before);
+  await h.send('telegram','/diarias');
+  assert(h.trace.output.at(-1).includes(financeUrl), 'public fallback destination is still available for sign-in');
+  assert(!h.trace.transports.at(-1).extra.reply_markup?.inline_keyboard, 'revoked profile receives no private menu');
+  assert.deepEqual(h.trace.search, []);
 });

@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PrivatePayrollExtraction } from '@/lib/privatePayrollExtraction';
 import { financialRateOwner, financialRateSession } from '@/lib/financialStatementLearning';
-import { readMonthlyFinancialSettings } from '@/lib/financialMonthlySettings';
+import { readMonthlyFinancialSettings, saveReviewedPayrollDeductions } from '@/lib/financialMonthlySettings';
 import { planReviewedPayrollDeductions, type DeductionBucket, type DeductionSelection } from '@/lib/reviewedPayrollDeductions';
 import { useFinancialPrivacy } from './FinancialPrivacy';
 import './payroll-deductions-review.css';
 
 const labels = { inss:'INSS',irrf:'IRRF',other_deductions:'Outros descontos' };
-/** Review draft only: no save, rollback, network or persistence handler. */
+/** Explicit, account-scoped monthly review. */
 export default function PayrollDeductionsReview({ extraction, documentFingerprint }: { extraction:PrivatePayrollExtraction; documentFingerprint:string }) {
-  const privacy=useFinancialPrivacy();
+  const privacy=useFinancialPrivacy(),liveReview=useRef(true);
+  useEffect(()=>{liveReview.current=true;return()=>{liveReview.current=false;};},[]);
   const month=extraction.competence.state==='candidate'?extraction.competence.candidates[0]?.value||'':'';
   const [identity]=useState(()=>({owner:financialRateOwner()||'',session:financialRateSession()||''}));
+  const [status,setStatus]=useState(''),[busy,setBusy]=useState(false);
   const [snapshot]=useState(()=>readMonthlyFinancialSettings(month));
   const [current,setCurrent]=useState(snapshot);
   const [selection,setSelection]=useState<DeductionSelection[]>([]);
@@ -32,7 +34,7 @@ export default function PayrollDeductionsReview({ extraction, documentFingerprin
   }
   return <section aria-label="Revisão de descontos por competência" className="payroll-deductions-review">
     <h4>Revisar descontos · {month||'Competência pendente'}</h4>
-    <p>Selecione rubricas para conferir a substituição dos grupos desta competência. Esta etapa prepara a revisão; ainda não salva valores.</p>
+    <p>Selecione rubricas para conferir a substituição dos grupos desta competência. A aplicação exige confirmação e afeta somente os grupos selecionados deste mês.</p>
     <label><input type="checkbox" checked={monthly} onChange={event=>{setMonthly(event.target.checked);setConfirmed(false);}}/> Confirmei que este é o holerite mensal; férias, 13º, PPR e complementos exigem revisão separada.</label>
     <div role="group" aria-label="Rubricas e grupos de desconto" className="payroll-deductions-rows">
       {plan.rows.map(row=><article key={row.rowId}>
@@ -54,9 +56,8 @@ export default function PayrollDeductionsReview({ extraction, documentFingerprin
     </div>
     <label><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/> Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.</label>
     {plan.reasons.length>0&&<ul>{plan.reasons.map(reason=><li key={reason}>{reason}</li>)}</ul>}
-    <p role="status">{plan.reviewable?'Revisão preparada. ':''}{plan.applicationReason}</p>
-    <button type="button" disabled>Aplicar descontos · indisponível</button>
-    <p>Reversão indisponível até confirmar a proteção da gravação. Não há alteração de pagamentos confirmados.</p>
-    <details><summary>Estimativa futura opcional</summary><p>Etapa separada: parâmetros anteriores só poderão ser selecionados com origem, data e rótulo de estimativa, sem copiar valores como confirmados.</p><button type="button" disabled>Estimar descontos futuros</button><p>{plan.futureEstimate.reason}</p></details>
+    <p role="status">{status || (plan.reviewable?'Revisão pronta para aplicar nesta competência.':'Confira as pendências acima.')}</p>
+    <button type="button" disabled={!plan.reviewable||busy} onClick={async()=>{setBusy(true);try{const saved=await saveReviewedPayrollDeductions({ownerId:identity.owner,expectedSession:identity.session,currentSession:financialRateSession()||'',documentFingerprint,documentKind:monthly?'monthly':'unknown',month,current,expectedRevision:snapshot?.revision??-1,extraction,selection,completeBuckets,ownershipAndMonthConfirmed:confirmed},()=>liveReview.current);if(!liveReview.current)return;setStatus(saved.saved?'Descontos aplicados somente nesta competência. A previsão foi recalculada.':'Não aplicado: a sessão, o registro ou a revisão mudou. Reabra a revisão.');}finally{setBusy(false);}}}>Aplicar descontos revisados</button>
+    <p>Pagamentos confirmados e outras competências são preservados. Não há recorrência automática destes descontos.</p>
   </section>;
 }

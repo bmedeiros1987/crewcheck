@@ -220,6 +220,7 @@ function createContinuityEmptyDay(date: Date, base: string): RosterDay {
     isNextDay: false,
     hotel: null,
     base,
+    continuityPlaceholder: true,
     rawText: 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.',
   };
 }
