@@ -30,6 +30,7 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck:text-size:v1:', 'encoded', 'end'],
   ['crewcheck:life:account:v2:', 'encodedLower', ':'],
   ['crewcheck:guardian:form:v2:', 'encodedLower', 'end'],
+  ['crewcheck:amil:v2:', 'encodedLower', ':'],
   ['crewcheck_roster_choice_v1_', 'encodedLower', 'end|_clear_epoch'],
   ['crewcheck:notification-preferences:v1:', 'raw', 'end'],
   ['crewcheck_duty_choices_v1:', 'raw', 'end'],

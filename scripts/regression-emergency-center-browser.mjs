@@ -33,7 +33,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 const fixtureAlert = (alertId, name) => ({ alertId, kind: 'security', createdAt: '2026-10-07T00:00:00Z', sent: 1, failed: 0, recipients: [{ name, source: 'saved-contact', ok: true }] });
 const accounts = { A: [fixtureAlert('old-A', 'Recipient A old'), fixtureAlert('recent-A', 'Recipient A recent')], B: [fixtureAlert('only-B', 'Recipient B')] };
-let closeNotice = {}, failList = false, malformed = false, failClose = false, closeAlready = false, holdNext = false, held, releaseHeld;
+let closeNotice = {}, failProfile = false, failList = false, malformed = false, failClose = false, closeAlready = false, holdNext = false, held, releaseHeld;
 const posts = [], gets = [];
 const medical = { A: { allergies: 'Synthetic A', healthPlanProvider: 'Amil', healthPlanCode: 'S450' }, B: { allergies: 'Synthetic B' } };
 const savedPreferences = { A: { includeLocation: false }, B: { includeLocation: false } };
@@ -68,6 +68,7 @@ try {
     }
     if (url.pathname.endsWith('/profile') || url.pathname.endsWith('/preferences')) {
       const resource = url.pathname.endsWith('/profile') ? 'profile' : 'preferences';
+      if (failProfile) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false }) });
       if (request.method() === 'POST') {
         const body = request.postDataJSON(); writes.push({ token, bearer, cookie, resource, body });
         assert.ok(bearer, 'writes must never fall back to cookie identity');
@@ -107,12 +108,16 @@ try {
       window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_token' }));
     }, token);
   };
-  const expectDialog = (id, recipient, accept) => new Promise((resolve, reject) => page.once('dialog', async dialog => {
-    try {
-      assert.match(dialog.message(), new RegExp(id)); assert.match(dialog.message(), /Data:/); assert.match(dialog.message(), new RegExp(recipient));
-      assert.doesNotMatch(dialog.message(), /PRIVATE|Recipient B/); await (accept ? dialog.accept() : dialog.dismiss()); resolve();
-    } catch (error) { reject(error); }
-  }));
+  // The confirmation is part of the page; the browser's own confirm() would freeze the tab with the names on screen.
+  const nativeDialogs = []; page.on('dialog', dialog => { nativeDialogs.push(dialog.type()); void dialog.dismiss(); });
+  const sosConfirm = page.locator('dialog.cc-sos-confirm');
+  const answerSos = accept => sosConfirm.locator('button').nth(accept ? 0 : 1).click();
+  const expectDialog = async (id, recipient, accept) => {
+    await sosConfirm.waitFor(); const text = await sosConfirm.innerText();
+    assert.match(text, new RegExp(id)); assert.match(text, /Data:/); assert.match(text, new RegExp(recipient));
+    assert.doesNotMatch(text, /PRIVATE|Recipient B/); await answerSos(accept); await sosConfirm.waitFor({ state: 'detached' });
+  };
+  await page.addInitScript(() => localStorage.setItem('crewcheck:amil-plan', 'S750'));
   await page.goto(origin); await card('old-A').waitFor(); await card('recent-A').waitFor();
   const allergies = page.getByRole('textbox', { name: 'Alergias', exact: true });
   const save = () => page.getByRole('button', { name: 'Salvar proteção e preferências', exact: true });
@@ -122,24 +127,26 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-will-change')));
   assert.deepEqual(await page.evaluate(() => Object.values(window.screen_)), ['Sessão alterada.'], 'medical profile message leaves with the session');
   assert.equal(writes.length, 2);
+  // The plan is a health choice: kept for this account id only, and the old device-wide value is gone.
+  assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('amil'))), [['crewcheck:amil:v2:a:plan', 'S450']]);
   assert.ok(writes.every(write => write.bearer === 'A' && write.cookie === 'B' && write.token === 'A'));
   assert.equal(medical.B.allergies, 'Synthetic B', 'Bearer A/cookie B must not write medical data to B');
   await page.reload(); await card('old-A').waitFor(); assert.equal(await page.locator('[data-alert-id]').count(), 2, 'reload restores both, no implicit newest');
-  const declined = expectDialog('old-A', 'Recipient A old', false);
+  const declined = () => expectDialog('old-A', 'Recipient A old', false);
   await card('old-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click();
-  await declined;
+  await declined();
   await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Atualizar alertas')?.disabled === false);
   assert.equal(posts.length, 0, 'rejecting confirmation does nothing');
-  const cancelled = expectDialog('old-A', 'Recipient A old', true);
+  const cancelled = () => expectDialog('old-A', 'Recipient A old', true);
   await card('old-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click();
-  await cancelled;
+  await cancelled();
   await card('old-A').waitFor({ state: 'detached' }); await card('recent-A').waitFor();
   assert.deepEqual(posts[0], { token: 'A', path: '/api/platform/emergency/cancel', body: { alertId: 'old-A', confirmed: true } });
   await page.reload(); await card('recent-A').waitFor();
   // Telegram confirmed nobody: the screen must warn, never show the closure as a delivered notice.
   closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A recent'] } };
-  const assisted = expectDialog('recent-A', 'Recipient A recent', true);
-  await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted; await empty();
+  const assisted = () => expectDialog('recent-A', 'Recipient A recent', true);
+  await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted(); await empty();
   assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
   // Closed by the person: a later session change does not bring anything back.
   const NAMED = 'Synthetic: nobody confirmed', NEUTRAL = 'Sessão alterada.';
@@ -160,8 +167,8 @@ try {
     accounts.A = [fixtureAlert('names-A', 'Recipient A old')]; await switchAccount('A'); await fire('storage', { [USER]: stored }); await page.reload(); await card('names-A').waitFor();
     closeNotice = notice || {}; const failing = notice === null;
     const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve, fail: failing }; });
-    const accepted = expectDialog('names-A', 'Recipient A old', true);
-    await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending; await whileSending?.();
+    const accepted = () => expectDialog('names-A', 'Recipient A old', true);
+    await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted(); await sending; await whileSending?.();
     const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
     delayedClose.resume(); await answered; await page.waitForTimeout(50); delayedClose = null; closeNotice = {};
   };
@@ -214,6 +221,38 @@ try {
   // A late or failed user write, or the first token coming back, never restores anything.
   await closeSos(A); await fire('crewcheck:auth-will-change'); await fire('storage', { [TOKEN]: 'B' }); await page.waitForTimeout(700);
   await fire('storage', { [TOKEN]: 'A' }); await fire('focus'); assert.deepEqual(await texts(), [NAMED, NEUTRAL]);
+  // An open confirmation leaves in the same task as the change, unanswered, whatever announces it.
+  const visible = () => page.locator('body').innerText();
+  for (const [label, stored, change] of replaced) {
+    accounts.A = [fixtureAlert('names-A', 'Recipient A old')]; await switchAccount('A'); await fire('storage', { [USER]: stored }); await page.reload(); await card('names-A').waitFor();
+    const sent = posts.length;
+    await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await sosConfirm.waitFor(); assert.match(await sosConfirm.innerText(), /Recipient A old/);
+    await change(); await sosConfirm.waitFor({ state: 'detached' }); await page.waitForTimeout(50);
+    assert.equal(posts.length, sent, 'confirmation unanswered: ' + label); assert.deepEqual(await texts(), [], label);
+  }
+  const during = await (async () => {
+    accounts.A = [fixtureAlert('names-A', 'Recipient A old')]; await switchAccount('A'); await fire('storage', { [USER]: A }); await page.reload(); await card('names-A').waitFor();
+    await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await sosConfirm.waitFor();
+    holdNext = true; const reading = new Promise(resolve => { held = resolve; });
+    const open = await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); return document.querySelectorAll('dialog[open]').length; });
+    assert.ok(await Promise.race([reading.then(() => true), page.waitForTimeout(3000)]), 'the announced change reads the alerts again');
+    return { open, cards: await page.locator('[data-alert-id]').count(), text: await visible() };
+  })();
+  assert.deepEqual([during.open, during.cards], [0, 0], 'the announced change hides the confirmation and the active alerts');
+  assert.doesNotMatch(during.text, /Recipient|names-A/);
+  releaseHeld(); await card('names-A').waitFor(); // The credential did not change after all: the list comes back by itself.
+  // Escape is a refusal, and the page never opens a native dialog.
+  await card('names-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await sosConfirm.waitFor(); await page.keyboard.press('Escape');
+  await sosConfirm.waitFor({ state: 'detached' }); await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Atualizar alertas')?.disabled === false);
+  // Sending asks in the same way: the kind of emergency leaves with the session and nothing is sent.
+  await page.getByRole('button', { name: 'Emergência médica', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirmar e enviar alerta' }).click(); await sosConfirm.waitFor(); assert.match(await sosConfirm.innerText(), /Emergência médica/);
+  await fire('crewcheck:auth-expired', { [TOKEN]: null }); await sosConfirm.waitFor({ state: 'detached' }); assert.equal(syntheticSends.length, 0); assert.deepEqual(await texts(), []);
+  assert.doesNotMatch(await visible(), /Recipient/); assert.deepEqual(nativeDialogs, []);
+  // The loading failure is overwritten at the change too.
+  await fire('crewcheck:auth-changed', { [TOKEN]: 'A' }); failProfile = true; await page.reload();
+  await page.waitForFunction(() => window.toasts?.length === 1); assert.match((await onScreen())[0], /Central de Emergência/);
+  failProfile = false; await fire('crewcheck:auth-will-change'); assert.deepEqual(await onScreen(), [NEUTRAL], 'loading failure leaves with the session');
   posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
   await card('already-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await empty(); assert.equal(posts.length, 2, 'already closed preflight cannot close a different alert');
@@ -235,11 +274,11 @@ try {
     failList = false; malformed = false; await page.getByRole('button', { name: 'Atualizar alertas' }).click(); await card('only-B').waitFor();
   }
   failClose = true;
-  page.once('dialog', dialog => dialog.accept()); await card('only-B').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click();
+  await card('only-B').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await answerSos(true);
   await page.waitForFunction(() => window.toasts.some(t => t.text.includes('Não consegui confirmar o encerramento')));
   await card('only-B').waitFor(); assert.doesNotMatch(JSON.stringify(await page.evaluate(() => window.toasts)), /PRIVATE/);
   failClose = false; closeAlready = true; const successes = await page.evaluate(() => window.toasts.filter(t => t.type === 'success').length);
-  page.once('dialog', dialog => dialog.accept()); await card('only-B').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await empty();
+  await card('only-B').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await answerSos(true); await empty();
   assert.equal(await page.evaluate(() => window.toasts.filter(t => t.type === 'success').length), successes, 'race closure never claims a new notification');
   assert.ok(gets.includes('A') && gets.includes('B'), 'requests pin synthetic account authorization');
   assert.equal(posts.length, 4); assert.equal(posts[2].body.alertId, 'only-B'); assert.equal(posts[3].body.alertId, 'only-B');
@@ -248,7 +287,7 @@ try {
   for (const phase of ['profile', 'preferences']) {
     await switchAccount('A'); await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value.startsWith('Synthetic A'));
     await allergies.fill('Synthetic A ' + phase);
-    await page.evaluate(() => { window.toasts = []; localStorage.setItem('crewcheck:amil-plan', 'B-marker'); });
+    await page.evaluate(() => { window.toasts = []; localStorage.setItem('crewcheck:amil:v2:b:plan', 'B-marker'); });
     const before = writes.length; const unchangedB = structuredClone(medical.B);
     holdWrite = phase; const pendingSave = new Promise(resolve => { writeStarted = resolve; });
     await save().click(); await pendingSave;
@@ -257,7 +296,7 @@ try {
     assert.equal(await allergies.inputValue(), 'Synthetic B'); assert.deepEqual(medical.B, unchangedB);
     assert.equal(writes.length - before, phase === 'profile' ? 1 : 2);
     assert.ok(writes.slice(before).every(write => write.token === 'A' && write.bearer === 'A'));
-    assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck:amil-plan')), 'B-marker');
+    assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck:amil:v2:b:plan')), 'B-marker');
     assert.deepEqual(await page.evaluate(() => window.toasts), []);
   }
   // A stale geolocation success or failure cannot alter B or clear B's busy state.
@@ -289,8 +328,7 @@ try {
     accounts.A = [fixtureAlert('race-A', 'Recipient A race')]; accounts.B = [fixtureAlert('race-B', 'Recipient B race')];
     await switchAccount('A'); await card('race-A').waitFor();
     delayedClose = gate('A', phase === 'post' ? 'cancel' : 'active', phase === 'post' ? 'POST' : 'GET', fail);
-    if (phase === 'post') page.once('dialog', dialog => dialog.accept());
-    await card('race-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await delayedClose.wait;
+    await card('race-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); if (phase === 'post') await answerSos(true); await delayedClose.wait;
     await switchAccount('B'); await card('race-B').waitFor();
     await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic B');
     await page.getByRole('button', { name: 'Segurança ou violência', exact: true }).click();
@@ -298,7 +336,7 @@ try {
     delayedB = next === 'location' ? null : gate('B', resource, next === 'close' ? 'GET' : 'POST');
     const pendingLabel = next === 'send' ? 'Enviando alerta…' : next === 'save' ? 'Salvando…' : next === 'location' ? 'Localizando…' : 'Atualizar alertas';
     allowSyntheticSend = next === 'send';
-    if (next === 'send') { page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: 'Confirmar e enviar alerta' }).click(); }
+    if (next === 'send') { await page.getByRole('button', { name: 'Confirmar e enviar alerta' }).click(); await answerSos(true); }
     else if (next === 'save') await save().click();
     else if (next === 'location') await page.getByRole('button', { name: 'Usar localização atual' }).click();
     else await card('race-B').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click();
@@ -312,8 +350,8 @@ try {
     assert.equal(await page.getByRole('button', { name: pendingLabel, exact: true }).isDisabled(), true, label + ': stale finally must keep B busy');
     await sendButton.evaluate(button => button.click()); assert.equal(syntheticSends.length, bSendsBefore, label + ': no duplicate send');
     assert.deepEqual(await page.evaluate(() => window.toasts), [], label + ': no stale A notification');
-    if (next === 'close') page.once('dialog', dialog => dialog.dismiss());
     if (delayedB) delayedB.resume(); else await page.evaluate(() => window.pendingLocations.shift().success({ coords: { latitude: 5, longitude: 6 } }));
+    if (next === 'close') await answerSos(false);
     await page.waitForFunction(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Usar localização atual')?.disabled === false);
     assert.equal(await page.getByRole('button', { name: 'Confirmar e enviar alerta' }).isDisabled(), false, label + ': B completion owns the cleanup');
     assert.equal(syntheticSends.length - bSendsBefore, next === 'send' ? 1 : 0, label + ': only one explicit synthetic send');

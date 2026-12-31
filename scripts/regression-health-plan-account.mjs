@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { build } from 'esbuild';
+
+// The health plan chosen on a shared device belongs to one account id. Fictional accounts, in-memory storage, no network.
+class MemoryStorage {
+  #data = new Map();
+  get length() { return this.#data.size; }
+  key(index) { return [...this.#data.keys()][index] ?? null; }
+  getItem(key) { return this.#data.get(key) ?? null; }
+  setItem(key, value) { this.#data.set(key, String(value)); }
+  removeItem(key) { this.#data.delete(key); }
+}
+globalThis.localStorage = new MemoryStorage();
+const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' },
+  bundle: true, write: false, format: 'esm', platform: 'browser' });
+const plan = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const signIn = (token, id, email) => { localStorage.setItem('crewcheck_auth_token', token); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id, email })); };
+const signOut = () => localStorage.removeItem('crewcheck_auth_token');
+const read = field => plan.readHealthPlanSetting('crewcheck:amil-' + field, 'none');
+const write = (field, value) => plan.writeHealthPlanSetting('crewcheck:amil-' + field, value);
+
+// The value of older versions names nobody: never shown, and erased.
+for (const field of ['plan', 'care', 'state', 'city']) localStorage.setItem('crewcheck:amil-' + field, 'old ' + field);
+signIn('token-A', 'A:1', 'a@fixture.invalid');
+for (const field of ['plan', 'care', 'state', 'city']) { assert.equal(read(field), 'none'); assert.equal(localStorage.getItem('crewcheck:amil-' + field), null); }
+
+for (const [field, value] of [['plan', 'S450'], ['care', 'obstetric'], ['state', 'DF'], ['city', '']]) { assert.equal(write(field, value), true); assert.equal(read(field), value); }
+signOut(); assert.equal(read('plan'), 'none', 'nobody signed in'); assert.equal(write('plan', 'S750'), false);
+signIn('token-B', 'A', 'b@fixture.invalid');
+for (const field of ['plan', 'care', 'state', 'city']) assert.equal(read(field), 'none', 'another account: ' + field);
+signIn('token-C', 'C', 'a@fixture.invalid'); assert.equal(read('plan'), 'none', 'reused e-mail, other id');
+signIn('token-D', null, 'a@fixture.invalid'); assert.equal(read('plan'), 'none', 'an e-mail alone is not an owner'); assert.equal(write('plan', 'S750'), false);
+signIn('token-A2', 'a:1', 'new@fixture.invalid'); assert.equal(read('plan'), 'S450', 'same person, new session');
+
+// Deleting the account removes its choices and leaves the others.
+signIn('token-B', 'A', 'b@fixture.invalid'); write('plan', 'S750');
+plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage);
+assert.equal(read('plan'), 'S750'); signIn('token-A', 'A:1', 'a@fixture.invalid'); assert.equal(read('plan'), 'none');
+
+// Every reader and writer in the app goes through the account storage.
+const home = fs.readFileSync('client/src/pages/Home.tsx', 'utf8');
+assert.match(home, /isHealthPlanSetting\(key\)\) return readHealthPlanSetting\(key, fallback\)/);
+assert.match(home, /isHealthPlanSetting\(key\)\) return writeHealthPlanSetting\(key, value\)/);
+for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))
+  assert.doesNotMatch(fs.readFileSync('client/src/' + file, 'utf8'), /localStorage\.\w+\(\s*['"`]crewcheck:amil/, file);
+console.log('PASS: health plan choices are separate per account id, the unowned value is erased and account deletion removes them');

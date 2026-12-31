@@ -1,0 +1,10 @@
+.cc-sos-confirm { box-sizing:border-box; width:min(420px,calc(100% - 24px)); max-height:calc(100dvh - 32px); margin:auto; overflow:auto; overscroll-behavior:contain; border:1px solid #64748b; border-radius:16px; padding:16px; background:#102236; color:#edf4fb; }
+.cc-sos-confirm:not([open]) { display:none !important; }
+.cc-sos-confirm[open] { display:grid !important; gap:12px; }
+.cc-sos-confirm::backdrop { background:rgba(0,0,0,.6); }
+.cc-sos-confirm h2 { margin:0; font-size:1.1em; line-height:1.35; color:inherit !important; }
+.cc-sos-confirm p { margin:0; line-height:1.45; overflow-wrap:anywhere; color:inherit !important; }
+html body #root .cc-sos-confirm > button { width:100% !important; min-height:48px !important; height:auto !important; padding:10px !important; border:1px solid #64748b !important; border-radius:12px !important; background:transparent !important; color:inherit !important; font:inherit; font-weight:700; }
+html body #root .cc-sos-confirm > button.primary { border-color:#b4232f !important; background:#b4232f !important; color:#fff !important; }
+.cc-sos-confirm > button:focus-visible { outline:3px solid #3399bd !important; outline-offset:2px; }
+html[data-crew-theme="light"] .cc-sos-confirm { color:#18334a; background:#f5f8fb; border-color:#a8bed0; }

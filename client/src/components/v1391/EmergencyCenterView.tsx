@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, CheckCircle2, Flame, HeartPulse, LocateFixed, MapPin, Save, ShieldAlert, ShieldCheck, Siren, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
 import { getStoredUser, getToken } from '@/lib/authClient';
+import { writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
 import '@/components/v1395/v1395.css';
+import './sos-confirm.css';
 
 const TYPES = [
   { id: 'fire', label: 'Fogo ou fumaça', Icon: Flame, detail: 'Hotel, aeronave, residência ou área próxima.' },
@@ -81,7 +83,7 @@ function isSameSession(owner: ReturnType<typeof signedInOwner>) {
 // Every SOS message goes through the session that started the action. The session ends for good at the first
 // authentication boundary, even if the same token comes back: late answers then show nothing, and messages already
 // on screen are overwritten in place by a neutral text (dismissing would keep them during the exit animation).
-function openSosSession() {
+function openSosSession(onEnd?: () => void) {
   let owner = signedInOwner();
   const events = ['crewcheck:auth-will-change', 'crewcheck:auth-expired', 'crewcheck:auth-changed', 'storage', 'focus'];
   const onScreen = new Set<string | number>();
@@ -96,6 +98,7 @@ function openSosSession() {
     for (const id of onScreen) toast.info('Sessão alterada.', { id, duration: 1000 });
     onScreen.clear();
     settle();
+    onEnd?.();
   };
   const check = (event?: Event) => {
     const type = event?.type;
@@ -121,6 +124,20 @@ function openSosSession() {
   };
 }
 
+type SosQuestion = { title: string; lines: string[]; accept: string };
+
+// The browser's own confirm() freezes the tab: its names would stay on screen after another tab changed the account.
+function SosConfirm({ question, onAnswer }: { question: SosQuestion; onAnswer: (accepted: boolean) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="cc-sos-confirm" aria-labelledby="cc-sos-confirm-title" onClose={() => onAnswer(false)}>
+    <h2 id="cc-sos-confirm-title">{question.title}</h2>
+    {question.lines.map(line => <p key={line}>{line}</p>)}
+    <button type="button" className="primary" onClick={() => onAnswer(true)}>{question.accept}</button>
+    <button type="button" onClick={() => onAnswer(false)}>Voltar</button>
+  </dialog>;
+}
+
 export default function EmergencyCenterView() {
   const [kind, setKind] = useState('');
   const [details, setDetails] = useState('');
@@ -131,6 +148,8 @@ export default function EmergencyCenterView() {
   const [loadedScope, setLoadedScope] = useState('');
   const [deliveryReport, setDeliveryReport] = useState<DeliveryReport | null>(null);
   const [busy, setBusy] = useState('');
+  const [question, setQuestion] = useState<SosQuestion | null>(null);
+  const pending = useRef<{ question: SosQuestion; resolve: (accepted: boolean) => void } | null>(null);
   const active = useActiveEmergencyAlerts();
   const operation = useRef(0);
   const configurationReady = loadedScope === active.scope && Boolean(active.scope);
@@ -140,6 +159,20 @@ export default function EmergencyCenterView() {
   const closing = useRef(0);
   const reportScope = useRef(active.scope);
   const visibleReport = reportScope.current === active.scope ? deliveryReport : null;
+
+  function answer(accepted: boolean, asked = pending.current?.question) {
+    const waiting = pending.current;
+    if (!waiting || waiting.question !== asked) return;
+    pending.current = null;
+    // In the same task, so the names never outlive an account change by a frame.
+    document.querySelector<HTMLDialogElement>('.cc-sos-confirm[open]')?.close();
+    setQuestion(null);
+    waiting.resolve(accepted);
+  }
+  function ask(next: SosQuestion) {
+    answer(false);
+    return new Promise<boolean>(resolve => { pending.current = { question: next, resolve }; setQuestion(next); });
+  }
 
   useEffect(() => {
     let current = true;
@@ -155,6 +188,7 @@ export default function EmergencyCenterView() {
     setKind(''); setDetails(''); setLocationUrl('');
     const token = getToken();
     if (!token) return () => { current = false; };
+    const sos = openSosSession();
     const options: RequestInit = { headers: token ? { authorization: `Bearer ${token}` } : {} };
     Promise.all([
       v139Api('/api/platform/emergency/preferences', options),
@@ -165,8 +199,8 @@ export default function EmergencyCenterView() {
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || {}) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       setLoadedScope(scope);
-    }).catch(() => { if (current && scope === emergencyAccountScope()) toast.error('Não consegui carregar a Central de Emergência.'); });
-    return () => { current = false; ++operation.current; };
+    }).catch(() => { if (current && scope === emergencyAccountScope()) sos.show('error', 'Não consegui carregar a Central de Emergência.'); }).finally(sos.release);
+    return () => { current = false; ++operation.current; answer(false); };
   }, [active.scope]);
 
   async function locate() {
@@ -213,7 +247,7 @@ export default function EmergencyCenterView() {
       });
       if (!current()) return;
       if (profile.healthPlanProvider === 'Amil' && ['S450', 'S750'].includes(profile.healthPlanCode)) {
-        try { localStorage.setItem('crewcheck:amil-plan', profile.healthPlanCode); } catch {}
+        writeHealthPlanSetting('crewcheck:amil-plan', profile.healthPlanCode);
       }
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || profile) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
@@ -232,15 +266,19 @@ export default function EmergencyCenterView() {
     if (!token || !scope || scope !== emergencyAccountScope()) return;
     if (!kind) return toast.info('Escolha o tipo de emergência.');
     const selected = TYPES.find((item) => item.id === kind);
-    const confirmed = confirm(`CONFIRMAR ALERTA: ${selected?.label || kind}\n\nO CrewCheck tentará avisar os contatos salvos em Compartilhar e colegas que autorizaram presença no mesmo hotel. O número do quarto não será enviado.`);
-    if (!confirmed) return;
-    if (scope !== emergencyAccountScope()) return;
     const request = ++operation.current;
-    const sos = openSosSession();
+    const sos = openSosSession(() => answer(false));
     const latest = () => request === operation.current && scope === emergencyAccountScope();
     const current = () => latest() && sos.isCurrent();
-    setBusy('send');
+    setBusy('confirm');
     try {
+      const confirmed = await ask({
+        title: `Confirmar alerta: ${selected?.label || kind}`,
+        lines: ['O CrewCheck tentará avisar os contatos salvos em Compartilhar e colegas que autorizaram presença no mesmo hotel. O número do quarto não será enviado.'],
+        accept: 'Enviar alerta agora',
+      });
+      if (!confirmed || !current()) return;
+      setBusy('send');
       let effectiveLocation = locationUrl;
       if (preferences.includeLocation && !effectiveLocation) {
         try { effectiveLocation = await currentLocationUrl(); if (current()) setLocationUrl(effectiveLocation); } catch {}
@@ -269,7 +307,7 @@ export default function EmergencyCenterView() {
     const token = getToken();
     if (closing.current || active.loading || !scope || !token || scope !== emergencyAccountScope()) return;
     const request = ++operation.current;
-    const sos = openSosSession();
+    const sos = openSosSession(() => answer(false));
     const latest = () => request === operation.current && scope === emergencyAccountScope();
     const current = () => latest() && sos.isCurrent();
     closing.current = request;
@@ -280,7 +318,12 @@ export default function EmergencyCenterView() {
       const alert = alerts.find(item => item.alertId === alertId);
       if (!alert) { sos.show('info', 'Este alerta já foi encerrado ou não está disponível nesta conta.'); await active.refresh(); return; }
       const names = alert.recipients.filter(recipient => recipient.ok).map(recipient => recipient.name).join(', ') || 'Nenhum';
-      if (!window.confirm(`Encerrar alerta ${alert.alertId}${action === 'assisted' ? ' como assistido' : ''}?\nData: ${new Date(alert.createdAt).toLocaleString('pt-BR')}\nDestinatários que serão avisados: ${names}`)) return;
+      const confirmed = await ask({
+        title: `Encerrar alerta ${alert.alertId}${action === 'assisted' ? ' como assistido' : ''}?`,
+        lines: [`Data: ${new Date(alert.createdAt).toLocaleString('pt-BR')}`, `Destinatários que serão avisados: ${names}`],
+        accept: 'Encerrar alerta',
+      });
+      if (!confirmed) return;
       if (!current()) return;
       const endpoint = action === 'assisted' ? '/api/platform/emergency/assisted' : '/api/platform/emergency/cancel';
       const payload = await v139Api(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ alertId, confirmed: true }) });
@@ -304,6 +347,7 @@ export default function EmergencyCenterView() {
   }
 
   return <>
+    {question && <SosConfirm question={question} onAnswer={accepted => answer(accepted, question)}/>}
     <V139Header title="Central de Emergência" detail="Alerta opt-in para contatos do Compartilhar e colegas que autorizaram presença no mesmo hotel."/>
     <section className="cc139-grid">
       <article><UsersRound/><span>Destinatários</span><strong>Contatos + hotel</strong></article>

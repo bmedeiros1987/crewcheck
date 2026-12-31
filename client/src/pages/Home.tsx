@@ -61,6 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
+import { isHealthPlanSetting, readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
 import '@/styles/compact-navigation.css';
@@ -278,10 +279,12 @@ const storage = {
   get(key: string, fallback = '') {
     const preference=readAccountNotificationSetting(key,fallback);if(preference!==undefined)return preference;
     if (isFinancialSetting(key)) return readFinancialSetting(key, fallback);
+    if (isHealthPlanSetting(key)) return readHealthPlanSetting(key, fallback);
     try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
   },
   set(key: string, value: string) {
     if (isFinancialSetting(key)) return writeFinancialSetting(key, value);
+    if (isHealthPlanSetting(key)) return writeHealthPlanSetting(key, value);
     try { localStorage.setItem(key, value); return true; } catch { return false; }
   },
 };
