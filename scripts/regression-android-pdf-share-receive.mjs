@@ -19,6 +19,7 @@ const declarations=filters.map(block=>`{IntentFilter f=new IntentFilter();${[...
 function method(signature){const start=source.indexOf(signature);assert(start>=0,signature);const open=source.indexOf('{',start);let depth=0;for(let i=open;i<source.length;i++){if(source[i]==='{')depth++;if(source[i]==='}'&&!--depth)return source.slice(start,i+1);}throw Error('Method not closed');}
 const receiver=method('private void handleIncomingPdfIntent('),reader=method('private void readIncomingPdfUri('),warm=method('protected void onNewIntent(');
 assert(method('protected void onCreate(').includes('handleIncomingPdfIntent(getIntent());'),'cold entry must call actual receiver');
+assert(/SharedPdfDelivery\.settleOld\(getIntent\(\), savedInstanceState\);\s+handleIncomingPdfIntent\(getIntent\(\)\);/.test(method('protected void onCreate('))&&method('protected void onSaveInstanceState(').includes('sharedPdf.save(outState);'),'a reopened screen must not import a settled share');
 assert(warm.includes('setIntent(intent);')&&warm.includes('handleIncomingPdfIntent(intent);'),'warm entry must use new intent');
 const clipped=receiver.includes('intent.getClipData()');
 const expectMatch=true;

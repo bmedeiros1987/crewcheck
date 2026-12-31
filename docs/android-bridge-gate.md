@@ -45,6 +45,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   página não começar a importar em 10 minutos, não terminar em 30, ou se a pessoa sair ou trocar de conta, o arquivo é descartado com aviso.
   Limite aceito: quem compartilha sem entrar e passa o aparelho em menos de 10 minutos ainda depende da revisão da escala. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 
+  Se o Android fechar o app e ele for reaberto pela lista de recentes, só um PDF ainda à espera é lido de novo; um já
+  respondido, descartado ou vencido não é oferecido a quem abrir.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo, sem aviso; a conta é a que a página conhece, sem conferência no servidor; e o site instalado
   pelo navegador (PWA) segue como estava.

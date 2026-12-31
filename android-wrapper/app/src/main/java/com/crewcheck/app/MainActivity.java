@@ -259,6 +259,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        SharedPdfDelivery.settleOld(getIntent(), savedInstanceState);
         handleIncomingPdfIntent(getIntent());
         webView.loadUrl("https://crewcheck.online?app=1");
         ensureCrewCheckNotificationChannel();
@@ -2767,6 +2768,12 @@ try{
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        sharedPdf.save(outState);
     }
 
     @Override

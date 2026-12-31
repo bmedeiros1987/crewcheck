@@ -2,6 +2,7 @@ package com.crewcheck.app;
 
 import static org.junit.Assert.*;
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -121,6 +122,22 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("[]",remaining(SharedPdfDelivery.LOST,SharedPdfDelivery.LOST));
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
         main(()->{assertTrue(delivery.acknowledge(taken.get(0).split(":")[0]));assertEquals("before anything else runs",Intent.ACTION_MAIN,source.getAction());});
+    }
+    /** Android closed the app to free memory and opens it again with its first intent, perhaps for another person. */
+    @Test public void aReopenedScreenReadsOnlyAShareStillWaiting() throws Exception {
+        Bundle waiting=new Bundle(),settled=new Bundle(),old=new Bundle(),odd=new Bundle();
+        main(()->{offer("escala.pdf",file(10));delivery.save(waiting);});
+        load(OFFICIAL);waitForTaken(1);assertEquals("true",js("confirmLast()"));
+        main(()->delivery.save(settled));
+        String key=waiting.keySet().iterator().next();
+        old.putLong(key,System.currentTimeMillis()-1);odd.putLong(key,Long.MAX_VALUE);
+        assertEquals(Intent.ACTION_SEND,reopened(waiting,0));
+        for(Bundle saved:new Bundle[]{settled,old,odd,new Bundle()})assertEquals(Intent.ACTION_MAIN,reopened(saved,0));
+        assertEquals("a new share",Intent.ACTION_SEND,reopened(null,0));
+        assertEquals("from the list of recent apps",Intent.ACTION_MAIN,reopened(null,Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
+    }
+    private static String reopened(Bundle saved,int flags){
+        Intent intent=new Intent(Intent.ACTION_SEND).addFlags(flags);SharedPdfDelivery.settleOld(intent,saved);return intent.getAction();
     }
     /** The page that took nothing, such as the login one, keeps no file for whoever signs in later. */
     @Test public void anUnansweredFileExpiresHereAndInThePage() throws Exception {

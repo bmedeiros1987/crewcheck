@@ -54,10 +54,12 @@ const chain = read('scripts/v14365/apply.mjs');
 
 expect(home.includes("window.addEventListener('crewcheck:native-pdf'"), 'Home não escuta o PDF compartilhado pelo Android.');
 expect(home.includes('await handleFile({ target: { files: [file] } }'), 'PDF compartilhado não reutiliza o fluxo canônico handleFile.');
-expect(home.includes('answerNativePdf(payload, imported === true, session);') && home.includes('else native?.acknowledgeSharedPdf?.(shareId);'), 'Cliente só pode confirmar o PDF nativo depois de importar.');
+expect(home.includes('answerNativePdf(payload, Boolean(saved && rosterIsStored(saved)), session);') && home.includes('else native?.acknowledgeSharedPdf?.(shareId);'), 'Cliente só pode confirmar o PDF nativo depois de importar.');
 expect(home.includes('if (!imported && native?.declineSharedPdf) native.declineSharedPdf(shareId, payload.document);'), 'Importação cancelada ou com erro precisa ser informada ao Android.');
 const importer = home.slice(home.indexOf('async function handleFile(inputEvent:'), home.indexOf('async function copyCurrentSummarySilently('));
-expect(!importer.includes('return true') && importer.split('return kept;').length === 2 && /setLocation\('\/result'\);\s+return kept;\s+\} catch/.test(importer) && importer.indexOf('const kept = rosterIsStored(roster);') > importer.indexOf('saveRoster(roster, file.name)'), 'Só o fim da importação, com a escala guardada, conta como sucesso.');
+const saves = importer.search(/(?<!function )saveRoster\(roster, file\.name\)/);
+const marks = importer.indexOf('savedImports.set(file, roster);');
+expect(marks > importer.indexOf('!decision.ok') && marks < saves && saves > 0, 'A importação só conta depois de aceita na revisão, e a partir da gravação.');
 expect(home.includes('syncRosterWithTelegramConcierge(roster, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com o Concierge/Telegram.');
 expect(home.includes('syncPlatformRoster(roster, newCompliance, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com a plataforma.');
 
@@ -101,31 +103,35 @@ async function share(outcome, { old = false, waiting, twice = false, expiresAt, 
   const listeners = {};
   const window = { atob, addEventListener: (name, run) => { assert.ok(!listeners[name], 'one watcher for every Home'); listeners[name] = run; }, __crewcheckPendingNativePdf: waiting || payload, AndroidCrewCheckNative: { acknowledgeSharedPdf: (id) => calls.push(`ack ${id}`) } };
   if (!old) Object.assign(window.AndroidCrewCheckNative, { declineSharedPdf: (id, page) => calls.push(`decline ${id} ${page}`), returnSharedPdf: (id, page) => { calls.push(`return ${id} ${page}`); window.__crewcheckPendingNativePdf = payload; }, takeSharedPdf: (id, page) => { calls.push(`take ${id} ${page}`); return held; } });
-  const scope = vm.createContext({ window, File, Uint8Array, setView() {}, captureAuthSession: () => { current = true; return { token, isCurrent: () => current }; }, toast: { message() {}, error() {} }, handleFile: async () => { calls.push('import'); if (remount) await scope.mount()(payload); if (leaves) listeners.pagehide(); if (expires) current = false; return outcome(); } });
+  const savedImports = new WeakMap(), rosters = { stored: { days: ['now'] }, full: { days: ['before'] } };
+  const scope = vm.createContext({ savedImports, window, File, Uint8Array, setView() {}, captureAuthSession: () => { current = true; return { token, isCurrent: () => current }; }, toast: { message() {}, error() {} }, rosterIsStored: (roster) => roster === rosters.stored, handleFile: async (request) => { calls.push('import'); if (remount) await scope.mount()(payload); if (leaves) listeners.pagehide(); if (expires) current = false; const saved = rosters[outcome()]; if (saved) savedImports.set(request.target.files[0], saved); } });
   vm.runInContext(code, scope);
   await Promise.all([scope.mount()(payload), ...(twice ? [scope.mount()(payload)] : [])]);
   if (again) { held = true; expires = false; await scope.mount()(payload); }
   return { calls, left: window.__crewcheckPendingNativePdf?.shareId };
 }
-assert.deepEqual(await share(() => true), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
+assert.deepEqual(await share(() => 'stored'), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
 assert.deepEqual(await share(() => undefined), { calls: ['take share_a 4', 'import', 'decline share_a 4'], left: undefined });
 assert.deepEqual(await share(() => { throw new Error('synthetic'); }), { calls: ['take share_a 4', 'import', 'decline share_a 4'], left: undefined });
 assert.deepEqual(await share(() => undefined, { old: true }), { calls: ['import', 'ack share_a'], left: undefined });
-assert.deepEqual(await share(() => true, { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: 'share_b' });
-assert.deepEqual(await share(() => true, { expiresAt: 1 }), { calls: ['decline share_a 4'], left: undefined });
-assert.deepEqual(await share(() => true, { held: false }), { calls: ['take share_a 4'], left: undefined });
+assert.deepEqual(await share(() => 'stored', { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: 'share_b' });
+assert.deepEqual(await share(() => 'stored', { expiresAt: 1 }), { calls: ['decline share_a 4'], left: undefined });
+assert.deepEqual(await share(() => 'stored', { held: false }), { calls: ['take share_a 4'], left: undefined });
 assert.deepEqual(await share(() => undefined, { leaves: true }), { calls: ['take share_a 4', 'import'], left: 'share_a' });
-assert.deepEqual(await share(() => true, { twice: true }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
+assert.deepEqual(await share(() => 'stored', { twice: true }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
 // The session ended during the import: the app gets the file back, and the same person signing in starts it again.
 assert.deepEqual(await share(() => undefined, { expires: true }), { calls: ['take share_a 4', 'import', 'return share_a 4'], left: 'share_a' });
 assert.deepEqual(await share(() => { throw new Error('synthetic'); }, { expires: true, again: true }), { calls: ['take share_a 4', 'import', 'return share_a 4', 'take share_a 4', 'import', 'decline share_a 4'], left: undefined });
 assert.deepEqual(await share(() => undefined, { expires: true, old: true }), { calls: ['import', 'ack share_a'], left: undefined });
-assert.deepEqual(await share(() => true, { token: '' }), { calls: [], left: 'share_a' });
+assert.deepEqual(await share(() => 'stored', { token: '' }), { calls: [], left: 'share_a' });
+// Saved, then the session ended: it is imported. Not saved: it is not.
+assert.deepEqual(await share(() => 'stored', { expires: true }), { calls: ['take share_a 4', 'import', 'ack share_a'], left: undefined });
+assert.deepEqual(await share(() => 'full'), { calls: ['take share_a 4', 'import', 'decline share_a 4'], left: undefined });
 // Home mounted again during the import, then the page closed or the session ended.
 assert.deepEqual(await share(() => undefined, { remount: true, leaves: true }), { calls: ['take share_a 4', 'import'], left: 'share_a' });
 assert.deepEqual(await share(() => undefined, { remount: true, expires: true }), { calls: ['take share_a 4', 'import', 'return share_a 4'], left: 'share_a' });
 // Refused by the app, then sent again to this page.
-assert.deepEqual(await share(() => true, { held: false, again: true }), { calls: ['take share_a 4', 'take share_a 4', 'import', 'ack share_a'], left: undefined });
+assert.deepEqual(await share(() => 'stored', { held: false, again: true }), { calls: ['take share_a 4', 'take share_a 4', 'import', 'ack share_a'], left: undefined });
 // The importer's own word on storage: saved and read back by the page's own code, whole, full or for another account.
 const storeCode = ts.transpileModule(home.slice(home.indexOf('function loadRoster()'), home.indexOf('type PlannedRosterSnapshot =')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function kept({ full = false, other = false } = {}) {

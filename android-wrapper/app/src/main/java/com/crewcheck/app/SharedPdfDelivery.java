@@ -1,6 +1,7 @@
 package com.crewcheck.app;
 
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -31,6 +32,7 @@ final class SharedPdfDelivery {
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
     static final String QUEUED="Outro PDF ainda está sendo importado. Este vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
+    private static final String WAITING="shared_pdf_waiting_until";
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
     private static final class Share {
@@ -59,6 +61,17 @@ final class SharedPdfDelivery {
     SharedPdfDelivery(Supplier<WebView> page,long patience,long life,Listener listener){this.page=page;this.patience=patience;this.life=life;this.listener=listener;}
 
     synchronized boolean pending(){return !waiting.isEmpty();}
+
+    /** For a screen that Android closes to free memory and opens again later, always with its first intent. */
+    synchronized void save(Bundle out){
+        out.putLong(WAITING,waiting.isEmpty()?0:System.currentTimeMillis()+waiting.peek().deadline-SystemClock.elapsedRealtime());
+    }
+    /** The share of a reopened screen was answered, dropped or is too old: whoever is using the phone now did not send it. */
+    static void settleOld(Intent opened,Bundle saved){
+        long left=saved==null?0:saved.getLong(WAITING)-System.currentTimeMillis();
+        boolean fresh=saved==null?(opened.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0:left>0&&left<=3*LIFE;
+        if(!fresh)opened.setAction(Intent.ACTION_MAIN);
+    }
 
     void offer(String filename,String base64,Intent source){
         boolean busy=false,queued=false,elsewhere=false;

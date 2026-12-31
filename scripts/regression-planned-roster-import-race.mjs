@@ -27,7 +27,7 @@ try{
   storage:{set:()=>writes.push('storage')},setBundle:()=>writes.push('bundle'),recordPublication:async()=>{writes.push('publication');return true;},
   buildCanonicalRosterEvents:()=>[],normalizeRosterDays:x=>x,recomputeComplianceWithRegulatoryHistory:async()=>({compliance:{}}),getGymRecommendations:()=>[],
   publishCrewCheckNotice:()=>writes.push('notice'),syncRosterWithTelegramConcierge:async()=>{writes.push('telegram');},syncPlatformRoster:async()=>{writes.push('platform');},saveRosterAnalysis:async()=>{writes.push('analysis');},
-  fileRef:{current:{value:''}},setView:()=>writes.push('view'),setLocation:()=>writes.push('location'),sanitizePdfImportError:String});
+  rosterIsStored:()=>true,savedImports:new WeakMap(),fileRef:{current:{value:''}},setView:()=>writes.push('view'),setLocation:()=>writes.push('location'),sanitizePdfImportError:String});
  vm.runInContext(ts.transpileModule(funcs.map(n=>n.getText(ast)).join('\n')+'\n'+handler.getText(ast)+'\nglobalThis.subject={preservePlannedRosterBeforeImport,handleFile};',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,scope);
  const start=()=>scope.subject.handleFile({target:{files:[{name:'SYNTHETIC.pdf'}]}});
  // Independent counterproof: no implicit session can authorize a captured bundle.

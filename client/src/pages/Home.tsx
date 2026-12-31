@@ -1132,6 +1132,8 @@ function saveRoster(roster: CrewRoster, source: string): ComplianceResult {
   } catch {}
   return compliance;
 }
+/** A shared file is settled by what was stored, however the import ended after that. */
+const savedImports = new WeakMap<File, CrewRoster>();
 function rosterIsStored(roster: CrewRoster): boolean {
   // Reads as the next opening will, whatever saveRoster could not write.
   try { return JSON.stringify(loadRoster().roster) === JSON.stringify(roster); } catch { return false; }
@@ -6478,6 +6480,7 @@ export default function Home() {
         ? compareRosters(plannedSnapshot.roster, roster)
         : null;
       const opensComparison = Boolean(importComparison && !importComparison.summary.unchanged);
+      savedImports.set(file, roster);
       const newCompliance = saveRoster(roster, file.name);
       storage.set('crewcheck_last_import_guardian_summary', decision.summaryText);
       storage.set('crewcheck_last_import_guardian_period', decision.periodLabel);
@@ -6521,13 +6524,11 @@ export default function Home() {
       sessionStorage.setItem('crewcheck_force_view_once', opensComparison ? 'compare' : 'roster');
       setView(opensComparison ? 'compare' : 'roster');
       // Full storage is silent: the file is only done with once the roster is really kept.
-      const kept = rosterIsStored(roster);
-      if (!kept) toast.error('A escala abriu, mas não foi guardada neste aparelho. Libere espaço e importe de novo.');
+      if (!rosterIsStored(roster)) toast.error('A escala abriu, mas não foi guardada neste aparelho. Libere espaço e importe de novo.');
       else toast.success(`${decision.toastText || 'Escala real importada e detalhes liberados.'}${parsed.source === 'server-fallback' ? ' Leitura alternativa concluída.' : ''}`);
       if (opensComparison) toast.info(`${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala publicada.`);
       if (!decision.hasFuture) toast.error('A escala importada não possui programação futura após agora.');
       setLocation('/result');
-      return kept;
     } catch (error) {
       if (plannedImport.canCommit()) toast.error(sanitizePdfImportError(error));
     } finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
