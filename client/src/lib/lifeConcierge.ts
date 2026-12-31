@@ -736,9 +736,9 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   if (context.study.targetSessions > 0 && context.study.sessions7Days < context.study.targetSessions) {
     planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
-  // Still to come from an earlier plan. Whatever this plan does not replace is cancelled below.
+  // Pending from an earlier plan, even if overdue: Android may deliver up to an hour late. Whatever this plan does not replace is cancelled below.
   const outdated = new Set(Object.entries(life?.records ?? {}).filter(([id, record]) => DAILY_REMINDER_ID.test(id) &&
-    record.at > now.getTime() && ['armed', 'arm_pending', 'cancel_pending'].includes(record.phase)).map(([id]) => id));
+    ['armed', 'arm_pending', 'cancel_pending'].includes(record.phase)).map(([id]) => id));
   // Still planned for the same time but too close to arm again: leave its alarm alone.
   for (const item of planned) {
     const at = item.time.getTime(), id = dailyReminderId(item);
