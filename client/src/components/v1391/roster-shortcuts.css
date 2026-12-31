@@ -215,4 +215,14 @@ html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"]
     padding-block: 3px !important;
   }
 }
+/* At enlarged reading sizes the two full-width rows otherwise leave no
+   place for the 48px back-to-top control between Today and the formats.
+   Keep the count full width, reserving the end of that row for the arrow. */
+@media (max-height: 680px) and (max-width: 600px) {
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-count {
+    box-sizing: border-box;
+    min-height: 56px !important;
+    padding-inline-end: 56px !important;
+  }
+}
 @media print { .cc-roster-shortcuts { display:none; } }
