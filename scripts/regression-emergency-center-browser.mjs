@@ -241,6 +241,13 @@ try {
   assert.deepEqual([during.open, during.cards], [0, 0], 'the announced change hides the confirmation and the active alerts');
   assert.doesNotMatch(during.text, /Recipient|names-A/);
   releaseHeld(); await card('names-A').waitFor(); // The credential did not change after all: the list comes back by itself.
+  // Android's Back refuses the question and stays on the screen; a key still held down cannot answer it.
+  const idle = () => page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Atualizar alertas')?.disabled === false);
+  const beforeBack = posts.length;
+  await card('names-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await sosConfirm.waitFor();
+  await page.keyboard.press('Enter'); await page.keyboard.press('Space'); assert.equal(await sosConfirm.count(), 1);
+  await page.evaluate(() => history.back()); await sosConfirm.waitFor({ state: 'detached' }); await card('names-A').waitFor(); await idle();
+  assert.equal(posts.length, beforeBack); assert.equal(await page.evaluate(() => history.state?.crewcheckOverlay), undefined);
   // Escape is a refusal, and the page never opens a native dialog.
   await card('names-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await sosConfirm.waitFor(); await page.keyboard.press('Escape');
   await sosConfirm.waitFor({ state: 'detached' }); await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Atualizar alertas')?.disabled === false);

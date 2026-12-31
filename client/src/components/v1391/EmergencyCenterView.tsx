@@ -4,7 +4,8 @@ import { toast } from 'sonner';
 import { v139Api } from '@/components/v139/api';
 import { V139Header } from '@/components/v139/Shell';
 import { getStoredUser, getToken } from '@/lib/authClient';
-import { writeHealthPlanSetting } from '@/lib/healthPlanPreference';
+import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
+import { acquireOverlayLifecycle } from '@/lib/overlayLifecycle';
 import { emergencyAccountScope, loadActiveEmergencyAlerts, useActiveEmergencyAlerts } from './useActiveEmergencyAlerts';
 import '@/components/v139/v139.css';
 import '@/components/v1395/v1395.css';
@@ -124,16 +125,31 @@ function openSosSession(onEnd?: () => void) {
   };
 }
 
-type SosQuestion = { title: string; lines: string[]; accept: string };
+type SosQuestion = { title: string; lines: string[]; accept: string; isCurrent: () => boolean };
 
 // The browser's own confirm() freezes the tab: its names would stay on screen after another tab changed the account.
 function SosConfirm({ question, onAnswer }: { question: SosQuestion; onAnswer: (accepted: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => { dialog.current?.showModal(); }, []);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const accepted = useRef(false);
+  const reply = useRef(onAnswer);
+  reply.current = onAnswer;
+  useLayoutEffect(() => {
+    let mounted = true;
+    let release: (() => void) | undefined;
+    // Android's Back only refuses the question. An accepted SOS never waits for, or competes with, a history change.
+    queueMicrotask(() => {
+      if (mounted) release = acquireOverlayLifecycle(() => reply.current(false), question.isCurrent, undefined, null, { canPopHistory: () => !accepted.current && question.isCurrent() });
+    });
+    dialog.current?.showModal();
+    // Not on a button: the key that opened the question, still held down, must not answer it.
+    heading.current?.focus({ preventScroll: true });
+    return () => { mounted = false; release?.(); };
+  }, []);
   return <dialog ref={dialog} className="cc-sos-confirm" aria-labelledby="cc-sos-confirm-title" onClose={() => onAnswer(false)}>
-    <h2 id="cc-sos-confirm-title">{question.title}</h2>
+    <h2 id="cc-sos-confirm-title" ref={heading} tabIndex={-1}>{question.title}</h2>
     {question.lines.map(line => <p key={line}>{line}</p>)}
-    <button type="button" className="primary" onClick={() => onAnswer(true)}>{question.accept}</button>
+    <button type="button" className="primary" onClick={() => { accepted.current = true; onAnswer(true); }}>{question.accept}</button>
     <button type="button" onClick={() => onAnswer(false)}>Voltar</button>
   </dialog>;
 }
@@ -199,6 +215,9 @@ export default function EmergencyCenterView() {
       setProfile({ ...DEFAULT_PROFILE, ...(profilePayload.profile || {}) });
       setConsentMedicalShare(Boolean(profilePayload.consentMedicalShare));
       setLoadedScope(scope);
+      // The plan search follows the saved profile until this account chooses there.
+      const plan = profilePayload.profile;
+      if (sos.isCurrent() && plan?.healthPlanProvider === 'Amil' && ['S450', 'S750'].includes(plan.healthPlanCode) && !readHealthPlanSetting('crewcheck:amil-plan')) writeHealthPlanSetting('crewcheck:amil-plan', plan.healthPlanCode);
     }).catch(() => { if (current && scope === emergencyAccountScope()) sos.show('error', 'Não consegui carregar a Central de Emergência.'); }).finally(sos.release);
     return () => { current = false; ++operation.current; answer(false); };
   }, [active.scope]);
@@ -276,6 +295,7 @@ export default function EmergencyCenterView() {
         title: `Confirmar alerta: ${selected?.label || kind}`,
         lines: ['O CrewCheck tentará avisar os contatos salvos em Compartilhar e colegas que autorizaram presença no mesmo hotel. O número do quarto não será enviado.'],
         accept: 'Enviar alerta agora',
+        isCurrent: sos.isCurrent,
       });
       if (!confirmed || !current()) return;
       setBusy('send');
@@ -322,6 +342,7 @@ export default function EmergencyCenterView() {
         title: `Encerrar alerta ${alert.alertId}${action === 'assisted' ? ' como assistido' : ''}?`,
         lines: [`Data: ${new Date(alert.createdAt).toLocaleString('pt-BR')}`, `Destinatários que serão avisados: ${names}`],
         accept: 'Encerrar alerta',
+        isCurrent: sos.isCurrent,
       });
       if (!confirmed) return;
       if (!current()) return;

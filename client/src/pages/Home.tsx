@@ -422,6 +422,7 @@ function loadNearbyAddress(origin = ''): NearbyAddress | null {
   }
 }
 async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyAddress | null> {
+  const session = captureAuthSession();
   try {
     const params = new URLSearchParams({ latitude: String(lat), longitude: String(lng) });
     const response = await fetch(`/api/maps/reverse-geocode?${params.toString()}`, { cache: 'no-store' });
@@ -436,6 +437,8 @@ async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyA
       updatedAt: new Date().toISOString(),
     };
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
+    // The region of the plan search belongs to the account that asked.
+    if (!session.isCurrent()) return address;
     if (address.state) storage.set('crewcheck:amil-state', address.state);
     if (address.city) storage.set('crewcheck:amil-city', address.city);
     return address;

@@ -2,7 +2,7 @@
 .cc-sos-confirm:not([open]) { display:none !important; }
 .cc-sos-confirm[open] { display:grid !important; gap:12px; }
 .cc-sos-confirm::backdrop { background:rgba(0,0,0,.6); }
-.cc-sos-confirm h2 { margin:0; font-size:1.1em; line-height:1.35; color:inherit !important; }
+.cc-sos-confirm h2 { margin:0; font-size:1.1em; line-height:1.35; color:inherit !important; outline:none; }
 .cc-sos-confirm p { margin:0; line-height:1.45; overflow-wrap:anywhere; color:inherit !important; }
 html body #root .cc-sos-confirm > button { width:100% !important; min-height:48px !important; height:auto !important; padding:10px !important; border:1px solid #64748b !important; border-radius:12px !important; background:transparent !important; color:inherit !important; font:inherit; font-weight:700; }
 html body #root .cc-sos-confirm > button.primary { border-color:#b4232f !important; background:#b4232f !important; color:#fff !important; }

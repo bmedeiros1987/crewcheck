@@ -12,6 +12,9 @@ class MemoryStorage {
   removeItem(key) { this.#data.delete(key); }
 }
 globalThis.localStorage = new MemoryStorage();
+// The value of older versions names nobody: erased when the app opens, never shown.
+const fields = ['plan', 'care', 'state', 'city'];
+for (const field of fields) localStorage.setItem('crewcheck:amil-' + field, 'old ' + field);
 const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'browser' });
 const plan = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
@@ -20,15 +23,14 @@ const signOut = () => localStorage.removeItem('crewcheck_auth_token');
 const read = field => plan.readHealthPlanSetting('crewcheck:amil-' + field, 'none');
 const write = (field, value) => plan.writeHealthPlanSetting('crewcheck:amil-' + field, value);
 
-// The value of older versions names nobody: never shown, and erased.
-for (const field of ['plan', 'care', 'state', 'city']) localStorage.setItem('crewcheck:amil-' + field, 'old ' + field);
+for (const field of fields) assert.equal(localStorage.getItem('crewcheck:amil-' + field), null);
 signIn('token-A', 'A:1', 'a@fixture.invalid');
-for (const field of ['plan', 'care', 'state', 'city']) { assert.equal(read(field), 'none'); assert.equal(localStorage.getItem('crewcheck:amil-' + field), null); }
+for (const field of fields) assert.equal(read(field), 'none');
 
 for (const [field, value] of [['plan', 'S450'], ['care', 'obstetric'], ['state', 'DF'], ['city', '']]) { assert.equal(write(field, value), true); assert.equal(read(field), value); }
 signOut(); assert.equal(read('plan'), 'none', 'nobody signed in'); assert.equal(write('plan', 'S750'), false);
 signIn('token-B', 'A', 'b@fixture.invalid');
-for (const field of ['plan', 'care', 'state', 'city']) assert.equal(read(field), 'none', 'another account: ' + field);
+for (const field of fields) assert.equal(read(field), 'none', 'another account: ' + field);
 signIn('token-C', 'C', 'a@fixture.invalid'); assert.equal(read('plan'), 'none', 'reused e-mail, other id');
 signIn('token-D', null, 'a@fixture.invalid'); assert.equal(read('plan'), 'none', 'an e-mail alone is not an owner'); assert.equal(write('plan', 'S750'), false);
 signIn('token-A2', 'a:1', 'new@fixture.invalid'); assert.equal(read('plan'), 'S450', 'same person, new session');

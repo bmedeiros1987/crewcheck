@@ -34,6 +34,7 @@ import {readStayOperationalProjection} from '@/lib/stayOperationalProjection';
 import {getToken} from '@/lib/authClient';
 import {setPendingNavigationContext} from '@/lib/navigationContext';
 import {isFinancialSetting,readFinancialSetting,writeFinancialSetting} from '@/lib/financialSettingStore';
+import {isHealthPlanSetting,readHealthPlanSetting,writeHealthPlanSetting} from '@/lib/healthPlanPreference';
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import {createPortal} from 'react-dom';
 import {Search,Hotel,LocateFixed,Plus,Check,MapPin,X,Save,ChevronRight,UserRound,Dumbbell,WashingMachine,Pill,Bell,Send,Menu,Home as HomeIcon,CalendarDays,Navigation} from 'lucide-react';

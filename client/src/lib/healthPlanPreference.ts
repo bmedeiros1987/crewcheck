@@ -6,13 +6,13 @@ import { getStoredUser, getToken } from './authClient';
  */
 const FIELD_PREFIX = 'crewcheck:amil-';
 const ACCOUNT_PREFIX = 'crewcheck:amil:v2:';
-/** Older versions kept one value for the whole device. It names no owner, so it is erased and never read. */
+/** Older versions kept one value for the whole device. It names no owner, so it is erased when the app opens and never read. */
 const UNOWNED_KEYS = ['crewcheck:amil-plan', 'crewcheck:amil-care', 'crewcheck:amil-state', 'crewcheck:amil-city'];
+try { for (const key of UNOWNED_KEYS) localStorage.removeItem(key); } catch {}
 
 export function isHealthPlanSetting(key: string): boolean { return key.startsWith(FIELD_PREFIX); }
 
 function accountKey(key: string): string | null {
-  for (const old of UNOWNED_KEYS) localStorage.removeItem(old);
   const owner = getToken() ? String(getStoredUser()?.id || '').trim().toLowerCase() : '';
   return owner ? `${ACCOUNT_PREFIX}${encodeURIComponent(owner)}:${key.slice(FIELD_PREFIX.length)}` : null;
 }
