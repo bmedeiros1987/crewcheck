@@ -254,6 +254,14 @@ for (const [failures, expected] of [[{}, claimsEveryone], [{ 1000: 'reject' }, /
   assert.equal(alerts.get(id).status, 'cancelled'); assert.match(messages.at(-1).text, expected);
   if (Object.keys(failures).length) assert.doesNotMatch(messages.at(-1).text, claimsEveryone);
 }
+// A contact whose SOS timed out may have received it: closing sends nothing new, but names that person.
+for (const [failure, named] of [['timeout', true], ['malformed', true], ['reject', false]]) {
+  context.fetch = originalFetch; reset(); contactCount = 2; confirm = await draft(); outcomes = [undefined, failure];
+  await handle(cb(confirm), send); const id = [...alerts.keys()][0], before = sends.length;
+  response = await route(owner, 'cancel', { alertId: id, confirmed: true });
+  assert.equal(sends.length - before, 1, 'only the confirmed contact is messaged');
+  if (named) assert.match(response.payload.message, /confirmar o aviso a: Second mock contact\./); else assert.match(response.payload.message, claimsEveryone);
+}
 // "Vou ajudar" only says the crew member was told when Telegram confirmed it; the offer is recorded either way.
 const plainQuery = db.query; let helpRecorded = 0;
 db.query = async (sql, args) => {

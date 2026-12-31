@@ -655,12 +655,13 @@ async function sendAlert(db, identity, input) {
   }
   const successful = results.filter((item) => item.ok);
   if (!successful.length) throw Object.assign(new Error('Os contatos foram encontrados, mas o Telegram não aceitou o alerta agora.'), { status: 502, retrySafe: results.every(result => !result.uncertain) });
-  const persistedRecipients = results.map(({ chatId, name, source, ok }) => ({
+  const persistedRecipients = results.map(({ chatId, name, source, ok, uncertain }) => ({
     chatIdHash: crypto.createHash('sha256').update(String(chatId)).digest('hex'),
     chatIdCipher: encryptPrivateText(String(chatId)),
     name,
     source,
     ok,
+    uncertain,
   }));
   await db.query(
     `INSERT INTO crewcheck_platform_emergency_alerts
@@ -679,7 +680,7 @@ async function alertRecipients(db, alertId) {
 
 async function notifyAlertClosed(db, alertId, message) {
   const recipients = await alertRecipients(db, alertId);
-  return Promise.all(recipients.filter((recipient) => recipient.ok).map(async (recipient) => ({ name: recipient.name, ok: (await sendTelegramRich(recipient.chatId, message)).ok === true })));
+  return Promise.all(recipients.filter((recipient) => recipient.ok || recipient.uncertain !== false).map(async (recipient) => ({ name: recipient.name, ok: recipient.ok === true && (await sendTelegramRich(recipient.chatId, message)).ok === true })));
 }
 
 async function closeAlert(db, email, status = 'cancelled', alertId = '') {
@@ -690,6 +691,7 @@ async function closeAlert(db, email, status = 'cancelled', alertId = '') {
   const message = status === 'assisted'
     ? '✅ O tripulante informou que já está sendo assistido. Não se desloque, salvo se ele pedir novamente.'
     : '✅ O tripulante cancelou o alerta e informou que não precisa mais de deslocamento.';
+  // Contacts whose SOS delivery was uncertain are not messaged, but are named: they may have received it.
   // The alert is already closed here. A failed notice must reach the owner, never look like a failed closure.
   const outcomes = await notifyAlertClosed(db, selected, message).catch(() => null);
   return { changed: true, alertId: selected, ...closureNotice(outcomes) };
