@@ -19,7 +19,7 @@ function roster(month, year = 2026) {
   const days = [];
   for (let block = 0; block < 6; block += 1) {
     const station = stations[(block + month) % stations.length], first = 1 + block * 5;
-    const day = (offset, legs) => ({ date: `${pad(first + offset)}/${pad(month)}/${year}`, dayOfWeek: '', type: legs.length ? 'VOO' : 'DO', pairingCode: legs.length ? 'SYN' : 'DO', dutyReport: legs.length ? '07:00' : null, dutyDebrief: legs.length ? '15:00' : null, legs, dutyHours: legs.length ? 8 : 0, flyingHours: 0, isNextDay: false, hotel: null, base: 'BSB' });
+    const day = (offset, legs) => ({ date: `${pad(first + offset)}/${pad(month)}/${year}`, dayOfWeek: '', type: legs.length ? 'VOO' : 'DO', pairingCode: legs.length ? 'SYN' : 'DO', dutyReport: legs.length ? '07:00' : null, dutyDebrief: legs.length ? '15:00' : null, legs, dutyHours: legs.length ? 8 : 0, flyingHours: 0, isNextDay: false, hotel: null, base: 'BSB', ...(month === 12 && block === 0 ? { clockBasis: 'brasilia', clockDocument: 'synthetic-december', dutyReportSource: 'published', dutyDebriefSource: 'published' } : {}) });
     const leg = (flightNumber, origin, destination, departureTime, arrivalTime, duration) => ({ flightNumber, origin, destination, departureTime, arrivalTime, duration, workType: 'OP', aircraftType: block % 3 ? 'A320' : 'A321', crew: [{ role: 'CC', name: `SYNTHETIC COLLEAGUE ${block % 3}`, order: 1 }] });
     days.push(day(0, [leg('LA3000', 'BSB', 'GRU', '08:00', '09:45', 1.75), leg(`LA31${pad(block)}`, 'GRU', station, '11:00', '14:00', 3)]),
       day(1, [leg(`LA32${pad(block)}`, station, 'BSB', '09:00', '11:30', 2.5)]), day(2, []));
@@ -69,7 +69,7 @@ try {
     return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
   });
   await context.addInitScript(({ data, planned }) => {
-    localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', email: 'owner@example.invalid', role: 'user' }));
+    localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', crewId: '99999999', email: 'owner@example.invalid', role: 'user' }));
     localStorage.setItem('crewcheck_auth_token', 'synthetic-a');
     localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
     localStorage.setItem('crewcheck_demo_mode_seen', '1');
@@ -201,14 +201,30 @@ try {
   assert.match(telegram.body.text, /Onde mais pernoitei\n1\. Recife/);
   assert.equal(email.body.to, 'owner@example.invalid');
   assert.equal(Buffer.from(email.body.attachment.contentBase64, 'base64').subarray(0, 5).toString(), '%PDF-');
-  assert.doesNotMatch(JSON.stringify([telegram.body.text, email.body.message, email.body.html]), /COLLEAGUE|Quarto|Licença|Perdeu/);
+  assert.doesNotMatch(JSON.stringify([telegram.body.text, email.body.message, email.body.html]), /COLLEAGUE|Quarto|Licença|Perdeu|Synthetic Inn|Synthetic Gym/);
   const [download] = await Promise.all([page.waitForEvent('download'), send.getByRole('button', { name: 'PDF' }).click()]);
   assert.equal(download.suggestedFilename(), 'CrewCheck_Retrospectiva_2026.pdf');
   await download.saveAs(path.join(out, 'SYNTHETIC-recap.pdf'));
 
+  const [png] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Baixar arte Stories' }).click()]);
+  const pngPath = path.join(out, 'SYNTHETIC-stories.png');
+  await png.saveAs(pngPath);
+  const image = fs.readFileSync(pngPath);
+  assert.equal(image.subarray(1,4).toString(), 'PNG');
+  assert.equal(image.readUInt32BE(16),1080);
+  assert.equal(image.readUInt32BE(20),1920);
+  assert.equal(posts.length, 2, 'local PDF and PNG never send the data');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), stored, 'the active roster is untouched');
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('crewcheck:auth-will-change'));
+    localStorage.setItem('crewcheck_auth_user', JSON.stringify({id:'SYNTHETIC-B',crewId:'88888888',role:'user'}));
+    localStorage.setItem('crewcheck_auth_token', 'synthetic-b');
+    window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('.cc-recap-send button, .cc-recap-social button')].filter(button => ['PDF','Baixar arte Stories'].includes(button.textContent.trim())).every(button => button.disabled));
+  assert.deepEqual(posts.slice(2).filter(post => /telegram\/send|email\/share|blob|download|retrospectiv/i.test(post.path)), [], 'no export/send after the account generation changes');
   assert.deepEqual(errors, []);
-  console.log('PASS year recap in the app: archive completes the year, cards, map, both themes, Telegram, e-mail, PDF, active roster untouched');
+  console.log('PASS year recap in the app: archive, both themes, mocked direct sends, local PDF + PNG dimensions, active roster untouched, account switch denied');
 } finally {
   await browser?.close();
   server.close();

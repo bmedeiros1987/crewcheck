@@ -3,12 +3,14 @@ import { authFetch, getStoredUser } from './authClient';
 import { requestBlobDownload } from './blobDownload';
 import { CREWCHECK_BRAND, addCrewCheckPdfLogo, crewCheckLogoDataUrl } from './brand';
 import { countLabel, hoursLabel, recapTitle, sharedRankings, yearRecapText, type YearRecap } from './yearRecap';
+import { buildRecapShareModel, type RecapGround } from './recapExportMetrics';
 
 const fileName = (recap: YearRecap) => `CrewCheck_Retrospectiva_${recap.period}.pdf`;
 /** The standard PDF fonts have no arrows. */
 const plain = (value: string) => value.replace(/\s*[⇄→]\s*/g, ' - ');
 
-export async function yearRecapPdf(recap: YearRecap): Promise<Blob> {
+export async function yearRecapPdf(recap: YearRecap, ground?: RecapGround): Promise<Blob> {
+  const model = buildRecapShareModel(recap, ground);
   const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([import('jspdf'), import('jspdf-autotable'), crewCheckLogoDataUrl()]);
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const width = doc.internal.pageSize.getWidth();
@@ -29,6 +31,15 @@ export async function yearRecapPdf(recap: YearRecap): Promise<Blob> {
     });
     y = (doc as any).lastAutoTable.finalY + 6;
   };
+  table('Resumo e cobertura', [
+    ...model.stats.map(fact => ['', plain(fact.label + ' - ' + fact.note), plain(fact.value)]),
+    ['', 'Cobertura de escalas', plain(model.coverage)],
+    ['', 'Fonte', 'Escalas disponíveis; não é comprovação de voos realizados.'],
+  ]);
+  table('Até onde cheguei - equivalências ilustrativas', [
+    ...model.facts.map(fact => ['', plain(fact.label + ' - ' + fact.note), plain(fact.value)]),
+    ['', 'Passageiros estimados', 'Indisponível sem configuração e ocupação verificáveis.'],
+  ]);
   for (const ranking of sharedRankings(recap)) {
     table(ranking.title, ranking.items.slice(0, 10).map((item, index) => [`${index + 1}.`, plain(item.detail ? `${item.label} (${item.detail})` : item.label), countLabel(item.count, ranking.unit)]));
   }
@@ -36,8 +47,10 @@ export async function yearRecapPdf(recap: YearRecap): Promise<Blob> {
   return doc.output('blob');
 }
 
-export async function downloadYearRecap(recap: YearRecap): Promise<void> {
-  requestBlobDownload(await yearRecapPdf(recap), fileName(recap));
+export async function downloadYearRecap(recap: YearRecap, ground: RecapGround, isCurrent: () => boolean): Promise<void> {
+  if (!isCurrent()) return;
+  const blob = await yearRecapPdf(recap, ground);
+  if (isCurrent()) await requestBlobDownload(blob, fileName(recap), { localOnly: true, isCurrent });
 }
 
 /** False when the account has no Telegram connected yet: nothing was sent. */

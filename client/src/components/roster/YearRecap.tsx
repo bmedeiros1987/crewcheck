@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, FileDown, Mail, Send } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileDown, ImageDown, Mail, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { FinancialPrivacyToggle, useFinancialPrivacy } from '@/components/finance/FinancialPrivacy';
 import { ABSENCE_REASONS_SETTING, parseAbsenceReasons } from '@/lib/absenceImpact';
@@ -13,6 +13,9 @@ import { listOwnedPlannedRosters } from '@/lib/plannedRosterStore';
 import { listArchivedRosters } from '@/lib/rosterArchive';
 import { loadStayEditor } from '@/lib/stayEditorStore';
 import { buildYearRecap, countLabel, hoursLabel, monthName, periodLabel, recapChanges, recapDays, recapOpening, recapPeriods, recapTitle, type MonthChange, type MoneyDelta, type Ranking, type RecapPoint, type RosterChanges, type SavedStay, type YearRecap as Recap } from '@/lib/yearRecap';
+import { captureAuthSession, getStoredUser } from '@/lib/authClient';
+import { buildRecapShareModel, recapGroundTime } from '@/lib/recapExportMetrics';
+import { requestBlobDownload } from '@/lib/blobDownload';
 import { downloadYearRecap, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
 import { RecapMagnitudeCard } from './RecapMagnitudeCard';
 import './year-recap.css';
@@ -103,31 +106,39 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   const [busy, setBusy] = useState('');
   const [account, setAccount] = useState(0);
   const track = useRef<HTMLDivElement>(null);
+  const loaded = useRef<{ roster: CrewRoster; session: ReturnType<typeof captureAuthSession> } | null>(null);
+  const selectedExport = useRef('');
   const [now] = useState(brasiliaNow);
 
   useEffect(() => {
-    const restart = () => { setDays(null); setStays([]); setChanges([]); setAccount((value) => value + 1); };
-    window.addEventListener('crewcheck:auth-changed', restart);
-    return () => window.removeEventListener('crewcheck:auth-changed', restart);
+    const restart = () => { loaded.current = null; setDays(null); setStays([]); setChanges([]); setAccount((value) => value + 1); };
+    const storage = (event: StorageEvent) => { if (event.key === null || ['crewcheck_auth_user', 'crewcheck_auth_token'].includes(event.key)) restart(); };
+    const events = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
+    events.forEach(name => window.addEventListener(name, restart)); window.addEventListener('storage', storage);
+    return () => { events.forEach(name => window.removeEventListener(name, restart)); window.removeEventListener('storage', storage); };
   }, []);
   useEffect(() => {
     let alive = true;
+    loaded.current = null;
+    const session = captureAuthSession();
+    const current = () => alive && session.isCurrent();
     void (async () => {
       const [history, archived] = await Promise.all([
         openRosterDisplayWindow(roster).catch(() => roster),
         listArchivedRosters().catch(() => []),
       ]);
-      if (!alive) return;
+      if (!current()) return;
       // A colleague's PDF kept in the archive must not enter this person's year.
       const crew = financialRosterCrewIdentity(roster);
-      const months = archivedRosterByMonth(archived.filter((item) => !crew || !item.roster || financialRosterCrewIdentity(item.roster) === crew));
+      const months = archivedRosterByMonth(archived.filter((item) => !!crew && !!item.roster && financialRosterCrewIdentity(item.roster) === crew));
       setBase(roster.days?.length ? roster.base : months[months.length - 1]?.chosen.roster.base || '');
+      loaded.current = { roster, session };
       setDays(recapDays(history.days || [], months));
       // Slower reads complete the cards afterwards and never hold the screen.
-      void savedStays().then((value) => { if (alive) setStays(value); }, () => undefined);
-      void changedMonths(roster, months, compareMonth).then((value) => { if (alive) setChanges(value); }, () => undefined);
+      void savedStays().then((value) => { if (current()) setStays(value); }, () => undefined);
+      void changedMonths(roster, months, compareMonth).then((value) => { if (current()) setChanges(value); }, () => undefined);
     })();
-    return () => { alive = false; };
+    return () => { alive = false; loaded.current = null; };
   }, [roster, account, compareMonth]);
 
   const periods = useMemo(() => recapPeriods(days || [], now), [days, now]);
@@ -136,6 +147,8 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   const options = monthly ? periods.months : periods.years;
   const period = options.includes(chosen) ? chosen : monthly ? opening.month : opening.year;
   const recap = useMemo(() => (days && period ? buildYearRecap(days, { period, now, base, pointOf, stays, gyms: listGymVisits(), absenceAnswers: parseAbsenceReasons(readFinancialSetting(ABSENCE_REASONS_SETTING)) }) : null), [days, period, now, base, pointOf, stays]);
+  const ground = useMemo(() => (recap && days ? recapGroundTime(roster, days, recap, now) : { minutes: null, measured: 0, candidates: 0 }), [roster, days, period, now]);
+  selectedExport.current = period || '';
   const changed = useMemo(() => (period ? recapChanges(changes, period) : null), [changes, period]);
 
   if (!days) return <p className="cc-recap-note" role="status">Montando sua retrospectiva…</p>;
@@ -177,7 +190,26 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
     else toast.message('Conecte seu Telegram para receber.', { action: { label: 'Conectar', onClick: () => { window.location.href = '/telegram'; } } });
   });
   const email = () => run('email', async () => { toast.success(`Retrospectiva enviada para ${await sendYearRecapByEmail(recap)}.`); });
-  const pdf = () => run('pdf', () => downloadYearRecap(recap));
+  // Local exports are admitted only for the same account generation and a
+  // matching crew ID. A name, an absent ID, or a previous session is not proof.
+  const evidence = loaded.current;
+  const exportCurrent = () => {
+    const user = getStoredUser();
+    return !!evidence && loaded.current === evidence && evidence.roster === roster && evidence.session.isCurrent()
+      && !!evidence.session.token && !!evidence.session.owner && !!user?.crewId
+      && !['visitor', 'guest'].includes(user.role || '') && !!roster.crewId
+      && financialRosterCrewIdentity({ crewId: user.crewId, crewName: '' } as CrewRoster) === financialRosterCrewIdentity(roster)
+      && financialRosterCrewIdentity(roster).startsWith('ID:') && selectedExport.current === recap.period;
+  };
+  const exportReady = exportCurrent();
+  const pdf = () => run('pdf', () => downloadYearRecap(recap, ground, exportCurrent));
+  const story = () => run('story', async () => {
+    if (!exportCurrent()) return;
+    const model = buildRecapShareModel(recap, ground);
+    const { recapStoryPng } = await import('@/lib/recapStoryImage');
+    const png = await recapStoryPng(model);
+    if (exportCurrent()) await requestBlobDownload(png, `CrewCheck_Retrospectiva_${recap.period}_Stories.png`, { localOnly: true, isCurrent: exportCurrent });
+  });
 
   return <section className="cc-recap" aria-label={`Retrospectiva de ${recap.title}`}>
     <div className="cc-recap-period">
@@ -195,7 +227,12 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
     <div className="cc-recap-send">
       <button type="button" disabled={Boolean(busy)} onClick={telegram}><Send aria-hidden="true"/>{busy === 'telegram' ? 'Enviando…' : 'Telegram'}</button>
       <button type="button" disabled={Boolean(busy)} onClick={email}><Mail aria-hidden="true"/>{busy === 'email' ? 'Enviando…' : 'E-mail'}</button>
-      <button type="button" disabled={Boolean(busy)} onClick={pdf}><FileDown aria-hidden="true"/>PDF</button>
+      <button type="button" disabled={Boolean(busy) || !exportReady} onClick={pdf}><FileDown aria-hidden="true"/>PDF</button>
+    </div>
+    <div className="cc-recap-social">
+      <button type="button" disabled={Boolean(busy) || !exportReady} onClick={story}><ImageDown aria-hidden="true"/>{busy === 'story' ? 'Montando arte…' : 'Baixar arte Stories'}</button>
+      <p className="cc-recap-note">PNG 1080 × 1920, sem nome, trajetos ou detalhes pessoais. Revise antes de compartilhar. Passageiros: indisponível sem configuração e ocupação verificáveis.</p>
+      {!exportReady && <p className="cc-recap-note" role="status">Para baixar, confirme que a matrícula da escala corresponde à conta atual.</p>}
     </div>
     {recap.missingMonths.length > 0 && <p className="cc-recap-note">Sem escala de {recap.missingMonths.map((month) => monthName(month).toLowerCase()).join(', ')}. <button type="button" onClick={onAddRosters}>Adicionar escalas</button></p>}
   </section>;

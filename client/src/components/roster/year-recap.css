@@ -78,3 +78,7 @@
   @keyframes cc-recap-orbit-once { from { transform: rotate(-382deg); } to { transform: rotate(-22deg); } }
   @keyframes cc-recap-stage-once { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 }
+
+/* A local image is a distinct, explicit action; no automatic sharing. */
+.cc-recap-social { display: grid; gap: 8px; min-width: 0; }
+.cz-app .cc-recap .cc-recap-social button { width: 100%; }

@@ -21,6 +21,8 @@ export type YearRecap = {
   complete: boolean;
   /** Months (1-12) with no published day up to `until`; always empty for a month. */
   missingMonths: number[];
+  /** Coverage only: months with records do not prove every day of the period. */
+  coverage: { monthsWithRecords: number; monthsExpected: number; distanceSectors: number };
   totals: { flights: number; hours: number; km: number; cities: number; stays: number; daysOff: number; extras: number };
   rankings: Ranking[];
   records: Array<{ title: string; value: string; detail: string }>;
@@ -238,7 +240,14 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
   ].filter((ranking) => ranking.items.length && !(monthly && ranking.id === 'months'));
 
   const point = options.pointOf || (() => null);
-  const km = flown.reduce((sum, sector) => { const a = point(sector.from), b = point(sector.to); return a && b ? sum + distanceKm(a, b) : sum; }, 0);
+  let distanceSectors = 0;
+  const km = flown.reduce((sum, sector) => {
+    const a = point(sector.from), b = point(sector.to);
+    if (!a || !b) return sum;
+    const distance = distanceKm(a, b);
+    if (Number.isFinite(distance)) distanceSectors++;
+    return sum + distance;
+  }, 0);
   const longest = flown.reduce<Sector | null>((best, sector) => (!best || sector.hours > best.hours ? sector : best), null);
   const perDay = rank(flown.map((sector) => ({ label: sector.iso })))[0];
   const duty = days.reduce<RosterDay | null>((best, day) => {
@@ -247,6 +256,7 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
   }, null);
   return {
     period, title: periodLabel(period), until, complete: until === lastDay,
+    coverage: { monthsWithRecords: published.size, monthsExpected: monthly ? 1 : lastMonth, distanceSectors },
     missingMonths: Array.from({ length: lastMonth }, (_, index) => index + 1).filter((month) => !published.has(month)),
     totals: { flights: flown.length, hours: flown.reduce((sum, sector) => sum + sector.hours, 0), km: Math.round(km), cities: visits.length, stays: stays.length, daysOff: dayKinds.get('Folga')?.size || 0, extras: travelled.length - flown.length },
     rankings,
@@ -264,8 +274,8 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
 export const monthName = (month: number) => MONTHS[month - 1];
 export const countLabel = (count: number, [one, many]: [string, string]) => `${count.toLocaleString('pt-BR')} ${count === 1 ? one : many}`;
 
-/** What leaves the app by Telegram, e-mail or PDF. Colleagues' names, room numbers and absences stay on the screen. */
-export const sharedRankings = (recap: YearRecap) => recap.rankings.filter((ranking) => !['colleagues', 'rooms'].includes(ranking.id));
+/** What leaves the app by Telegram, e-mail or PDF. Names, hotels, rooms, gyms, absences and financial details stay on the screen. */
+export const sharedRankings = (recap: YearRecap) => recap.rankings.filter((ranking) => ['stays', 'places', 'flights', 'routes', 'months', 'weekdays', 'aircraft', 'days'].includes(ranking.id));
 export const recapTitle = (recap: YearRecap) => `Meu ${recap.title.charAt(0).toLowerCase()}${recap.title.slice(1)}`;
 export const periodLabel = (period: string) => (period.length > 4 ? `${MONTHS[Number(period.slice(5, 7)) - 1]} de ${period.slice(0, 4)}` : period);
 
