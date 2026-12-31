@@ -398,7 +398,7 @@ function getCurrentGeoPosition(): Promise<{ lat: number; lng: number; accuracy?:
     );
   });
 }
-type NearbyAddress = { address: string; shortAddress: string; city?: string; state?: string; coordinates: { latitude: number; longitude: number }; updatedAt: string };
+type NearbyAddress = { address: string; shortAddress: string; city?: string; state?: string; coordinates: { latitude: number; longitude: number }; updatedAt: string; accountId?: string | null };
 const LAST_ADDRESS_STORAGE_KEY = 'crewcheck_last_address';
 function coordinatePair(value = ''): { lat: number; lng: number } | null {
   const match = String(value).match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
@@ -411,6 +411,8 @@ function loadNearbyAddress(origin = ''): NearbyAddress | null {
   try {
     const saved = JSON.parse(storage.get(LAST_ADDRESS_STORAGE_KEY, 'null')) as NearbyAddress | null;
     if (!saved?.shortAddress || !saved.coordinates) return null;
+    // An address belongs to the account that looked it up; one without an owner says nothing about whose it is.
+    if ((saved.accountId ?? null) !== (getStoredUser()?.id ?? null)) { storage.set(LAST_ADDRESS_STORAGE_KEY, ''); return null; }
     const pair = coordinatePair(origin);
     if (!pair) return saved;
     const samePoint = Math.abs(pair.lat - Number(saved.coordinates.latitude)) < 0.001 && Math.abs(pair.lng - Number(saved.coordinates.longitude)) < 0.001;
@@ -433,10 +435,11 @@ async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyA
       state: String(payload.state || ''),
       coordinates: { latitude: lat, longitude: lng },
       updatedAt: new Date().toISOString(),
+      accountId: getStoredUser()?.id ?? null,
     };
+    // The account changed while the answer was on its way: it is neither saved nor shown.
+    if (!session.isCurrent()) return null;
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
-    // The region of the plan search belongs to the account that asked.
-    if (!session.isCurrent()) return address;
     if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
     if (address.city) writeHealthPlanSetting('crewcheck:amil-city', address.city);
     return address;

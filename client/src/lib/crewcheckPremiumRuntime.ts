@@ -38,6 +38,11 @@ function bridge(): any {
   return window.CrewCheckNative || window.AndroidCrewCheckNative || null;
 }
 
+/** Who the position belongs to; it is read back only by this account. */
+function storedAccount(): string | undefined {
+  try { return JSON.parse(localStorage.getItem('crewcheck_auth_user') || 'null')?.id ?? undefined; } catch { return undefined; }
+}
+
 function persistLocation(lat?: number, lng?: number, accuracy?: number) {
   try {
     localStorage.setItem('crewcheck_location_permission', 'granted');
@@ -56,7 +61,9 @@ async function requestLocation(): Promise<boolean> {
       return allowed;
     }
     if (!navigator.geolocation) return false;
+    const account = storedAccount();
     const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
+    if (account !== storedAccount()) return true;
     persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0));
     return true;
   } catch {

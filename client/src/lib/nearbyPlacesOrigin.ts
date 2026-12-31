@@ -9,6 +9,7 @@ type NearbyPlacesOriginMeta = {
   mode: NearbyPlacesOriginMode;
   location: string;
   selectedAt: string;
+  accountId?: string;
 };
 
 export type NearbyPlacesOrigin = NearbyPlacesOriginMeta & {
@@ -30,6 +31,11 @@ const CURRENT_GEO_META_KEY = 'crewcheck_last_geo_meta';
 export const NEARBY_PLACES_LAYOVER_MAX_AGE_MS = 24 * 60 * 60_000;
 export const NEARBY_PLACES_CURRENT_GEO_MAX_AGE_MS = 30 * 60_000;
 
+/** The hotel or position kept on the device is read only by the account that saved it. */
+function currentAccount(storage: NearbyPlacesStorage): string {
+  try { return String(JSON.parse(storage.get('crewcheck_auth_user', 'null'))?.id ?? ''); } catch { return ''; }
+}
+
 function normalizedLocation(value: unknown): string {
   return String(value || '').trim().slice(0, 240);
 }
@@ -43,6 +49,7 @@ function parseMeta(value: string): NearbyPlacesOriginMeta | null {
       mode,
       location: normalizedLocation(parsed?.location),
       selectedAt: String(parsed?.selectedAt || ''),
+      accountId: String(parsed?.accountId ?? ''),
     };
   } catch {
     return null;
@@ -72,6 +79,7 @@ export function loadFreshNearbyCurrentGeo(
       && Number.isFinite(metaLng)
       && Math.abs(metaLat - lat) < 0.000001
       && Math.abs(metaLng - lng) < 0.000001;
+    if (String(meta?.accountId ?? '') !== currentAccount(storage)) return null;
     if (!samePoint || !Number.isFinite(capturedAtMs) || ageMs < 0 || ageMs > Math.max(0, maxAgeMs)) return null;
     const accuracy = Number(meta?.accuracy);
     return {
@@ -95,7 +103,7 @@ export function saveNearbyPlacesOrigin(
   const selectedAt = now.toISOString();
   storage.set(MODE_KEY, mode);
   storage.set(LOCATION_KEY, savedLocation);
-  storage.set(META_KEY, JSON.stringify({ mode, location: savedLocation, selectedAt }));
+  storage.set(META_KEY, JSON.stringify({ mode, location: savedLocation, selectedAt, accountId: currentAccount(storage) }));
   return { mode, location: savedLocation, selectedAt, migrated: false };
 }
 
@@ -120,6 +128,7 @@ export function loadNearbyPlacesOrigin(
     && Boolean(storedLocation)
     && meta?.mode === 'layover'
     && meta.location === storedLocation
+    && meta.accountId === currentAccount(storage)
     && Number.isFinite(selectedAtMs)
     && ageMs >= 0
     && ageMs <= Math.max(0, layoverMaxAgeMs);
