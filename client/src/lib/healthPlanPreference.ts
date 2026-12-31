@@ -25,6 +25,8 @@ export function readHealthPlanSetting(key: string, fallback = ''): string {
 
 /** The search follows the plan of the saved medical profile until this account chooses another one there; saving the profile renews it. */
 export function rememberProfilePlan(profile?: { healthPlanProvider?: string; healthPlanCode?: string } | null, saved = false): void {
+  // An answer without the field (nothing saved, or a profile the server could not read) says nothing about the plan.
+  if (typeof profile?.healthPlanProvider !== 'string') return;
   try {
     const scoped = accountKey(PROFILE_PLAN), code = profile?.healthPlanProvider === 'Amil' ? String(profile.healthPlanCode || '') : '';
     if (!scoped) return;
