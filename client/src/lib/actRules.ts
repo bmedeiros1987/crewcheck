@@ -1,4 +1,5 @@
 import type { CrewRoster } from './pdfParser';
+import { crewFunctionText } from './crewProfile';
 
 export type CrewRole = 'cabin' | 'pilot';
 export type CrewRoleSelection = CrewRole | 'auto';
@@ -80,6 +81,11 @@ export interface ActRuleSet {
     windowEnd: string;
     legalReference: string;
   };
+  /** Limite semanal da ACT: ao mudar o acordo (aditivo), troque só `weekHours` e a cláusula. */
+  workHours: { weekHours: number; monthHours: number; legalReference: string; monthLegalReference: string };
+  weekendOff: { perMonth: number; legalReference: string };
+  dayOffStart: { legalReference: string };
+  singleDayOff: { per30Days: number; opposedPeriodMonth: number; legalReference: string };
   flightLimits: {
     narrowBody28Days: number;
     narrowBody365Days: number;
@@ -94,6 +100,8 @@ export interface ActRuleSet {
     wideDsr: string;
     nineDaysOffCompensation: Record<string, string>;
     legalReference: string;
+    /** A ACT só trata da escala com 9; o mínimo de 10 vem da Lei. */
+    minimumLegalReference: string;
   };
   rest: {
     additionalAfterSimpleDutyOverHours: number;
@@ -140,6 +148,15 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       windowEnd: '06:00',
       legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.3.14',
     },
+    workHours: {
+      weekHours: 44,
+      monthHours: 176,
+      legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.3.9',
+      monthLegalReference: 'Lei 13.475/2017, art. 41, § 1º',
+    },
+    weekendOff: { perMonth: 1, legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.3' },
+    dayOffStart: { legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.4, §§ 1º a 3º' },
+    singleDayOff: { per30Days: 1, opposedPeriodMonth: 3, legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.10, § 3º' },
     flightLimits: {
       narrowBody28Days: 90,
       narrowBody365Days: 900,
@@ -154,6 +171,7 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       wideDsr: '21 dias de labor x 9 dias de folga — wide body',
       nineDaysOffCompensation: { default: 'Comissário de voo: R$ 430,00' },
       legalReference: 'ACT Aeronautas Comissários 2025/2027, cláusulas 3.4.7, 3.4.8 e 3.4.12',
+      minimumLegalReference: 'ACT Aeronautas Comissários 2025/2027, cláusula 3.4.12 · Lei 13.475/2017, art. 51',
     },
     rest: {
       additionalAfterSimpleDutyOverHours: 10,
@@ -198,6 +216,15 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
       windowEnd: '06:00',
       legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.3.14',
     },
+    workHours: {
+      weekHours: 44,
+      monthHours: 176,
+      legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.3.9',
+      monthLegalReference: 'Lei 13.475/2017, art. 41, § 1º',
+    },
+    weekendOff: { perMonth: 1, legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.3' },
+    dayOffStart: { legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.4, §§ 1º a 3º' },
+    singleDayOff: { per30Days: 1, opposedPeriodMonth: 3, legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.10, § 3º' },
     flightLimits: {
       narrowBody28Days: 90,
       narrowBody365Days: 900,
@@ -218,6 +245,7 @@ export const ACT_RULES: Record<CrewRole, ActRuleSet> = {
         default: 'Copiloto: R$ 1.000,00 · Comandante: R$ 2.000,00',
       },
       legalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusulas 3.4.7, 3.4.8 e 3.4.12',
+      minimumLegalReference: 'ACT Aeronautas Pilotos 2025/2027, cláusula 3.4.12 · Lei 13.475/2017, art. 51',
     },
     rest: {
       additionalAfterSimpleDutyOverHours: 10,
@@ -275,11 +303,11 @@ export function crewRoleSelectionFromFunction(value?: string | null): CrewRoleSe
   return resolved.role === 'cabin' || resolved.role === 'pilot' ? resolved.role : 'auto';
 }
 
-function readStoredProfileFunction(): string {
+export function readStoredProfileFunction(): string {
   try {
     const storage = typeof globalThis !== 'undefined' ? (globalThis as any).localStorage : null;
     if (!storage) return '';
-    return String(storage.getItem('crewcheck_profile_rank') || storage.getItem('crewcheck_profile_function') || storage.getItem('crewcheck_role_selection_label') || '').trim();
+    return crewFunctionText(String(storage.getItem('crewcheck_profile_rank') || storage.getItem('crewcheck_profile_function') || storage.getItem('crewcheck_role_selection_label') || '').trim());
   } catch { return ''; }
 }
 
@@ -292,8 +320,8 @@ export function getLegalProfile(
   const rule = ACT_RULES[role];
   const inferredAircraft = inferAircraftGroupWithProvenance(roster);
   const storedProfileFunction = readStoredProfileFunction();
-  const profileAircraftContext: AircraftGroupContext | undefined = !aircraftContext && /\bEMBRAER\b/i.test(storedProfileFunction)
-    ? { aircraftGroup: 'narrowBody', source: 'perfil', evidence: [storedProfileFunction] }
+  const profileAircraftContext: AircraftGroupContext | undefined = !aircraftContext && /\b(?:EMBRAER|A320|WIDE BODY)\b/i.test(storedProfileFunction)
+    ? { aircraftGroup: /\bWIDE BODY\b/i.test(storedProfileFunction) ? 'wideBody' : 'narrowBody', source: 'perfil', evidence: [storedProfileFunction] }
     : undefined;
   const effectiveAircraftContext = aircraftContext || profileAircraftContext;
   const aircraftGroup = effectiveAircraftContext?.aircraftGroup || inferredAircraft.aircraftGroup;

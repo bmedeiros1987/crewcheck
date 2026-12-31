@@ -1,5 +1,6 @@
 import { requestBlobDownload } from './blobDownload';
 import type { CrewRoster, RosterDay, FlightLeg } from './pdfParser';
+import { dayClockProven, legClockProven, withRosterClockBasis } from './rosterClockBasis';
 import type { GymRecommendation } from './complianceEngine';
 import type { RoutineSuggestion } from './routinePlanner';
 import { findRosterCodes, getRosterCodeDefinition, rosterCodeTitle } from './rosterCodes';
@@ -76,6 +77,8 @@ const CREWCONNECT_COLORS = {
   layover: '#52aaa0',
   routine: '#0e7490',
 };
+
+const UNPROVEN_CLOCK_NOTE = '\n\nHorário a conferir: a escala não informa se os horários são locais ou de Brasília. Data, UTC e America/Sao_Paulo só valem se forem de Brasília.';
 
 function pairingRoute(day: RosterDay): string {
   const legs = day.legs || [];
@@ -171,6 +174,7 @@ function addDisplayMinutes(time: string, minutesToAdd: number): string {
 
 export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRecommendation[], options?: CalendarExportOptions): string {
   const cfg = { ...DEFAULT_OPTIONS, ...(options || {}) };
+  roster = withRosterClockBasis(roster);
   const now = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
   const monthStr = String(roster.month).padStart(2, '0');
   const uidBase = `crewcheck-${roster.year}-${monthStr}-${cfg.mode}-${stableRosterCalendarSuffix(roster)}@crewcheck.local`;
@@ -189,6 +193,14 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
   ].join('\n') + '\n';
 
   roster.days.forEach((day, dayIndex) => {
+    // Uma ponta sem relógio comprovado deixa o compromisso provisório; o lembrete depende só do início dele.
+    const startProven = dayClockProven(day, 'start');
+    const endProven = dayClockProven(day, 'end');
+    const dayProven = startProven && endProven;
+    const legArrivesNextDay = (leg: FlightLeg) => Boolean(leg.isNextDay) || arrivesNextDay(leg.departureTime, leg.arrivalTime);
+    const legProven = (leg: FlightLeg, side: 'start' | 'end') => legClockProven(day, leg, side, legArrivesNextDay(leg));
+    const clockNote = (proven: boolean) => proven ? '' : UNPROVEN_CLOCK_NOTE;
+    const reminders = (minutes: number[], proven = startProven) => cfg.includeReminders && proven ? minutes : [];
     if (shouldExportFlights(cfg.mode) && day.legs && day.legs.length > 0) {
       const pairingUid = `${uidBase}-pairing-${dayIndex}`;
       const pairingEndNextDay = pairingArrivesNextDay(day);
@@ -198,17 +210,21 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         start: formatDateTimeForIcal(day.date, pairingStartTime(day)),
         end: formatDateTimeForIcal(day.date, pairingEndTime(day), pairingEndNextDay ? 1 : 0),
         summary: buildPairingSummary(day),
-        description: buildPairingDescription(roster, day, pairingEndNextDay) + financialCalendarNote(day, cfg.includeFinancialNotes),
+        description: buildPairingDescription(roster, day, pairingEndNextDay)
+          // A descrição lista os horários de todas as etapas.
+          + clockNote(dayProven && day.legs.every(leg => legProven(leg, 'start') && legProven(leg, 'end'))) + financialCalendarNote(day, cfg.includeFinancialNotes),
         location: buildPairingLocation(day),
         categories: dayHasPositioning(day) ? 'CrewCheck,Pairing,Positioning' : 'CrewCheck,Pairing',
         transparency: 'OPAQUE',
-        alarms: cfg.includeReminders ? cfg.flightReminderMinutes : [],
+        tentative: !dayProven,
+        alarms: reminders(cfg.flightReminderMinutes),
         color: dayHasPositioning(day) ? CREWCONNECT_COLORS.positioning : CREWCONNECT_COLORS.pairing,
       });
 
       if (shouldExportDetailedLegs(cfg.mode, cfg.calendarStyle)) day.legs.forEach((leg, legIndex) => {
         const uid = `${uidBase}-flight-${dayIndex}-${legIndex}`;
-        const endNextDay = Boolean(leg.isNextDay) || arrivesNextDay(leg.departureTime, leg.arrivalTime);
+        const endNextDay = legArrivesNextDay(leg);
+        const departureProven = legProven(leg, 'start'), bothProven = departureProven && legProven(leg, 'end');
 
         ical += buildEvent({
           uid,
@@ -216,11 +232,12 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           start: formatDateTimeForIcal(day.date, leg.departureTime),
           end: formatDateTimeForIcal(day.date, leg.arrivalTime, endNextDay ? 1 : 0),
           summary: buildFlightSummary(leg, cfg.titleFormat, legIndex === 0 ? pairingStartTime(day) : ''),
-          description: buildFlightDescription(roster, day, leg, endNextDay) + financialCalendarNote(day, cfg.includeFinancialNotes),
+          description: buildFlightDescription(roster, day, leg, endNextDay) + clockNote(bothProven) + financialCalendarNote(day, cfg.includeFinancialNotes),
           location: buildFlightLocation(leg),
           categories: isPositioningLeg(leg) ? 'CrewCheck,Flight,Positioning' : 'CrewCheck,Flight',
           transparency: 'OPAQUE',
-          alarms: cfg.includeReminders ? cfg.flightReminderMinutes : [],
+          tentative: !bothProven,
+          alarms: reminders(cfg.flightReminderMinutes, departureProven),
           color: calendarColorForFlightLeg(leg),
         });
       });
@@ -233,11 +250,12 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           start: formatDateTimeForIcal(day.date, checkinStart),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(checkinStart, 15)),
           summary: 'Check-in escala',
-          description: buildCheckinDescription(roster, day),
+          description: buildCheckinDescription(roster, day) + clockNote(startProven),
           location: `${roster.base || day.legs?.[0]?.origin || 'Base'} · Formulário de Check-in da escala`,
           categories: 'CrewCheck,Checkin,Form',
           transparency: 'TRANSPARENT',
-          alarms: cfg.includeReminders ? [120, 30, 5] : [],
+          tentative: !startProven,
+          alarms: reminders([120, 30, 5]),
           color: '#facc15',
         });
       }
@@ -252,11 +270,12 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         start: formatDateTimeForIcal(day.date, day.dutyReport),
         end: formatDateTimeForIcal(day.date, day.dutyDebrief, endNextDay ? 1 : 0),
         summary: buildDutyCalendarSummary(day),
-        description: buildDutyDescription(roster, day, endNextDay) + financialCalendarNote(day, cfg.includeFinancialNotes),
+        description: buildDutyDescription(roster, day, endNextDay) + clockNote(dayProven) + financialCalendarNote(day, cfg.includeFinancialNotes),
         location: buildDutyLocation(day),
         categories: 'CrewCheck,Duty',
         transparency: 'OPAQUE',
-        alarms: cfg.includeReminders ? cfg.dutyReminderMinutes : [],
+        tentative: !dayProven,
+        alarms: reminders(cfg.dutyReminderMinutes),
         color: calendarColorForDay(day),
       });
 
@@ -267,11 +286,12 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
           start: formatDateTimeForIcal(day.date, day.dutyReport),
           end: formatDateTimeForIcal(day.date, addDisplayMinutes(day.dutyReport, 15)),
           summary: 'Check-in escala',
-          description: buildCheckinDescription(roster, day),
+          description: buildCheckinDescription(roster, day) + clockNote(startProven),
           location: `${roster.base || day.base || 'Base'} · Formulário de Check-in da escala`,
           categories: 'CrewCheck,Checkin,Form',
           transparency: 'TRANSPARENT',
-          alarms: cfg.includeReminders ? [120, 30, 5] : [],
+          tentative: !startProven,
+          alarms: reminders([120, 30, 5]),
           color: '#facc15',
         });
       }
@@ -287,6 +307,22 @@ export function generateICalendar(roster: CrewRoster, gymRecommendations?: GymRe
         description: buildRestDescription(roster, day),
         categories: day.type === 'LAYOVER' ? 'CrewCheck,Layover' : 'CrewCheck,Rest',
         color: calendarColorForDay(day),
+      });
+    }
+
+    // Published standby/reserve whose clocks could not be attributed (no station): kept as a tentative
+    // day marker, never an invented start/end, a 24 h duty or blocked time. Same UID as the timed duty
+    // event would have, so a later export with confirmed times updates it.
+    if (shouldExportDuties(cfg.mode) && hasUnresolvedActivityWindow(day)) {
+      ical += buildAllDayEvent({
+        uid: `${uidBase}-duty-${dayIndex}`,
+        now,
+        date: day.date,
+        summary: `${getDutySummary(day)} · horário pendente`,
+        description: 'Marcador do dia, não jornada de 24 h nem horário confirmado: os horários publicados sem estação não permitem atribuir início e fim. Programação publicada no mesmo dia mantém seus horários. Confira a escala oficial.',
+        categories: 'CrewCheck,Duty,Pending',
+        color: calendarColorForDay(day),
+        pending: true,
       });
     }
   });
@@ -377,10 +413,12 @@ function buildEvent(args: {
   transparency: 'OPAQUE' | 'TRANSPARENT';
   alarms?: number[];
   color?: string;
+  /** Printed time whose clock is not proven: provisional, like a pending day marker. */
+  tentative?: boolean;
 }): string {
   const alarmBlock = (args.alarms || []).map((minutes) => buildAlarm(minutes)).join('');
   const colorLine = args.color ? `COLOR:${args.color}\nX-APPLE-CALENDAR-COLOR:${args.color}\n` : '';
-  return `BEGIN:VEVENT\nUID:${args.uid}\nDTSTAMP:${args.now}\n${colorLine}DTSTART;TZID=America/Sao_Paulo:${args.start}\nDTEND;TZID=America/Sao_Paulo:${args.end}\nSUMMARY:${escapeIcal(args.summary)}\nDESCRIPTION:${escapeIcal(args.description)}\nLOCATION:${escapeIcal(args.location || '')}\nCATEGORIES:${escapeIcal(args.categories)}\nSTATUS:CONFIRMED\nTRANSP:${args.transparency}\nX-MICROSOFT-CDO-BUSYSTATUS:${args.transparency === 'OPAQUE' ? 'BUSY' : 'FREE'}\n${alarmBlock}END:VEVENT\n`;
+  return `BEGIN:VEVENT\nUID:${args.uid}\nDTSTAMP:${args.now}\n${colorLine}DTSTART;TZID=America/Sao_Paulo:${args.start}\nDTEND;TZID=America/Sao_Paulo:${args.end}\nSUMMARY:${escapeIcal(args.summary)}\nDESCRIPTION:${escapeIcal(args.description)}\nLOCATION:${escapeIcal(args.location || '')}\nCATEGORIES:${escapeIcal(args.categories)}\nSTATUS:${args.tentative ? 'TENTATIVE' : 'CONFIRMED'}\nTRANSP:${args.transparency}\nX-MICROSOFT-CDO-BUSYSTATUS:${args.tentative ? 'TENTATIVE' : args.transparency === 'OPAQUE' ? 'BUSY' : 'FREE'}\n${alarmBlock}END:VEVENT\n`;
 }
 
 function buildAlarm(minutesBefore: number): string {
@@ -395,11 +433,14 @@ function buildAllDayEvent(args: {
   description: string;
   categories: string;
   color?: string;
+  /** Unconfirmed availability: tentative, neither confirmed busy nor declared free. */
+  pending?: boolean;
 }): string {
   const start = formatDateForIcal(args.date);
   const end = formatDateForIcal(args.date, 1);
   const colorLine = args.color ? `COLOR:${args.color}\nX-APPLE-CALENDAR-COLOR:${args.color}\n` : '';
-  return `BEGIN:VEVENT\nUID:${args.uid}\nDTSTAMP:${args.now}\n${colorLine}DTSTART;VALUE=DATE:${start}\nDTEND;VALUE=DATE:${end}\nSUMMARY:${escapeIcal(args.summary)}\nDESCRIPTION:${escapeIcal(args.description)}\nCATEGORIES:${escapeIcal(args.categories)}\nSTATUS:CONFIRMED\nTRANSP:TRANSPARENT\nX-MICROSOFT-CDO-BUSYSTATUS:FREE\nEND:VEVENT\n`;
+  const availability = args.pending ? 'STATUS:TENTATIVE\nTRANSP:TRANSPARENT\nX-MICROSOFT-CDO-BUSYSTATUS:TENTATIVE' : 'STATUS:CONFIRMED\nTRANSP:TRANSPARENT\nX-MICROSOFT-CDO-BUSYSTATUS:FREE';
+  return `BEGIN:VEVENT\nUID:${args.uid}\nDTSTAMP:${args.now}\n${colorLine}DTSTART;VALUE=DATE:${start}\nDTEND;VALUE=DATE:${end}\nSUMMARY:${escapeIcal(args.summary)}\nDESCRIPTION:${escapeIcal(args.description)}\nCATEGORIES:${escapeIcal(args.categories)}\n${availability}\nEND:VEVENT\n`;
 }
 
 function buildPairingDescription(roster: CrewRoster, day: RosterDay, endNextDay: boolean): string {
@@ -522,9 +563,20 @@ function buildDutyLocation(day: RosterDay): string {
   return `${day.base} · ${cityOnly(day.base)}`;
 }
 
+function publishedRestCode(day: RosterDay): string {
+  if (day.type !== 'DO') return '';
+  const code = String(day.pairingCode || '').trim().toUpperCase();
+  if (code === 'OFF' || code === 'VC') return code;
+  return /^D[A-Z]+$/.test(code) && code !== 'DO' && getRosterCodeDefinition(code)?.category === 'DAY_OFF' ? code : '';
+}
+
 function getRestSummary(day: RosterDay): string {
   if (day.type === 'LAYOVER') return `Inativo / pernoite${day.hotel ? ` · ${day.hotel}` : ''}`;
-  if (day.type === 'OFF') return 'OFF · Extensão do descanso';
+  // The parser keeps the published code and uses DO as the generic type.
+  const code = publishedRestCode(day);
+  if (code === 'VC') return 'VC · Férias';
+  if (day.type === 'OFF' || code === 'OFF') return 'OFF · Extensão do descanso';
+  if (code) return `${code} · Folga`;
   if (day.type === 'DOF') return 'DOF · Folga';
   if (day.type === 'DR') return 'DR · Descanso regulamentar';
   return 'DO · Folga';
@@ -534,7 +586,9 @@ function buildRestDescription(roster: CrewRoster, day: RosterDay): string {
   return [
     day.type === 'LAYOVER'
       ? 'Dia tratado como inativo / pernoite entre programações, sem apontamento automático de irregularidade.'
-      : explainRestType(day.type),
+      : publishedRestCode(day) === 'VC'
+        ? 'Férias registradas na escala (VC).'
+        : explainRestType((publishedRestCode(day) || day.type) as RosterDay['type']),
     '',
     `Data: ${displayDate(day.date)}`,
     day.type === 'LAYOVER' ? `Local: ${day.hotel || cityOnly(day.base)}` : `Base: ${roster.base} · ${cityOnly(roster.base)}`,
@@ -584,6 +638,10 @@ function shouldExportDetailedLegs(mode: CalendarExportMode, style?: CalendarExpo
 
 function shouldExportCheckin(mode: CalendarExportMode, style?: CalendarExportOptions['calendarStyle']): boolean {
   return style === 'legacy-detailed' && (mode === 'all' || mode === 'flights' || mode === 'duties');
+}
+
+function hasUnresolvedActivityWindow(day: RosterDay): boolean {
+  return (!day.dutyReport || !day.dutyDebrief) && (day.dutyReportSource === 'unknown' || day.dutyDebriefSource === 'unknown') && !day.legs?.length;
 }
 
 function shouldExportDuties(mode: CalendarExportMode): boolean {

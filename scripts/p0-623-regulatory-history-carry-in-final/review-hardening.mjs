@@ -130,7 +130,7 @@ const oldFingerprint = `function regulatoryHistoryFingerprint(primary: CrewRoste
     previous: regulatoryRosterSignature(previous),
   });
 }`;
-const completeFingerprint = `function regulatoryHistoryFingerprint(primary: CrewRoster, previous: CrewRoster, roleSelection: CrewRoleSelection): string {
+const roleOnlyFingerprint = `function regulatoryHistoryFingerprint(primary: CrewRoster, previous: CrewRoster, roleSelection: CrewRoleSelection): string {
   return 'fnv1a:' + stableRegulatoryHash({
     kernelVersion: ROLLING_FLIGHT_HOURS_KERNEL_VERSION,
     roleSelection,
@@ -138,7 +138,23 @@ const completeFingerprint = `function regulatoryHistoryFingerprint(primary: Crew
     previous: regulatoryRosterSignature(previous),
   });
 }`;
+// `auto` is not a complete input: getLegalProfile also consumes the stored
+// profile, including Embraer precedence and the resulting 90/100h threshold.
+// Resolve through the same function as analyzeCompliance rather than duplicating
+// storage-key precedence or inventing a second profile interpretation.
+database = database.replace(
+  "import type { CrewRoleSelection } from './actRules';",
+  "import { getLegalProfile, type CrewRoleSelection } from './actRules';",
+);
+if (!database.includes("import { getLegalProfile, type CrewRoleSelection } from './actRules';")) {
+  throw new Error(`[${marker}] resolver do perfil efetivo ausente`);
+}
+const completeFingerprint = roleOnlyFingerprint.replace(
+  '    roleSelection,',
+  '    roleSelection,\n    effectiveLegalProfile: getLegalProfile(primary, roleSelection),',
+);
 if (database.includes(oldFingerprint)) database = database.replace(oldFingerprint, completeFingerprint);
+if (database.includes(roleOnlyFingerprint)) database = database.replace(roleOnlyFingerprint, completeFingerprint);
 if (!database.includes(completeFingerprint)) throw new Error(`[${marker}] roleSelection ausente do fingerprint regulatório`);
 
 database = database.replace(

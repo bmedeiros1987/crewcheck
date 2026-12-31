@@ -41,6 +41,10 @@ export type CrewCheckWatchSnapshot = {
   currentRoute: string;
   gate: string;
   remoteStand: boolean;
+  /** Origin of the projected gate (manual, proven source or reported); '' when unknown. */
+  gateSource?: '' | 'manual' | 'radar' | 'reported';
+  /** Short provenance shown when the gate is tapped on the watch. */
+  gateNote?: string;
   boardingTime: string;
   eta: string;
   connection: string;
@@ -51,6 +55,13 @@ export type CrewCheckWatchSnapshot = {
   changed: boolean;
   source: 'canonical-roster';
   schedule: CrewCheckWatchScheduleItem[];
+};
+
+type WatchPublishedDayLike = {
+  type?: string;
+  pairingCode?: string;
+  continuityInferred?: boolean;
+  continuityHours?: number | null;
 };
 
 export type WatchEventLike = {
@@ -68,7 +79,7 @@ export type WatchEventLike = {
   hotel?: string;
   subtitle?: string;
   title?: string;
-  day?: { type?: string; pairingCode?: string };
+  day?: WatchPublishedDayLike;
   groundBeforeMinutes?: number | null;
   canonical?: {
     id?: string;
@@ -76,9 +87,7 @@ export type WatchEventLike = {
     legIndex?: number;
     showPresentation?: boolean;
     leg?: { departureTime?: string | null; presentationTime?: string | null };
-    publishedDay?: {
-      type?: string;
-      pairingCode?: string;
+    publishedDay?: WatchPublishedDayLike & {
       date?: string;
       dutyReport?: string | null;
       dutyReportSource?: 'published' | 'estimated' | 'absent' | 'unknown';
@@ -87,6 +96,8 @@ export type WatchEventLike = {
     kind?: string;
     startDateTime?: string;
     endDateTime?: string;
+    localReading?: { startDateTime: string; endDateTime: string };
+    clockUnproven?: ('start' | 'end')[];
     journeyId?: string;
     journeyBoundary?: string | null;
     groundBeforeMinutes?: number | null;
@@ -195,8 +206,28 @@ function clockOnEventDate(event: WatchEventLike, clock: string): number {
   const wall = new Date(reference - 3 * HOUR_MS);
   return Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate(), 3, minute);
 }
+/** The source clock is not proven at the start: no countdown, boarding or time to leave is claimed. */
+function startUnproven(event: WatchEventLike): boolean {
+  const { clockUnproven, localReading, startDateTime } = event.canonical || {};
+  return Boolean(clockUnproven?.includes('start') || localReading && localReading.startDateTime !== startDateTime);
+}
+/** Recovery may have finite display scaffolding without proven source boundaries. */
+function windowUnproven(event: WatchEventLike): boolean {
+  const { clockUnproven, localReading, endDateTime } = event.canonical || {};
+  return startUnproven(event)
+    || Boolean(clockUnproven?.includes('end') || localReading && localReading.endDateTime !== endDateTime);
+}
+function isRecoveryStay(event: WatchEventLike): boolean {
+  return event.kind === 'stay' && classifyScheduleActivity(event) === 'REPOUSO';
+}
+function recoveryIntervalUnproven(event: WatchEventLike): boolean {
+  return windowUnproven(event) || [event.day, event.canonical?.publishedDay].some(day =>
+    day?.continuityHours === null
+    || Boolean(day?.continuityInferred && !(typeof day.continuityHours === 'number'
+      && Number.isFinite(day.continuityHours) && day.continuityHours > 0)));
+}
 function presentationInstant(event: WatchEventLike, clock: string): number {
-  if (!clock) return NaN;
+  if (!clock || startUnproven(event)) return NaN;
   return event.kind === 'flight'
     ? clockBeforeOrAt(instant(event.canonical?.startDateTime), clock)
     : clockOnEventDate(event, clock);
@@ -234,10 +265,10 @@ export function buildCrewCheckWatchSnapshot(
   // A stale/partial projection can retain an inferred base-rest marker beside
   // published rest. Do not let that inference contradict the published event,
   // and never displace an already active selected flight/duty.
-  if ((!event || !activeWindow(event))
-    && currentStays.some(candidate => classifyScheduleActivity(candidate) === 'REPOUSO')) {
+  if ((!event || !activeWindow(event) || isRecoveryStay(event))
+    && ((event && isRecoveryStay(event)) || currentStays.some(isRecoveryStay))) {
     const publishedRest = events.find(candidate => (candidate.canonical?.kind || candidate.kind) === 'rest'
-      && classifyScheduleActivity(candidate) === 'FOLGA' && activeWindow(candidate));
+      && classifyScheduleActivity(candidate) === 'FOLGA' && activeWindow(candidate) && !windowUnproven(candidate));
     if (publishedRest) event = publishedRest;
   }
   // Home may select tomorrow's leg while the current occurrence is a stay.
@@ -282,7 +313,7 @@ export function buildCrewCheckWatchSnapshot(
   const canonical = event.canonical;
   // Canonical kind=stay also carries inferred recovery at the home base.
   // Keep that source model intact and use the existing presentation classifier.
-  const recoveryStay = event.kind === 'stay' && classifyScheduleActivity(event) === 'REPOUSO';
+  const recoveryStay = isRecoveryStay(event);
   const baseRest = recoveryStay && [event.day?.type, canonical?.publishedDay?.type]
     .some(type => String(type || '').trim().toUpperCase() === 'DESCANSO_BASE_CONTINUIDADE');
   const departure = publishedDeparture(event);
@@ -301,9 +332,10 @@ export function buildCrewCheckWatchSnapshot(
     ? (event.kind === 'stay' && now < startMs) || now < focusStartMs || (restToday && now < startMs)
     : event.kind === 'duty' && Number.isFinite(sourceDayMs) && now < sourceDayMs;
   const expired = Number.isFinite(endMs) && now >= endMs;
-  const activeRecoveryStay = recoveryStay && !future && !expired
-    && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs;
-  const boardingMs = event.kind === 'flight' && departure && provenDomestic(event) ? startMs - 40 * 60_000 : NaN;
+  const uncertainRecoveryStay = recoveryStay && (recoveryIntervalUnproven(event)
+    || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs);
+  const activeRecoveryStay = recoveryStay && !uncertainRecoveryStay && !future && !expired;
+  const boardingMs = event.kind === 'flight' && departure && provenDomestic(event) && !startUnproven(event) ? startMs - 40 * 60_000 : NaN;
 
   // Published schedule gates are planning, not current operational confirmation.
   // applyNextFlightToWatchSnapshot supplies only the admitted/manual decision.
@@ -324,15 +356,15 @@ export function buildCrewCheckWatchSnapshot(
     : 0;
 
   let state: CrewCheckWatchState = 'UNKNOWN';
-  if (future || expired) {
+  if (recoveryStay) {
+    // Existing v1 clients retain UNKNOWN's headline. Recovery is not a
+    // published day off, whether the interval is proven or unresolved.
+    state = 'UNKNOWN';
+  } else if (future || expired) {
     state = restToday ? 'OFF_DUTY' : 'UNKNOWN';
   } else if (/^(?:rest|journey-rest)$/.test(canonical?.kind || event.kind)) {
     state = restToday ? 'OFF_DUTY' : 'UNKNOWN';
   } else if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
-    state = 'UNKNOWN';
-  } else if (recoveryStay) {
-    // Existing phone/Wear v1 clients understand UNKNOWN and retain headline.
-    // OFF_DUTY renders FOLGA on old clients; inferred recovery is not a day off.
     state = 'UNKNOWN';
   } else if (event.kind === 'stay') {
     state = 'OVERNIGHT';
@@ -369,7 +401,7 @@ export function buildCrewCheckWatchSnapshot(
   const leaveTime = leaveMs ? clockLabel(leaveMs) : '';
   const leaveMinutes = leaveMs ? Math.max(0, Math.round((leaveMs - now) / 60_000)) : 0;
 
-  const headline = activeRecoveryStay ? (baseRest ? 'DESCANSO NA BASE' : 'REPOUSO') : state === 'LEAVE_SOON'
+  const headline = uncertainRecoveryStay ? (baseRest ? 'DESCANSO A CONFIRMAR' : 'REPOUSO A CONFIRMAR') : activeRecoveryStay ? (baseRest ? 'DESCANSO NA BASE' : 'REPOUSO') : state === 'LEAVE_SOON'
     ? (leaveMinutes > 0 ? `SAIR EM ${leaveMinutes} MIN` : 'HORA DE SAIR')
     : state === 'CONNECTION'
       ? 'CONEXÃO'
@@ -440,7 +472,7 @@ export function buildCrewCheckWatchSnapshot(
     state,
     headline,
     primaryTime: inactive ? '' : state === 'LEAVE_SOON' ? leaveTime : state === 'REPORTING' ? presentation : event.kind === 'flight' ? clockLabel(startMs) : '',
-    detail: activeRecoveryStay ? `${baseRest ? 'Descanso na base' : 'Repouso'} entre programações; não é folga publicada.` : state === 'OVERNIGHT' ? (hotelApz?.label || 'APZ no hotel não informada; confira no celular.') : event.kind === 'flight' && !departure ? 'Horário de decolagem a confirmar; confira a fonte.' : future ? `Próxima programação ${futureDate} ${futureClock} BRT` : expired ? 'Programação encerrada; sincronize a escala.' : state === 'OFF_DUTY' ? `Folga ${dayLabel(now)} BRT` : `Programação ${dayLabel(dateMs)} BRT` + (Number.isFinite(boardingMs) ? ` • Embarque previsto ${dayLabel(boardingMs)} ${clockLabel(boardingMs)}` : ''),
+    detail: uncertainRecoveryStay ? `Intervalo a confirmar${baseRest ? ' na base' : ''}: relógio não comprovado; não é folga publicada.` : activeRecoveryStay ? `${baseRest ? 'Descanso na base' : 'Repouso'} entre programações; não é folga publicada.` : state === 'OVERNIGHT' ? (hotelApz?.label || 'APZ no hotel não informada; confira no celular.') : event.kind === 'flight' && !departure ? 'Horário de decolagem a confirmar; confira a fonte.' : future ? `Próxima programação ${futureDate} ${futureClock} BRT` : expired ? 'Programação encerrada; sincronize a escala.' : state === 'OFF_DUTY' ? `Folga ${dayLabel(now)} BRT` : `Programação ${dayLabel(dateMs)} BRT` + (Number.isFinite(boardingMs) ? ` • Embarque previsto ${dayLabel(boardingMs)} ${clockLabel(boardingMs)}` : ''),
     presentationTime: inactive ? '' : presentation,
     presentationPlace: recoveryStay ? '' : [clean(event.origin), dayLabel(presentationMs), 'escala BRT'].filter(Boolean).join(' • '),
     leaveTime: inactive ? '' : leaveTime,
@@ -454,8 +486,8 @@ export function buildCrewCheckWatchSnapshot(
       ? String(event.arrival)
       : '',
     connection: remainingConnectionMinutes ? `${remainingConnectionMinutes} MIN` : '',
-    nextFlight: future ? clean(event.flightNumber) : nextFlightEvent ? clean(nextFlightEvent.flightNumber) : '',
-    nextDetail: future ? `${futureDate} ${futureClock} BRT` : nextFlightEvent
+    nextFlight: future && recoveryStay ? '' : future ? clean(event.flightNumber) : nextFlightEvent ? clean(nextFlightEvent.flightNumber) : '',
+    nextDetail: future && recoveryStay ? '' : future ? `${futureDate} ${futureClock} BRT` : nextFlightEvent
       ? [
           clean(nextFlightEvent.origin) && clean(nextFlightEvent.destination)
             ? `${clean(nextFlightEvent.origin)} → ${clean(nextFlightEvent.destination)}`

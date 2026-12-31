@@ -11,13 +11,13 @@ def hasReleaseSigning = storeFilePath && storePasswordValue && keyAliasValue && 
 def generatedCrewWatchRes = file("$buildDir/generated/res/crewcheckBrand")
 
 tasks.register('generateCrewWatchBrandAssets') {
-    inputs.file(file('../../client/public/icons/crewcheck-icon-v2.png'))
+    inputs.file(file('../../client/public/assets/brand/crewcheck-app-icon-2026.png'))
     outputs.file(file("$generatedCrewWatchRes/drawable-nodpi/crewcheck_official.png"))
     doLast {
         def target = file("$generatedCrewWatchRes/drawable-nodpi")
         target.mkdirs()
         copy {
-            from file('../../client/public/icons/crewcheck-icon-v2.png')
+            from file('../../client/public/assets/brand/crewcheck-app-icon-2026.png')
             into target
             rename { 'crewcheck_official.png' }
         }
@@ -84,6 +84,13 @@ android {
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.includeAndroidResources = true
+        // Robolectric fetches its Android runtime itself, with no retry or Gradle
+        // cache, and Maven Central rate limits shared CI addresses (HTTP 429).
+        // This is Google's mirror of Maven Central; the SHA-512 is still checked.
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.id', 'google-maven-central-mirror'
+            systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2'
+        }
     }
 }
 

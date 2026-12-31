@@ -14,17 +14,22 @@ const names=['Brand','CrewCheckMark','actionableComplianceAlerts','currentCompli
 const fns=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
 const home=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='Home');
 const producer=home.body.statements.find(n=>ts.isExpressionStatement(n)&&n.getText(ast).includes("reconcileCrewCheckPulse('compliance'"));assert(producer,'exercise actual Home producer');
+// The roster list reads the alerts through this exact Home expression; run it instead of a copy.
+let listAlertDays;(function find(node){if(ts.isJsxAttribute(node)&&node.name.getText(ast)==='alertDays')listAlertDays=node.initializer.expression.getText(ast);ts.forEachChild(node,find);})(home);assert(listAlertDays,'prepared Home must feed the roster list alerts');
 const entry=`import React,{useEffect,useState} from 'react';import {createRoot} from 'react-dom/client';import {createPortal} from 'react-dom';import {Plane,Menu,Home as HomeIcon,CalendarDays,Bell,BriefcaseBusiness,Navigation} from 'lucide-react';
 import CrewCheckPulse from '${path.resolve('client/src/components/pulse/CrewCheckPulse.tsx')}';
 import {FlightDeckContextUnavailable} from '${path.resolve('client/src/components/navigation/FlightDeckNavigationContext.tsx')}';
 import {InternalHeaderFrame} from '${path.resolve('client/src/components/navigation/InternalHeaderFrame.tsx')}';
 import {AlertCenter} from '${path.resolve('client/src/components/alerts/AlertCenter.tsx')}';
+import {BackSymbol,FlightDeckIcon,TodayCalendarIcon} from '${path.resolve('client/src/components/navigation/HeaderSymbols.tsx')}';
 import * as reviews from '${path.resolve('client/src/lib/alertReviewStore.ts')}';
 import * as ground from '${path.resolve('client/src/lib/groundAlertDispositions.ts')}';
 const {isGroundAlertIgnored,GROUND_DISPOSITION_EVENT}=ground;
-import {alertText} from '${path.resolve('client/src/lib/alertExperienceText.ts')}';
+import {alertLocale,alertText} from '${path.resolve('client/src/lib/alertExperienceText.ts')}';
+import {phoneNoticeDue,recordPhoneNotice} from '${path.resolve('client/src/lib/alertPhoneNotice.ts')}';
 import {getSavedLanguage} from '${path.resolve('client/src/lib/i18n.ts')}';
 import {alertRosterOwned} from '${path.resolve('client/src/lib/alertRosterOwnership.ts')}';
+import {criticalAlertDays} from '${path.resolve('client/src/lib/rosterListAlerts.ts')}';
 import * as runtime from '${path.resolve('client/src/components/pulse/pulseRuntime.ts')}';
 import * as nav from '${path.resolve('client/src/lib/navigationContext.ts')}';
 import * as complianceSemantics from '${path.resolve('client/src/lib/complianceAlertSemantics.ts')}';
@@ -39,7 +44,7 @@ const initial={roster:{year:2032,month:10,days:[{date:'01/10/2032',type:'VOO',du
 function bind(bundle){const id=JSON.parse(localStorage.getItem('crewcheck_auth_user')||'null')?.id;if(id)localStorage.setItem('crewcheck_roster_choice_v1_'+encodeURIComponent(id.toLowerCase()),JSON.stringify({owner:id.toLowerCase(),roster:bundle.roster}));}
 window.fixture={runtime,reviews,ground,nav,lang:getSavedLanguage,bind,initial};
 function Harness(){const[bundle,setBundle]=useState(initial),[view,setView]=useState('cockpit'),[alertExperienceRevision,bump]=useState(0);const compliance=currentCompliance(bundle);
-window.fixture.update=(next,bindSelection=true)=>{if(bindSelection)bind(next);setBundle(next)};window.fixture.bundle=bundle;window.fixture.open=()=>setView('alerts');
+window.fixture.update=(next,bindSelection=true)=>{if(bindSelection)bind(next);setBundle(next)};window.fixture.bundle=bundle;window.fixture.listDays=${listAlertDays};window.fixture.open=()=>setView('alerts');
 useEffect(()=>{const sync=()=>bump(v=>v+1);const navigate=e=>setView(e.detail);for(const name of [ALERT_REVIEW_EVENT,GROUND_DISPOSITION_EVENT,'crewcheck:auth-changed','crewcheck:language-change','crewcheck:locale-change'])window.addEventListener(name,sync);window.addEventListener('crewcheck:set-view',navigate);return()=>{for(const name of [ALERT_REVIEW_EVENT,GROUND_DISPOSITION_EVENT,'crewcheck:auth-changed','crewcheck:language-change','crewcheck:locale-change'])window.removeEventListener(name,sync);window.removeEventListener('crewcheck:set-view',navigate)}},[]);
 ${producer.getText(ast)}
 return <main className='cz-app' data-version='synthetic' data-view={view}><InternalHeaderFrame><Brand back={view!=='cockpit'}/></InternalHeaderFrame><Brand back/>{view==='radar'&&<FlightDeckContextUnavailable targetView='radar'/>}<div id='priority-program'>SYNTHETIC PROGRAM</div>{view==='alerts'&&<ReviewedAlerts key={alertAccount()||'unbound'} compliance={compliance} roster={bundle.roster} onImport={()=>window.fixture.imported=true} onChoose={()=>window.fixture.chosen=true}/>}<BottomNav view={view} setView={setView} openMenu={()=>{}} alertCount={actionableComplianceAlerts(reviewableCompliance(compliance,bundle.roster)).length} alertSignature={complianceAlertSignature(reviewableCompliance(compliance,bundle.roster))}/></main>};createRoot(document.getElementById('root')).render(<Harness/>);`;
@@ -62,8 +67,13 @@ try{
    await page.setViewportSize({width,height:844});await page.evaluate(({theme,scale})=>{document.documentElement.dataset.crewTheme=theme;document.documentElement.style.setProperty('--cc-text-scale',String(scale));},{theme,scale});
    for(const [category,tone,label,asset] of variants){
     await page.evaluate(({category,tone,label})=>{fixture.runtime.clearCrewCheckPulse();fixture.runtime.publishCrewCheckPulse({id:'mark-'+category+'-'+tone,title:'SYNTHETIC '+label,compactTitle:label,category,tone,priority:'normal',autoDismissMs:0,systemNotification:'never'});},{category,tone,label});await mark.waitFor();
-    const measured=await mark.evaluate(e=>{const r=e.getBoundingClientRect(),svg=e.querySelector('svg'),s=svg.getBoundingClientRect(),pulse=document.querySelector('.cc-pulse-compact-trigger').getBoundingClientRect(),menu=document.querySelector('.cz-global-header .cz-menu-btn').getBoundingClientRect(),style=getComputedStyle(e);return{tile:[r.width,r.height],svg:[s.width,s.height],physicalStroke:Number(svg.getAttribute('stroke-width'))*s.width/24,asset:svg.getAttribute('class'),color:style.color,background:style.backgroundImage,center:[Math.abs(s.x+s.width/2-r.x-r.width/2),Math.abs(s.y+s.height/2-r.y-r.height/2)],separate:r.right<=pulse.left+1&&pulse.right<=menu.left+1,overflow:document.documentElement.scrollWidth>innerWidth+1};});
-    assert.deepEqual(measured.tile,[28,28]);assert.deepEqual(measured.svg,[18,18]);assert(Math.abs(measured.physicalStroke-2)<.01);assert(measured.asset.includes('lucide-'+asset),category+': '+measured.asset);assert.equal(measured.color,'rgb(255, 255, 255)');assert(measured.center.every(value=>value<1));assert(measured.separate);assert.equal(measured.overflow,false);
+    await page.waitForFunction(()=>document.querySelector('.cz-global-header')?.dataset.bottomMenuAvailable==='true');
+    const measured=await mark.evaluate(e=>{
+      const r=e.getBoundingClientRect(),svg=e.querySelector('svg'),s=svg.getBoundingClientRect(),pulse=document.querySelector('.cc-pulse-compact-trigger').getBoundingClientRect(),group=e.closest('.cc-brand-and-notice').getBoundingClientRect(),menu=document.querySelector('.cz-global-header .cz-menu-btn'),footer=document.querySelector('body > nav.cz-bottom-nav button[data-crewcheck-menu-trigger="true"]'),style=getComputedStyle(e);
+      const f=footer.getBoundingClientRect(),hit=document.elementFromPoint(f.x+f.width/2,f.y+f.height/2);
+      return{tile:[r.width,r.height],svg:[s.width,s.height],physicalStroke:Number(svg.getAttribute('stroke-width'))*s.width/24,asset:svg.getAttribute('class'),color:style.color,background:style.backgroundImage,center:[Math.abs(s.x+s.width/2-r.x-r.width/2),Math.abs(s.y+s.height/2-r.y-r.height/2)],separate:r.right<=pulse.left+1,noticeFillsRow:Math.abs(pulse.right-group.right)<=1,headerMenuHidden:getComputedStyle(menu).display==='none',footerReachable:!footer.matches(':disabled')&&f.width>=44&&f.height>=44&&footer.contains(hit),overflow:document.documentElement.scrollWidth>innerWidth+1};
+    });
+    assert.deepEqual(measured.tile,[28,28]);assert.deepEqual(measured.svg,[18,18]);assert(Math.abs(measured.physicalStroke-2)<.01);assert(measured.asset.includes('lucide-'+asset),category+': '+measured.asset);assert.equal(measured.color,'rgb(255, 255, 255)');assert(measured.center.every(value=>value<1));assert(measured.separate,'brand and notice remain separate');assert(measured.noticeFillsRow,'notice reaches the full available row edge');assert(measured.headerMenuHidden,'redundant mobile header Menu is hidden');assert(measured.footerReachable,'real footer Menu remains reachable');assert.equal(measured.overflow,false);
     const colors=[...measured.background.matchAll(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/g)].map(m=>m.slice(1).map(Number));assert.equal(colors.length,2);const luminance=rgb=>rgb.map(x=>{const v=x/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);const contrast=Math.min(...Array.from({length:21},(_,i)=>1.05/(luminance(colors[0].map((x,c)=>x+(colors[1][c]-x)*i/20))+.05)));assert(contrast>=3,'nontext icon contrast '+contrast);
     results.push({theme,width,scale,category,tone,asset,contrast,...measured});
    }
@@ -93,6 +103,18 @@ try{
   await page.locator('.cc-pulse-compact-trigger').click();await page.getByRole('button',{name:'Dispensar aviso',exact:true}).click();await official.waitFor();
   await page.evaluate(()=>{window.dispatchEvent(new Event('crewcheck:auth-will-change'));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYN-A');window.dispatchEvent(new Event('crewcheck:auth-changed'));fixture.runtime.publishCrewCheckPulse(closeMessages[0]);});assert.equal(await mark.count(),0,'A reviewed original stays dismissed after relogin');
  }
+ if (!selected || selected==='phone-limit') {
+  // Only an exceeded limit reaches the phone, with its cause, once per fact even after a restart.
+  const isolated=await browser.newContext({viewport:{width:390,height:844}}),tab=await isolated.newPage();tab.on('pageerror',e=>errors.push(String(e)));tab.setDefaultTimeout(8000);
+  await tab.addInitScript(()=>{localStorage.setItem('crewcheck:notification-preferences:v1:SYN-A',JSON.stringify({ownerId:'SYN-A',revision:0,preferences:{settings:{crewcheck_pulse_enabled:true}}}));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYNTHETIC_TOKEN');localStorage.setItem('crewcheck_language','pt-BR');localStorage.setItem('crewcheck_device_notifications','1');localStorage.setItem('crewcheck_roster_choice_v1_syn-a',JSON.stringify({owner:'syn-a',roster:{year:2032,month:10,days:[{date:'01/10/2032',type:'VOO',dutyReport:'01:00',dutyDebrief:'04:30',legs:[]}]}}));window.phoneCalls=[];window.CrewCheckNative={permissionStatus:()=>({notifications:true}),notify:(title,body)=>{window.phoneCalls.push([title,body]);return true}}});
+  const exceed=description=>tab.evaluate(description=>{const next=structuredClone(fixture.initial);next.compliance.alerts.push({id:'alert_2',code:'NIGHT_168H_LIMIT',title:'Madrugadas sintéticas',description,severity:'warning',actionable:true,explain:{headline:'Mais madrugadas que o limite em 168 h',fact:'5 madrugadas em 168 h; o limite é 4.',programming:'',rule:''}});fixture.update(next)},description).then(()=>tab.waitForTimeout(80)).then(()=>tab.evaluate(()=>phoneCalls));
+  const load=()=>tab.goto(`http://127.0.0.1:${server.address().port}`).then(()=>tab.waitForSelector('.cc-pulse-compact-trigger'));
+  await load();assert.deepEqual(await tab.evaluate(()=>phoneCalls),[],'an ordinary review alert never reaches the phone');
+  assert.deepEqual(await exceed('cinco'),[['Mais madrugadas que o limite em 168 h','5 madrugadas em 168 h; o limite é 4.']]);
+  await load();assert.deepEqual(await exceed('cinco'),[],'the same fact is not repeated after reopening the app');
+  assert.equal((await exceed('seis')).length,1,'a changed roster may notify again');
+  await isolated.close();
+ }
  if (!selected || selected==='ground-controls') {
   await page.evaluate(()=>{const next=structuredClone(fixture.initial);next.compliance.alerts=[{code:'GROUND_LIMIT',title:'Tempo em solo entre etapas acima do limite ACT',description:'SYNTHETIC ground limit',date:'01/10/2032',legalReference:'SYNTHETIC ACT',severity:'warning',actionable:true}];fixture.update(next);fixture.open()});
   await page.getByText('SYNTHETIC ground limit',{exact:true}).waitFor();
@@ -112,6 +134,27 @@ try{
   await page.evaluate(()=>{window.groundSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('crewcheck:ground-alert-dispositions:v2:'))throw Error('SYNTHETIC quota');return groundSetItem.call(this,k,v)}});await page.getByRole('button',{name:'Restaurar alertas ignorados',exact:true}).click();await page.getByText('Não foi possível salvar. Tente novamente.',{exact:true}).waitFor();assert.equal(await page.locator('.cc-ground-ignored').count(),1,'failed restore keeps classification');
   await page.evaluate(()=>{Storage.prototype.setItem=groundSetItem;for(const k of Object.keys(localStorage))if(k.startsWith('crewcheck:ground-alert-dispositions:v2:'))localStorage.removeItem(k);localStorage.removeItem('crewcheck_compliance_alert_dispositions_v1');localStorage.removeItem('crewcheck_roster_choice_v1_syn-b');fixture.update(structuredClone(fixture.initial));window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'cockpit'}));window.dispatchEvent(new Event('storage'))});await page.waitForSelector('.cc-pulse-compact-trigger');
 
+ }
+ if (!selected || selected==='list-alerts') {
+  // The list marks a day under the same conditions as the Alerts notice: current source, unreviewed, owned by the account.
+  const days=()=>page.waitForTimeout(60).then(()=>page.evaluate(()=>fixture.listDays??null));
+  await page.evaluate(()=>{window.listBundle=structuredClone(fixture.initial);listBundle.compliance.alerts=[{...fixture.initial.compliance.alerts[0],id:'list-1',code:'LIST',title:'SYNTHETIC critical',severity:'error'}];fixture.update(listBundle)});
+  assert.deepEqual(await days(),{'2032-10-01':'SYNTHETIC critical'},'an unreviewed critical alert marks its day');
+  await page.evaluate(()=>fixture.open());await page.getByRole('button',{name:'Marcar como revisado',exact:true}).first().click();
+  assert.deepEqual(await days(),{},'a reviewed alert leaves the list');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.compliance.alerts[0].description+=' regra revista';fixture.update(next)});
+  assert.deepEqual(await days(),{'2032-10-01':'SYNTHETIC critical'},'a changed rule result needs a new review');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.roster.days[0].date='02/10/2032';next.compliance.alerts[0].date='02/10/2032';fixture.update(next)});
+  assert.deepEqual(await days(),{'2032-10-02':'SYNTHETIC critical'},'a changed roster drops the old day');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.compliance=null;fixture.update(next)});
+  assert.deepEqual(await days(),{},'without a stored result the recalculated one is used');
+  await page.evaluate(()=>{const next=structuredClone(listBundle);next.roster.days[0].date='03/10/2032';next.compliance.alerts[0].date='03/10/2032';fixture.update(next,false)});
+  assert.equal(await days(),null,'a roster that is not the account selection marks nothing');
+  await page.evaluate(()=>{fixture.update(listBundle);window.dispatchEvent(new Event('crewcheck:auth-will-change'));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-B'}));localStorage.setItem('crewcheck_auth_token','SYN-B');window.dispatchEvent(new Event('crewcheck:auth-changed'))});
+  assert.equal(await days(),null,'another account never sees the previous roster alerts');
+  await page.evaluate(()=>{localStorage.removeItem('crewcheck_auth_token');localStorage.removeItem('crewcheck_auth_user');window.dispatchEvent(new Event('crewcheck:auth-changed'))});
+  assert.equal(await days(),null,'no owner, no alert');
+  await page.evaluate(()=>{localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYNTHETIC_TOKEN');for(const k of Object.keys(localStorage))if(k.startsWith('crewcheck:alert-review:v1:'))localStorage.removeItem(k);fixture.update(structuredClone(fixture.initial));window.dispatchEvent(new Event('crewcheck:auth-changed'));window.dispatchEvent(new CustomEvent('crewcheck:set-view',{detail:'cockpit'}))});await page.waitForSelector('.cc-pulse-compact-trigger');
  }
  if (!selected || selected==='active-brand') {
   await page.waitForSelector('.cc-pulse-compact-trigger');

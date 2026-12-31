@@ -1,3 +1,4 @@
+import {installAllowanceDependencies} from './lib/shared-allowance-fixture.mjs';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
@@ -12,13 +13,13 @@ const dependencies=createRequire(import.meta.url)(depFile);
 
 import { loadClientModules } from './lib/ts-module-harness.mjs';
 
-const modules=loadClientModules({files:['client/src/lib/aimsParser.ts','client/src/lib/canonicalRoster.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialIntervalEvidence.ts','client/src/lib/compensationPolicy.ts','client/src/lib/financialJourneyGrouping.ts','client/src/lib/financialForecastPeriods.ts','client/src/lib/financialAmounts.ts','client/src/lib/salaryActivityEvidence.ts','client/src/lib/financialReserveCredits.ts'],expose:{aimsParser:['parseASB','parseStandby','parseGroundActivity','parseCRM']},prefix:'aims-activity-financial-'});
+const modules=loadClientModules({files:['client/src/lib/brazilNationalHolidays.ts','client/src/lib/rosterComparison.ts','client/src/lib/absenceImpact.ts','client/src/lib/salaryKmClock.ts','client/src/lib/chiefGratification.ts','client/src/lib/aimsParser.ts','client/src/lib/canonicalRoster.ts','client/src/lib/rosterDisplayDate.ts','client/src/lib/financialIntervalEvidence.ts','client/src/lib/compensationPolicy.ts','client/src/lib/financialJourneyGrouping.ts','client/src/lib/financialForecastPeriods.ts','client/src/lib/financialAmounts.ts','client/src/lib/salaryActivityEvidence.ts','client/src/lib/financialReserveCredits.ts'],expose:{aimsParser:['parseASB','parseStandby','parseGroundActivity','parseCRM']},prefix:'aims-activity-financial-'});
 try {
  const parser=modules.load('aimsParser'),canonical=modules.load('canonicalRoster');
- const names=['buildLegs','projectedFlightQuality','dedupeProjectedLegs','eventStartDateTime','eventEndDateTime','isOperationalEvent','flightWorkType','financialEventCode','financialFlightRule','durationHours','nightHoursInsideWindow','isSundayOrConfiguredHoliday','calculateSalary','calculatePerDiem','moneyBRL','rosterFinancialDate'];
+ const names=['buildLegs','projectedFlightQuality','dedupeProjectedLegs','eventStartDateTime','eventEndDateTime','isOperationalEvent','flightWorkType','financialEventCode','financialFlightRule','durationHours','nightHoursInsideWindow','isSundayOrConfiguredHoliday','isSpecialSalaryDate','calculateSalary','calculatePerDiem','moneyBRL','rosterFinancialDate'];
  const home=ts.createSourceFile('Home.tsx',fs.readFileSync('client/src/pages/Home.tsx','utf8'),99,true,4);
  const functions=home.statements.filter(n=>ts.isFunctionDeclaration(n)&&names.includes(n.name?.text));assert.equal(functions.length,names.length);
- const context=vm.createContext({...dependencies,console,Date,Intl,...canonical,...modules.load('rosterDisplayDate'),...modules.load('financialIntervalEvidence'),...modules.load('compensationPolicy'),...modules.load('financialJourneyGrouping'),...modules.load('financialForecastPeriods'),...modules.load('financialAmounts'),...modules.load('salaryActivityEvidence'),...modules.load('financialReserveCredits'),
+ const context=vm.createContext({...dependencies,...modules.load('brazilNationalHolidays'),...modules.load('salaryKmClock'),...modules.load('chiefGratification'),...modules.load('absenceImpact'),console,Date,Intl,...canonical,...modules.load('rosterDisplayDate'),...modules.load('financialIntervalEvidence'),...modules.load('compensationPolicy'),...modules.load('financialJourneyGrouping'),...modules.load('financialForecastPeriods'),...modules.load('financialAmounts'),...modules.load('salaryActivityEvidence'),...modules.load('financialReserveCredits'),
    storage:{get:(_k,f)=>f},pad2:n=>String(n).padStart(2,'0'),safe:(v,f='—')=>String(v??'').trim()||f,city:v=>v,normalizedAirlineCode:()=> 'LA',airlineNameFor:()=> 'SYNTHETIC',addMinutesToTime:()=>'',applyPresentationManagement:x=>x,
    dateChip:d=>d.toISOString().slice(0,10),moneyCurrency:(v,c)=>`${c} ${v}`,
    loadActCompensationConfig:()=>({basePay:1000,fixedAdditions:0,dayKmMetric:1,nightKmMetric:2,chiefPerSector:0,instructorPerSector:0,reserveHourMetric:1,standbyHourMetric:1,inssDeduction:0,irrfDeduction:0,otherDeductions:0,fgtsRate:0,configured:true,source:'SYNTHETIC NOT A TARIFF'}),
@@ -26,6 +27,7 @@ try {
    perDiemConfig:()=>({rates:{domestic:{mainMeal:100,currency:'BRL',label:'SYNTHETIC'}},domesticBreakfast:25,domesticMainMealSource:'synthetic',domesticBreakfastSource:'synthetic',breakfastPercent:.25,exchangeRates:{BRL:1},source:'SYNTHETIC NOT A TARIFF',act:{version:'SYNTHETIC'}}),
    loadAirportPerDiemOverrides:()=>({}),resolvePerDiemRule:origin=>({rateKey:'domestic',airport:origin,reason:'synthetic fixture'}),readOptionalNumberSetting:()=>null});
  vm.runInContext(ts.transpileModule(functions.map(n=>n.getText(home)).join('\n')+'\nglobalThis.subject={buildLegs,calculateSalary,calculatePerDiem,financialFlightRule,eventStartDateTime,eventEndDateTime,nightHoursInsideWindow,isSundayOrConfiguredHoliday,moneyBRL};',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
+  installAllowanceDependencies(context,{stubConfig:true});
 
  const asbFallback=parser.parseASB(['ASB','04:10']);assert.equal(asbFallback.dutyDebrief,'10:10');assert.equal(asbFallback.dutyDebriefSource,'estimated','six-hour fallback equal to literal release stays estimated');
  const hsbInferred=parser.parseStandby(['HSB','09:00','ASB','13:00','19:00'],'HSB');assert.equal(hsbInferred.dutyDebrief,'13:00');assert.equal(hsbInferred.dutyDebriefSource,'estimated','next activity does not prove standby end');

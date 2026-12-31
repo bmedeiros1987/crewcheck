@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { runTelegramBriefingCycle, changeTelegramBriefingConsent, handleTelegramBriefingConsent } from '../../server/concierge/telegram-briefing.mjs';
+import { runTelegramBriefingCycle, changeTelegramBriefingConsent, handleTelegramBriefingConsent, repairTelegramBriefingBinding } from '../../server/concierge/telegram-briefing.mjs';
 import { dispatchClaimedJob, safeScheduleJob } from '../../server/notification-job-safety.mjs';
 const NOW = Date.parse('2099-10-06T06:00:00Z');
 const EMAIL = 'synthetic@example.invalid', OWNER = 'CC-SYNTHETIC-A', CHAT = '123456789';
@@ -22,6 +22,7 @@ function fixture() {
   if(sql.startsWith('SELECT p.email AS account_email'))return [[copy(source)]];
   if(sql.startsWith('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE'))return [[...records].filter(([key,value])=>key.startsWith('briefing-consent:')&&value.enabled).map(([state_key,payload])=>({state_key,payload:copy(payload)}))];
   if(sql.startsWith('SELECT payload FROM crewcheck_telegram_state WHERE state_key='))return [records.has(args[0])?[{payload:copy(records.get(args[0]))}]:[]];
+  if(sql.startsWith("SELECT state_key FROM crewcheck_telegram_state WHERE state_key LIKE 'link-email:%'"))return [[...records].filter(([key,value])=>key.startsWith('link-email:')&&key!==args[0]&&String(value.chatId)===args[1]).slice(0,1).map(([state_key])=>({state_key}))];
   if(sql.startsWith('UPDATE crewcheck_telegram_state SET updated_at='))return [{affectedRows:1}];
   if(sql.startsWith('INSERT INTO crewcheck_telegram_state')){records.set(args[0],JSON.parse(args[1]));return [{affectedRows:1}];}
   if(sql.startsWith('SELECT id,status FROM crewcheck_notification_jobs'))return [jobs.filter(j=>j.email===args[0]&&j.job_key===args[1]).map(copy)];
@@ -46,12 +47,19 @@ function fixture() {
  claim(){const job=jobs.find(j=>j.status==='pending');assert.ok(job);job.status='processing';job.locked_at='synthetic-lease';return {id:job.id,job_key:job.job_key};},
  async dispatch(selected, deliver=async job=>{sent.push(copy(job));return {ok:true};}){return dispatchClaimedJob(db,selected,{deliver,findLink:()=>{throw Error('Generic dispatch must not run');},operationalBriefingEnabled:true,clock:()=>clock});}};
 }
-test('all no-argument runtime paths are OFF before DB/auth/body/transport',async()=>{
+test('switched OFF, every runtime path stops before DB/auth/body/transport',async()=>{
+ const off={enabled:false};
  const db=new Proxy({},{get(){throw Error('OFF accessed DB');}});
- assert.equal((await runTelegramBriefingCycle(db)).status,'disabled');
- assert.equal((await changeTelegramBriefingConsent(db,null,null)).status,'disabled');
- let reply;await handleTelegramBriefingConsent({method:'POST'},{},{pathname:'/api/notifications/operational-briefing'},{identify:()=>{throw Error('OFF auth');},read:()=>{throw Error('OFF body');},reply:(_r,_s,b)=>{reply=b;}});
+ assert.equal((await runTelegramBriefingCycle(db,off)).status,'disabled');
+ assert.equal((await changeTelegramBriefingConsent(db,null,null,off)).status,'disabled');
+ let reply;await handleTelegramBriefingConsent({method:'POST'},{},{pathname:'/api/notifications/operational-briefing'},{...off,identify:()=>{throw Error('OFF auth');},read:()=>{throw Error('OFF body');},reply:(_r,_s,b)=>{reply=b;}});
  assert.equal(reply.code,'BRIEFING_DISABLED');
+});
+test('switched ON by default, nobody is enrolled or messaged without their own opt-in',async()=>{
+ const f=fixture();
+ assert.deepEqual(await runTelegramBriefingCycle(f.db,{clock:()=>f.clock}),{status:'observed',planned:0,blocked:0});
+ assert.equal(f.jobs.length,0);assert.equal(f.sent.length,0);assert.equal(f.records.size,2,'only the synthetic Telegram link exists');
+ await assert.rejects(changeTelegramBriefingConsent(f.db,f.identity,{enabled:true,confirmed:false,expectedRevision:0,preferences:{timing:'default',timeZone:'America/Sao_Paulo'}},{clock:()=>f.clock}));
 });
 test('actual canonical source -> consent -> existing queue -> actual dispatcher -> fake Telegram, without app',async()=>{
  const f=fixture();await f.grant();assert.equal((await f.plan()).planned,1);
@@ -153,6 +161,69 @@ test('reader and revoke remain available without Telegram link or active roster'
  assert.equal(output.status,200);assert.equal(output.body.previewAvailable,false);assert.equal(output.body.telegramLinked,false);assert.equal(output.body.consent.revision,1);assert.equal(output.body.consent.enabled,false);assert.equal(output.body.consent.recorded,true);
  await handleTelegramBriefingConsent({method:'POST',headers:{origin:'https://crewcheck.online'}},{},{pathname:'/api/notifications/operational-briefing'},{...options,read:async()=>({enabled:false,expectedRevision:output.body.consent.revision})});
  assert.equal(output.status,200);assert.equal(output.body.status,'consent_revoked');assert.equal(output.body.revision,2);
+});
+test('briefing link diagnosis is read-only, account scoped and fail closed',async()=>{
+ const cases=[
+  ['verified',()=>{},true],
+  ['not_confirmed',f=>f.records.delete('link-email:'+EMAIL),false],
+  ['inconsistent',f=>f.records.delete('link-chat:'+CHAT),false],
+  ['inconsistent',f=>{f.records.get('link-chat:'+CHAT).email='other@example.invalid';},false],
+  ['inconsistent',f=>{f.records.get('link-chat:'+CHAT).code='other-code';},false],
+  ['inconsistent',f=>{f.records.get('link-email:'+EMAIL).linkedAt='2100-01-01T00:00:00Z';},false],
+  ['inconsistent',f=>{f.records.get('link-email:'+EMAIL).chatId='invalid';},false],
+ ];
+ for(const [expected,mutate,linked] of cases){
+  const f=fixture();mutate(f);const before=copy([...f.records]);let output;
+  await handleTelegramBriefingConsent({method:'GET',headers:{}},{},{pathname:'/api/notifications/operational-briefing'},{...f.options,identify:async()=>f.identity,reply:(_r,status,body)=>{output={status,body};}});
+  assert.equal(output.status,200);assert.equal(output.body.telegramBindingStatus,expected);
+  assert.equal(output.body.telegramLinked,linked);assert.equal(output.body.previewAvailable,true);
+  assert.equal(output.body.consent.enabled,false);assert.equal(output.body.scheduledAt,null);
+  assert.deepEqual([...f.records],before);assert.equal(f.jobs.length,0);assert.equal(f.sent.length,0);
+  assert(!JSON.stringify(output.body).includes('synthetic-only'));assert(!JSON.stringify(output.body).includes('other@example.invalid'));
+  if(!linked)await assert.rejects(()=>f.grant());
+ }
+});
+test('link recovery repairs only same-account private records, on explicit POST, without consent or sends',async()=>{
+ const F='link-email:'+EMAIL,R='link-chat:'+CHAT,OTHER='other@example.invalid';
+ const cases=[
+  ['repair',f=>f.records.delete(R)],
+  ['repair',f=>{Object.assign(f.records.get(R),{code:'older',linkedAt:'2099-09-01T00:00:00Z'});}],
+  ['repair',f=>{Object.assign(f.records.get(R),{code:'newer',linkedAt:'2099-10-02T00:00:00Z'});},'newer'],
+  ['repair',f=>{f.records.get(F).linkedAt='2100-01-01T00:00:00Z';}],
+  ['repair',f=>{f.records.get(F).chatId=Number(CHAT);}],
+  ['relink',f=>f.records.delete(F)],
+  ['relink',f=>{f.records.get(R).email=OTHER;}],
+  ['relink',f=>{f.records.get(F).email=OTHER;}],
+  ['relink',f=>{f.records.get(F).chatId='-100123';}],
+  ['relink',f=>{f.records.delete(R);f.records.get(F).code='';}],
+  ['relink',f=>{f.records.delete(R);f.records.set('link-email:'+OTHER,{email:OTHER,chatId:CHAT,code:'x',linkedAt:'2099-10-01T00:00:00Z'});}],
+ ];
+ for(const [action,mutate,code='synthetic-only'] of cases){
+  const f=fixture();mutate(f);let output;const before=copy([...f.records]);
+  const call=(method,body,origin='https://crewcheck.online')=>handleTelegramBriefingConsent({method,headers:{origin}},{},{pathname:'/api/notifications/operational-briefing'},{...f.options,identify:async()=>f.identity,read:async()=>body,reply:(_r,status,b)=>{output={status,body:b};}});
+  await call('GET');assert.equal(output.body.telegramBindingAction,action);assert.deepEqual([...f.records],before);
+  assert(!JSON.stringify(output.body).includes(OTHER)&&!JSON.stringify(output.body).includes(CHAT));
+  await call('POST',{repairBinding:true},'https://evil.example');assert.equal(output.status,403);assert.deepEqual([...f.records],before);
+  await call('POST',{repairBinding:true});
+  if(action==='relink'){assert.equal(output.status,409);assert.deepEqual([...f.records],before);}
+  else{
+   assert.deepEqual(output.body,{ok:true,status:'binding_repaired'});assert.deepEqual(f.records.get(F),f.records.get(R));assert.equal(f.records.get(F).code,code);
+   assert.equal([...f.records.keys()].some(key=>key.startsWith('briefing-consent:')),false);
+   await call('GET');assert.equal(output.body.telegramBindingStatus,'verified');assert.equal(output.body.telegramBindingAction,null);assert.equal(output.body.consent.enabled,false);
+   await call('POST',{repairBinding:true});assert.equal(output.body.status,'binding_verified');
+   assert.equal((await f.grant()).status,'consent_recorded');
+  }
+  assert.equal(f.jobs.length,0);assert.equal(f.sent.length,0);
+ }
+ const f=fixture();f.records.delete(R);f.owner='CC-DIFFERENT';await assert.rejects(()=>repairTelegramBriefingBinding(f.db,f.identity,f.options));assert.equal(f.records.has(R),false);
+});
+test('briefing link DB read failure is unavailable, never treated as missing or eligible',async()=>{
+ const f=fixture(),base=f.db.getConnection;f.db.getConnection=async()=>{
+  const c=await base();return {...c,query:(sql,args)=>{if(args?.[0]==='link-email:'+EMAIL)throw Error('synthetic storage error');return c.query(sql,args);}};
+ };let output;
+ await handleTelegramBriefingConsent({method:'GET',headers:{}},{},{pathname:'/api/notifications/operational-briefing'},{...f.options,identify:async()=>f.identity,reply:(_r,status,body)=>{output={status,body};}});
+ assert.equal(output.status,200);assert.equal(output.body.telegramBindingStatus,'unavailable');assert.equal(output.body.telegramLinked,false);
+ assert.equal(output.body.consent.enabled,false);assert(!JSON.stringify(output.body).includes('synthetic storage error'));assert.equal(f.jobs.length,0);assert.equal(f.records.size,2);
 });
 test('reader rejects changed account owner even when client identity still matches old owner',async()=>{
  const f=fixture();f.owner='CC-DIFFERENT';let status;

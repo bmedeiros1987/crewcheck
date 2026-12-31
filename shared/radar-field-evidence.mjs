@@ -22,13 +22,30 @@ const EMPTY_VALUES = /^(|—|-|–|N\/?A|NA|TBD|TBA|UNKNOWN|NULL|UNDEFINED|A CON
 const POSITION_VALUES = /^(POSIÇÃO|POSICAO|POSITION|POS|STAND|STD|BOX|PARKING|PRK|SPOT|ESTANDE|BAY)(?=[\s\d.:#-]|$)/;
 const text = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const upper = value => text(value).toUpperCase();
+const gateText = value => upper(value).replace(/^(PORTÃO|PORTAO|GATE|PTO\.?)\s*/, '');
 export function normalizeRadarGate(value) {
-  const raw = upper(value).replace(/^(PORTÃO|PORTAO|GATE|PTO\.?)\s*/, '');
+  const raw = gateText(value);
   return EMPTY_VALUES.test(raw) || /CONFIRMAR|INFORMAD/.test(raw) || POSITION_VALUES.test(raw) || raw.length > 12 ? '' : raw;
 }
 const cleanStatus = value => { const raw = text(value); return raw && raw.length <= 80 && !EMPTY_VALUES.test(raw.toUpperCase()) && !/aguardando|monitorando|n[aã]o confirmado/i.test(raw) ? raw : ''; };
-const cleanRegistration = value => { const raw = upper(value); return raw.length >= 3 && raw.length <= 16 && /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(raw) && !EMPTY_VALUES.test(raw) && !/CONFIRM|INFORMAD/.test(raw) ? raw : ''; };
-const NORMALIZE = Object.freeze({ gate: normalizeRadarGate, status: cleanStatus, registration: cleanRegistration });
+export const normalizeRadarRegistration = value => { const raw = upper(value); return raw.length >= 3 && raw.length <= 16 && /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(raw) && !EMPTY_VALUES.test(raw) && !/CONFIRM|INFORMAD/.test(raw) ? raw : ''; };
+const NORMALIZE = Object.freeze({ gate: normalizeRadarGate, status: cleanStatus, registration: normalizeRadarRegistration });
+
+// Comparison is not admission: positions and malformed nonempty values remain
+// disagreements, even though they cannot be displayed as a proved gate. Only
+// explicit absence/generic monitoring and canonical spellings are equivalent.
+export function radarOperationalConflicts(results) {
+  const compare = (field, value) => {
+    if (field === 'gate') {
+      const raw = gateText(value);
+      return normalizeRadarGate(value) || (EMPTY_VALUES.test(raw) || /CONFIRMAR|INFORMAD/.test(raw) ? '' : raw);
+    }
+    const raw = upper(value);
+    if (field === 'status') return upper(cleanStatus(value)) || (EMPTY_VALUES.test(raw) || /aguardando|monitorando|n[aã]o confirmado/i.test(raw) ? '' : raw);
+    return String(value || '').trim().toUpperCase(); // Preserve the original registration comparison exactly.
+  };
+  return RADAR_EVIDENCE_FIELDS.filter(field => new Set(results.filter(row => row?.ok).map(row => compare(field, row[field])).filter(Boolean)).size > 1);
+}
 
 export function radarEvidenceGapLabel(reason) {
   return GAP_LABELS[reason] || '';
@@ -110,4 +127,31 @@ export function retainAgreeingRadarGateProof(selected, results, identity, now = 
     if (verifiedRadarFields(combined, identity, now).gate === gate) return combined;
   }
   return selected;
+}
+
+// Sources whose departure clock has a documented meaning. AviationStack can
+// label a local clock as UTC and the custom source has no departure-time contract, so neither states a
+// time here. OAG is in private evaluation and Cirium Sky is off.
+const DEPARTURE_SOURCES = Object.freeze(['cirium-flex', 'flightaware', 'airlabs', 'aerodatabox']);
+/**
+ * Who stated each departure field, for which published departure and when it was received.
+ * `departure` is present only when the source reported a new time (`departureReported`),
+ * never for a copy of the schedule. This says where a value came from, not that it is
+ * licensed or true: the app keeps its own list of admitted sources.
+ */
+export function radarDepartureEvidence(item, now = Date.now()) {
+  const scheduled = radarSourceEpoch(item?.scheduledDepartureUtc);
+  if (item?.ok !== true || !DEPARTURE_SOURCES.includes(item.provider) || !Number.isFinite(scheduled) || !Number.isFinite(now)) return null;
+  const proof = (value, provider, receivedAt) => {
+    const at = typeof receivedAt === 'number' ? receivedAt : radarSourceEpoch(receivedAt);
+    return typeof value === 'string' && value && DEPARTURE_SOURCES.includes(provider) && Number.isFinite(at) && at > 0 && at <= now
+      ? { value, provider, receivedAt: new Date(at).toISOString(), scheduledDepartureUtc: new Date(scheduled).toISOString() } : null;
+  };
+  // A status kept from the other source of the sequence carries its own source and receipt.
+  const kept = item.provenance?.fields?.status, conflict = Array.isArray(item.operationalConflicts) && item.operationalConflicts.includes('status');
+  const status = conflict || !cleanStatus(item.status) || (kept && kept.value !== item.status) ? null
+    : proof(item.status, kept ? kept.provider : item.provider, kept ? kept.receivedAt : item.sourceReceivedAt);
+  const departure = item.departureReported === item.departure ? proof(item.departure, item.provider, item.sourceReceivedAt) : null;
+  const actualDeparture = item.provider === 'cirium-flex' ? proof(item.actualDepartureUtc, item.provider, item.sourceReceivedAt) : null;
+  return status || departure || actualDeparture ? { ...(status ? { status } : {}), ...(departure ? { departure } : {}), ...(actualDeparture ? { actualDeparture } : {}) } : null;
 }

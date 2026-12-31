@@ -1,4 +1,9 @@
-# Deterministic Telegram briefing: existing-queue composition, OFF
+# Deterministic Telegram briefing: existing-queue composition
+
+**Status since 2026-12-25: ON, at the owner's request.** `TELEGRAM_OPERATIONAL_BRIEFING_ENABLED` is `true`.
+Nobody is enrolled automatically: each person opts in, in Menu → Concierge Telegram, and can switch it off there.
+It uses the existing Telegram bot and queue, with no paid provider. To stop every send, set the constant to `false`.
+The text below records the review done while it was OFF.
 
 Original base: main46fffaa8b76eac87c00982e766010b3dc2acaaa9. Composed by normal merge with maina7ae68f6fce92fd34e306c9f787d1b6a6d3e8194 (#1211 OFF), without touching its files. This is a draft for review, not activation or delivery proof.
 

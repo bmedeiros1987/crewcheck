@@ -9,6 +9,9 @@ type Props = {
   choice: StayAlarmChoice | undefined;
   defaultLeadMinutes: number | undefined;
   nativeTestReady?: boolean;
+  nativePermission?: 'checking' | 'unknown' | 'denied' | 'granted';
+  cancelled?: boolean;
+  cancelling?: boolean;
   onProgram?: (alarmAt: string, hotelReportAt: string) => void;
   defaultWithoutBreakfastMinutes: number | undefined;
   breakfastPlan: StayBreakfastPlan;
@@ -18,15 +21,18 @@ type Props = {
 };
 
 /** Calculator only; native host admission and scheduling remain separately gated. */
-export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, choice, defaultLeadMinutes, defaultWithoutBreakfastMinutes, breakfastPlan, onBreakfastPlan, onChoice, displayTimeZone, nativeTestReady, onProgram }: Props) {
+export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, choice, defaultLeadMinutes, defaultWithoutBreakfastMinutes, breakfastPlan, onBreakfastPlan, onChoice, displayTimeZone, nativeTestReady, nativePermission, cancelled, cancelling, onProgram }: Props) {
   const [, refreshPreview] = useState(0);
+  const [copyFeedback, setCopyFeedback] = useState<{ key: string; copied: boolean } | null>(null);
   const scope = { accountId: 'calculation-only', rosterId: 'current-view', rosterRevision: 'preview' };
   const stay = { ...scope, id: eventId, eventId, timeZone };
   const hotelApz = hotelApzIso ? { ...scope, source: 'manual', stayId: eventId, rosterEventId: eventId,
     hotelReportAt: hotelApzIso, timeZone, confirmed: true } : null;
   const calculate = () => calculateStayWakeup({ scope, stay, hotelApz, now: Date.now(), choice, defaultLeadMinutes, defaultWithoutBreakfastMinutes, breakfastPlan });
   const calculated = calculate();
+  const blocked = nativePermission !== undefined && nativePermission !== 'granted';
   function program() {
+    if (cancelled || cancelling || blocked) return;
     const current = calculate();
     if (current.action !== 'calculated' || current.eligible !== true) { refreshPreview(value => value + 1); return; }
     return onProgram?.(current.scheduledAt, current.hotelReportAt);
@@ -34,6 +40,28 @@ export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, 
   const selectedDefault = breakfastPlan === 'with' ? defaultLeadMinutes : breakfastPlan === 'without' ? defaultWithoutBreakfastMinutes : undefined;
   const mode = choice?.mode || 'auto';
   const displayed = calculated.action === 'calculated' && displayTimeZone ? presentStayInstant(calculated.scheduledAt, displayTimeZone) : calculated.display;
+  // The phone's Clock interprets a typed time in its own time zone, not the
+  // hotel, base or UTC display preference used in the timetable.
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const manualClock = !nativeTestReady && calculated.action === 'calculated' && calculated.eligible === true
+    ? presentStayInstant(calculated.scheduledAt, deviceZone) : null;
+  const copyKey = manualClock?.status === 'available' ? `${eventId}:${manualClock.instant}:${manualClock.timeZone}` : '';
+  async function copyClock() {
+    if (manualClock?.status !== 'available') return;
+    const current = calculate();
+    if (current.action !== 'calculated' || current.eligible !== true ||
+      current.scheduledAt !== manualClock.instant ||
+      Intl.DateTimeFormat().resolvedOptions().timeZone !== manualClock.timeZone) {
+      refreshPreview(value => value + 1);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(manualClock.clock);
+      setCopyFeedback({ key: copyKey, copied: true });
+    } catch {
+      setCopyFeedback({ key: copyKey, copied: false });
+    }
+  }
   const difference = calculated.differenceMinutes;
   const differenceLabel = typeof difference === 'number' && difference > 0
     ? `${Math.floor(difference / 60) ? `${Math.floor(difference / 60)} h ` : ''}${difference % 60 ? `${difference % 60} min ` : ''}antes da APZ no hotel`.trim() : null;
@@ -79,9 +107,26 @@ export default function StayHotelAlarmPreview({ eventId, hotelApzIso, timeZone, 
       {calculated.warnings.includes('alarm-past') && <p role="alert">O horário escolhido já passou. Sua escolha foi mantida.</p>}
       {!calculated.hotelReportAt && <p role="alert">APZ no hotel ausente ou não confirmada. Informe-a manualmente antes de programar.</p>}
     </> : <p role="status">{!timeZone ? 'Confirme o fuso do hotel para calcular.' : !hotelApzIso && mode !== 'absolute' ? 'APZ no hotel ausente. Informe-a manualmente.' : calculated.reason === 'breakfast-plan-unconfirmed' ? 'Escolha com ou sem café para calcular no modo Auto. Não inferimos café pelo horário.' : 'Informe data, horário e antecedência válidos.'}</p>}
-    {nativeTestReady && calculated.action === 'calculated' && calculated.scheduledAt && calculated.hotelReportAt &&
+    {cancelling && <p role="status">Confirmando o cancelamento neste aparelho…</p>}
+    {nativeTestReady && !cancelled && !cancelling && blocked && <p role="status">
+      {nativePermission === 'checking' ? 'Verificando o acesso do despertador…' : nativePermission === 'denied'
+        ? 'Acesso indisponível. Confira as notificações, o canal do despertador e Alarmes e lembretes nas Configurações do Android.'
+        : 'Não foi possível verificar o acesso do despertador. Valide a sessão deste aparelho para tentar de novo.'}
+    </p>}
+    {nativeTestReady && !cancelled && !cancelling && !blocked && calculated.action === 'calculated' && calculated.scheduledAt && calculated.hotelReportAt &&
       <button type="button" disabled={calculated.eligible !== true} onClick={program}>Confirmar tentativa de notificação neste aparelho</button>}
-    <p>{nativeTestReady ? 'A tentativa de notificação exige confirmação explícita; recibo não confirma entrega ou som.' : 'Calculado; não programado no dispositivo. A substituição e o cancelamento de alarmes por pernoite ainda não estão disponíveis nesta integração.'}</p>
+    {nativeTestReady
+      ? <p>A tentativa de notificação exige confirmação explícita; recibo não confirma entrega ou som.</p>
+      : <div>
+        <p><strong>Nenhum alarme foi programado.</strong> Crie no Relógio do celular.</p>
+        {manualClock?.status === 'available' && <>
+          <p>Horário sugerido neste aparelho: <strong>{manualClock.clock}</strong> · {manualClock.date} · {manualClock.timeZone}</p>
+          <button type="button" onClick={() => { void copyClock(); }}>Copiar horário</button>
+        </>}
+        <p role="status">{copyKey && copyFeedback?.key === copyKey
+          ? copyFeedback.copied ? 'Horário copiado. Nenhum alarme foi programado.' : 'Não foi possível copiar. Digite o horário no Relógio.'
+          : ''}</p>
+      </div>}
 
     <p>A edição deste pernoite não altera a antecedência padrão. Salve as alterações para mantê-las nesta conta e neste aparelho. Dados MyCrewCare continuam desligados.</p>
   </section>;
