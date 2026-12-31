@@ -17,7 +17,7 @@ final class SharedPdfDelivery {
         void problem(String message);
     }
     static final String TOO_LARGE="PDF grande demais para a memória deste aparelho. Importe um arquivo menor.";
-    static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck e deixe a tela aberta. Se não aparecer, compartilhe de novo.";
+    static final String NOT_CONFIRMED="O PDF ainda não foi importado. Conclua a importação no CrewCheck. Se ela não aparecer, compartilhe de novo.";
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final int NONE=-1;
