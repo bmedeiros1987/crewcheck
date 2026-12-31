@@ -46,7 +46,9 @@ async function checkMobileZoom(page, width, size) {
   }
 
   await toolbar.getByRole('button',{name:'Diminuir escala'}).tap();
-  await page.locator('.cc-roster-period-v1399 select').selectOption('2032-03');
+  await page.locator('.cc-roster-period-label').click();
+  await page.getByRole('dialog',{name:'Mês e ano',exact:true}).getByRole('combobox',{name:'Mês',exact:true}).selectOption('2032-03');
+  await page.getByRole('dialog',{name:'Mês e ano',exact:true}).getByRole('button',{name:'Ver escala',exact:true}).click();
   await page.waitForFunction(() => document.querySelectorAll('.cc-doc-day').length === 31);
   assert.equal(await output.innerText(),'100%');
   assert.equal(await frame.evaluate(el => el.scrollLeft),0);

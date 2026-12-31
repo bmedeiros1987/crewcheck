@@ -53,7 +53,7 @@ import '@/launch-v13-9-1.css';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import '@/components/v1397/roster-premium.css';
 import { useRosterLayout } from './useRosterLayout';
-import { TodayCalendarIcon } from '@/components/navigation/HeaderSymbols';
+import { RosterPeriodNavigator } from './RosterPeriodNavigator';
 import { RosterListRow } from './RosterListRow';
 import './roster-layout.css';
 import './roster-list.css';
@@ -286,8 +286,6 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const months = useMemo(() => Array.from(new Set(allOrdered.map(monthOf).filter(Boolean))).sort(), [allOrdered]);
   const currentMonth = isoFromDate(new Date()).slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(() => months.includes(currentMonth) ? currentMonth : months[0] || currentMonth);
-  const years = Array.from(new Set(months.map((month) => month.slice(0, 4))));
-  const selectedYear = selectedMonth.slice(0, 4);
   const [selectedDay, setSelectedDay] = useState('');
   // Keep the compact list mounted; selected details live only in the current
   // account/publication and are never persisted with the roster preferences.
@@ -297,6 +295,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const shortcuts = useRef<HTMLDivElement>(null);
   function startReading() {
+    setPendingRosterFocusIso(null);
+    setFocusedEventId(undefined);
     setRosterFocusStatus('');
     // If the controls are pinned halfway through a long month, start at the
     // new content. Leave an already visible title and month in place.
@@ -475,11 +475,10 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     </div>
     {roster && <AlertRosterNavigation roster={roster} onFocus={focusAlertDate}/>}
 
-    <section className="cc-roster-period-v1399" aria-label="Período da escala">
-
-      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
-      {years.length > 1 && <label><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
-      <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
+    <section className="cc-roster-period-v1399 cc-roster-period-navigation" aria-label="Período da escala">
+      <RosterPeriodNavigator months={months} month={selectedMonth} formatMonth={monthLabel} resolveYear={(month, year) => monthInYear(months, month, year)}
+        scopeKey={categoryFilter.scopeKey} isCurrentScope={categoryFilter.isCurrentScope}
+        onChoose={month => { if (!categoryFilter.isCurrentScope() || !months.includes(month)) return; setSelectedMonth(month); setPendingRosterFocusIso(null); setFocusedEventId(undefined); showFullRoster(); }} onToday={goToday}/>
       <p className="cc-roster-period-count" role="status">{countedEvents.length} {countedEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
 

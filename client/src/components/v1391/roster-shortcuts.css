@@ -82,7 +82,7 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
     z-index: 3;
     background: var(--quick-surface);
   }
-  .cc-roster-days-v1397 :is([data-roster-iso], button, summary) {
+  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-roster-days-v1397 :is([data-roster-iso], button, summary) {
     scroll-margin-top: calc(126px + var(--cc-safe-area-top, env(safe-area-inset-top, 0px))) !important;
   }
 }
@@ -197,7 +197,7 @@ html body #root .cz-app[data-version] .cc-roster-date-track button > time {
   border-radius: 3px;
   background: var(--cc-roster-accent);
 }
-html[data-crew-theme="light"] .cc-roster-quick-marks i { filter: brightness(.72); }
+html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"] .cc-roster-quick-marks i { filter: brightness(.65); }
 .cc-roster-date-track button[aria-pressed="true"] .cc-roster-quick-marks i { background: currentColor; }
 /* Keep the first activity above the phone navigation on short screens. */
 @media (max-height: 680px) {
