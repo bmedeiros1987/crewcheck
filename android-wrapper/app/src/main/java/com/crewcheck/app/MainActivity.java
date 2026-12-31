@@ -94,8 +94,16 @@ public class MainActivity extends Activity {
     private boolean portalSsoErrorDetected = false;
     private boolean iflightPdfReceived = false;
     private String lastIFlightUrl = IFLIGHT_CREW_MAIN_URL;
-    private String pendingSharedPdfBase64;
-    private String pendingSharedPdfName;
+    private final SharedPdfDelivery sharedPdf = new SharedPdfDelivery(() -> webView, 60_000, new SharedPdfDelivery.Listener() {
+        @Override public void confirmed() {
+            // Delivered and confirmed: recreating the screen must not import the same share again.
+            setIntent(new Intent(MainActivity.this, MainActivity.class));
+            Toast.makeText(getApplicationContext(), "PDF recebido pelo CrewCheck.", Toast.LENGTH_LONG).show();
+        }
+        @Override public void problem(String message) {
+            Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
+        }
+    });
     private GeolocationPermissions.Callback pendingGeolocationCallback;
     private String pendingGeolocationOrigin;
     private String pendingNativeLocationCallbackId;
@@ -147,7 +155,8 @@ public class MainActivity extends Activity {
         if (lastRendererGoneAt > 0 && now - lastRendererGoneAt < RENDERER_REOPEN_GUARD_MS) return false;
         lastRendererGoneAt = now;
         if (rootLayout != null) rootLayout.removeView(view);
-        // A shared PDF already delivered must not be imported again by the new screen.
+        // A shared PDF already delivered must not be imported again by the new screen. One still waiting is told as not imported.
+        sharedPdf.abandon(true);
         setIntent(new Intent(this, MainActivity.class));
         recreate();
         return true;
@@ -182,6 +191,7 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 super.onPageStarted(view, url, icon);
                 ((CrewCheckGuardedWebView) view).installLate();
+                sharedPdf.pageStarted();
                 if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
             }
             @Override
@@ -204,7 +214,7 @@ public class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 if (!isCrewCheckWebUrl(url)) return;
                 injectCrewCheckBridge();
-                dispatchPendingSharedPdf();
+                sharedPdf.deliver();
                 syncLifeCompanionToCrewCheckAndWatch("page-finished");
                 view.postDelayed(() -> requestCrewCheckWatchSnapshotFromWeb("page-finished"), 700);
             }
@@ -1069,6 +1079,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean acknowledgeSharedPdf(final String shareId) {
+            return sharedPdf.acknowledge(shareId);
+        }
+
+        @JavascriptInterface
         public boolean requestLocation() {
             runOnUiThread(() -> requestCrewCheckLocationPermission());
             return true;
@@ -1868,6 +1883,8 @@ public class MainActivity extends Activity {
             }
             if (uri == null) return;
             readIncomingPdfUri(uri);
+        } catch (OutOfMemoryError tooLarge) {
+            Toast.makeText(this, "PDF grande demais para a memória deste aparelho. Importe um arquivo menor.", Toast.LENGTH_LONG).show();
         } catch (Exception error) {
             Toast.makeText(this, "Não consegui receber o PDF compartilhado.", Toast.LENGTH_LONG).show();
         }
@@ -1893,9 +1910,7 @@ public class MainActivity extends Activity {
         if (bytes.length < 4 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
             throw new Exception("Arquivo recebido não parece ser PDF.");
         }
-        pendingSharedPdfName = filename;
-        pendingSharedPdfBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
-        dispatchPendingSharedPdf();
+        sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP));
     }
 
     private void returnPdfBase64FromPortal(final String filename, final String dataBase64) {
@@ -1954,31 +1969,6 @@ public class MainActivity extends Activity {
             synchronized (MainActivity.this) { iflightPdfReceived = false; }
             finishIFlightWithError(error.getMessage() == null ? "Falha ao receber calendário do iFlight." : error.getMessage());
         }
-    }
-
-    private void dispatchPendingSharedPdf() {
-        if (webView == null || pendingSharedPdfBase64 == null) return;
-        try {
-            JSONObject payload = new JSONObject();
-            payload.put("ok", true);
-            payload.put("filename", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);
-            payload.put("sourceFileName", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);
-            payload.put("dataBase64", pendingSharedPdfBase64);
-            String js = CrewCheckGuardedWebView.onlyHere(this) + "(function(){var payload=" + payload.toString() + ";window.__crewcheckPendingNativePdf=payload;window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));})();" + CrewCheckGuardedWebView.END;
-            webView.evaluateJavascript(js, null);
-            pendingSharedPdfBase64 = null;
-            pendingSharedPdfName = null;
-            Toast.makeText(this, "Dados recebidos pelo CrewCheck. Importando escala...", Toast.LENGTH_LONG).show();
-        } catch (OutOfMemoryError tooLarge) {
-            dropPendingSharedPdf();
-            Toast.makeText(this, "PDF grande demais para a memória deste aparelho. Importe um arquivo menor.", Toast.LENGTH_LONG).show();
-        } catch (Exception ignored) {}
-    }
-
-    /** Only when it cannot be delivered at all: otherwise every page load would try the same file again. */
-    private void dropPendingSharedPdf() {
-        pendingSharedPdfBase64 = null;
-        pendingSharedPdfName = null;
     }
 
     private void injectIFlightAutomation(WebView view) {
@@ -2819,6 +2809,7 @@ try{
 
     @Override
     protected void onDestroy() {
+        sharedPdf.abandon(false);
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

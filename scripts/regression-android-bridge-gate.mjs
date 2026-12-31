@@ -17,11 +17,12 @@ assert.ok(activity.includes('var detail=JSON.parse(" + JSONObject.quote(safe) + 
 
 const guard = read('CrewCheckGuardedWebView.java');
 // A file and its origin check travel in one script. Asking first and sending afterwards lets the page change in between.
-for (const start of ['"(function(){var payload="', '"(function(){var cb=window.__crewcheckIflightCallbacks']) {
-  const line = activity.split('\n').filter((text) => text.includes(start));
-  assert.equal(line.length, 1, start);
-  assert.ok(line[0].includes(`String js = CrewCheckGuardedWebView.onlyHere(this) + ${start}`) && line[0].endsWith(' + CrewCheckGuardedWebView.END;'), 'large data carries its own origin check');
-}
+const line = activity.split('\n').filter((text) => text.includes('"(function(){var cb=window.__crewcheckIflightCallbacks'));
+assert.equal(line.length, 1);
+assert.ok(line[0].includes('String js = CrewCheckGuardedWebView.onlyHere(this) + "') && line[0].endsWith(' + CrewCheckGuardedWebView.END;'), 'an iFlight result carries its own origin check');
+const shared = read('SharedPdfDelivery.java');
+assert.equal(shared.match(/evaluateJavascript\(/g).length, 1);
+assert.match(shared, /String script=\(CrewCheckGuardedWebView\.onlyHere\(web\.getContext\(\)\)\+[\s\S]*?\+CrewCheckGuardedWebView\.END\);\n\s+web\.evaluateJavascript\(script,/, 'a shared PDF carries its own origin check');
 const evaluate = guard.split('@Override public void evaluateJavascript(')[1].split('\n    }\n')[0];
 assert.ok(!evaluate.includes('->'), 'no delivery waits for a separate answer');
 assert.equal(guard.match(/super\.addJavascriptInterface\(/g).length, 1, 'only the gate itself reaches the platform');

@@ -1,0 +1,170 @@
+package com.crewcheck.app;
+
+import static org.junit.Assert.*;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** The delivery class of the app with a real WebView, synthetic pages and synthetic files. */
+@RunWith(AndroidJUnit4.class)
+public class SharedPdfDeliveryEmulatorTest {
+    private static final String OFFICIAL="https://crewcheck.online/",OTHER="https://example.com/";
+    /** Takes a file as the CrewCheck page does: the event, or the one already waiting; each id once. Confirms only when told to. */
+    private static final String PAGE="<script>window.taken=[];function take(p){if(!p||taken.indexOf(p.shareId)>=0)return;taken.push(p.shareId);"
+        +"AndroidCrewCheckNative.took(p.shareId,String(p.dataBase64.length));}"
+        +"addEventListener('crewcheck:native-pdf',function(e){take(e.detail);});take(window.__crewcheckPendingNativePdf);"
+        +"function confirmLast(){return AndroidCrewCheckNative.acknowledgeSharedPdf(taken[taken.length-1]);}</script>";
+    private static final String HOSTILE="<script>window.leaked=0;addEventListener('crewcheck:native-pdf',function(){leaked++;});</script>";
+    private final List<String> taken=new CopyOnWriteArrayList<>(),said=new CopyOnWriteArrayList<>();
+    private BridgeQaActivity activity;private WebView web;private SharedPdfDelivery delivery;
+    private volatile CountDownLatch finished=new CountDownLatch(1);
+
+    public final class Bridge {
+        @JavascriptInterface public void took(String id,String size){taken.add(id+":"+size);}
+        @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.acknowledge(id);}
+    }
+    @Before public void setup(){
+        assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().startsWith("com.crewcheck.app.bridgeqa"));
+        activity=(BridgeQaActivity)InstrumentationRegistry.getInstrumentation().startActivitySync(
+            new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(),BridgeQaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        start(600_000);
+    }
+    @After public void close(){main(()->{delivery.abandon(false);web.destroy();activity.finish();});}
+
+    @Test public void nothingIsConfirmedBeforeTheOfficialPageSaysSo() throws Exception {
+        main(()->delivery.offer("escala.pdf",file(5000)));
+        load(OFFICIAL);waitForTaken(1);
+        main(()->delivery.deliver());settle();
+        assertEquals("one page gets the file once",1,taken.size());
+        assertTrue(taken.get(0),taken.get(0).endsWith(":5000"));
+        assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+        for(String wrong:new String[]{"''","null","'share_other'"})assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf("+wrong+")"));
+        settle();assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
+        assertEquals("false",js("confirmLast()"));
+        load(OFFICIAL);settle();
+        assertEquals("a confirmed file is not delivered again",1,taken.size());assertEquals("[confirmed]",said.toString());
+    }
+    /** The page is another site when the file is sent: refused, not reported as received, then delivered once on return. */
+    @Test public void aPageChangeKeepsTheFileForTheNextOfficialPage() throws Exception {
+        load(OFFICIAL);load(OTHER);
+        main(()->delivery.offer("escala.pdf",file(2_000_000)));settle();
+        assertEquals("0",raw("leaked"));assertEquals("\"undefined\"",raw("typeof __crewcheckPendingNativePdf"));
+        assertTrue(taken.toString(),taken.isEmpty());assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+        load(OFFICIAL);waitForTaken(1);settle();
+        assertEquals(1,taken.size());assertTrue(said.toString(),said.isEmpty());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[confirmed]",said.toString());
+    }
+    /** Navigation asked for in the same moment as the delivery, both ways. */
+    @Test public void changingPageDuringTheDeliveryLosesNothing() throws Exception {
+        for(int round=0;round<5;round++){
+            taken.clear();said.clear();load(OFFICIAL);
+            finished=new CountDownLatch(1);
+            main(()->{delivery.offer("escala.pdf",file(2_000_000));web.loadUrl(OTHER);});
+            assertTrue(finished.await(60,TimeUnit.SECONDS));settle();
+            assertEquals("0",raw("leaked"));assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+            int before=taken.size();
+            load(OFFICIAL);waitForTaken(before+1);
+            assertEquals("the same file, with the same id",1,taken.stream().distinct().count());
+            assertEquals("true",js("confirmLast()"));settle();
+            assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
+        }
+    }
+    @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
+        main(()->{delivery.abandon(false);web.destroy();});start(1500);
+        load(OFFICIAL);main(()->delivery.offer("escala.pdf",file(5000)));waitForTaken(1);
+        SystemClock.sleep(3500);
+        assertEquals("["+SharedPdfDelivery.NOT_CONFIRMED+"]",said.toString());assertTrue(delivery.pending());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[]",remaining(SharedPdfDelivery.NOT_CONFIRMED,"confirmed"));
+        main(()->delivery.offer("outra.pdf",file(10)));main(()->delivery.abandon(true));
+        assertEquals("[]",remaining(SharedPdfDelivery.NOT_CONFIRMED,"confirmed",SharedPdfDelivery.LOST));
+    }
+    @Test public void whenMemoryRunsOutTheAppSaysSoAndNeverClaimsSuccess() throws Exception {
+        load(OFFICIAL);
+        String data=file(24_000_000);List<byte[]> ballast=new ArrayList<>();
+        try{while(true)ballast.add(new byte[4_000_000]);}catch(OutOfMemoryError full){for(int i=0;i<3&&!ballast.isEmpty();i++)ballast.remove(ballast.size()-1);}
+        main(()->delivery.offer("grande.pdf",data));
+        ballast.clear();System.gc();settle();
+        assertEquals("["+SharedPdfDelivery.TOO_LARGE+"]",said.toString());
+        assertFalse(delivery.pending());assertTrue(taken.toString(),taken.isEmpty());
+        main(()->delivery.offer("menor.pdf",file(5000)));waitForTaken(1);
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[]",remaining(SharedPdfDelivery.TOO_LARGE,"confirmed"));
+    }
+    /** 35 MB as base64, the largest the app accepts: delivered and confirmed, or refused aloud. */
+    @Test public void theLargestFileIsDeliveredOrRefusedAloud() throws Exception {
+        load(OFFICIAL);
+        main(()->delivery.offer("maior.pdf",file(48_000_000)));
+        for(int i=0;i<150&&taken.isEmpty()&&said.isEmpty();i++)SystemClock.sleep(200);
+        android.util.Log.i("SharedPdf","48000000 characters: taken "+taken+", said "+said+", limit "+Runtime.getRuntime().maxMemory()/1_000_000+" MB");
+        if(taken.isEmpty())assertEquals("["+SharedPdfDelivery.TOO_LARGE+"]",said.toString());
+        else{assertTrue(taken.get(0).endsWith(":48000000"));assertTrue(said.isEmpty());assertEquals("true",js("confirmLast()"));settle();assertEquals("[confirmed]",said.toString());}
+        assertFalse(delivery.pending());
+    }
+
+    private void start(long patience){
+        main(()->{
+            web=new CrewCheckGuardedWebView(activity);web.getSettings().setJavaScriptEnabled(true);
+            web.addJavascriptInterface(new Bridge(),"AndroidCrewCheckNative");
+            delivery=new SharedPdfDelivery(()->web,patience,new SharedPdfDelivery.Listener(){
+                @Override public void confirmed(){said.add("confirmed");}
+                @Override public void problem(String message){said.add(message);}
+            });
+            // As MainActivity does it.
+            web.setWebViewClient(new WebViewClient(){
+                @Override public void onPageStarted(WebView v,String at,android.graphics.Bitmap icon){delivery.pageStarted();}
+                @Override public void onPageFinished(WebView v,String at){if(CrewCheckGuardedWebView.official(at))delivery.deliver();finished.countDown();}
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                    String page=!r.isForMainFrame()?"":r.getUrl().toString().startsWith(OFFICIAL)?PAGE:HOSTILE;
+                    return new WebResourceResponse("text/html","utf-8",new ByteArrayInputStream(("<!doctype html>"+page).getBytes(StandardCharsets.UTF_8)));
+                }
+            });
+            activity.setContentView(web);
+        });
+    }
+    private static String file(int size){return new String(new char[size]).replace('\0','a');}
+    private String remaining(String... expected){List<String> left=new ArrayList<>(said);for(String one:expected)assertTrue(said.toString(),left.remove(one));return left.toString();}
+    private void waitForTaken(int count){for(int i=0;i<100&&taken.size()<count;i++)SystemClock.sleep(200);assertTrue("taken "+taken,taken.size()>=count);}
+    private static void settle(){SystemClock.sleep(700);}
+    private void load(String url) throws Exception {
+        finished=new CountDownLatch(1);main(()->web.loadUrl(url));assertTrue("page loaded",finished.await(60,TimeUnit.SECONDS));
+    }
+    private String js(String code) throws Exception {return answer(code,false);}
+    /** Reads the page on screen even when it is not ours, around the guard. */
+    private String raw(String code) throws Exception {return answer(code,true);}
+    private String answer(String code,boolean anywhere) throws Exception {
+        if(anywhere){
+            AtomicReference<String> title=new AtomicReference<>();
+            main(()->web.loadUrl("javascript:void(document.title='#'+("+code+"))"));
+            for(int i=0;i<50;i++){main(()->title.set(web.getTitle()));if(title.get()!=null&&title.get().startsWith("#"))break;SystemClock.sleep(100);}
+            String value=title.get()==null?"":title.get().substring(1);
+            main(()->web.loadUrl("javascript:void(document.title='')"));SystemClock.sleep(200);
+            return value.matches("\\d+")?value:"\""+value+"\"";
+        }
+        CountDownLatch done=new CountDownLatch(1);AtomicReference<String> out=new AtomicReference<>();
+        main(()->web.evaluateJavascript(code,value->{out.set(value);done.countDown();}));
+        assertTrue(done.await(60,TimeUnit.SECONDS));return out.get();
+    }
+    private static void main(Runnable work){InstrumentationRegistry.getInstrumentation().runOnMainSync(work);}
+}

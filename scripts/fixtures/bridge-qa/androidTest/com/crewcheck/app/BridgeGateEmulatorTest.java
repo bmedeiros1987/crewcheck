@@ -107,7 +107,7 @@ public class BridgeGateEmulatorTest {
         }
         web=null;
     }
-    /** The other way: an imported PDF of the same size, built as MainActivity builds it. */
+    /** The other way: an imported PDF of the same size, with the check in the same script. */
     @Test public void theLargestImportReachesOnlyTheOfficialPage() throws Exception {
         String data=file(48_000_000);
         open(true,OFFICIAL,"");
@@ -138,26 +138,6 @@ public class BridgeGateEmulatorTest {
             main(()->web.destroy());
         }
         assertTrue("some files did reach the official page",delivered>0);
-        web=null;
-    }
-    /** Memory of the same steps MainActivity takes, with and without the check, in megabytes of Java heap. Logged, not asserted. */
-    @Test public void memoryOfADelivery() throws Exception {
-        for(int size:new int[]{8_000_000,24_000_000,48_000_000})for(boolean guard:new boolean[]{false,true}){
-            open(guard,OFFICIAL,"");
-            String data=file(size);Runtime heap=Runtime.getRuntime();System.gc();SystemClock.sleep(300);
-            long before=heap.totalMemory()-heap.freeMemory();
-            java.util.concurrent.atomic.AtomicLong peak=new java.util.concurrent.atomic.AtomicLong(before);
-            java.util.concurrent.atomic.AtomicBoolean on=new java.util.concurrent.atomic.AtomicBoolean(true);
-            Thread sampler=new Thread(()->{while(on.get()){peak.accumulateAndGet(heap.totalMemory()-heap.freeMemory(),Math::max);SystemClock.sleep(2);}});sampler.start();
-            String outcome;
-            try{
-                String payload=new JSONObject().put("ok",true).put("dataBase64",data).toString();
-                outcome=js((guard?CrewCheckGuardedWebView.onlyHere(activity):"{")+"(function(){var payload="+payload+";return payload.dataBase64.length;})();"+CrewCheckGuardedWebView.END);
-            }catch(OutOfMemoryError tooLarge){outcome="out of memory";}
-            on.set(false);sampler.join();
-            android.util.Log.i("BridgeMemory",(guard?"with":"without")+" check, "+size+" characters: "+outcome+", peak +"+(peak.get()-before)/1_000_000+" MB, limit "+heap.maxMemory()/1_000_000+" MB");
-            main(()->web.destroy());
-        }
         web=null;
     }
     /** Proves the probe above can fail: without the check, the next site receives the file. */

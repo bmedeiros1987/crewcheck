@@ -18,43 +18,10 @@ update('android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java', 
 
   next = replaceRequired(
     next,
-    '    private String pendingSharedPdfBase64;\n    private String pendingSharedPdfName;',
-    '    private String pendingSharedPdfBase64;\n    private String pendingSharedPdfName;\n    private String pendingSharedPdfId;',
-    'estado persistente do PDF compartilhado',
-  );
-
-  next = replaceRequired(
-    next,
     `            if (Intent.ACTION_SEND.equals(action)) {\n                Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);\n                if (stream instanceof Uri) uri = (Uri) stream;\n            } else if (Intent.ACTION_VIEW.equals(action)) {`,
     `            if (Intent.ACTION_SEND.equals(action)) {\n                Object stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);\n                if (stream instanceof Uri) uri = (Uri) stream;\n                if (uri == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {\n                    uri = intent.getClipData().getItemAt(0).getUri();\n                }\n            } else if (Intent.ACTION_VIEW.equals(action)) {`,
     'fallback ClipData no compartilhamento Android',
   );
-
-  next = replaceRequired(
-    next,
-    `        pendingSharedPdfName = filename;\n        pendingSharedPdfBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP);\n        dispatchPendingSharedPdf();`,
-    `        pendingSharedPdfName = filename;\n        pendingSharedPdfBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP);\n        pendingSharedPdfId = "share_" + System.currentTimeMillis() + "_" + Math.abs(filename.hashCode()) + "_" + bytes.length;\n        dispatchPendingSharedPdf();`,
-    'identificador do PDF compartilhado',
-  );
-
-  next = replaceRequired(
-    next,
-    `            payload.put("sourceFileName", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);\n            payload.put("dataBase64", pendingSharedPdfBase64);`,
-    `            payload.put("sourceFileName", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);\n            payload.put("shareId", pendingSharedPdfId == null ? "" : pendingSharedPdfId);\n            payload.put("dataBase64", pendingSharedPdfBase64);`,
-    'shareId no payload nativo',
-  );
-
-  const eagerCleanup = `            webView.evaluateJavascript(js, null);\n            pendingSharedPdfBase64 = null;\n            pendingSharedPdfName = null;\n            Toast.makeText(this, "Dados recebidos pelo CrewCheck. Importando escala...", Toast.LENGTH_LONG).show();`;
-  if (next.includes(eagerCleanup)) {
-    next = next.replace(eagerCleanup, `            webView.evaluateJavascript(js, null);`);
-  }
-
-  if (!next.includes('public boolean acknowledgeSharedPdf(final String shareId)')) {
-    const anchor = `        @JavascriptInterface\n        public boolean requestLocation() {`;
-    if (!next.includes(anchor)) throw new Error('[v14368] Âncora do bridge nativo não localizada.');
-    const method = `        @JavascriptInterface\n        public boolean acknowledgeSharedPdf(final String shareId) {\n            synchronized (MainActivity.this) {\n                String expected = pendingSharedPdfId == null ? "" : pendingSharedPdfId;\n                String received = shareId == null ? "" : shareId.trim();\n                if (pendingSharedPdfBase64 != null && (received.isEmpty() || expected.isEmpty() || expected.equals(received))) {\n                    pendingSharedPdfBase64 = null;\n                    pendingSharedPdfName = null;\n                    pendingSharedPdfId = null;\n                }\n            }\n            return true;\n        }\n\n`;
-    next = next.replace(anchor, `${method}${anchor}`);
-  }
 
   return next;
 });

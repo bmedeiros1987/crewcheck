@@ -6,6 +6,7 @@ on:
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheck*Bridge*'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckGuardedWebView.java'
+      - 'android-wrapper/app/src/main/java/com/crewcheck/app/SharedPdfDelivery.java'
       - 'android-wrapper/app/src/store/**'
       - 'android-wrapper/app/build.gradle'
       - 'android-wrapper/store-policy.gradle'
@@ -73,8 +74,8 @@ jobs:
           adb shell dumpsys webviewupdate | grep -i 'current webview' || true
           timeout 600 adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
           cat "$RUNNER_TEMP/bridge-gate.txt"
-          timeout 20 adb logcat -d -s BridgeParity:I BridgeRace:I BridgeMemory:I
-          grep -q '^OK (14 tests)' "$RUNNER_TEMP/bridge-gate.txt"
+          timeout 20 adb logcat -d -s BridgeParity:I BridgeRace:I SharedPdf:I
+          grep -q '^OK (19 tests)' "$RUNNER_TEMP/bridge-gate.txt"
       - name: Diagnostics
         if: failure()
         run: |

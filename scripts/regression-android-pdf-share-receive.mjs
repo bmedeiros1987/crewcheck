@@ -28,12 +28,12 @@ const harness=`import android.content.*;import android.net.Uri;import android.ut
 class ShareLifecycle {int warmEntries;protected void onNewIntent(Intent i){warmEntries++;}}
 public class ShareReceiveHarness extends ShareLifecycle {
  static final int MAX_PDF_BYTES=35*1024*1024;
- private String pendingSharedPdfName,pendingSharedPdfBase64,pendingSharedPdfId;
+ private String pendingSharedPdfName,pendingSharedPdfBase64;
  private Intent current;int dispatches,reads;final List<String> errors=new ArrayList<>();
  static final byte[] PDF="%PDF-1.7\\nSynthetic roster fixture only\\n%%EOF".getBytes(StandardCharsets.UTF_8);
  void setIntent(Intent i){current=i;}Intent getIntent(){return current;}
  void cold(Intent i){setIntent(i);handleIncomingPdfIntent(getIntent());}
- void dispatchPendingSharedPdf(){dispatches++;}
+ class Delivery {void offer(String name,String base64){pendingSharedPdfName=name;pendingSharedPdfBase64=base64;dispatches++;}}final Delivery sharedPdf=new Delivery();
  class Resolver {InputStream openInputStream(Uri u){reads++;if((current.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("synthetic grant denied");if(u.toString().contains("bad"))return new ByteArrayInputStream(new byte[]{1,2,3,4,5});return new ByteArrayInputStream(PDF);}}
  Resolver getContentResolver(){return new Resolver();}
  static class Toast {static final int LENGTH_LONG=1;ShareReceiveHarness h;String m;static Toast makeText(Object o,String m,int n){Toast t=new Toast();t.h=(ShareReceiveHarness)o;t.m=m;return t;}void show(){h.errors.add(m);}}

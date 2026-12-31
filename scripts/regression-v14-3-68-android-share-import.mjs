@@ -26,6 +26,7 @@ function javaMethodBody(source, signature) {
 
 const home = read('client/src/pages/Home.tsx');
 const android = read('android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java');
+const delivery = read('android-wrapper/app/src/main/java/com/crewcheck/app/SharedPdfDelivery.java');
 const manifest = read('android-wrapper/app/src/main/AndroidManifest.xml');
 const chain = read('scripts/v14365/apply.mjs');
 
@@ -35,21 +36,21 @@ expect(home.includes('AndroidCrewCheckNative?.acknowledgeSharedPdf?.(shareId)'),
 expect(home.includes('syncRosterWithTelegramConcierge(roster, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com o Concierge/Telegram.');
 expect(home.includes('syncPlatformRoster(roster, newCompliance, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com a plataforma.');
 
-expect(android.includes('private String pendingSharedPdfId;'), 'Android não mantém identidade do PDF compartilhado.');
 expect(android.includes('intent.getClipData().getItemAt(0).getUri()'), 'Android não aceita URI recebida via ClipData.');
-expect(android.includes('payload.put("shareId", pendingSharedPdfId'), 'Payload nativo não envia shareId.');
-expect(android.includes('public boolean acknowledgeSharedPdf(final String shareId)'), 'Bridge Android não expõe ACK do PDF.');
+expect(android.includes('sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP));'), 'PDF compartilhado não passa pela entrega com confirmação.');
+expect(/public boolean acknowledgeSharedPdf\(final String shareId\) \{\s+return sharedPdf\.acknowledge\(shareId\);/.test(android), 'Bridge Android não expõe ACK do PDF.');
+expect(!/pendingSharedPdf|Dados recebidos pelo CrewCheck/.test(android), 'MainActivity não pode guardar outra cópia nem declarar sucesso por conta própria.');
+expect(android.includes('sharedPdf.pageStarted();') && android.includes('sharedPdf.deliver();'), 'Uma página oficial nova precisa receber o PDF ainda não confirmado.');
 
-const dispatchBody = javaMethodBody(android, 'private void dispatchPendingSharedPdf()');
-expect(dispatchBody, 'Não foi possível isolar dispatchPendingSharedPdf.');
-expect(!dispatchBody.includes('pendingSharedPdfBase64 = null;'), 'Android ainda apaga o PDF imediatamente após disparar o evento.');
-expect(!dispatchBody.includes('pendingSharedPdfName = null;'), 'Android ainda apaga o nome do PDF antes do ACK.');
-
-const ackBody = javaMethodBody(android, 'public boolean acknowledgeSharedPdf(final String shareId)');
-expect(ackBody, 'Não foi possível isolar acknowledgeSharedPdf.');
-expect(ackBody.includes('pendingSharedPdfBase64 = null;'), 'ACK não libera o buffer do PDF compartilhado.');
-expect(ackBody.includes('pendingSharedPdfName = null;'), 'ACK não libera o nome do PDF compartilhado.');
-expect(ackBody.includes('pendingSharedPdfId = null;'), 'ACK não libera a identidade do PDF compartilhado.');
+expect(delivery.includes('.put("shareId",sending)'), 'Payload nativo não envia shareId.');
+const dispatchBody = javaMethodBody(delivery, 'void deliver()');
+expect(dispatchBody, 'Não foi possível isolar a entrega.');
+expect(!dispatchBody.includes('confirmed'), 'Android ainda declara sucesso logo após disparar o evento.');
+expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(sending))listener.problem(TOO_LARGE);'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');
+const ackBody = javaMethodBody(delivery, 'boolean acknowledge(String received)');
+expect(ackBody.includes('!release(received.trim())') && ackBody.includes('listener::confirmed'), 'ACK precisa liberar o PDF com a mesma identidade antes de confirmar.');
+expect(delivery.split('listener::confirmed').length === 2 && !delivery.includes('listener.confirmed'), 'Só o ACK confirma.');
+expect(javaMethodBody(delivery, 'private synchronized boolean release(String share)').includes('!id.equals(share)'), 'ACK de outro PDF não pode liberar este.');
 
 expect(manifest.includes('android:mimeType="application/pdf"'), 'Manifest perdeu suporte a application/pdf.');
 expect(manifest.includes('android:mimeType="application/octet-stream"'), 'Manifest não aceita compartilhadores que enviam PDF como octet-stream.');

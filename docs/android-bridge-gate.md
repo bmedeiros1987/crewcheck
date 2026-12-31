@@ -32,8 +32,12 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
 - Respostas do app (compra, localização, saúde, escala importada) que chegam depois que a página mudou não são
   entregues a outro endereço: a própria página confere a origem no instante em que o código roda. O PDF
   importado já é montado com essa conferência no mesmo código, sem uma cópia a mais do arquivo. Um envio acima de
-  1 milhão de caracteres sem a conferência própria é recusado, com aviso na tela, em qualquer página. Se faltar
-  memória para o PDF compartilhado, o app avisa em vez de fechar.
+  1 milhão de caracteres sem a conferência própria é recusado, com aviso na tela, em qualquer página.
+
+- PDF compartilhado com o app (`SharedPdfDelivery`): só conta como recebido quando a página oficial confirma com o
+  mesmo identificador, depois de importar. Até lá o app guarda o arquivo. Cada página recebe o arquivo uma vez; se a
+  página mudar ou recarregar antes da confirmação, a próxima página oficial recebe de novo, com o mesmo identificador.
+  Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.
@@ -80,8 +84,9 @@ sem rede:
 - oficial, outro site e oficial de novo na mesma tela, com respostas atrasadas, também no caminho de WebView antigo;
 - texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva ou importa (35 MB), nos dois sentidos;
 - troca para outro site antes, durante e depois da entrega de arquivos fictícios de 2 e 48 milhões de caracteres;
-- memória da entrega de um PDF, com e sem a conferência: a conferência não aumenta o pico. Com o limite de 201 MB por app do emulador,
-  um PDF de 18 MB passa e um de 35 MB já não cabia antes desta mudança; agora o app avisa;
+- entrega do PDF compartilhado: confirmação só com o identificador certo, uma entrega por página, troca de página antes
+  e durante a entrega, recarga, falta de confirmação, falta de memória e arquivo de 35 MB. A página do teste é fictícia;
+  a tela real do CrewCheck, que exige conta, não entra;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
 Um segundo trabalho instala o app real da main, com outro identificador, e depois esta versão por cima, também em
