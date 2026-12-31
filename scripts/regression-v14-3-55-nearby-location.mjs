@@ -82,11 +82,11 @@ const patch = read('scripts/v14355/apply.mjs');
 const packageJson = JSON.parse(read('package.json'));
 
 expect(home.includes("from '@/lib/nearbyPlacesOrigin';"), 'Home não usa a política canônica de origem.');
-expect(home.includes('const currentLocation = loadFreshNearbyCurrentGeo(storage);'), 'Concierge no app não lê o GPS fresco.');
+expect(home.includes('const currentLocation = loadFreshNearbyCurrentGeo(personalRecords);'), 'Concierge no app não lê o GPS fresco.');
 expect(home.includes('latitude: currentLocation.lat'), 'Latitude atual não é enviada ao Concierge.');
-expect(home.includes("saveNearbyPlacesOrigin(storage, 'current');"), 'Botão de localização atual não persiste a escolha.');
+expect(home.includes("saveNearbyPlacesOrigin(personalRecords, 'current');"), 'Botão de localização atual não persiste a escolha.');
 expect(home.includes("chooseLocationMode('layover')"), 'Escolha de pernoite não recebe carimbo explícito.');
-expect(!home.includes("storage.set('crewcheck:places-location', '');"), 'Limpeza direta antiga ainda ignora o modo canônico.');
+expect(!/(?:storage|personalRecords)\.set\('crewcheck:places-location', ''\);/.test(home), 'Limpeza direta antiga ainda ignora o modo canônico.');
 
 expect(server.includes('const canonicalLocation = normalizeConciergeLocationV14335({'), 'Servidor não normaliza a posição enviada pelo app.');
 expect(server.includes('body.location = canonicalLocation;'), 'Servidor não substitui cidade/rótulo antigo pela posição normalizada.');

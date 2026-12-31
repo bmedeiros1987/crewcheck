@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { AccountBoundary, canBeConfirmed, confirmedAccountId, ownerSettled, ownsRecord, recordOwner, unprovenOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
+import { AccountBoundary, canBeConfirmed, confirmAccount, confirmedAccountId, ownsRecord, personalRecords, recordOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { bindNearbyPlacesOwner } from '@/lib/nearbyPlacesOrigin';
 import { readHealthPlanSetting, rememberHealthPlanRegion, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
@@ -411,10 +411,10 @@ function coordinatePair(value = ''): { lat: number; lng: number } | null {
 }
 function loadNearbyAddress(origin = ''): NearbyAddress | null {
   try {
-    const saved = JSON.parse(storage.get(LAST_ADDRESS_STORAGE_KEY, 'null')) as NearbyAddress | null;
+    const saved = JSON.parse(personalRecords.get(LAST_ADDRESS_STORAGE_KEY, 'null')) as NearbyAddress | null;
     if (!saved?.shortAddress || !saved.coordinates) return null;
     // An address belongs to the account that looked it up; one without an owner says nothing about whose it is.
-    if (!ownsRecord(saved.accountId)) { if (ownerSettled()) storage.set(LAST_ADDRESS_STORAGE_KEY, ''); return null; }
+    if (!ownsRecord(saved.accountId)) return null;
     const pair = coordinatePair(origin);
     if (!pair) return saved;
     const samePoint = Math.abs(pair.lat - Number(saved.coordinates.latitude)) < 0.001 && Math.abs(pair.lng - Number(saved.coordinates.longitude)) < 0.001;
@@ -441,7 +441,7 @@ async function reverseGeocodePosition(lat: number, lng: number, isLatest = () =>
     };
     // The account changed, or a newer request was made, while the answer was on its way: it is neither saved nor shown.
     if (!session.isCurrent() || !isLatest()) return null;
-    storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
+    personalRecords.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
     rememberHealthPlanRegion(address.state, address.city);
     return address;
   } catch {
@@ -449,11 +449,11 @@ async function reverseGeocodePosition(lat: number, lng: number, isLatest = () =>
   }
 }
 function saveCarParkingPosition(position: ParkingPosition): void {
-  storage.set(CAR_PARKING_STORAGE_KEY, JSON.stringify({ ...position, accountId: recordOwner() }));
+  personalRecords.set(CAR_PARKING_STORAGE_KEY, JSON.stringify({ ...position, accountId: recordOwner() }));
 }
 function loadCarParkingPosition(): ParkingPosition | null {
   try {
-    const parsed = JSON.parse(storage.get(CAR_PARKING_STORAGE_KEY, 'null')) as (ParkingPosition & { accountId?: string }) | null;
+    const parsed = JSON.parse(personalRecords.get(CAR_PARKING_STORAGE_KEY, 'null')) as (ParkingPosition & { accountId?: string }) | null;
     if (!parsed || !ownsRecord(parsed.accountId) || !Number.isFinite(Number(parsed.lat)) || !Number.isFinite(Number(parsed.lng))) return null;
     return { ...parsed, lat: Number(parsed.lat), lng: Number(parsed.lng) };
   } catch {
@@ -461,7 +461,7 @@ function loadCarParkingPosition(): ParkingPosition | null {
   }
 }
 function clearCarParkingPosition(): void {
-  try { localStorage.removeItem(CAR_PARKING_STORAGE_KEY); } catch {}
+  personalRecords.remove(CAR_PARKING_STORAGE_KEY);
 }
 function airportRouteQuery(code?: string): string {
   const point = airportPoint(code);
@@ -631,9 +631,9 @@ const PLACE_CATEGORY_META: Record<PlaceCategory, { label: string; plural: string
 const BRAZIL_STATE_CODES = ['AC','AL','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO'];
 
 // One list per account. The list of older versions names nobody: it is neither shown nor erased.
-bindNearbyPlacesOwner({ current: recordOwner, owns: ownsRecord, settled: ownerSettled });
+bindNearbyPlacesOwner({ current: recordOwner, owns: ownsRecord });
 const MANUAL_PLACES_PREFIX = 'crewcheck:manual-places:v2:';
-const manualPlacesKey = (owner = recordOwner()) => MANUAL_PLACES_PREFIX + encodeURIComponent(owner.toLowerCase());
+const manualPlacesKey = () => MANUAL_PLACES_PREFIX + encodeURIComponent(recordOwner().toLowerCase());
 
 function normalizedSearch(value: unknown) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim();
@@ -664,25 +664,9 @@ function parseManualPlaces(value: string | null): NearbyPlace[] {
     return [];
   }
 }
-// Until the server says whose session it is, the list is of that very token; then it joins the account's own (confirmedAccount).
-function loadManualPlaces(): NearbyPlace[] {
-  const own = manualPlacesKey(), waiting = waitingPlacesKey(own); // in this order: finding the owner joins the lists
-  return [...(waiting ? parseManualPlaces(storage.get(waiting, '[]')) : []), ...parseManualPlaces(storage.get(own, '[]'))];
-}
-/** What a full device could not join yet. */
-function waitingPlacesKey(own: string): string {
-  const label = unprovenOwner(), key = label ? manualPlacesKey(label) : '';
-  return key === own ? '' : key;
-}
-
-function saveManualPlaces(places: NearbyPlace[]): boolean {
-  const own = manualPlacesKey(), waiting = waitingPlacesKey(own);
-  const held = waiting ? storage.get(waiting, '') : '';
-  if (held) try { localStorage.removeItem(waiting); } catch {} // first, because its room may be what is missing
-  if (storage.set(own, JSON.stringify(places.slice(0, 120)))) return true;
-  if (held) storage.set(waiting, held);
-  return false;
-}
+// Without a valid proof the list is only what was typed in this session; personalRecords joins it to the account's own later.
+const loadManualPlaces = (): NearbyPlace[] => parseManualPlaces(personalRecords.get(manualPlacesKey(), '[]'));
+const saveManualPlaces = (places: NearbyPlace[]): boolean => personalRecords.set(manualPlacesKey(), JSON.stringify(places.slice(0, 120)));
 
 function todayRosterKey(now = new Date()) {
   return dateChip(now);
@@ -3274,7 +3258,7 @@ function CarView({ event }: { event: ZeroLeg }) {
     }).catch(() => undefined); };
     void restore();
     // Opened before the server said whose session it is: the account's own car arrives later.
-    const stop = whenAccountConfirmed(ownerSettled(), () => open && session.isCurrent(), () => void restore());
+    const stop = whenAccountConfirmed(confirmedAccountId() !== null, () => open && session.isCurrent(), () => void restore());
     return () => { open = false; stop(); };
   }, []);
 
@@ -5625,17 +5609,22 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     };
     const next = [item, ...loadManualPlaces()]; // as stored now: the account may have been proven after this screen opened
     if (!saveManualPlaces(next)) { toast.error('Não consegui salvar o local neste aparelho.'); return; }
-    setManualPlaces(next);
+    setManualPlaces(shown => [item, ...shown]);
     setManualDraft({ name: '', address: '', openingHours: '' });
     setManualOpen(false);
     setSelected(item);
     toast.success(`${categoryMeta.label} adicionado por você.`);
   }
 
-  function removeManualPlace(place: NearbyPlace) {
-    const next = loadManualPlaces().filter((item) => item.id !== place.id);
-    if (!saveManualPlaces(next)) { toast.error('Não consegui atualizar sua lista neste aparelho.'); return; }
-    setManualPlaces(next);
+  async function removeManualPlace(place: NearbyPlace) {
+    // Without a valid proof the account's own list cannot be opened, so nothing could leave it.
+    if (!loadManualPlaces().some((item) => item.id === place.id)) {
+      const proven = await confirmAccount();
+      if (!account.isCurrent()) return;
+      if (!proven) { toast.error('Não consegui confirmar sua conta agora. Tente de novo com internet.'); return; }
+    }
+    if (!saveManualPlaces(loadManualPlaces().filter((item) => item.id !== place.id))) { toast.error('Não consegui atualizar sua lista neste aparelho.'); return; }
+    setManualPlaces(shown => shown.filter((item) => item.id !== place.id));
     if (selected?.id === place.id) setSelected(null);
     toast.success('Local removido da sua lista.');
   }

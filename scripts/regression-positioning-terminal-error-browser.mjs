@@ -14,6 +14,7 @@ await context.route('**/*', async request => {
   if (!url.pathname.startsWith('/api/')) return request.continue();
   const reply = payload => request.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
   if (url.pathname === '/api/maps/route-preview') return reply(routeError ? { ok: false, message: 'Falha sintética de rota' } : { ok: true, provider: 'Fixture offline', distanceMeters: meters, distanceText: `${meters / 1000} km`, durationSeconds: meters > 250000 ? 18000 : 1200, durationText: meters > 250000 ? '5 h' : '20 min', updatedAt: new Date().toISOString(), incidents: [] });
+  if (url.pathname === '/api/auth/me') return reply({ ok: true, authenticated: true, user: { id: 'qa-positioning-composition', role: 'user', name: 'Conta fictícia QA' }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3600000 } });
   if (url.pathname === '/api/airport-board') {
     boardCalls++;
     if (boardMode === 'pending') return pendingBoards.push(request);
@@ -24,10 +25,11 @@ await context.route('**/*', async request => {
 });
 await context.addInitScript(() => {
   localStorage.setItem('crewcheck_demo_mode_seen', '1');
+  localStorage.setItem('crewcheck_auth_token', 'synthetic-token');
   localStorage.setItem('crewcheck_auth_user', JSON.stringify({id:'qa-positioning-composition',role:'user',name:'Conta fictícia QA'}));
   localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
   localStorage.setItem('crewcheck_manual_route_origin', '-23.43,-46.47');
-  localStorage.setItem('crewcheck_manual_route_account', 'demo');
+  localStorage.setItem('crewcheck_manual_route_account', 'qa-positioning-composition');
   sessionStorage.setItem('crewcheck_demo_active', '1');
   if (!sessionStorage.getItem('crewcheck_initial_view')) sessionStorage.setItem('crewcheck_initial_view', 'departure');
 });

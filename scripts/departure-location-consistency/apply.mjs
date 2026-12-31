@@ -11,7 +11,7 @@ if (!source.includes('// departure-location-consistency')) {
   edit("  capturedAt: string;\n  source:", "  capturedAt: string;\n  accountId?: string | number | null;\n  source:");
   edit("    capturedAt,\n    source: position.source,", "    capturedAt,\n    accountId: recordOwner(),\n    source: position.source,");
   edit("  if (!pair || !samePoint || !fresh) {", "  if (!pair || !samePoint || !fresh || !ownsRecord(meta?.accountId) || !Number.isFinite(Number(meta?.accuracy)) || Number(meta?.accuracy) <= 0 || Number(meta?.accuracy) > 180) {");
-  edit("  if (!pair || !samePoint || !fresh || !ownsRecord", "  if (!ownsRecord(meta?.accountId) && !ownerSettled()) return null; // it may be of this very person: not erased\n  if (!pair || !samePoint || !fresh || !ownsRecord");
+  edit("  if (!pair || !samePoint || !fresh || !ownsRecord", "  if (!ownsRecord(meta?.accountId)) return null; // of someone else: not used, and not erased either\n  if (!pair || !samePoint || !fresh || !ownsRecord");
   // Preserve the device observation time. Old native fallback fixes must not be
   // promoted to fresh observations when their callback arrives.
   source = source.replaceAll("Promise<{ lat: number; lng: number; accuracy?: number }>", "Promise<{ lat: number; lng: number; accuracy?: number; capturedAt?: string }>");

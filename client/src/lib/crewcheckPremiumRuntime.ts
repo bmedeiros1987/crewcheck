@@ -1,6 +1,6 @@
 // CrewCheck v14.3.43 — runtime premium para permissões explícitas, notificações locais e radar privado.
 import { captureAuthSession } from './authClient';
-import { recordOwner } from './confirmedAccount';
+import { personalRecords, recordOwner } from './confirmedAccount';
 
 // Browser timers belong to the session that admitted them. A ticket also fences
 // a callback retained after clearTimeout, including timer-ID reuse.
@@ -42,7 +42,7 @@ function bridge(): any {
 function persistLocation(lat?: number, lng?: number, accuracy?: number, capturedAt = Date.now()) {
   try {
     localStorage.setItem('crewcheck_location_permission', 'granted');
-    if (Number.isFinite(lat) && Number.isFinite(lng)) localStorage.setItem('crewcheck_last_geo', `${lat},${lng}`);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) personalRecords.set('crewcheck_last_geo', `${lat},${lng}`);
     window.dispatchEvent(new CustomEvent('crewcheck:location-updated', { detail: { coordinates: { lat, lng, accuracy } } }));
   } catch {}
 }

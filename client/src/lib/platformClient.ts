@@ -1,5 +1,5 @@
 import { authFetch, captureAuthSession, getStoredUser } from './authClient';
-import { ownsRecord, recordOwner } from './confirmedAccount';
+import { ownsRecord, personalRecords, recordOwner } from './confirmedAccount';
 import { expectedAccountHeader } from './expectedAccount';
 import { rememberGymVisit } from './gymVisits';
 
@@ -400,8 +400,9 @@ export async function sendVisitorChat(visitorId: string, message: string) {
   return authFetch<any>(`/api/platform/visitors/${encodeURIComponent(visitorId)}/chat`, { method: 'POST', body: JSON.stringify({ message }) });
 }
 
+const readPersonal = (key: string) => { try { return JSON.parse(personalRecords.get(key, 'null')); } catch { return null; } };
 function localGymEntries(): any[] {
-  const saved = readLocal<{ accountId?: string; entries?: any[] } | null>(LOCAL_GYM_KEY, null);
+  const saved = readPersonal(LOCAL_GYM_KEY) as { accountId?: string; entries?: any[] } | null;
   return ownsRecord(saved?.accountId) && Array.isArray(saved?.entries) ? saved.entries.filter((item) => new Date(item.expiresAt || 0).getTime() > Date.now()) : [];
 }
 
@@ -410,7 +411,7 @@ export async function gymCheckIn(payload: { gymName: string; chainName?: string;
   rememberGymVisit(payload.gymName);
   const expiresAt = new Date(Date.now() + Math.min(240, Math.max(15, Number(payload.durationMinutes || 90))) * 60_000).toISOString();
   const localEntry = { ...payload, id: 'local-' + Date.now(), checkedInAt, expiresAt };
-  writeLocal(LOCAL_GYM_KEY, { accountId: recordOwner(), entries: [localEntry, ...localGymEntries().filter((item) => item.gymName !== payload.gymName)].slice(0, 20) });
+  personalRecords.set(LOCAL_GYM_KEY, JSON.stringify({ accountId: recordOwner(), entries: [localEntry, ...localGymEntries().filter((item) => item.gymName !== payload.gymName)].slice(0, 20) }));
   try {
     return await authFetch<any>('/api/platform/gyms/checkins', { method: 'POST', body: JSON.stringify(payload) });
   } catch {
@@ -428,11 +429,11 @@ export async function listGymCrowding(gymKey = '') {
   }
 }
 
-const keepParking = (position: PlatformParkingPosition) => writeLocal(LOCAL_PARKING_KEY, { ...position, accountId: recordOwner() });
+const keepParking = (position: PlatformParkingPosition) => personalRecords.set(LOCAL_PARKING_KEY, JSON.stringify({ ...position, accountId: recordOwner() }));
 
 /** `isLatest`: false once the person marked or deleted the car, or left the account. */
 export async function getParkingPosition(isLatest = () => true): Promise<{ ok: boolean; position: PlatformParkingPosition | null; localOnly?: boolean }> {
-  const saved = readLocal<(PlatformParkingPosition & { accountId?: string }) | null>(LOCAL_PARKING_KEY, null);
+  const saved = readPersonal(LOCAL_PARKING_KEY) as (PlatformParkingPosition & { accountId?: string }) | null;
   const local = ownsRecord(saved?.accountId) ? saved : null, session = captureAuthSession();
   try {
     const payload = await authFetch<{ ok: boolean; position: PlatformParkingPosition | null }>('/api/platform/parking');
@@ -456,7 +457,7 @@ export async function saveParkingPosition(position: PlatformParkingPosition, isL
 }
 
 export async function deleteParkingPosition(): Promise<{ ok: boolean; localOnly?: boolean }> {
-  removeLocal(LOCAL_PARKING_KEY);
+  personalRecords.remove(LOCAL_PARKING_KEY);
   try {
     return await authFetch<{ ok: boolean }>('/api/platform/parking', { method: 'DELETE' });
   } catch {
