@@ -212,6 +212,38 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("true",js("begin()"));
         assertEquals("a file with a receipt needs it","false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
     }
+    /** Two different files on two screens: the second import waits, or it would cancel the review of the first. */
+    @Test public void onlyOneScreenImportsAtATime() throws Exception {
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("true",js("begin()"));
+        List<String> other=new CopyOnWriteArrayList<>();
+        WebView[] web2={null};SharedPdfDelivery[] second={null};
+        main(()->{
+            web2[0]=new CrewCheckGuardedWebView(activity);web2[0].getSettings().setJavaScriptEnabled(true);web2[0].getSettings().setDomStorageEnabled(true);
+            second[0]=new SharedPdfDelivery(()->web2[0],600_000,new SharedPdfDelivery.Listener(){
+                @Override public void confirmed(){other.add("confirmed");}
+                @Override public void problem(String message){other.add(message);}
+            });
+            web2[0].addJavascriptInterface(new Object(){
+                @JavascriptInterface public void took(String id,String size){other.add(id);}
+                @JavascriptInterface public String ownSharedPdf(String id,String at,String account,boolean signedIn){return second[0].own(id,at,account,signedIn);}
+            },"AndroidCrewCheckNative");
+            web2[0].setWebViewClient(new WebViewClient(){
+                @Override public void onPageFinished(WebView v,String at){second[0].pageReady();}
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                    return new WebResourceResponse("text/html","utf-8",new ByteArrayInputStream(("<!doctype html>"+PAGE).getBytes(StandardCharsets.UTF_8)));
+                }
+            });
+            second[0].offer("outra.pdf",file(20),null);web2[0].loadUrl(OFFICIAL);
+        });
+        for(int i=0;i<100&&other.isEmpty();i++)SystemClock.sleep(200);
+        String id=other.get(0);
+        assertEquals(SharedPdfDelivery.WAIT,second[0].take(id,"0","Ana"));assertTrue(second[0].pending());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[confirmed]",said.toString());
+        String receipt=second[0].take(id,"0","Ana");assertTrue(receipt,receipt.length()>10);
+        assertTrue(second[0].acknowledge(id,receipt));settle();assertEquals("["+id+", confirmed]",other.toString());
+        main(()->{second[0].abandon();web2[0].destroy();});
+    }
     private static final String ANA="'{\"id\":\"Ana\",\"email\":\"ana@example.com\"}'";
     /** What the site stores, without telling the page, as another tab or a reload would find it. */
     private void stored(String user,String token) throws Exception {

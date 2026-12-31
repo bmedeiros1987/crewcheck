@@ -56,6 +56,8 @@ export async function restoreLatestImport(): Promise<{ roster: CrewRoster; sourc
 let choiceEpoch = 0;
 let pendingChoiceEpoch: number | null = null;
 export function invalidateRosterChoices(): void { choiceEpoch += 1; pendingChoiceEpoch = null; }
+/** Someone is importing or opening a roster in this page: another choice now would cancel it. */
+export function rosterChoicePending(): boolean { return pendingChoiceEpoch !== null; }
 export type RosterChoiceGuard = (() => boolean) & { finish(): void };
 export function beginRosterChoice(): RosterChoiceGuard {
   const epoch = ++choiceEpoch;

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /** PDFs shared with the app, each kept until the official CrewCheck page says, with the same id, that it was imported
@@ -34,7 +35,7 @@ final class SharedPdfDelivery {
     static final String QUEUED="Outro PDF ainda está à espera. Este vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final String FILES="shared_pdf_waiting",UNTIL="shared_pdf_waiting_until",OWNERS="shared_pdf_owners";
-    static final String REFUSED="!";
+    static final String REFUSED="!",WAIT="?";
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
     private static final class Share {
@@ -66,6 +67,8 @@ final class SharedPdfDelivery {
     private static final Set<String> SETTLED=ConcurrentHashMap.newKeySet();
     /** What reopen allowed to be read again, for the offer that follows. */
     private Intent restored;private String restoredOwner;private long restoredEnd;
+    /** The screen whose page is importing a file: a second import would cancel the review of the first. */
+    private static final AtomicReference<SharedPdfDelivery> IMPORTING=new AtomicReference<>();
     private int current,sentTo=NONE;
     private boolean ready;
 
@@ -165,6 +168,7 @@ final class SharedPdfDelivery {
 
     /** The first file starts waiting for an answer, from now. */
     private synchronized void arm(){
+        IMPORTING.compareAndSet(this,null);
         sentTo=NONE;Share share=waiting.peek();if(share==null)return;
         share.taken=false;share.receipt="";
         // Only the id: the file must not stay in memory after its answer.
@@ -229,12 +233,14 @@ final class SharedPdfDelivery {
         lose(share);return REFUSED;
     }
     /** From the page, on the bridge thread, right before it imports, with the account the server has just confirmed. Empty
-     * when the app no longer holds the file, sent it to a later page or keeps it for another account: then it must not. */
+     * when the app no longer holds the file, sent it to a later page or keeps it for another account: then it must not.
+     * WAIT while another screen of the app is importing: later. */
     synchronized String take(String received,String document,String account){
         Share share=held(received);String now=account==null?"":account.trim();
         if(share==null||!fromCurrentPage(document)||now.isEmpty()||share.taken||SystemClock.elapsedRealtime()>=share.deadline)return "";
-        if(share.owner.isEmpty())share.owner=now;
-        else if(!share.owner.equals(now)){lose(share);return "";}
+        if(!share.owner.isEmpty()&&!share.owner.equals(now)){lose(share);return "";}
+        if(!IMPORTING.compareAndSet(null,this))return WAIT;
+        share.owner=now;
         share.taken=true;share.receipts.add(share.receipt=UUID.randomUUID().toString());
         expireIn(share,3*life);
         return share.receipt;
@@ -289,6 +295,7 @@ final class SharedPdfDelivery {
         boolean lost;
         SCREENS.remove(this);
         synchronized(this){
+            IMPORTING.compareAndSet(this,null);
             lost=!waiting.isEmpty();
             for(Share share:waiting)forget(share);
             waiting.clear();sentTo=NONE;
@@ -298,7 +305,7 @@ final class SharedPdfDelivery {
         if(lost)listener.problem(LOST);
     }
     /** Android will open this screen again: then reopen reads what it can and speaks for the rest. */
-    synchronized void pause(){SCREENS.remove(this);waiting.clear();sentTo=NONE;main.removeCallbacksAndMessages(null);}
+    synchronized void pause(){SCREENS.remove(this);IMPORTING.compareAndSet(this,null);waiting.clear();sentTo=NONE;main.removeCallbacksAndMessages(null);}
     private boolean fromCurrentPage(String document){return String.valueOf(current).equals(document);}
     private synchronized void notDelivered(Share share,int to){if(waiting.peek()==share&&sentTo==to)sentTo=NONE;}
     private synchronized boolean release(String share){
