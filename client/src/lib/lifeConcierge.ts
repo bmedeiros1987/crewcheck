@@ -729,8 +729,9 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   const nextHydration = new Date(now.getTime() + 2 * 3_600_000);
   // Too late for a new hydration time today: one already pending keeps its own time.
   const pendingHydration = life?.records[`hydration:${localDay(now)}:daily`];
-  // About to arrive, or late but still within Android's hour: planning again must not push it away.
-  const hydrationDue = pendingHydration?.phase === 'armed' && pendingHydration.at <= now.getTime() + 60_000 && pendingHydration.at > now.getTime() - 3_600_000;
+  // About to arrive or slightly late: planning again must not push it away. Longer than that, Android may have
+  // dropped it (force stop, notifications off), so a new time replaces it instead of blocking the slot.
+  const hydrationDue = pendingHydration?.phase === 'armed' && pendingHydration.at <= now.getTime() + 60_000 && pendingHydration.at > now.getTime() - 600_000;
   const hydrationTime = hydrationDue ? new Date(pendingHydration!.at) : nextHydration.getHours() < 21 ? nextHydration
     : pendingHydration && ['armed', 'arm_pending'].includes(pendingHydration.phase) ? new Date(pendingHydration.at) : null;
   if (context.hydration.progress < 0.8 && hydrationTime) {
