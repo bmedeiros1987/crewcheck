@@ -35,7 +35,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   1 milhão de caracteres sem a conferência própria é recusado, com aviso na tela, em qualquer página.
 
 - PDF compartilhado com o app (`SharedPdfDelivery`): só conta como recebido quando a página oficial confirma com o
-  mesmo identificador, depois de importar. Até lá o app guarda o arquivo. Cada página recebe o arquivo uma vez; se a
+  mesmo identificador, no fim de uma importação concluída. Importação cancelada ou com erro solta o arquivo e o app diz
+  que não importou. Até lá o app guarda o arquivo. Cada página recebe o arquivo uma vez; se a
   página mudar ou recarregar antes da confirmação, a próxima página oficial recebe de novo, com o mesmo identificador.
   Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 

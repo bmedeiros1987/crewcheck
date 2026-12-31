@@ -8,9 +8,9 @@ import org.json.JSONObject;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** A PDF shared with the app, kept until the official CrewCheck page confirms it with the same id.
- * Running the script is not a confirmation: the page may have changed, and then nothing ran. Each page gets the
- * file at most once; the next official page gets it again while there is no confirmation. */
+/** A PDF shared with the app, kept until the official CrewCheck page says, with the same id, that it was imported
+ * or that it was not. Running the script is not an answer: the page may have changed, and then nothing ran. Each page
+ * gets the file at most once; the next official page gets it again while there is no answer. */
 final class SharedPdfDelivery {
     interface Listener {
         void confirmed();
@@ -18,6 +18,7 @@ final class SharedPdfDelivery {
     }
     static final String TOO_LARGE="PDF grande demais para a memória deste aparelho. Importe um arquivo menor.";
     static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck e deixe a tela aberta. Se não aparecer, compartilhe de novo.";
+    static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final int NONE=-1;
 
@@ -27,6 +28,7 @@ final class SharedPdfDelivery {
     private final Handler main=new Handler(Looper.getMainLooper());
     private String id,name,data;
     private int current,sentTo=NONE;
+    private boolean ready;
 
     SharedPdfDelivery(Supplier<WebView> page,long patience,Listener listener){this.page=page;this.patience=patience;this.listener=listener;}
 
@@ -38,12 +40,14 @@ final class SharedPdfDelivery {
         main.postDelayed(()->{if(waitingFor(offered))listener.problem(NOT_CONFIRMED);},patience);
         deliver();
     }
-    synchronized void pageStarted(){current++;}
-    /** After an offer and at the end of every official page load. */
-    void deliver(){
+    synchronized void pageStarted(){current++;ready=false;}
+    /** An official page finished loading. */
+    void pageReady(){synchronized(this){ready=true;}deliver();}
+    /** Never before an official page is ready: a blank page could only refuse a large file. */
+    private void deliver(){
         WebView web=page.get();String sending,filename,file;int to;
         synchronized(this){
-            if(web==null||data==null||sentTo==current)return;
+            if(web==null||!ready||data==null||sentTo==current)return;
             sending=id;filename=name;file=data;to=sentTo=current;
         }
         try{
@@ -56,10 +60,16 @@ final class SharedPdfDelivery {
             if(release(sending))listener.problem(TOO_LARGE);
         }catch(JSONException|RuntimeException failed){notDelivered(sending,to);}
     }
-    /** From the page, on the bridge thread, once it has taken the file. */
+    /** From the page, on the bridge thread, once the roster was imported. */
     boolean acknowledge(String received){
         if(received==null||!release(received.trim()))return false;
         main.post(listener::confirmed);
+        return true;
+    }
+    /** From the page: cancelled, unreadable or no longer allowed. The file is let go, without claiming success. */
+    boolean decline(String received){
+        if(received==null||!release(received.trim()))return false;
+        main.post(()->listener.problem(NOT_IMPORTED));
         return true;
     }
     /** The screen is going away: say so if a file was still waiting. */

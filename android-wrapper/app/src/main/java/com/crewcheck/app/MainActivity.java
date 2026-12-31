@@ -96,8 +96,8 @@ public class MainActivity extends Activity {
     private String lastIFlightUrl = IFLIGHT_CREW_MAIN_URL;
     private final SharedPdfDelivery sharedPdf = new SharedPdfDelivery(() -> webView, 60_000, new SharedPdfDelivery.Listener() {
         @Override public void confirmed() {
-            // Delivered and confirmed: recreating the screen must not import the same share again.
-            setIntent(new Intent(MainActivity.this, MainActivity.class));
+            // Recreating the screen must not import the same share again. A newer share still waiting keeps its intent.
+            if (!MainActivity.this.sharedPdf.pending()) setIntent(new Intent(MainActivity.this, MainActivity.class));
             Toast.makeText(getApplicationContext(), "PDF recebido pelo CrewCheck.", Toast.LENGTH_LONG).show();
         }
         @Override public void problem(String message) {
@@ -214,7 +214,7 @@ public class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 if (!isCrewCheckWebUrl(url)) return;
                 injectCrewCheckBridge();
-                sharedPdf.deliver();
+                sharedPdf.pageReady();
                 syncLifeCompanionToCrewCheckAndWatch("page-finished");
                 view.postDelayed(() -> requestCrewCheckWatchSnapshotFromWeb("page-finished"), 700);
             }
@@ -1084,6 +1084,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean declineSharedPdf(final String shareId) {
+            return sharedPdf.decline(shareId);
+        }
+
+        @JavascriptInterface
         public boolean requestLocation() {
             runOnUiThread(() -> requestCrewCheckLocationPermission());
             return true;
@@ -1884,7 +1889,7 @@ public class MainActivity extends Activity {
             if (uri == null) return;
             readIncomingPdfUri(uri);
         } catch (OutOfMemoryError tooLarge) {
-            Toast.makeText(this, "PDF grande demais para a memória deste aparelho. Importe um arquivo menor.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
         } catch (Exception error) {
             Toast.makeText(this, "Não consegui receber o PDF compartilhado.", Toast.LENGTH_LONG).show();
         }
@@ -2787,7 +2792,8 @@ try{
                 } catch (Exception ignored) {}
                 try {
                     readIncomingPdfUri(uri);
-                    Toast.makeText(this, "PDF recebido do Drive/Arquivos. Importando escala...", Toast.LENGTH_LONG).show();
+                } catch (OutOfMemoryError tooLarge) {
+                    Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
                 } catch (Exception error) {
                     Toast.makeText(this, error.getMessage() == null ? "Não consegui ler o PDF selecionado." : error.getMessage(), Toast.LENGTH_LONG).show();
                 }

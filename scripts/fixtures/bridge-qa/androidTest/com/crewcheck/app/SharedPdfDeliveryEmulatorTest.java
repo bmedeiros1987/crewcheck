@@ -40,6 +40,7 @@ public class SharedPdfDeliveryEmulatorTest {
     public final class Bridge {
         @JavascriptInterface public void took(String id,String size){taken.add(id+":"+size);}
         @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.acknowledge(id);}
+        @JavascriptInterface public boolean declineSharedPdf(String id){return delivery.decline(id);}
     }
     @Before public void setup(){
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().startsWith("com.crewcheck.app.bridgeqa"));
@@ -52,7 +53,7 @@ public class SharedPdfDeliveryEmulatorTest {
     @Test public void nothingIsConfirmedBeforeTheOfficialPageSaysSo() throws Exception {
         main(()->delivery.offer("escala.pdf",file(5000)));
         load(OFFICIAL);waitForTaken(1);
-        main(()->delivery.deliver());settle();
+        main(()->delivery.pageReady());settle();
         assertEquals("one page gets the file once",1,taken.size());
         assertTrue(taken.get(0),taken.get(0).endsWith(":5000"));
         assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
@@ -89,6 +90,18 @@ public class SharedPdfDeliveryEmulatorTest {
             assertEquals("true",js("confirmLast()"));settle();
             assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
         }
+    }
+    /** Cancelled or unreadable: let go without claiming success, and not sent again. A late answer does not touch a newer file. */
+    @Test public void aFileThatWasNotImportedIsNeverReportedAsReceived() throws Exception {
+        load(OFFICIAL);main(()->delivery.offer("escala.pdf",file(5000)));waitForTaken(1);
+        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0])"));settle();
+        assertEquals("["+SharedPdfDelivery.NOT_IMPORTED+"]",said.toString());assertFalse(delivery.pending());
+        load(OFFICIAL);settle();assertEquals(1,taken.size());
+        main(()->delivery.offer("primeira.pdf",file(10)));waitForTaken(2);
+        main(()->delivery.offer("segunda.pdf",file(20)));waitForTaken(3);
+        assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));assertTrue(delivery.pending());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,"confirmed"));
     }
     @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
         main(()->{delivery.abandon(false);web.destroy();});start(1500);
@@ -134,7 +147,7 @@ public class SharedPdfDeliveryEmulatorTest {
             // As MainActivity does it.
             web.setWebViewClient(new WebViewClient(){
                 @Override public void onPageStarted(WebView v,String at,android.graphics.Bitmap icon){delivery.pageStarted();}
-                @Override public void onPageFinished(WebView v,String at){if(CrewCheckGuardedWebView.official(at))delivery.deliver();finished.countDown();}
+                @Override public void onPageFinished(WebView v,String at){if(CrewCheckGuardedWebView.official(at))delivery.pageReady();finished.countDown();}
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                     String page=!r.isForMainFrame()?"":r.getUrl().toString().startsWith(OFFICIAL)?PAGE:HOSTILE;
                     return new WebResourceResponse("text/html","utf-8",new ByteArrayInputStream(("<!doctype html>"+page).getBytes(StandardCharsets.UTF_8)));
