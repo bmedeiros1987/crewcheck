@@ -1,3 +1,6 @@
+import { hotelPlanningEligible, stayDateCovered, stayIdentityMatches } from '@/lib/stayRosterWindow';
+import type { RosterDay } from '@/lib/pdfParser';
+import { rosterDayKey } from '@/lib/rosterImportOrder';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { loadStayEditor, persistStayEditor, persistStayDisplayPreference, stayEditorAccount } from '@/lib/stayEditorStore';
 import { preparedStayAlarmAdapter } from '../../lib/stayAlarmHost';
@@ -35,7 +38,8 @@ type RosterEvent = {
   presentation?: string;
   arrival?: string;
   departure?: string;
-  canonical?: { startDateTime?: string; endDateTime?: string; groundBeforeMinutes?: number | null };
+  day?: RosterDay;
+  canonical?: { kind?: string; awayFromBase?: boolean; restMinutes?: number; startDateTime?: string; endDateTime?: string; groundBeforeMinutes?: number | null };
 };
 
 type StayDraft = {
@@ -62,6 +66,12 @@ function isoDay(value?: Date | string) {
   return new Date(date.getTime() - offset).toISOString().slice(0, 10);
 }
 
+const isPlanningOnly = (event: RosterEvent) => event.canonical?.kind === 'journey-rest';
+const isPlanningId = (id: string) => id.startsWith('journey-rest|');
+const selectableDate = (event: RosterEvent) => isPlanningOnly(event) && event.day
+  ? rosterDayKey(event.day) || isoDay(event.date || event.canonical?.startDateTime)
+  : isoDay(event.date || event.canonical?.startDateTime);
+
 function eventStart(event: RosterEvent) {
   return new Date(event.canonical?.startDateTime || event.date || 0);
 }
@@ -83,7 +93,7 @@ function labelDate(date: Date) {
   return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date);
 }
 
-export default function PresentationStayManagerView({ events, initialStayId, initialFocus, embedded = false }: { events: RosterEvent[]; initialStayId?: string; initialFocus?: 'time-zone' | 'emergency-sharing'; embedded?: boolean }) {
+export default function PresentationStayManagerView({ events, initialStayId, initialFocus, knownStayDates, alarmInventory = events, embedded = false }: { events: RosterEvent[]; knownStayDates?: ReadonlySet<string>; alarmInventory?: RosterEvent[]; initialStayId?: string; initialFocus?: 'time-zone' | 'emergency-sharing'; embedded?: boolean }) {
   const renderToken = getToken(), renderAccount = stayEditorAccount();
   const editorSessionCurrent = () => Boolean(renderToken && renderAccount)
     && renderToken === getToken() && renderAccount === stayEditorAccount();
@@ -105,14 +115,20 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     window.addEventListener('resize', measure); window.visualViewport?.addEventListener('resize', measure);
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); window.visualViewport?.removeEventListener('resize', measure); };
   }, []);
-  const operational = useMemo(() => events.filter((event) => !event.kind || ['flight', 'duty', 'stay'].includes(event.kind)).filter((event) => Number.isFinite(eventStart(event).getTime())).sort((a, b) => eventStart(a).getTime() - eventStart(b).getTime()), [events]);
+  // The hotel display projection must not change raw programming counts or
+  // split the rest gaps between genuine operational events.
+  const operational = useMemo(() => events.filter((event) => !isPlanningOnly(event) && (!event.kind || ['flight', 'duty', 'stay'].includes(event.kind))).filter((event) => Number.isFinite(eventStart(event).getTime())).sort((a, b) => eventStart(a).getTime() - eventStart(b).getTime()), [events]);
+  const selectable = useMemo(() => events.filter(event => Number.isFinite(eventStart(event).getTime())
+    && (event.kind === 'stay' ? hotelPlanningEligible(event, alarmInventory)
+      : !isPlanningOnly(event) && (!event.kind || ['flight', 'duty'].includes(event.kind))))
+    .sort((a, b) => eventStart(a).getTime() - eventStart(b).getTime()), [events, alarmInventory]);
   const [stays, setStays] = useState<any[]>([]);
   const [homeAddress, setHomeAddress] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [entry] = useState(() => { const id = initialStayId || readStayEditorIntent(); return { id, orphaned: !id && hasStoredStayEditorOrigin() }; });
   const contextId = entry.id;
-  const stayDisplay = orderStayDisplay(events);
-  const [selectedId, setSelectedId] = useState(() => entry.orphaned ? '' : contextId || stayDisplay.recommended?.id || operational[0]?.id || '');
+  const stayDisplay = orderStayDisplay(selectable);
+  const [selectedId, setSelectedId] = useState(() => entry.orphaned ? '' : contextId || stayDisplay.recommended?.id || selectable[0]?.id || '');
   const [hotelTimeZone, setHotelTimeZone] = useState('');
   const [displayPreference, setDisplayPreference] = useState<StayTimeZonePreference>(() => loadStayEditor().timeZonePreference);
   const [alarmChoice, setAlarmChoice] = useState<StayAlarmChoice | undefined>();
@@ -148,10 +164,11 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   const [query, setQuery] = useState('');
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
-  const selectedMatches = operational.filter(event => event.id === selectedId);
+  const selectedMatches = selectable.filter(event => event.id === selectedId);
   const selected = selectedMatches.length === 1 ? selectedMatches[0] : null;
+  const nativeSelection = Boolean(selected && !isPlanningOnly(selected) && !isPlanningId(selected.id) && stayDateCovered(selected.id, knownStayDates) && stayIdentityMatches(selected, alarmInventory));
   useEffect(() => {
-    if (!initialFocus || selected?.kind !== 'stay' || !editorSessionCurrent()) return;
+    if (!initialFocus || selected?.kind !== 'stay' || (initialFocus === 'emergency-sharing' && isPlanningOnly(selected)) || !editorSessionCurrent()) return;
     const id = initialFocus === 'time-zone' ? 'cc-stay-timezone-preference' : 'cc-stay-emergency-sharing';
     const control = document.getElementById(id)?.querySelector<HTMLElement>('select,input');
     control?.scrollIntoView({ block: 'center' }); control?.focus({ preventScroll: true });
@@ -228,10 +245,14 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
       // Choosing a saved stay (even through the bubbling form onChange) is not an edit.
       setAlarmCancelled(persisted.alarmState === 'cancelled'); setNeedsReview(changed); dirty.current = Boolean(catalogue); return;
     }
-    const date = isoDay(selected.date || selected.canonical?.startDateTime);
-    const direct = stays.filter(item => item.rosterEventId === selected.id);
+    const date = selectableDate(selected);
+    const planningOnly = isPlanningOnly(selected);
+    // A probable interval is never an authenticated hotel reservation, even
+    // when a legacy row or a server row happens to claim the same occurrence.
+    // Only the exact account-local editor record above may hydrate its fields.
+    const direct = planningOnly ? [] : stays.filter(item => item.rosterEventId === selected.id);
     const airport = selected.destination || selected.origin || '';
-    const legacy = stays.filter(item => !item.rosterEventId && String(item.stayDate || '').slice(0, 10) === date && item.airport === airport);
+    const legacy = planningOnly ? [] : stays.filter(item => !item.rosterEventId && String(item.stayDate || '').slice(0, 10) === date && item.airport === airport);
     const sameDay = operational.filter(item => item.kind === 'stay' && isoDay(item.date || item.canonical?.startDateTime) === date && (item.destination || item.origin) === airport);
     const saved = direct.length === 1 ? direct[0] : direct.length === 0 && legacy.length === 1 && sameDay.length <= 1 ? legacy[0] : null;
     const initialDraft: StayDraft = { hotelName: catalogue?.name || saved?.hotelName || selected.hotel || '', airport: catalogue?.airport || saved?.airport || airport, stayDate: date,
@@ -240,7 +261,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
       presentationTime: saved?.presentationTime || (selected.kind !== 'stay' && selected.presentation && selected.presentation !== 'Conexão/Solo' ? selected.presentation : ''),
       leadMinutes: saved?.leadMinutes == null ? '' : String(saved.leadMinutes), shareSameHotel: Boolean(saved?.shareSameHotel) };
     setDraft(initialDraft);
-    const migrated = migrateLegacyStay(saved, { accountId: stayEditorAccount(), eventId: selected.id, signature, draft: initialDraft });
+    const migrated = planningOnly ? null : migrateLegacyStay(saved, { accountId: stayEditorAccount(), eventId: selected.id, signature, draft: initialDraft });
     apzDateExplicit.current = false;
     setApzDate(date); setHotelTimeZone(airportTimeZone(airport)); setApzConfirmed(false); setApzSource(saved?.presentationTime ? 'legacy-unconfirmed' : 'absent'); setAlarmCancelled(false);
     setAlarmChoice(migrated?.choice);
@@ -272,33 +293,38 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
 
   // Opening, hydrating or remounting a saved stay is not an edit and must keep its
   // durable alarm authority; only inputs the user changed (dirty) revoke it.
-  useEffect(() => { if (dirty.current && editorSessionCurrent()) void nativeHost.current?.invalidate(); }, [apzDate, draft.presentationTime, apzEpoch, apzConfirmed, hotelTimeZone, alarmChoice, defaultLead, defaultWithoutBreakfast, breakfastPlan, draft.hotelName]);
+  useEffect(() => { if (dirty.current && nativeSelection && editorSessionCurrent()) void nativeHost.current?.invalidate(); }, [apzDate, draft.presentationTime, apzEpoch, apzConfirmed, hotelTimeZone, alarmChoice, defaultLead, defaultWithoutBreakfast, breakfastPlan, draft.hotelName]);
   // Real stay changes still revoke, also on a fresh mount: a known stay whose canonical
   // occurrence changed, or that disappeared while still current; a saved stay whose
   // occurrence changed, or that vanished while its APZ date is still current and its
   // alarm was not cancelled. Past occurrences leaving the roster are not changes, and
   // an empty roster is unknown inventory, never evidence of removal.
-  const stayCanonical = useMemo(() => new Map(events.filter(event => event.kind === 'stay').map(event => [event.id, { signature: stayEventSignature(event), end: eventEnd(event).getTime() }])), [events]);
+  const stayCanonical = useMemo(() => new Map(alarmInventory.filter(event => event.kind === 'stay' && !isPlanningOnly(event) && !isPlanningId(event.id) && stayDateCovered(event.id, knownStayDates)).map(event => [event.id, { signature: stayEventSignature(event), end: eventEnd(event).getTime() }])), [alarmInventory, knownStayDates]);
   const canonicalRoster = useMemo(() => JSON.stringify([...stayCanonical.values()].map(stay => stay.signature).sort()), [stayCanonical]);
   const seenStays = useRef<Map<string, { signature: string; end: number }> | null>(null);
+  const seenStayAccount = useRef(renderAccount);
   useEffect(() => {
-    if (!events.length || !editorSessionCurrent()) return;
+    if (!alarmInventory.length || !editorSessionCurrent()) return;
+    if (seenStayAccount.current !== renderAccount) { seenStays.current = null; seenStayAccount.current = renderAccount; }
+    if (knownStayDates && !knownStayDates.size) return;
     const now = Date.now(), current = stayCanonical, previous = seenStays.current;
-    seenStays.current = current;
+    // Pending/out-of-scope dates do not erase previously observed authority.
+    seenStays.current = new Map([...(previous || new Map()).entries()].filter(([id]) => !stayDateCovered(id, knownStayDates)).concat([...current]));
     const stillCurrent = (end: number) => !Number.isFinite(end) || end >= now - 86400000;
     const rosterChanged = previous !== null && [...previous].some(([id, before]) => {
+      if (!stayDateCovered(id, knownStayDates)) return false;
       const after = current.get(id);
-      return after ? after.signature !== before.signature : stillCurrent(before.end);
+      return after ? after.signature !== before.signature : stayDateCovered(id, knownStayDates) && stillCurrent(before.end);
     });
     const recentDay = new Date(now - 86400000).toISOString().slice(0, 10);
     const savedChanged = Object.entries(loadStayEditor().stays || {}).some(([id, record]: [string, any]) => {
-      if (typeof record?.signature !== 'string') return false;
+      if (isPlanningId(id) || typeof record?.signature !== 'string' || !stayDateCovered(id, knownStayDates)) return false;
       const after = current.get(id);
       if (after) return after.signature !== record.signature;
-      return record.alarmState !== 'cancelled' && typeof record.apzDate === 'string' && record.apzDate >= recentDay;
+      return stayDateCovered(id, knownStayDates) && record.alarmState !== 'cancelled' && typeof record.apzDate === 'string' && record.apzDate >= recentDay;
     });
     if (rosterChanged || savedChanged) invalidateDurableAlarms();
-  }, [canonicalRoster]);
+  }, [canonicalRoster, knownStayDates, renderAccount]);
 
   function chooseHotel(hotel: (typeof CREW_HOTEL_CATALOG)[number]) {
     dirty.current = true;
@@ -318,7 +344,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     if (choice === null) throw new Error('Confirme o horário exato ou a antecedência individual antes de salvar.');
     const current = loadStayEditor();
     persistStayEditor({ ...current, lastEditedEventId: selected.id, stays: { ...current.stays, [selected.id]: {
-      eventId: selected.id, signature: eventSignature.current, draft, timeZone: hotelTimeZone, apzDate,
+      eventId: selected.id, signature: eventSignature.current, draft: isPlanningOnly(selected) ? { ...draft, shareSameHotel: false } : draft, timeZone: hotelTimeZone, apzDate,
       apzConfirmed: apzConfirmed && apzEpoch !== null, apzSource: apzConfirmed ? 'manual' : apzSource, choice, breakfastPlan,
       alarmState: cancelled ? 'cancelled' : 'not-programmed', transport, screenshotImport,
     } } }, accountId);
@@ -365,6 +391,7 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     catch (error) { toast.error(error instanceof Error ? error.message : 'Não foi possível salvar o padrão.'); }
   }
   async function cancelStayAlarm() {
+    if (!nativeSelection) return toast.info('Despertador disponível somente na programação da escala ativa.');
     try {
       const accountId = stayEditorAccount();
       if (!selected || !accountId || owner.current !== getToken() || !editorSessionCurrent()) throw new Error('Reabra este pernoite na sua conta.');
@@ -385,10 +412,15 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
   async function saveStay() {
     if (!selected || owner.current !== getToken() || !editorSessionCurrent()) return toast.info('Selecione a programação nesta conta.');
     if (selected.kind === 'stay') {
+      // persistStayEditor emits an account-wide authority invalidation. A
+      // history-only card can save local planning today (host OFF), but may
+      // never trigger that lifecycle in an enabled native test/future build.
+      if (!nativeSelection && nativeHost.current) return toast.info('Pernoite disponível para planejamento. Aguarde a escala ativa confirmada para salvar neste aparelho com despertador.');
       try { saveLocalStay(); toast.success('Pernoite e preferências salvos para sua conta neste aparelho. Despertador não programado.'); }
       catch (error) { toast.error(error instanceof Error ? error.message : 'Não foi possível salvar.'); }
       return;
     }
+    if (!stayIdentityMatches(selected, alarmInventory)) return toast.info('Esta programação ainda não integra a escala ativa.');
     const session = editSession.current, token = getToken();
     if (!draft.hotelName.trim()) return toast.info('Informe o hotel ou use o endereço de casa para descanso na base.');
     setBusy(true);
@@ -450,10 +482,10 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
     </section>
     <section className="cc139-card">
       <h2>Programação a editar</h2><p>As alterações são privadas, salvas para sua conta neste aparelho. Não são sincronizadas ou compartilhadas automaticamente.</p>
-      {selected?.kind === 'stay' && <p role="status">{stayDisplay.label(selected.id)}</p>}
+      {selected?.kind === 'stay' && <p role="status">{stayDisplay.label(selected.id)}</p>}{selected?.kind === 'stay' && !nativeSelection && <p role="status">Planejamento de pernoite · despertador somente na escala ativa confirmada.</p>}
       <div className="cc139-form" onChange={() => { dirty.current = true; }}>
         <label className="wide">Programação
-          <select value={selected?.id || ''} onChange={(event) => selectProgram(event.target.value)}><option value="">Escolher programação</option>{operational.map((item) => <option key={item.id} value={item.id}>{item.kind === 'stay' ? stayDisplay.label(item.id) + ' · ' : ''}{isoDay(item.date || item.canonical?.startDateTime)} · {item.title || item.id} · {item.origin || '—'} → {item.destination || '—'}</option>)}</select>
+          <select value={selected?.id || ''} onChange={(event) => selectProgram(event.target.value)}><option value="">Escolher programação</option>{selectable.map((item) => <option key={item.id} value={item.id}>{item.kind === 'stay' ? stayDisplay.label(item.id) + ' · ' : ''}{selectableDate(item)} · {item.title || item.id} · {item.origin || '—'} → {item.destination || '—'}</option>)}</select>
         </label>
         <label>Hotel<input value={draft.hotelName} onChange={(event) => { setDraft({ ...draft, hotelName: event.target.value }); setManual(true); setApzConfirmed(false); }} placeholder="Hotel de pernoite ou contingência"/></label>
         <label>Número do quarto<input value={draft.room} onChange={(event) => setDraft({ ...draft, room: event.target.value })} placeholder="Opcional e protegido"/></label>
@@ -470,19 +502,20 @@ export default function PresentationStayManagerView({ events, initialStayId, ini
           <label>Fuso IANA de pickup<input maxLength={80} value={transport.pickupTimeZone} onChange={event => setTransport({...transport,pickupTimeZone:event.target.value})} placeholder="Informe o fuso confirmado ou deixe vazio"/></label>
         </details>}
 
-        <label id="cc-stay-emergency-sharing"><input type="checkbox" checked={draft.shareSameHotel} onChange={(event) => setDraft({ ...draft, shareSameHotel: event.target.checked })}/> Autorizar colegas no mesmo hotel a me localizar em emergência</label><p>Esta autorização não muda ao escolher fuso. Para revogar a preferência, desmarque e salve o pernoite.</p>
+        {selected && !isPlanningOnly(selected) && <><label id="cc-stay-emergency-sharing"><input type="checkbox" checked={draft.shareSameHotel} onChange={(event) => setDraft({ ...draft, shareSameHotel: event.target.checked })}/> Autorizar colegas no mesmo hotel a me localizar em emergência</label><p>Esta autorização não muda ao escolher fuso. Para revogar a preferência, desmarque e salve o pernoite.</p></>}
       </div>
       {selected?.kind === 'stay' && !validTimeZone(hotelTimeZone) && <p role="status">Fuso da fonte ausente ou inválido. Confirme o local do evento; a preferência de exibição não preenche a zona de um pickup.</p>}
       {selected?.kind === 'stay' && apzConfirmed && apzEpoch === null && validTimeZone(hotelTimeZone) && <p role="alert">Data ou hora local inválida, inexistente ou duplicada por mudança de horário (DST). Confira a fonte; nenhuma ocorrência foi escolhida automaticamente.</p>}
       {selected?.kind === 'stay' && <StayScreenshotReview key={screenshotContext} targetLabel={stayDisplay.label(selected.id)} currentValues={screenshotValues} isCurrent={() => Boolean(selected && owner.current === getToken() && editorSessionCurrent())} onApply={applyScreenshot}/>}
       {selected?.kind === 'stay' && screenshotImport && <p>Origem de campos: print revisado por você, não autenticado pelo MyCrewCare. <button type="button" onClick={removeScreenshot}>Remover campos importados do print</button></p>}
-      <div className="cc139-actions"><button className="primary" onClick={saveStay} disabled={busy || !selected}><Save/> Salvar alterações do pernoite</button><details><summary>Mais opções da edição</summary><button type="button" onClick={() => setManual(true)}><Building2/> Hotel de contingência / manual</button><button type="button" onClick={discardEdits} disabled={!selected}>Descartar edição deste pernoite</button>{selected?.kind === 'stay' && <button type="button" onClick={cancelStayAlarm}>Cancelar despertador deste pernoite</button>}</details></div>
+      <div className="cc139-actions"><button className="primary" onClick={saveStay} disabled={busy || !selected}><Save/> Salvar alterações do pernoite</button><details><summary>Mais opções da edição</summary><button type="button" onClick={() => setManual(true)}><Building2/> Hotel de contingência / manual</button><button type="button" onClick={discardEdits} disabled={!selected}>Descartar edição deste pernoite</button>{selected?.kind === 'stay' && nativeSelection && <button type="button" onClick={cancelStayAlarm}>Cancelar despertador deste pernoite</button>}</details></div>
     </section>
-    {nativeHost.current && !hostReady && <button type="button" onClick={() => { void nativeHost.current.authenticate(); }}>Validar sessão deste aparelho</button>}
+    {nativeSelection && nativeHost.current && !hostReady && <button type="button" onClick={() => { void nativeHost.current.authenticate(); }}>Validar sessão deste aparelho</button>}
     {selected?.kind === 'stay' && <><div id="cc-stay-timezone-preference"><EventTimeZonePreference value={displayPreference} onChange={saveDisplayPreference} localZone={hotelTimeZone} baseZone={baseTimeZone(getStoredUser()?.base)} instant={zoneReferenceInstant}/></div><StayHotelAlarmPreview eventId={selected.id} hotelApzIso={apzEpoch === null ? '' : new Date(apzEpoch).toISOString()} displayTimeZone={displayZone.zone || null}
       timeZone={hotelTimeZone} choice={alarmChoice} defaultLeadMinutes={defaultLead} defaultWithoutBreakfastMinutes={defaultWithoutBreakfast}
-      breakfastPlan={breakfastPlan} onBreakfastPlan={value => { dirty.current = true; void nativeHost.current?.invalidate(); setBreakfastPlan(value); }} onChoice={choice => { dirty.current = true; void nativeHost.current?.invalidate(); setAlarmChoice(choice); }}
-      nativeTestReady={hostReady} onProgram={async (alarmAt: string, hotelReportAt: string) => {
+      breakfastPlan={breakfastPlan} onBreakfastPlan={value => { dirty.current = true; if (nativeSelection) void nativeHost.current?.invalidate(); setBreakfastPlan(value); }} onChoice={choice => { dirty.current = true; if (nativeSelection) void nativeHost.current?.invalidate(); setAlarmChoice(choice); }}
+      nativeTestReady={hostReady && nativeSelection} onProgram={async (alarmAt: string, hotelReportAt: string) => {
+        if (!nativeSelection) return toast.info('Despertador disponível somente na programação da escala ativa.');
         if (!editorSessionCurrent()) return toast.info('A conta mudou. Reabra este pernoite.');
         const session = editSession.current;
         const result = await alarmController.current.replace({ accountId: stayEditorAccount(), eventId: selected.id,

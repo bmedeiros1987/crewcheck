@@ -71,3 +71,28 @@ export function repairHistoryReadSession(source) {
   ]) source = replaceOne(source, before, after);
   return source;
 }
+
+/** Keep hotel lookup and its editor on the same bounded publication window. */
+export function repairStayWindow(source) {
+  const anchor = '  const rosterEvents = useMemo(() => buildLegs(rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster), [rosterWindow, bundle.roster]);';
+  const memo = anchor + '\n  const stayWindow = useMemo(() => stayRosterWindow(bundle.roster, rosterWindowPrimaryRef.current === bundle.roster ? rosterWindow : bundle.roster, events, rosterEvents), [bundle.roster, rosterWindow, events, rosterEvents]);';
+  source = replaceOne(source, anchor, memo);
+  const importLine = "import { stayRosterWindow, stayIdentityMatches, hotelPlanningEligible } from '@/lib/stayRosterWindow';";
+  if (!source.includes(importLine)) source = importLine + '\n' + source;
+  source = replaceOne(source, '<HotelsView events={events}/>', '<HotelsView events={stayWindow.events} activeEvents={events}/>');
+  source = replaceOne(source, 'function HotelsView({ events }: { events: ZeroLeg[] }) {', 'function HotelsView({ events, activeEvents = events }: { events: ZeroLeg[]; activeEvents?: ZeroLeg[] }) {');
+  const hotelFilter = "  const stayDisplay = orderStayDisplay(events.filter((event) => event.kind === 'stay' || event.hotel),stayNow);";
+  source = replaceOne(source, hotelFilter, "  const stayDisplay = orderStayDisplay(events.filter((event) => hotelPlanningEligible(event, activeEvents)),stayNow);");
+  const legacyOpen = '    const current = event ? savedFor(event) : null;';
+  source = replaceOne(source, legacyOpen, "    if ((selectedEventId && !event) || (event && !stayIdentityMatches(event, activeEvents))) { toast.info('Selecione uma programação da escala ativa.'); return; }\n" + legacyOpen);
+  const legacySave = '    const current = selectedEvent ? savedFor(selectedEvent) : null;';
+  source = replaceOne(source, legacySave, "    if ((selectedEventId && !selectedEvent) || (selectedEvent && (selectedEvent.kind === 'stay' || !stayIdentityMatches(selectedEvent, activeEvents)))) { toast.info('Reabra o pernoite na programação confirmada.'); return; }\n" + legacySave);
+  const staySurface = "  function openStaySurface(event: ZeroLeg, targetView: 'wakeup' | 'concierge') {";
+  source = replaceOne(source, staySurface, staySurface + "\n    if (!stayIdentityMatches(event, activeEvents)) { toast.info('Disponível quando esta programação estiver na escala ativa.'); return; }");
+  const companion = '  async function loadCompanions(event: ZeroLeg) {';
+  source = replaceOne(source, companion, companion + "\n    if (event.canonical?.kind === 'journey-rest') { toast.info('Planejamento privado; não consulta colegas.'); return; }");
+  const rawEditor = '<PresentationStayManagerView events={events}/>';
+  const embeddedEditor = '<PresentationStayManagerView events={events} embedded/>';
+  if (source.includes(rawEditor) && source.includes(embeddedEditor)) throw new Error('HOME destination anchor duplicated: stay editor');
+  return replaceOne(source, source.includes(rawEditor) ? rawEditor : embeddedEditor, '<PresentationStayManagerView events={stayWindow.events} knownStayDates={stayWindow.knownDates} alarmInventory={events} embedded/>');
+}
