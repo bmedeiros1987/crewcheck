@@ -61,6 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
+import { AccountBoundary, useAccountSession } from '@/lib/confirmedAccount';
 import { readHealthPlanSetting, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
@@ -434,9 +435,9 @@ async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyA
       coordinates: { latitude: lat, longitude: lng },
       updatedAt: new Date().toISOString(),
     };
+    // The account changed while the answer was on its way: it is neither saved nor shown.
+    if (!session.isCurrent()) return null;
     storage.set(LAST_ADDRESS_STORAGE_KEY, JSON.stringify(address));
-    // The region of the plan search belongs to the account that asked.
-    if (!session.isCurrent()) return address;
     if (address.state) writeHealthPlanSetting('crewcheck:amil-state', address.state);
     if (address.city) writeHealthPlanSetting('crewcheck:amil-city', address.city);
     return address;
@@ -5425,6 +5426,8 @@ function coordinateDistanceMeters(a: { lat: number; lon: number }, b: { lat: num
 }
 
 function GymsView({ events }: { events: ZeroLeg[] }) {
+  const account = useAccountSession(), searchRequest = useRef(0), locateRequest = useRef(0);
+  const saveAmil = (key: string, value: string) => { if (account.isCurrent()) writeHealthPlanSetting(key, value); };
   const now = Date.now();
   const stays = events.filter((event) => event.kind === 'stay' || event.hotel)
     .sort((a, b) => eventStartDateTime(a).getTime() - eventStartDateTime(b).getTime());
@@ -5480,21 +5483,28 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     storage.set('crewcheck:gym-provider-plan', value);
   }
   async function requestCurrentLocation() {
+    const request = ++locateRequest.current, latest = () => request === locateRequest.current && account.isCurrent();
+    if (!latest()) return;
     try {
       const position = await getCurrentGeoPosition();
+      if (!latest()) return;
       const next = { lat: position.lat, lon: position.lng };
       setCoordinates(next);
       setLocationMode('current');
       storage.set('crewcheck:places-location', '');
       const address = await reverseGeocodePosition(position.lat, position.lng);
+      if (!latest()) return;
       if (address?.state) setAmilState(address.state);
       if (address?.city) setAmilCity(address.city);
       toast.success(address ? `Busca ajustada para ${address.shortAddress}.` : 'Busca ajustada à sua localização atual.');
     } catch (error) {
+      if (!latest()) return;
       toast.error(error instanceof Error ? error.message : 'Autorize a localização para procurar serviços próximos.');
     }
   }
   async function search() {
+    const request = ++searchRequest.current, latest = () => request === searchRequest.current && account.isCurrent();
+    if (!latest()) return;
     if (!location || (locationMode === 'current' && !coordinates)) return;
     setLoading(true);
     try {
@@ -5506,11 +5516,13 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
         : '';
       const customQuery = [searchTerm.trim(), gymQuery].filter(Boolean).join(' ');
       const found = await fetchNearbyPlaces(location, category, customQuery);
+      if (!latest()) return;
       setPlaces(found);
       setSelected((current) => current && found.some((place) => place.name === current.name) ? current : found[0] || null);
-      if (category === 'gym') listGymCrowding().then((payload) => setCrowding(payload.gyms || [])).catch(() => undefined);
+      if (category === 'gym') listGymCrowding().then((payload) => { if (latest()) setCrowding(payload.gyms || []); }).catch(() => undefined);
       if (category === 'hospital') {
         const amil = await fetchAmilProviders({ location, coordinates, planCode: amilPlan, state: amilState, city: amilCity, query: amilQuery, care: amilCare });
+        if (!latest()) return;
         setAmilProviders(amil.providers);
         setAmilMessage(amil.message || '');
         setAmilTotal(Number(amil.total || amil.providers.length));
@@ -5521,9 +5533,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
       }
       if (!found.length) toast.message(`A busca interna de ${categoryMeta.plural.toLocaleLowerCase()} não retornou opções agora.`);
     } catch (error) {
+      if (!latest()) return;
       toast.error(error instanceof Error ? error.message : 'A busca não respondeu agora. Tente novamente quando quiser.');
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
   }
 
@@ -5564,6 +5577,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   useEffect(() => {
     if (!autoCheckIn || category !== 'gym' || !navigator.geolocation) return;
     const watch = navigator.geolocation.watchPosition((position) => {
+      if (!account.isCurrent()) return;
       const next = { lat: position.coords.latitude, lon: position.coords.longitude };
       setCoordinates(next);
       storage.set('crewcheck_last_geo', next.lat + ',' + next.lon);
@@ -5585,6 +5599,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     storage.set(cooldownKey, String(Date.now()));
     gymCheckIn({ gymName: nearby.place.name, chainName: chain, location: coordinateLabel, sharePresence: true, durationMinutes: 90 })
       .then((payload) => {
+        if (!account.isCurrent()) return;
         setCrowding(payload.gyms || []);
         toast.success(payload.localOnly ? 'Presença salva localmente. Ela só será compartilhada após sincronizar.' : 'Autocheck-in realizado por até 90 minutos.');
       })
@@ -5602,7 +5617,9 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   async function checkIn(place: NearbyPlace) {
     const chain = partnerChains.find((item) => place.name.toLocaleLowerCase().includes(item.toLocaleLowerCase())) || '';
     const sharePresence = confirm('Compartilhar temporariamente com colegas que você está nesta academia?');
+    if (!account.isCurrent()) return;
     const payload = await gymCheckIn({ gymName: place.name, chainName: chain, location, sharePresence, durationMinutes: 90 });
+    if (!account.isCurrent()) return;
     setCrowding(payload.gyms || []);
     if (payload.localOnly) {
       toast.success('Check-in salvo neste dispositivo; a presença ainda não foi compartilhada.');
@@ -5630,10 +5647,10 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const amilResultsSection = category === 'hospital' ? <section className="cc-amil-results cc-amil-network-v1394">
     <header><div><Hospital/><span><small>Amil dentro do CrewCheck · S450 / S750</small><h2>Atendimento coberto pelo plano</h2></span></div><strong>{amilTotal ? `${amilProviders.length} de ${amilTotal}` : 'Escolha a região'}</strong></header>
     <div className="cc-amil-filter-grid">
-      <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; setAmilPlan(value); writeHealthPlanSetting('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
-      <label><span>Tipo de atendimento</span><select value={amilCare} onChange={(event) => { setAmilCare(event.target.value); writeHealthPlanSetting('crewcheck:amil-care', event.target.value); }}><option value="adult_emergency">Pronto atendimento adulto</option><option value="adult_hospital">Hospital adulto</option><option value="clinic">Clínicas e diagnóstico</option><option value="obstetric">Obstetrícia</option><option value="pediatric">Pediatria</option><option value="all">Toda a rede coberta</option></select></label>
-      <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); writeHealthPlanSetting('crewcheck:amil-state', event.target.value); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
-      <label><span>Cidade</span><input value={amilCity} onChange={(event) => setAmilCity(event.target.value)} onBlur={() => writeHealthPlanSetting('crewcheck:amil-city', amilCity)} placeholder="Ex.: Brasília"/></label>
+      <label><span>Plano</span><select value={amilPlan} onChange={(event) => { const value = event.target.value as 'S450' | 'S750'; setAmilPlan(value); saveAmil('crewcheck:amil-plan', value); }}><option value="S450">Amil S450</option><option value="S750">Amil S750</option></select></label>
+      <label><span>Tipo de atendimento</span><select value={amilCare} onChange={(event) => { setAmilCare(event.target.value); saveAmil('crewcheck:amil-care', event.target.value); }}><option value="adult_emergency">Pronto atendimento adulto</option><option value="adult_hospital">Hospital adulto</option><option value="clinic">Clínicas e diagnóstico</option><option value="obstetric">Obstetrícia</option><option value="pediatric">Pediatria</option><option value="all">Toda a rede coberta</option></select></label>
+      <label><span>UF</span><select value={amilState} onChange={(event) => { setAmilState(event.target.value); saveAmil('crewcheck:amil-state', event.target.value); }}><option value="">Selecione</option>{BRAZIL_STATE_CODES.map((state) => <option value={state} key={state}>{state}</option>)}</select></label>
+      <label><span>Cidade</span><input value={amilCity} onChange={(event) => setAmilCity(event.target.value)} onBlur={() => saveAmil('crewcheck:amil-city', amilCity)} placeholder="Ex.: Brasília"/></label>
       <label className="cc-amil-query"><span>Nome do hospital ou clínica</span><input value={amilQuery} onChange={(event) => setAmilQuery(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && search()} placeholder="Opcional"/></label>
       <button className="primary" onClick={search} disabled={loading}><Search/> {loading ? 'Consultando…' : 'Pesquisar cobertura'}</button>
     </div>
@@ -6597,7 +6614,7 @@ export default function Home() {
     {view === 'routine' && <RoutineView bundle={bundle}/>}
     {view === 'wakeup' && <StayAwareWakeupView event={event} events={events} roster={bundle.roster}/>}
     {view === 'hotels' && <HotelsView events={events}/>}
-    {view === 'gyms' && <GymsView events={events}/>}
+    {view === 'gyms' && <AccountBoundary><GymsView events={events}/></AccountBoundary>}
     {view === 'presentation' && <PresentationManagerView events={events}/>}
     {view === 'map' && <MonthlyMapView events={events} actions={actions}/>}
     {view === 'recap' && <YearRecapView roster={bundle.roster} setView={setView}/>}

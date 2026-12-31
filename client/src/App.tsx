@@ -25,6 +25,7 @@ import SystemStatusPage from "./pages/SystemStatusPage";
 import TelegramConnectPage from "./pages/TelegramConnectPage";
 import GuardianPublicPage from './pages/GuardianPublicPage';
 import VoyagePublicPage from './pages/VoyagePublicPage';
+import { rememberConfirmedAccount } from "./lib/confirmedAccount";
 import { captureAuthSession, getMe, getStoredUser, isAuthenticated } from "./lib/authClient";
 import { applyDocumentLanguage, installGlobalStaticTranslations } from "./lib/i18n";
 import { installPwaUpdateCoordinator } from "./lib/pwaUpdateCoordinator";
@@ -124,6 +125,7 @@ function Protected({ children }: { children: ReactNode }) {
         expired = true;
       } }).then(() => {
         if (!isCurrent()) return;
+        rememberConfirmedAccount();
         setStartupStage("profile");
         return enablePartnerDemoRoster(isCurrent, session.owner);
       }).catch(() => {

@@ -1,8 +1,9 @@
-import { getStoredUser, getToken } from './authClient';
+import { confirmedAccountId } from './confirmedAccount';
 
 /*
  * Health plan search choices (plan, type of care, region) kept on the device, one set per account.
- * The owner is the account id: an e-mail can be reused by another person. Without an id nothing is kept.
+ * The owner is the account id the server confirmed for the token in use: the stored user alone proves nothing,
+ * and an e-mail can be reused by another person. Without that proof nothing is read or kept.
  */
 const FIELD_PREFIX = 'crewcheck:amil-';
 const ACCOUNT_PREFIX = 'crewcheck:amil:v2:';
@@ -12,7 +13,7 @@ const UNOWNED_KEYS = ['crewcheck:amil-plan', 'crewcheck:amil-care', 'crewcheck:a
 try { for (const key of UNOWNED_KEYS) localStorage.removeItem(key); } catch {}
 
 function accountKey(key: string): string | null {
-  const owner = getToken() ? String(getStoredUser()?.id || '').trim().toLowerCase() : '';
+  const owner = confirmedAccountId();
   return owner ? `${ACCOUNT_PREFIX}${encodeURIComponent(owner)}:${key.slice(FIELD_PREFIX.length)}` : null;
 }
 

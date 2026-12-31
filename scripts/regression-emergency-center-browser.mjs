@@ -11,7 +11,10 @@ const { chromium } = require('playwright');
 const bundled = await build({
   stdin: { contents: `import React from 'react'; import { createRoot } from 'react-dom/client';
     import View from './client/src/components/v1391/EmergencyCenterView';
-    let root; window.remount = () => { root?.unmount(); root = createRoot(document.getElementById('root')); root.render(<View/>); }; window.remount();`,
+    import { getMe } from './client/src/lib/authClient'; import { rememberConfirmedAccount } from './client/src/lib/confirmedAccount';
+    let root; window.remount = () => { root?.unmount(); root = createRoot(document.getElementById('root')); root.render(<View/>); };
+    // The app does it before opening any screen: the server says whose token this is.
+    window.confirmAccount = () => getMe().then(rememberConfirmedAccount).catch(() => {}); window.remount();`,
     resolveDir: process.cwd(), loader: 'tsx' },
   bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
   plugins: [{ name: 'fixture-chrome', setup(builder) {
@@ -53,6 +56,7 @@ try {
     const cookie = request.headers().cookie?.match(/crewcheck_auth_token=([^;]+)/)?.[1];
     const token = bearer || cookie; // Match requestToken: Bearer takes precedence.
     const ok = payload => route.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
+    if (url.pathname === '/api/auth/me') return ok({ ok: true, authenticated: true, user: { id: token, email: `${token.toLowerCase()}@fixture.invalid` }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3_600_000 } });
     for (const gate of [delayedClose, delayedB]) {
       if (gate && !gate.used && gate.token === token && gate.path === url.pathname && gate.method === request.method()) {
         gate.used = true; gate.started(); await new Promise(resolve => { gate.resume = resolve; });
@@ -141,6 +145,8 @@ try {
   const allergies = page.getByRole('textbox', { name: 'Alergias', exact: true });
   const save = () => page.getByRole('button', { name: 'Salvar proteção e preferências', exact: true });
   await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic A');
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('amil'))), [], 'nothing is kept for an account the server has not confirmed');
+  await page.evaluate(() => window.confirmAccount());
   await save().click();
   await page.waitForFunction(() => window.toasts?.some(t => t.text === 'Preferências e perfil médico protegidos.'));
   await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-will-change')));
@@ -324,6 +330,7 @@ try {
     holdWrite = phase; const pendingSave = new Promise(resolve => { writeStarted = resolve; });
     await save().click(); await pendingSave;
     await switchAccount('B'); await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic B');
+    await page.evaluate(() => window.confirmAccount()); // B is proven, so only the ended session of A keeps the answer out
     await handled('A POST ' + phase, releaseWrite);
     assert.equal(await allergies.inputValue(), 'Synthetic B'); assert.deepEqual(medical.B, unchangedB);
     assert.equal(writes.length - before, phase === 'profile' ? 1 : 2);
