@@ -226,17 +226,21 @@ function revealRosterDay(target: HTMLElement) {
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
-  // A deferred day just above the destination may grow on first paint,
-  // especially with large fonts. Re-align once after layout, unless the
-  // reader has moved on. Do not observe scroll or lay out the whole month.
-  const align = () => target.scrollIntoView({ behavior: 'instant', block: 'start' });
-  align();
+  // The day immediately above the destination can grow on first paint.
+  // Measure that one neighbour before scrolling. All other days stay lazy.
+  const previous = target.previousElementSibling;
+  const deferred = previous instanceof HTMLElement && previous.matches('.cc-roster-day-v1397')
+    && getComputedStyle(previous).contentVisibility === 'auto' ? previous : null;
+  if (deferred) deferred.setAttribute('data-roster-measure', '');
+  target.scrollIntoView({ behavior: 'instant', block: 'start' });
   const initialY = window.scrollY;
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    deferred?.removeAttribute('data-roster-measure');
     if (!target.isConnected || Math.abs(window.scrollY - initialY) > 1 || document.querySelector('dialog[open]')) return;
     const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
     const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-    if (Math.abs(target.getBoundingClientRect().top - margin - padding) > 1) align();
+    const delta = target.getBoundingClientRect().top - margin - padding;
+    if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
   }));
 }
 

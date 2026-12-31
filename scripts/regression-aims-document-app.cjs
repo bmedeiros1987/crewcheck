@@ -147,9 +147,10 @@ async function checkRosterScroll(browser, origin, errors) {
           await page.locator('.cc-roster-period-today').click();
           await page.waitForFunction(iso => {
             const day = document.querySelector('.cc-roster-days-v1397 [data-roster-iso="'+iso+'"]');
-            const bar = document.querySelector('.cc-roster-shortcuts').getBoundingClientRect();
-            const nav = document.querySelector('body > nav.cz-bottom-nav').getBoundingClientRect();
-            return day && day.getBoundingClientRect().top>=bar.bottom-1 && day.getBoundingClientRect().top<nav.top-20;
+            if (!day || document.querySelector('[data-roster-measure]')) return false;
+            const offset = parseFloat(getComputedStyle(day).scrollMarginTop)
+              + (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);
+            return Math.abs(day.getBoundingClientRect().top-offset)<=1;
           },todayIso,{timeout:3500}).catch(async error => {
             console.error('Today destination',label,mode,todayIso,await destination.boundingBox(),await read(),
               await page.evaluate(() => [new Date().toISOString(),getComputedStyle(document.documentElement).scrollPaddingTop]));
