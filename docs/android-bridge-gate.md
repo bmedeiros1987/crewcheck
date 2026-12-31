@@ -32,6 +32,9 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
 - Respostas do app (compra, localização, saúde, escala importada) que chegam depois que a página mudou não são
   entregues a outro endereço: a própria página confere a origem no instante em que o código roda.
 
+- O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
+  colado no código da página oficial.
+
 ## O que ela não promete
 
 - **Não isola quadros da mesma origem.** Um quadro de `https://crewcheck.online` dentro da página oficial é o mesmo
@@ -55,10 +58,12 @@ devolvem booleano, texto ou nada, e nenhum nome se repete no mesmo objeto (sem s
 | `null` em texto; `null` ou texto em booleano | `null`; `false` | igual |
 | inteiro pequeno ou booleano em texto | vira texto | igual |
 | quantidade errada de argumentos, falha no Android | erro na página | igual |
-| `undefined` em texto | depende da plataforma | `null` |
-| número grande em texto | depende da plataforma | todos os dígitos |
+| texto nulo devolvido pelo Android | `undefined` | igual |
+| `undefined` em texto | texto `undefined` | `null` |
+| objeto em texto | texto `undefined` | o próprio JSON |
+| número grande em texto | `1.7e+12` | todos os dígitos |
 
-As duas últimas linhas são diferenças aceitas: o horário dos avisos já vai como texto, e nos métodos de compra `null`
+As três últimas linhas são diferenças aceitas: o horário dos avisos já vai como texto, e nos métodos de compra `null`
 é tratado como conta ausente.
 
 ## Provas
@@ -73,6 +78,13 @@ sem rede:
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
 O emulador não comprova o app físico. Compra, portal e Health Connect reais não são testados.
+
+## Achados fora desta mudança
+
+- A ponte de saúde (`CrewCheckHealthBridge.kt`) lê o endereço da tela a partir da linha de execução da ponte, e o
+  Android recusa isso com um erro. O teste reproduz a recusa com e sem a proteção. Pelo código, os pedidos de saúde
+  vindos do site falham já hoje; falta confirmar em aparelho.
+- O app não confere a assinatura de quem fornece o resumo do Life.
 
 ## Teste físico pendente
 

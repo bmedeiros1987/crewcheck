@@ -48,7 +48,7 @@ public final class CrewCheckBridgeGate {
         Object result;
         try{result=entry.method.invoke(entry.target,values);}
         catch(InvocationTargetException failure){throw new IllegalStateException("bridge method failed",failure.getCause());}
-        return entry.method.getReturnType()==void.class?"":new JSONArray().put(result==null?JSONObject.NULL:result).toString();
+        return result==null?"":new JSONArray().put(result).toString(); // The platform also turns a null result into undefined.
     }
     private static Object convert(Object value,Class<?> type){
         if(type==String.class)return value==null?null:String.valueOf(value);
