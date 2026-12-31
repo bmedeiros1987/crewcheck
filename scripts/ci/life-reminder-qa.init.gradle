@@ -9,5 +9,11 @@ gradle.beforeProject { project ->
         android.buildTypes.getByName('debug').applicationIdSuffix = id.substring('com.crewcheck.app'.length())
         android.sourceSets.getByName('debug').manifest.srcFile(new File(fixture, 'AndroidManifest.xml'))
         android.sourceSets.getByName('debug').java.srcDir(new File(fixture, 'java'))
+        if (System.getenv('LIFE_QA_EMULATOR') != 'true') return
+        // The WebView needs INTERNET to load even pages served in process.
+        android.sourceSets.getByName('debug').manifest.srcFile(new File(System.getenv('LIFE_QA_EMULATOR_MANIFEST')))
+        android.sourceSets.getByName('androidTest').java.srcDir(new File(fixture, 'androidTest'))
+        android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+        ['androidx.test:runner:1.6.2', 'androidx.test.ext:junit:1.2.1'].each { project.dependencies.add('androidTestImplementation', it) }
     }
 }
