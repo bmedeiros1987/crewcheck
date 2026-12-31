@@ -54,6 +54,7 @@ public class SharedPdfDeliveryEmulatorTest {
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().startsWith("com.crewcheck.app.bridgeqa"));
         activity=(BridgeQaActivity)InstrumentationRegistry.getInstrumentation().startActivitySync(
             new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(),BridgeQaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        activity.getSharedPreferences("shared_pdf_settled",0).edit().clear().commit();
         start(600_000,600_000);
     }
     @After public void close(){main(()->{delivery.abandon();web.destroy();activity.finish();});}
@@ -231,7 +232,15 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("[]",remaining(SharedPdfDelivery.LOST));said.clear();
         assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("[]",remaining());
         main(()->offer("queda.pdf",file(10)));waitForTaken(2);assertEquals("true",js("confirmLast()"));settle();said.clear();
-        assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("answered: nothing to say","[]",remaining());
+        main(()->{delivery.reopen(new Intent(Intent.ACTION_MAIN),null);});assertEquals("answered: nothing to say","[]",remaining());
+        // From the icon, for a shared file and for one picked in the app; shared again, it is not lost.
+        for(boolean picked:new boolean[]{false,true}){
+            main(()->{if(picked)delivery.offer("escolhida.pdf",file(20),null);else offer("queda.pdf",file(10));delivery.pause();});said.clear();
+            main(()->delivery.reopen(new Intent(Intent.ACTION_MAIN),null));assertEquals("[]",remaining(SharedPdfDelivery.LOST));said.clear();
+        }
+        main(()->{offer("queda.pdf",file(10));delivery.pause();});said.clear();
+        assertEquals(Intent.ACTION_SEND,reopen(null,"queda.pdf",0));assertEquals("[]",remaining());
+        assertEquals(Intent.ACTION_MAIN,reopen(null,"queda.pdf",Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));assertEquals("said or read already","[]",remaining());
     }
     /** Answered after Android asked what to keep, and then the whole app was closed: only the phone remembers. */
     @Test public void anAnswerSurvivesTheEndOfTheApp() throws Exception {

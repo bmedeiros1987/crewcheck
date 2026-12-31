@@ -105,8 +105,8 @@ final class SharedPdfDelivery {
                 restoredOwner=owners==null||owners.size()!=files.size()?"":owners.get(files.indexOf(waited));
             }else lost=true;
         }
-        // The app fell over while the file waited, and nothing was saved: only the phone remembers.
-        if(!again){lost|=wasOpen(file)&&saved==null;opened.setAction(Intent.ACTION_MAIN);}
+        if(saved==null)lost=fellOver(again?file:"");else unmark(files);
+        if(!again)opened.setAction(Intent.ACTION_MAIN);
         if(lost)listener.problem(LOST);
     }
     /** What an intent shares, the same after Android stores and restores it; empty for nothing or a picked file. */
@@ -340,16 +340,26 @@ final class SharedPdfDelivery {
         SharedPreferences.Editor edit=kept.edit();long now=System.currentTimeMillis();
         for(java.util.Map.Entry<String,?> old:kept.getAll().entrySet())if(!recent(old.getValue(),now))edit.remove(old.getKey());
         if(over)edit.putLong(hash(key),now);else edit.remove(hash(key));
-        String file=file(share.source);
-        if(!file.isEmpty()){if(over)edit.remove(OPEN+hash(file));else edit.putLong(OPEN+hash(file),now);}
+        if(over)edit.remove(mark(key));else edit.putLong(mark(key),now);
         edit.apply();
     }
-    /** Once: the notice is given and the mark is gone. */
-    private boolean wasOpen(String file){
-        SharedPreferences kept=kept();String mark=OPEN+hash(file);
-        if(kept==null||!recent(kept.getAll().get(mark),System.currentTimeMillis()))return false;
-        kept.edit().remove(mark).apply();return true;
+    /** The app fell over while files waited, and nothing was saved: only the phone remembers. Once, and not about the file
+     * that is being read again now, nor while another screen may still hold them. */
+    private boolean fellOver(String file){
+        SharedPreferences kept=kept();if(kept==null||!SCREENS.isEmpty())return false;
+        boolean lost=false;SharedPreferences.Editor edit=kept.edit();
+        for(java.util.Map.Entry<String,?> mark:kept.getAll().entrySet())if(mark.getKey().startsWith(OPEN)){
+            lost|=recent(mark.getValue(),System.currentTimeMillis())&&(file.isEmpty()||!mark.getKey().startsWith(OPEN+hash(file)));
+            edit.remove(mark.getKey());
+        }
+        edit.apply();return lost;
     }
+    /** This screen speaks for what it saved. */
+    private void unmark(List<String> files){
+        SharedPreferences kept=kept();if(kept==null)return;
+        SharedPreferences.Editor edit=kept.edit();for(String waited:files)edit.remove(mark(waited));edit.apply();
+    }
+    private static String mark(String key){return OPEN+hash(key.substring(0,key.lastIndexOf('#')))+hash(key);}
     private boolean settled(String key){
         SharedPreferences kept=kept();
         return SETTLED.contains(key)||kept!=null&&recent(kept.getAll().get(hash(key)),System.currentTimeMillis());
