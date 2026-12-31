@@ -27,7 +27,7 @@ await context.addInitScript(() => {
   localStorage.setItem('crewcheck_auth_user', JSON.stringify({id:'qa-positioning-composition',role:'user',name:'Conta fictícia QA'}));
   localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
   localStorage.setItem('crewcheck_manual_route_origin', '-23.43,-46.47');
-  localStorage.setItem('crewcheck_manual_route_account', 'qa-positioning-composition');
+  localStorage.setItem('crewcheck_manual_route_account', 'demo');
   sessionStorage.setItem('crewcheck_demo_active', '1');
   if (!sessionStorage.getItem('crewcheck_initial_view')) sessionStorage.setItem('crewcheck_initial_view', 'departure');
 });

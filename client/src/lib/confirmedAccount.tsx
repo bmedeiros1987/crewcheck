@@ -28,28 +28,65 @@ export function confirmedAccountId(): string | null {
 /*
  * Owner written in the records one device keeps for one person (address, position, hotel, places, car).
  * Proven account: its id. No token (demonstration, also after an expired session): 'demo', whatever user is stored.
- * Token not proven yet: a label of this page and this token, which nobody else can read.
+ * Token never proven: a label derived from that very token, so another session cannot read what it saved.
+ *
+ * LINK is one single write that says which token the server proved to be which account. It lets that same session
+ * open its own records without a network, and is worth nothing for any other token or stored user.
  */
-let unproven: { token: string; label: string } | null = null;
+const LINK = 'crewcheck_confirmed_session_v1';
+export const UNPROVEN = 'session:';
+/** One-way mark of a token: enough to tell sessions apart, useless to sign in. */
+function sessionLabel(token: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < token.length; i++) { const code = token.charCodeAt(i); a = Math.imul(a ^ code, 2654435761); b = Math.imul(b ^ code, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return UNPROVEN + (b >>> 0).toString(36) + '-' + (a >>> 0).toString(36);
+}
+
+/** What this very token saved before being proven passes to its account. */
+function adoptRecords(label: string, id: string): void {
+  const quoted = JSON.stringify(label), own = JSON.stringify(id);
+  for (const key of [...Array(localStorage.length)].map((_, index) => localStorage.key(index) || '').filter(name => name.startsWith('crewcheck'))) {
+    const value = localStorage.getItem(key) || '';
+    if (!key.includes(quoted) && !value.includes(quoted) && value !== label) continue;
+    // A full device keeps the label, which this session still reads.
+    try {
+      localStorage.setItem(key.replace(quoted, own), value === label ? id : value.replace(quoted, own));
+      if (key.includes(quoted)) localStorage.removeItem(key);
+    } catch {}
+  }
+}
+
+/** Id proven for the token in use, now or earlier on this device. Only for records of the device. */
+function provenId(): string | null {
+  const now = confirmedAccountId(), token = getToken(), stored = String(getStoredUser()?.id || '').trim();
+  if (!token) return null;
+  const label = sessionLabel(token);
+  try {
+    const saved = JSON.parse(localStorage.getItem(LINK) || 'null'), linked = saved?.session === label && String(saved.accountId).toLowerCase() === stored.toLowerCase();
+    if (now && !linked) { adoptRecords(label, stored); localStorage.setItem(LINK, JSON.stringify({ session: label, accountId: stored })); }
+    if (!now && !linked) return null;
+  } catch { if (!now) return null; }
+  return stored || null;
+}
+
 export function recordOwner(): string {
-  if (confirmedAccountId()) return String(getStoredUser()?.id).trim();
   const token = getToken();
-  if (!token) return 'demo';
-  if (unproven?.token !== token) unproven = { token, label: `session:${Date.now().toString(36)}${Math.random().toString(36).slice(2)}` };
-  return unproven.label;
+  return provenId() || (token ? sessionLabel(token) : 'demo');
 }
 
 /** Whether a kept record is of whoever is using the app now, counting what this same session saved before being proven. */
 export function ownsRecord(owner: unknown): boolean {
   const name = String(owner ?? '').trim().toLowerCase();
-  return Boolean(name) && (name === recordOwner().toLowerCase() || (unproven !== null && unproven.token === getToken() && name === unproven.label));
+  return Boolean(name) && (name === recordOwner().toLowerCase() || name === unprovenOwner());
 }
 
-/** The label used by this session before being proven, if any: what it saved meanwhile can then move to the account. */
-export function unprovenOwner(): string | null { return unproven && unproven.token === getToken() ? unproven.label : null; }
+/** The label of the token in use: what it saved before being proven. */
+export function unprovenOwner(): string | null { const token = getToken(); return token ? sessionLabel(token) : null; }
 
-/** False while the server has not said whose token this is: a record of someone else may be of this person, so it is not shown nor erased. */
-export function ownerSettled(): boolean { return !getToken() || confirmedAccountId() !== null; }
+/** False while nobody proved whose token this is: a record of someone else may be of this person, so it is not shown nor erased. */
+export function ownerSettled(): boolean { return !getToken() || provenId() !== null; }
 
 let asking: { token: string; answer: Promise<unknown> } | null = null;
 /** True when the account of the token in use is proven, asking the server if it is not known yet. */

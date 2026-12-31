@@ -21,7 +21,7 @@ globalThis.fetch = async (url, init) => { assert.equal(url, '/api/auth/me'); con
 // The value of older versions names nobody: erased when the app opens, never shown.
 const fields = ['plan', 'care', 'state', 'city'];
 for (const field of fields) localStorage.setItem('crewcheck:amil-' + field, 'old ' + field);
-const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export * from './client/src/lib/authClient'; export { rememberConfirmedAccount, confirmedAccountId } from './client/src/lib/confirmedAccount'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
+const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export * from './client/src/lib/authClient'; export { rememberConfirmedAccount, confirmedAccountId, recordOwner, ownsRecord, ownerSettled } from './client/src/lib/confirmedAccount'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
   bundle: true, write: false, format: 'esm', platform: 'browser' });
 const plan = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const storeToken = token => localStorage.setItem('crewcheck_auth_token', token), storeUser = (id, email) => localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id, email }));
@@ -93,6 +93,24 @@ localStorage.setItem('crewcheck:manual-places:v2:a%3A1', '[]'); localStorage.set
 plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.deepEqual(['crewcheck:manual-places:v2:a%3A1', 'crewcheck:manual-places:v2:b', 'crewcheck_my_car_parking_position_v1', 'crewcheck_platform_gym_checkins_local_v2'].map(key => localStorage.getItem(key) !== null), [false, true, false, true]);
 const typed = owner => { localStorage.setItem('crewcheck_manual_route_origin', 'Fictional street 1'); localStorage.setItem('crewcheck_manual_route_account', owner); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); return localStorage.getItem('crewcheck_manual_route_origin'); };
 assert.equal(typed('B'), 'Fictional street 1'); assert.equal(typed(''), 'Fictional street 1'); assert.equal(typed('A:1'), null);
+
+// Without a network, what a session saves carries a label of its very token. The same token still reads it after a restart, and it joins the account once proven.
+const restart = async () => import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text + '\n//' + Math.random()).toString('base64'));
+accounts.set('token-R', { id: 'R:1', email: 'r@fixture.invalid' }); storeToken('token-R'); storeUser('R:1', 'r@fixture.invalid'); online = false;
+let app = await restart(); const label = app.recordOwner(); assert.match(label, /^session:[a-z0-9-]+$/); assert.ok(!label.includes('token-R')); assert.equal(app.ownerSettled(), false);
+place(label); localStorage.setItem('crewcheck_manual_route_account', label); const search = `crewcheck_positioning_search:["${label}","leg"]`; localStorage.setItem(search, '1'); const foreign = JSON.stringify({ accountId: 'B' }); localStorage.setItem('crewcheck_departure_area', foreign);
+app = await restart(); assert.equal(app.recordOwner(), label, 'the same token after a restart'); assert.equal(app.ownsRecord(label), true); assert.equal(app.ownsRecord('R:1'), false, 'not proven yet');
+storeToken('token-S'); assert.equal(app.ownsRecord(label), false, 'another token'); storeToken(''); assert.equal(app.recordOwner(), 'demo'); assert.equal(app.ownsRecord(label), false, 'the demonstration'); storeToken('token-R');
+online = true; await app.getMe(); app.rememberConfirmedAccount(); assert.equal(app.recordOwner(), 'R:1');
+const ownerOf = key => JSON.parse(localStorage.getItem(key)).accountId; assert.equal(ownerOf('crewcheck_last_address'), 'R:1'); assert.equal(ownerOf('crewcheck_last_geo_meta'), 'R:1'); assert.equal(localStorage.getItem('crewcheck_manual_route_account'), 'R:1');
+assert.equal(localStorage.getItem(search), null); assert.equal(localStorage.getItem('crewcheck_positioning_search:["R:1","leg"]'), '1'); assert.equal(localStorage.getItem('crewcheck_departure_area'), foreign, 'records of others are not touched');
+// Proven once, the same token opens its own records offline; any other pair of token and user does not.
+online = false; app = await restart(); assert.equal(app.recordOwner(), 'R:1'); assert.equal(app.ownerSettled(), true); assert.equal(app.confirmedAccountId(), null, 'the health plan still asks for the server');
+storeUser('B', 'b@fixture.invalid'); assert.equal(app.ownsRecord('R:1'), false); assert.equal(app.ownsRecord('B'), false, 'token of R, user of B'); assert.equal(app.ownerSettled(), false);
+storeToken('token-B'); assert.equal(app.ownsRecord('B'), false, 'token of B never proven'); storeUser('R:1', 'r@fixture.invalid'); assert.equal(app.ownsRecord('R:1'), false, 'token of B, user of R');
+storeToken(''); assert.equal(app.recordOwner(), 'demo'); storeToken('token-R'); assert.equal(app.recordOwner(), 'R:1'); online = true;
+localStorage.setItem(`crewcheck_positioning_flight:["${label}","leg"]`, '1'); localStorage.setItem('crewcheck:manual-places:v2:' + encodeURIComponent(label), '[]'); app.eraseDeletedAccountRecords('R:1', 'r@fixture.invalid', localStorage);
+assert.equal([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter(key => /session/.test(key) || /positioning/.test(key)).length, 0, 'the link and what was never proven leave with the account');
 
 // Every reader and writer in the app goes through the account storage.
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))

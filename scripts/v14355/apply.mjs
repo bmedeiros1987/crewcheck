@@ -159,6 +159,16 @@ export function patchNearbyPlacesHomeV14355(source) {
     'estado inicial da origem da busca',
   );
   next = replaceRequired(next, currentLocationRequestBefore, currentLocationRequestAfter, 'seleção persistente da localização atual');
+  next = replaceRequired(
+    next,
+    `    setManualPlaces(loadManualPlaces());
+  }), []);`,
+    `    setManualPlaces(loadManualPlaces());
+    setLocationMode(loadNearbyPlacesOrigin(storage).mode);
+    setCoordinates(current => { const saved = current ? null : loadFreshNearbyCurrentGeo(storage); return saved ? { lat: saved.lat, lon: saved.lng } : current; });
+  }), []);`,
+    'origem salva quando a conta é confirmada depois da abertura',
+  );
   next = insertAfterRequired(
     next,
     `  function choosePlan(value: string) {

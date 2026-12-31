@@ -666,22 +666,19 @@ function parseManualPlaces(value: string | null): NearbyPlace[] {
     return [];
   }
 }
-// Until the server says whose session it is, the list lives only in this tab; then it joins the account's own.
+// Until the server says whose session it is, the list is of that very token; then it joins the account's own.
 function loadManualPlaces(): NearbyPlace[] {
-  const waiting = unprovenOwner(), held = waiting ? parseManualPlaces(sessionStorage.getItem(manualPlacesKey(waiting))) : [];
+  const waiting = unprovenOwner(), held = waiting ? parseManualPlaces(storage.get(manualPlacesKey(waiting), '[]')) : [];
   if (!ownerSettled()) return held;
   const saved = parseManualPlaces(storage.get(manualPlacesKey(), '[]'));
   if (!waiting || !held.length) return saved;
   const all = [...held, ...saved];
-  saveManualPlaces(all);
-  sessionStorage.removeItem(manualPlacesKey(waiting));
+  if (saveManualPlaces(all)) try { localStorage.removeItem(manualPlacesKey(waiting)); } catch {}
   return all;
 }
 
-function saveManualPlaces(places: NearbyPlace[]) {
-  const value = JSON.stringify(places.slice(0, 120));
-  if (ownerSettled()) storage.set(manualPlacesKey(), value);
-  else try { sessionStorage.setItem(manualPlacesKey(), value); } catch {}
+function saveManualPlaces(places: NearbyPlace[]): boolean {
+  return storage.set(manualPlacesKey(), JSON.stringify(places.slice(0, 120)));
 }
 
 function todayRosterKey(now = new Date()) {
@@ -3244,6 +3241,7 @@ function YearRecapView({ roster, setView }: { roster: CrewRoster; setView: (view
 function CarView({ event }: { event: ZeroLeg }) {
   const [parking, setParking] = useState<ParkingPosition | null>(() => loadCarParkingPosition());
   const [busy, setBusy] = useState(false);
+  const marked = useRef(false);
   const [routeOrigin, setRouteOrigin] = useState(() => storage.get('crewcheck_last_geo', ''));
   const [details, setDetails] = useState(() => ({
     level: loadCarParkingPosition()?.level || '',
@@ -3254,8 +3252,9 @@ function CarView({ event }: { event: ZeroLeg }) {
 
   useEffect(() => {
     const session = captureAuthSession();
-    getParkingPosition().then((payload: any) => {
-      if (!session.isCurrent()) return;
+    let open = true;
+    const restore = () => getParkingPosition().then((payload: any) => {
+      if (!open || marked.current || !session.isCurrent()) return;
       const cloud = payload?.position;
       if (!cloud || !Number.isFinite(Number(cloud.lat)) || !Number.isFinite(Number(cloud.lng))) return;
       const restored: ParkingPosition = { ...cloud, lat: Number(cloud.lat), lng: Number(cloud.lng), savedAt: cloud.savedAt || new Date().toISOString(), localOnly: Boolean(payload.localOnly) };
@@ -3263,10 +3262,15 @@ function CarView({ event }: { event: ZeroLeg }) {
       setParking(restored);
       setDetails({ level: restored.level || '', spot: restored.spot || '', reference: restored.reference || restored.label || '', notes: restored.notes || '' });
     }).catch(() => undefined);
+    void restore();
+    // Opened before the server said whose session it is: the account's own car arrives later.
+    const stop = whenAccountConfirmed(ownerSettled(), () => open && session.isCurrent(), () => void restore());
+    return () => { open = false; stop(); };
   }, []);
 
   async function markCar() {
     const session = captureAuthSession();
+    marked.current = true; // a late answer never replaces what is being marked now
     setBusy(true);
     try {
       const position = await getCurrentGeoPosition();
@@ -5598,7 +5602,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
       longitude: coordinates?.lon,
       manual: true,
     };
-    const next = [item, ...manualPlaces];
+    const next = [item, ...loadManualPlaces()]; // as stored now: the account may have been proven after this screen opened
     setManualPlaces(next);
     saveManualPlaces(next);
     setManualDraft({ name: '', address: '', openingHours: '' });
@@ -5608,7 +5612,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   }
 
   function removeManualPlace(place: NearbyPlace) {
-    const next = manualPlaces.filter((item) => item.id !== place.id);
+    const next = loadManualPlaces().filter((item) => item.id !== place.id);
     setManualPlaces(next);
     saveManualPlaces(next);
     if (selected?.id === place.id) setSelected(null);

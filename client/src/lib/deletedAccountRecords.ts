@@ -62,6 +62,7 @@ const MANUAL_ORIGIN_OWNER = 'crewcheck_manual_route_account';
 /** One record per device whose value names the account that saved it: [record with the owner, keys it goes with]. */
 const OWNED_VALUES = [
   ['crewcheck_last_address'],
+  ['crewcheck_confirmed_session_v1'],
   ['crewcheck_departure_area'],
   ['crewcheck_my_car_parking_position_v1'],
   ['crewcheck_platform_gym_checkins_local_v2'],
@@ -69,6 +70,8 @@ const OWNED_VALUES = [
   ['crewcheck_last_geo_meta', 'crewcheck_last_geo'],
   ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode'],
 ];
+/** Keys written under the label of a token never proven (see confirmedAccount). */
+const UNPROVEN_KEY = /^crewcheck(?::manual-places:v2:session%3a|_positioning_(?:flight|search):\["session:)/i;
 /** Erased by their own helpers, which also handle writes still in progress. */
 const OWN_HELPERS = [FORECAST_DRAFT_PREFIX, FINANCIAL_CACHE_PREFIX];
 /** Settings of the device, with nothing about a person. */
@@ -131,14 +134,14 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
       const raw = storage.getItem(record) || '';
       try { saved = record === MANUAL_ORIGIN_OWNER ? raw : ownerIn(JSON.parse(raw || 'null')); } catch {}
       saved = saved.trim().toLowerCase();
-      // 'session:' is the label of a page the server had not answered yet: nobody can read it any more.
+      // 'session:' is the label of a token the server never proved: only the session being closed could read it.
       if (saved !== name && !saved.startsWith('session:')) continue;
       for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
     }
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key) keys.push(key); }
     for (const key of keys) {
-      const kind = classify(key, forms);
+      const kind = UNPROVEN_KEY.test(key) ? 'deleted' : classify(key, forms);
       if (kind === 'unproven') unidentified = true;
       if (kind !== 'deleted') continue;
       try { storage.removeItem(key); if (storage.getItem(key) !== null) cleared = false; } catch { cleared = false; }
