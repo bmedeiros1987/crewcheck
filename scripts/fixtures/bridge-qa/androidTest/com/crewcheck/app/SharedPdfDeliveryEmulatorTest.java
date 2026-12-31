@@ -46,7 +46,7 @@ public class SharedPdfDeliveryEmulatorTest {
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().startsWith("com.crewcheck.app.bridgeqa"));
         activity=(BridgeQaActivity)InstrumentationRegistry.getInstrumentation().startActivitySync(
             new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(),BridgeQaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        start(600_000);
+        start(600_000,600_000);
     }
     @After public void close(){main(()->{delivery.abandon(null);web.destroy();activity.finish();});}
 
@@ -119,8 +119,26 @@ public class SharedPdfDeliveryEmulatorTest {
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
         main(()->{assertTrue(delivery.acknowledge(taken.get(0).split(":")[0]));assertEquals("before anything else runs",Intent.ACTION_MAIN,source.getAction());});
     }
+    /** The page that took nothing, such as the login one, keeps no file for whoever signs in later. */
+    @Test public void anUnansweredFileExpiresHereAndInThePage() throws Exception {
+        main(()->web.destroy());start(600_000,2500);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
+        assertEquals("\"object\"",js("typeof __crewcheckPendingNativePdf"));
+        SystemClock.sleep(3500);
+        assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));
+        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
+        load(OFFICIAL);settle();assertEquals(1,taken.size());
+    }
+    @Test public void theSameFileSharedAgainIsOneImport() throws Exception {
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);Intent first=source;
+        main(()->offer("escala.pdf",file(5000)));settle();
+        assertEquals(Intent.ACTION_MAIN,first.getAction());assertEquals(Intent.ACTION_SEND,source.getAction());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals(1,taken.size());assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
+        assertEquals(Intent.ACTION_MAIN,source.getAction());
+    }
     @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
-        main(()->web.destroy());start(1500);
+        main(()->web.destroy());start(1500,600_000);
         load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
         SystemClock.sleep(3500);
         assertEquals("["+SharedPdfDelivery.NOT_CONFIRMED+"]",said.toString());assertTrue(delivery.pending());
@@ -152,11 +170,11 @@ public class SharedPdfDeliveryEmulatorTest {
         assertFalse(delivery.pending());
     }
 
-    private void start(long patience){
+    private void start(long patience,long life){
         main(()->{
             web=new CrewCheckGuardedWebView(activity);web.getSettings().setJavaScriptEnabled(true);
             web.addJavascriptInterface(new Bridge(),"AndroidCrewCheckNative");
-            delivery=new SharedPdfDelivery(()->web,patience,new SharedPdfDelivery.Listener(){
+            delivery=new SharedPdfDelivery(()->web,patience,life,new SharedPdfDelivery.Listener(){
                 @Override public void confirmed(){said.add("confirmed");}
                 @Override public void problem(String message){said.add(message);}
             });

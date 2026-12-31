@@ -2813,7 +2813,8 @@ try{
 
     @Override
     protected void onDestroy() {
-        sharedPdf.abandon(isFinishing() ? null : getIntent());
+        // Only a configuration change brings back the intent of this screen; otherwise Android uses the first one.
+        sharedPdf.abandon(isChangingConfigurations() ? getIntent() : null);
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {
