@@ -261,6 +261,23 @@ public class SharedPdfDeliveryEmulatorTest {
         assertTrue(delivery.acknowledge(id));settle();
         assertEquals("[confirmed]",said.toString());assertFalse(delivery.pending());
     }
+    /** The timer stops while the phone sleeps, so an import can be over without having been let go. */
+    @Test public void aFileSharedAgainAfterTheTimeIsOverIsANewImport() throws Exception {
+        main(()->web.destroy());start(600_000,2500);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);String page=js("at").replace("\"","");
+        main(()->{
+            assertTrue(delivery.take(taken.get(0).split(":")[0],page));SystemClock.sleep(7700);
+            offer("escala.pdf",file(10));assertTrue(delivery.pending());assertEquals(Intent.ACTION_SEND,source.getAction());
+        });
+        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());waitForTaken(2);
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("["+SharedPdfDelivery.LOST+", confirmed]",said.toString());
+    }
+    @Test public void extrasOfAnotherAppThatCannotBeReadDoNotCloseTheApp(){
+        Intent odd=new Intent(Intent.ACTION_MAIN){@Override public <T extends android.os.Parcelable> T getParcelableExtra(String name){throw new android.os.BadParcelableException("synthetic");}};
+        main(()->{delivery.reopen(odd,null);delivery.reopen(odd,new Bundle());});
+        assertTrue(said.toString(),said.isEmpty());
+    }
     /** The review was left open past the limit and then confirmed: the last word is that it was imported. */
     @Test public void aLateImportStillCorrectsTheMessage() throws Exception {
         main(()->web.destroy());start(600_000,700);

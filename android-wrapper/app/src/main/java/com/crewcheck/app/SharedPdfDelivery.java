@@ -89,7 +89,9 @@ final class SharedPdfDelivery {
     /** What an intent shares, the same after Android stores and restores it; empty for nothing or a picked file. */
     private static String file(Intent source){
         if(source==null)return "";
-        Object stream=source.getParcelableExtra(Intent.EXTRA_STREAM);
+        Object stream=null;
+        // Any app may open this one, with extras that cannot be read here.
+        try{stream=source.getParcelableExtra(Intent.EXTRA_STREAM);}catch(RuntimeException unreadable){}
         if(stream==null)stream=source.getData();
         if(stream==null&&source.getClipData()!=null&&source.getClipData().getItemCount()>0)stream=source.getClipData().getItemAt(0).getUri();
         return stream==null?"":stream.toString();
@@ -100,6 +102,8 @@ final class SharedPdfDelivery {
 
     void offer(String filename,String base64,Intent source){
         boolean busy=false,queued=false,elsewhere=false;
+        // What expired while the phone slept is no longer under way.
+        for(SharedPdfDelivery screen:SCREENS)screen.deliver();
         for(SharedPdfDelivery screen:SCREENS)if(screen!=this)elsewhere|=screen.handOver(base64);
         if(elsewhere){
             // One import is enough. If it fails, that screen says so.
