@@ -3,8 +3,10 @@ package com.crewcheck.app;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.util.Log;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
+import android.widget.Toast;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -44,19 +46,23 @@ public final class CrewCheckGuardedWebView extends WebView {
     /** Answers from the app (purchase, location, health, imported roster) can come back after the page changed.
      * The page itself decides at the moment the script runs, so another site gets nothing and reports null. */
     @Override public void evaluateJavascript(String script,ValueCallback<String> result){
-        String here=CrewCheckBridgeGate.onlyAt(ORIGINS)+localDevelopment();
-        if(script.length()<=LARGE){super.evaluateJavascript("if("+here+"){"+script+"\n}",result);return;}
-        // An imported PDF is tens of megabytes inside its script: ask first instead of holding one more copy of it.
-        super.evaluateJavascript(here,answer->{
-            if("true".equals(answer))super.evaluateJavascript(script,result);
-            else if(result!=null)result.onReceiveValue("null");
-        });
+        if(guarded(script)){super.evaluateJavascript(script,result);return;}
+        if(script.length()<=LARGE){super.evaluateJavascript(onlyHere(getContext())+script+END,result);return;}
+        // Never checked separately from the data: the page could change in between. Refuse and say so.
+        Log.e("CrewCheckBridge","Refused a script of "+script.length()+" characters without its own origin check");
+        Toast.makeText(getContext(),"O arquivo não foi entregue por segurança. Atualize o CrewCheck e tente de novo.",Toast.LENGTH_LONG).show();
+        if(result!=null)result.onReceiveValue("null");
     }
+    /** Large data (an imported PDF is tens of megabytes) is built as onlyHere(context) + script + END, in one go:
+     * the origin check runs together with the data, and no extra copy of the file is made to add it. */
+    static final String END="\n}";
     /** MainActivity lets a debuggable build open a local server and checks that its page mounted. It still gets no bridge. */
-    private String localDevelopment(){
-        return (getContext().getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0?""
+    static String onlyHere(Context context){
+        String development=(context.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0?""
             :"||location.protocol==='http:'&&(location.hostname==='localhost'||location.hostname==='10.0.2.2')";
+        return "if("+CrewCheckBridgeGate.onlyAt(ORIGINS)+development+"){";
     }
+    private boolean guarded(String script){return script.startsWith(onlyHere(getContext()))&&script.endsWith(END);}
     static boolean official(String url){
         if(url==null)return false;
         for(String origin:ORIGINS)if(url.equals(origin)||url.startsWith(origin+"/")||url.startsWith(origin+"?")||url.startsWith(origin+"#"))return true;

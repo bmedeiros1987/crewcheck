@@ -16,6 +16,14 @@ assert.ok(activity.indexOf('webView = new CrewCheckGuardedWebView') < activity.i
 assert.ok(activity.includes('var detail=JSON.parse(" + JSONObject.quote(safe) + ");"'), 'the companion summary reaches the page as data');
 
 const guard = read('CrewCheckGuardedWebView.java');
+// A file and its origin check travel in one script. Asking first and sending afterwards lets the page change in between.
+for (const start of ['"(function(){var payload="', '"(function(){var cb=window.__crewcheckIflightCallbacks']) {
+  const line = activity.split('\n').filter((text) => text.includes(start));
+  assert.equal(line.length, 1, start);
+  assert.ok(line[0].includes(`String js = CrewCheckGuardedWebView.onlyHere(this) + ${start}`) && line[0].endsWith(' + CrewCheckGuardedWebView.END;'), 'large data carries its own origin check');
+}
+const evaluate = guard.split('@Override public void evaluateJavascript(')[1].split('\n    }\n')[0];
+assert.ok(!evaluate.includes('->'), 'no delivery waits for a separate answer');
 assert.equal(guard.match(/super\.addJavascriptInterface\(/g).length, 1, 'only the gate itself reaches the platform');
 assert.match(guard, /super\.addJavascriptInterface\(gate,CrewCheckBridgeGate\.NAME\)/);
 const origins = [...guard.matchAll(/"(https?:\/\/[^"]+)"/g)].map(([, origin]) => origin);

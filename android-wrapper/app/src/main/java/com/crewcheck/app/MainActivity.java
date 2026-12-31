@@ -1964,11 +1964,14 @@ public class MainActivity extends Activity {
             payload.put("filename", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);
             payload.put("sourceFileName", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);
             payload.put("dataBase64", pendingSharedPdfBase64);
-            String js = "(function(){var payload=" + payload.toString() + ";window.__crewcheckPendingNativePdf=payload;window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));})();";
+            String js = CrewCheckGuardedWebView.onlyHere(this) + "(function(){var payload=" + payload.toString() + ";window.__crewcheckPendingNativePdf=payload;window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));})();" + CrewCheckGuardedWebView.END;
             webView.evaluateJavascript(js, null);
             pendingSharedPdfBase64 = null;
             pendingSharedPdfName = null;
             Toast.makeText(this, "Dados recebidos pelo CrewCheck. Importando escala...", Toast.LENGTH_LONG).show();
+        } catch (OutOfMemoryError tooLarge) {
+            pendingSharedPdfBase64 = null;
+            Toast.makeText(this, "PDF grande demais para a memória deste aparelho. Importe um arquivo menor.", Toast.LENGTH_LONG).show();
         } catch (Exception ignored) {}
     }
 
@@ -2711,7 +2714,7 @@ try{
             String requestId = activeIFlightRequestId;
             closePortalOnly();
             if (webView != null && requestId != null) {
-                String js = "(function(){var cb=window.__crewcheckIflightCallbacks&&window.__crewcheckIflightCallbacks['" + escapeJs(requestId) + "'];if(cb)cb(" + payload.toString() + ");})();";
+                String js = CrewCheckGuardedWebView.onlyHere(this) + "(function(){var cb=window.__crewcheckIflightCallbacks&&window.__crewcheckIflightCallbacks['" + escapeJs(requestId) + "'];if(cb)cb(" + payload.toString() + ");})();" + CrewCheckGuardedWebView.END;
                 try { webView.evaluateJavascript(js, null); } catch (Exception ignored) {}
             }
             activeIFlightRequestId = null;

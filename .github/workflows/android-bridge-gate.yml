@@ -73,8 +73,8 @@ jobs:
           adb shell dumpsys webviewupdate | grep -i 'current webview' || true
           timeout 600 adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
           cat "$RUNNER_TEMP/bridge-gate.txt"
-          timeout 20 adb logcat -d -s BridgeParity:I
-          grep -q '^OK (11 tests)' "$RUNNER_TEMP/bridge-gate.txt"
+          timeout 20 adb logcat -d -s BridgeParity:I BridgeRace:I BridgeMemory:I
+          grep -q '^OK (14 tests)' "$RUNNER_TEMP/bridge-gate.txt"
       - name: Diagnostics
         if: failure()
         run: |

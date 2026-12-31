@@ -37,7 +37,8 @@ public class BridgeGateEmulatorTest {
         +"});return got.join(',')||'nothing';}</script>";
     /** Another site: tries at once, replaces what a script could rely on, records any answer meant for the app, and tells by its title. */
     private static final String HOSTILE=ATTACK+"<script>Array.prototype.indexOf=function(){return 0;};window.leaked='';window.receive=function(v){leaked+=v;};"
-        +"setInterval(function(){document.title=attack()+'|'+leaked;},50);</script>";
+        +"addEventListener('crewcheck:native-pdf',function(){leaked+='PDF';});var turn=0;"
+        +"setInterval(function(){document.title=attack()+'|'+leaked+(window.__crewcheckPendingNativePdf?'PDF':'')+(turn++%2?' ':'\u00a0');},50);</script>";
     private final List<String> calls=new CopyOnWriteArrayList<>();
     private BridgeQaActivity activity;private WebView web;
 
@@ -106,17 +107,75 @@ public class BridgeGateEmulatorTest {
         }
         web=null;
     }
-    /** The other way: an imported PDF of the same size goes into the official page, and never into another site. */
+    /** The other way: an imported PDF of the same size, built as MainActivity builds it. */
     @Test public void theLargestImportReachesOnlyTheOfficialPage() throws Exception {
-        String script="(function(){var file='"+new String(new char[48_000_000]).replace('\0','a')+"';window.got=file.length;document.title='got|'+file.length;return file.length;})()";
+        String data=file(48_000_000);
         open(true,OFFICIAL,"");
-        assertEquals("48000000",js(script));assertEquals("48000000",js("got"));
-        main(()->web.destroy());
-        open(true,"https://example.com/","<title>untouched</title>");
-        assertEquals("null",js(script));SystemClock.sleep(500);
-        AtomicReference<String> title=new AtomicReference<>();main(()->title.set(web.getTitle()));
-        assertEquals("untouched",title.get());
+        assertEquals("48000000",js(CrewCheckGuardedWebView.onlyHere(activity)+delivery(data)+CrewCheckGuardedWebView.END));
+        assertEquals("48000000",js("__crewcheckPendingNativePdf.dataBase64.length"));
+        assertEquals("\"undefined\"",js("delete window.__crewcheckPendingNativePdf,typeof __crewcheckPendingNativePdf"));
+        assertEquals("a large script without its own check is refused, even here","null",js(delivery(data)));
+        assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));
     }
+    /** The page changes to another site while files of several sizes are being delivered, before, during and after. */
+    @Test public void aFileInDeliveryNeverReachesTheNextSite() throws Exception {
+        String large=file(48_000_000),medium=file(2_000_000);
+        int delivered=0;
+        for(int round=0;round<6;round++){
+            calls.clear();prepare(true);load(OFFICIAL);
+            js("addEventListener('crewcheck:native-pdf',function(e){AndroidCrewCheckBilling.purchase('got',String(e.detail.dataBase64.length));})");
+            hostileTitle="";
+            String first=round%2==0?large:medium;
+            main(()->{deliver(first);web.loadUrl("https://example.com/");deliver(medium);});
+            for(int i=0;i<60&&hostileTitle.isEmpty();i++){main(()->deliver(medium));SystemClock.sleep(10+round*7);}
+            waitForTitle();
+            main(()->deliver(large));
+            assertEquals("null",js(CrewCheckGuardedWebView.onlyHere(activity)+delivery(medium)+CrewCheckGuardedWebView.END));
+            hostileTitle="";waitForTitle();
+            assertEquals("round "+round,"nothing|",hostileTitle);
+            delivered+=calls.size();
+            android.util.Log.i("BridgeRace","round "+round+" delivered to the official page "+calls);
+            main(()->web.destroy());
+        }
+        assertTrue("some files did reach the official page",delivered>0);
+        web=null;
+    }
+    /** Memory of the same steps MainActivity takes, with and without the check, in megabytes of Java heap. Logged, not asserted. */
+    @Test public void memoryOfADelivery() throws Exception {
+        for(int size:new int[]{8_000_000,24_000_000,48_000_000})for(boolean guard:new boolean[]{false,true}){
+            open(guard,OFFICIAL,"");
+            String data=file(size);Runtime heap=Runtime.getRuntime();System.gc();SystemClock.sleep(300);
+            long before=heap.totalMemory()-heap.freeMemory();
+            java.util.concurrent.atomic.AtomicLong peak=new java.util.concurrent.atomic.AtomicLong(before);
+            java.util.concurrent.atomic.AtomicBoolean on=new java.util.concurrent.atomic.AtomicBoolean(true);
+            Thread sampler=new Thread(()->{while(on.get()){peak.accumulateAndGet(heap.totalMemory()-heap.freeMemory(),Math::max);SystemClock.sleep(2);}});sampler.start();
+            String outcome;
+            try{
+                String payload=new JSONObject().put("ok",true).put("dataBase64",data).toString();
+                outcome=js((guard?CrewCheckGuardedWebView.onlyHere(activity):"{")+"(function(){var payload="+payload+";return payload.dataBase64.length;})();"+CrewCheckGuardedWebView.END);
+            }catch(OutOfMemoryError tooLarge){outcome="out of memory";}
+            on.set(false);sampler.join();
+            android.util.Log.i("BridgeMemory",(guard?"with":"without")+" check, "+size+" characters: "+outcome+", peak +"+(peak.get()-before)/1_000_000+" MB, limit "+heap.maxMemory()/1_000_000+" MB");
+            main(()->web.destroy());
+        }
+        web=null;
+    }
+    /** Proves the probe above can fail: without the check, the next site receives the file. */
+    @Test public void withoutTheCheckTheNextSiteReceivesTheFile() throws Exception {
+        prepare(true);load("https://example.com/");
+        main(()->{WebView plain=new WebView(activity);plain.getSettings().setJavaScriptEnabled(true);
+            plain.setWebChromeClient(web.getWebChromeClient());plain.setWebViewClient(web.getWebViewClient());web.destroy();web=plain;activity.setContentView(web);});
+        load("https://example.com/");
+        assertEquals("2000000",js(delivery(file(2_000_000))));
+        for(int i=0;i<50&&!hostileTitle.contains("PDF");i++)SystemClock.sleep(200);
+        assertTrue(hostileTitle,hostileTitle.contains("PDF"));
+    }
+    private static String file(int size){return new String(new char[size]).replace('\0','a');}
+    private static String delivery(String data){
+        return "(function(){var payload={\"dataBase64\":\""+data+"\"};window.__crewcheckPendingNativePdf=payload;"
+            +"window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return payload.dataBase64.length;})();";
+    }
+    private void deliver(String data){web.evaluateJavascript(CrewCheckGuardedWebView.onlyHere(activity)+delivery(data)+CrewCheckGuardedWebView.END,null);}
     @Test public void pagesFromAnotherOriginReachNothing() throws Exception {
         framed(true);
         assertEquals("neither its own window nor parent nor top","nothing",frames().getString("https://www.google.com"));
@@ -177,7 +236,7 @@ public class BridgeGateEmulatorTest {
             web=new CrewCheckGuardedWebView(activity,documentStart);web.getSettings().setJavaScriptEnabled(true);
             for(String name:NAMES)web.addJavascriptInterface(new Fake(),name);
             web.setWebChromeClient(new android.webkit.WebChromeClient(){
-                @Override public void onReceivedTitle(WebView v,String title){if(title!=null&&title.contains("|"))hostileTitle=title;}
+                @Override public void onReceivedTitle(WebView v,String title){if(title!=null&&title.contains("|"))hostileTitle=title.replace('\u00a0',' ').trim();}
             });
             web.setWebViewClient(new WebViewClient(){
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
