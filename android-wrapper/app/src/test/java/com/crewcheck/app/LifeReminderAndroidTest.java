@@ -121,18 +121,36 @@ public class LifeReminderAndroidTest {
         assertEquals(0,Shadows.shadowOf((android.app.NotificationManager)app.getSystemService(Context.NOTIFICATION_SERVICE)).size());
         Settings.Global.putInt(app.getContentResolver(),Settings.Global.BOOT_COUNT,-1);assertFalse(new JSONObject(life.state()).getBoolean("available"));
     }
+    private JSONObject host(String action,String payload)throws Exception{
+        JSONObject packet=new JSONObject().put("id","life-1").put("action",action);if(payload!=null)packet.put("payload",payload);
+        JSONObject answer=new JSONObject(LifeReminderHostAndroid.answer(life,packet.toString()));assertEquals("life-1",answer.getString("id"));
+        return new JSONObject(answer.getString("payload"));
+    }
+    @Test public void hostRejectsMalformedPacketsAndForeignFrames()throws Exception{
+        String before=life.state();
+        for(String bad:new String[]{null,"","{","[]","{\"id\":1,\"action\":\"state\"}","{\"id\":\"\",\"action\":\"state\"}","{\"id\":\"a\",\"action\":\"clear\"}","{\"id\":\"a\",\"action\":\"update\"}"})
+            assertNull(LifeReminderHostAndroid.answer(life,bad));
+        assertEquals(before,life.state());
+        String own="https://crewcheck.online",page=own+"/?app=1";
+        assertTrue(StayAlarmHostAndroid.admitted(true,own,page));
+        assertFalse("embedded frame",StayAlarmHostAndroid.admitted(false,own,page));
+        assertFalse("map embed",StayAlarmHostAndroid.admitted(false,"https://www.google.com",page));
+        assertFalse(StayAlarmHostAndroid.admitted(true,"https://crewcheck.online.example",page));
+        assertFalse(StayAlarmHostAndroid.admitted(true,"http://crewcheck.online",page));
+    }
     @Test public void actualBridgeAndReceiverExposeOnlyCurrentEligibleLifeRecord()throws Exception{
-        MainActivity a=Robolectric.buildActivity(MainActivity.class).get();
-        var bridge=a.new CrewCheckNativeBridge();assertTrue(new JSONObject(bridge.lifeReminderState()).getBoolean("available"));
+        for(var method:MainActivity.CrewCheckNativeBridge.class.getDeclaredMethods())
+            assertFalse("frame-blind bridge must not expose Life",method.getName().toLowerCase(java.util.Locale.ROOT).contains("lifereminder"));
+        assertTrue(host("state",null).getBoolean("available"));
         long at=System.currentTimeMillis()+1000;JSONObject r=replace(1,at);
-        assertTrue(new JSONObject(bridge.updateLifeReminder(r.toString())).getBoolean("ok"));Intent i=lifeIntent();
+        assertTrue(host("update",r.toString()).getBoolean("ok"));Intent i=lifeIntent();
         awaitReceiverWindow(i);
         assertEquals("test POST_NOTIFICATIONS grant",android.content.pm.PackageManager.PERMISSION_GRANTED,app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS));
         assertTrue("test clock is inside receiver window: "+System.currentTimeMillis()+" / "+at,NotificationTiming.shouldAttempt(at,System.currentTimeMillis(),true));
         new CrewCheckNotificationReceiver().onReceive(app,i);
         var notifications=Shadows.shadowOf((android.app.NotificationManager)app.getSystemService(Context.NOTIFICATION_SERVICE));assertEquals(1,notifications.size());
         new CrewCheckNotificationReceiver().onReceive(app,i);assertEquals(1,notifications.size());
-        assertTrue(new JSONObject(bridge.updateLifeReminder(request("cancel",2).toString())).getBoolean("ok"));assertEquals(0,notifications.size());
+        assertTrue(host("update",request("cancel",2).toString()).getBoolean("ok"));assertEquals(0,notifications.size());
     }
     @Test @Config(sdk=35) public void deniedPermissionStillAllowsCancellationButNeverAcceptedNewArm()throws Exception{
         long now=System.currentTimeMillis();String other=other(now+120000);

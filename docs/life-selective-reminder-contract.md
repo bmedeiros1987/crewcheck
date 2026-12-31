@@ -38,16 +38,26 @@ pruned entries. Its own writes preserve other job values.
 
 ## Surface and ownership
 
-The existing `AndroidCrewCheckNative` bridge exposes two additional methods:
+The WebView message port `CrewCheckLifeHost` accepts `state` and `update`. Android
+injects it only into `https://crewcheck.online` and the host also requires the
+main frame, so an embedded page such as the map preview cannot read or change
+reminders. The methods are deliberately absent from `AndroidCrewCheckNative`,
+because a JavascriptInterface reaches every frame and never names its caller.
+The older methods of that bridge keep this exposure and need their own change.
+A WebView without message listeners gets no port and keeps the older route.
 
-- `lifeReminderState()` returns schema1, module `life`, availability, an opaque
-  current `context`, and current Life IDs/revisions/phases/epochs. Availability
-  means this contract has a usable local cancellation scope and boot marker,
-  not notification permission or delivery readiness. This read never arms work.
-- `updateLifeReminder(requestJson)` accepts schema1 `replace` or `cancel`, the
-  exact context returned to that account session, an ID and a monotonic safe
-  integer revision. `replace` also needs future epoch `at`, title (1–120 chars)
-  and body (0–500 chars). Unknown fields are rejected without an accepted receipt.
+- `state` returns schema1, module `life`, availability, an opaque current
+  `context`, and current Life IDs/revisions/phases/epochs. Availability means
+  this contract has a usable local cancellation scope and boot marker, not
+  notification permission or delivery readiness. This read never arms work.
+- `update` accepts schema1 `replace` or `cancel`, the exact context returned to
+  that account session, an ID and a monotonic safe integer revision. `replace`
+  also needs future epoch `at`, title (1–120 chars) and body (0–500 chars).
+  Unknown fields are rejected without an accepted receipt.
+
+Packets run in order on one worker. The page also runs schedule and cancel one
+at a time and drops an answer that arrives after an account change. No answer
+within five seconds counts as unconfirmed.
 
 IDs must be `hydration|movement|study:YYYY-MM-DD:slot`, with a real civil date and
 a 1–24 character lowercase alphanumeric/underscore/hyphen slot. The module is
@@ -131,8 +141,8 @@ unconfirmed cancellation if any operation fails.
 Planning replaces eligible slots. It does not infer cancellation of a previous
 slot solely because the next plan omits it.
 
-Absent both methods, older apps and browsers keep the old route. A partial
-bridge, invalid state or failed operation never also schedules via the older
+Without the port, older apps and browsers keep the old route. A missing
+answer, invalid state or failed operation never also schedules via the older
 route. Each tap sends one request per slot with the next revision, even when
 time and text are identical. The ledger removes the recorded job before arming,
 so this cannot duplicate it, and it restores an alarm that Android dropped after
@@ -145,11 +155,10 @@ cancellation, because the other controls are hidden.
 
 ## Coordination with held #1085/#1088
 
-Held phone `b89dc0ef` and Wear `f9edef` are not edited or merged here. This draft
-adds methods immediately before `setNotificationCancellationScope` in the main
-bridge; it does not replace that method. When composing with #1085, preserve its
+Held phone `b89dc0ef` and Wear `f9edef` are not edited or merged here. This draft only
+installs its port next to the StayAlarm host in `MainActivity`. When composing with #1085, preserve its
 `invalidateCompanionOnAccountChange` calls and its Activity/ticket/attempt fences.
-Keep both new methods as separate hunks. Never use a Life-specific account hint
+Never use a Life-specific account hint
 to invoke global cancellation.
 
 The original client hunks are main963 `lifeConcierge.ts`
@@ -206,7 +215,6 @@ Record the build, POST_NOTIFICATIONS and exact-alarm availability.
    from these injected states.
 
 Before any release, coordinate with #1111 and the owners of the account and
-health changes. Recheck trusted WebView origin and frame access to the
-JavascriptInterface before exposing any new journal read or write capability.
+health changes, and complete `docs/life-reminder-physical-qa.md`.
 Keep the existing release gates, separate Android and Wear ownership and
 the current alarm and gate notification flows unchanged.

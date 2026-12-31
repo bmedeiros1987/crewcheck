@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission tools:node="removeAll" />
+    <uses-permission-sdk-23 tools:node="removeAll" />
+    <permission tools:node="removeAll" />
+    <queries tools:node="removeAll" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <application android:label="CrewCheck Teste Life Isolado" android:allowBackup="false" tools:replace="android:label">
+        <meta-data tools:node="removeAll" />
+        <activity tools:node="removeAll" />
+        <activity-alias tools:node="removeAll" />
+        <receiver tools:node="removeAll" />
+        <service tools:node="removeAll" />
+        <provider tools:node="removeAll" />
+        <receiver android:name="com.crewcheck.app.CrewCheckNotificationReceiver" android:exported="false" />
+        <activity android:name="com.crewcheck.app.LifeReminderQaActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

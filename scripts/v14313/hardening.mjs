@@ -41,7 +41,7 @@ update('client/src/lib/lifeConcierge.ts', (source) => {
 }`);
 
   if (!next.includes('function isLifeQuietTime(')) {
-    const anchor = 'export function scheduleLifeRemindersForToday(): number {';
+    const anchor = 'export function scheduleLifeRemindersForToday(): Promise<number> {';
     if (!next.includes(anchor)) throw new Error('[v14313-hardening] Agenda de lembretes não encontrada.');
     const helper = `function minutesOfDay(value: string): number {
   const [hour, minute] = String(value || '').split(':').map(Number);
@@ -60,8 +60,8 @@ function isLifeQuietTime(date: Date, preferences: LifeAdaptivePreferences): bool
   }
 
   next = next.replace(
-    "    if (item.time.getTime() <= now.getTime() + 60_000) return;",
-    "    if (item.time.getTime() <= now.getTime() + 60_000 || isLifeQuietTime(item.time, preferences)) return;",
+    "    if (item.time.getTime() <= now.getTime() + 60_000) continue;",
+    "    if (item.time.getTime() <= now.getTime() + 60_000 || isLifeQuietTime(item.time, preferences)) continue;",
   );
 
   const accountReader = next.includes('return readLifeAccountJson(key, fallback);') && fs.readFileSync('client/src/lib/lifeAccountStorage.ts', 'utf8').includes('if(Array.isArray(fallback))');

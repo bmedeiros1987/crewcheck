@@ -1,4 +1,6 @@
 import { rememberGymVisit } from './gymVisits';
+import { captureAuthSession } from './authClient';
+import { lifeReminderHost } from './lifeReminderHost';
 import {readLifeAccountJson, writeLifeAccountJson, removeLifeAccountValue, clearLifeAccountStorage} from './lifeAccountStorage';
 export type LifePeriod = 'auto' | 'manha' | 'tarde' | 'noite' | 'qualquer';
 export type LifeFlexibility = 'flexivel' | 'equilibrado' | 'estruturado';
@@ -624,19 +626,27 @@ function dailyReminderId(item: DailyReminder): string {
   return `${item.kind}:${localDay(item.time)}:daily`;
 }
 
-function nativeLifeReminders() {
-  // MainActivity exposes the scoped contract on the raw bridge. The legacy
-  // CrewCheckPremium wrapper is still used by older shells and browsers.
-  const bridge = (window as any).AndroidCrewCheckNative;
-  if (bridge?.lifeReminderState === undefined && bridge?.updateLifeReminder === undefined) return null;
-  const state = JSON.parse(bridge.lifeReminderState());
+// Schedule and cancel run one at a time, so switching off always sees what was scheduled before it.
+let reminderWork: Promise<unknown> = Promise.resolve();
+function inReminderOrder<T>(work: () => Promise<T>): Promise<T> {
+  const result = reminderWork.then(work, work);
+  reminderWork = result.catch(() => undefined);
+  return result;
+}
+
+async function nativeLifeReminders(session: ReturnType<typeof captureAuthSession>) {
+  const host = lifeReminderHost();
+  if (!host) return null; // Browser or older app: only the generic scheduler exists there.
+  const state = await host('state');
+  // The answer may arrive after an account change; never act for the next account.
+  if (!session.isCurrent()) throw new Error('Life account changed');
   if (state?.schemaVersion !== 1 || state.module !== 'life' || state.available !== true ||
       typeof state.context !== 'string' || !state.context || !state.records || typeof state.records !== 'object' ||
-      Array.isArray(state.records) || typeof bridge.updateLifeReminder !== 'function') {
+      Array.isArray(state.records)) {
     throw new Error('Life reminder scope unavailable');
   }
   const records: Record<string, ReminderRecord> = state.records;
-  function update(id: string, item?: DailyReminder): boolean {
+  async function update(id: string, item?: DailyReminder): Promise<boolean> {
     const previous = records[id];
     if (previous !== undefined && (!Number.isSafeInteger(previous?.revision) || previous.revision < 1 ||
         !Number.isSafeInteger(previous.at) || !['armed', 'consumed', 'cancelled', 'cancel_pending', 'arm_pending', 'failed'].includes(previous.phase))) return false;
@@ -644,11 +654,9 @@ function nativeLifeReminders() {
     // repeated tap cannot duplicate it, and Android is asked again: the journal alone
     // cannot know that a force stop or a revoked permission dropped the alarm.
     const revision = (previous?.revision ?? 0) + 1;
-    if (!Number.isSafeInteger(revision)) return false;
+    if (!Number.isSafeInteger(revision) || !session.isCurrent()) return false;
     const payload = item ? { op: 'replace', at: item.time.getTime(), title: item.title, body: item.body } : { op: 'cancel' };
-    const reply = JSON.parse(bridge.updateLifeReminder(JSON.stringify({
-      schemaVersion: 1, context: state.context, id, revision, ...payload,
-    })));
+    const reply = await host!('update', JSON.stringify({ schemaVersion: 1, context: state.context, id, revision, ...payload }));
     return reply?.schemaVersion === 1 && reply.module === 'life' && reply.id === id && reply.revision === revision &&
       reply.deliveryConfirmed === false && reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled');
   }
@@ -670,28 +678,41 @@ export function olderLifeRemindersPossible(): boolean {
   return !since || since === localDay(new Date());
 }
 
-export function cancelDailyLifeReminders(): boolean {
-  let life: ReturnType<typeof nativeLifeReminders>;
-  // An unreadable native state is only a failure if this account may have a job there.
-  try { life = nativeLifeReminders(); } catch { return !nativeReminderMark()?.pending; }
-  if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
-  let ok = true;
-  for (const [id, record] of Object.entries(life.records)) {
-    if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
-    try { if (!life.update(id)) ok = false; } catch { ok = false; }
-  }
-  const mark = nativeReminderMark();
-  if (ok && mark?.pending) writeLifeAccountJson(KEYS.nativeReminders, { ...mark, pending: false });
-  return ok;
+/** False means the cancellation could not be confirmed for the account that asked. */
+export function cancelDailyLifeReminders(): Promise<boolean> {
+  const session = captureAuthSession();
+  return inReminderOrder(async () => {
+    if (!session.isCurrent()) return false;
+    let life: Awaited<ReturnType<typeof nativeLifeReminders>>;
+    try { life = await nativeLifeReminders(session); }
+    // An unreadable native state is only a failure if this account may have a job there.
+    catch { return session.isCurrent() && !nativeReminderMark()?.pending; }
+    if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
+    let ok = true;
+    for (const [id, record] of Object.entries(life.records)) {
+      if (!/^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/.test(id) || record.phase === 'cancelled') continue;
+      try { if (!await life.update(id)) ok = false; } catch { ok = false; }
+    }
+    if (!session.isCurrent()) return false;
+    const mark = nativeReminderMark();
+    if (ok && mark?.pending) writeLifeAccountJson(KEYS.nativeReminders, { ...mark, pending: false });
+    return ok;
+  });
 }
 
-export function scheduleLifeRemindersForToday(): number {
-  if (typeof window === 'undefined') return 0;
+export function scheduleLifeRemindersForToday(): Promise<number> {
+  if (typeof window === 'undefined') return Promise.resolve(0);
+  const session = captureAuthSession();
+  return inReminderOrder(() => scheduleDailyReminders(session));
+}
+
+async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSession>): Promise<number> {
+  if (!session.isCurrent()) return 0;
   const preferences = getLifeAdaptivePreferences();
   if (!preferences.remindersEnabled) return 0;
   const runtime = (window as any).CrewCheckPremium;
-  let life: ReturnType<typeof nativeLifeReminders>;
-  try { life = nativeLifeReminders(); } catch { return 0; }
+  let life: Awaited<ReturnType<typeof nativeLifeReminders>>;
+  try { life = await nativeLifeReminders(session); } catch { return 0; }
   if (!life && !runtime?.scheduleNotification) return 0;
   const context = getLifeRoutineContext();
   const now = new Date();
@@ -710,12 +731,13 @@ export function scheduleLifeRemindersForToday(): number {
   // If that cannot be stored, do not arm what could later look cancelled.
   if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return 0;
   let count = 0;
-  planned.sort((a, b) => a.time.getTime() - b.time.getTime()).slice(0, 3).forEach((item) => {
-    if (item.time.getTime() <= now.getTime() + 60_000) return;
+  planned.sort((a, b) => a.time.getTime() - b.time.getTime());
+  for (const item of planned.slice(0, 3)) {
+    if (item.time.getTime() <= now.getTime() + 60_000) continue;
     try {
-      if (life ? life.update(dailyReminderId(item), item) : runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
+      if (life ? await life.update(dailyReminderId(item), item) : runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
     } catch { /* A failed native write must not also schedule a legacy timer. */ }
-  });
+  }
   return count;
 }
 
@@ -726,11 +748,10 @@ export function shareGymCheckInText(gymName = ''): string {
 
 export function clearLifeConciergeData(): boolean {
   if (!storageAvailable()) return false;
-  // Clearing resets the reminder preference to off, so today's jobs must go too.
-  const cancelled = cancelDailyLifeReminders();
   const mark = nativeReminderMark();
   const removed = clearLifeAccountStorage();
-  if (!cancelled) writeLifeAccountJson(KEYS.nativeReminders, { since: '', ...mark, pending: true }); // Retried when Life is opened.
+  // Keep the pending mark: the caller cancels next, and Life retries it when opened.
+  if (mark?.pending) writeLifeAccountJson(KEYS.nativeReminders, mark);
   window.dispatchEvent(new CustomEvent('crewcheck:life-adaptive-update', { detail: { cleared: true } }));
-  return removed && cancelled;
+  return removed;
 }

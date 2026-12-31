@@ -1,0 +1,13 @@
+// Builds the isolated Life reminder QA package. Never loaded by a store or app build.
+gradle.beforeProject { project ->
+    project.afterEvaluate {
+        if (project.path != ':app') return
+        def id = System.getenv('LIFE_QA_PACKAGE')
+        if (!(id ==~ /com\.crewcheck\.app\.lifeqa[0-9]{8,20}r[0-9]{1,5}/)) throw new GradleException('invalid isolated QA package')
+        def android = project.extensions.getByName('android')
+        def fixture = new File(System.getenv('GITHUB_WORKSPACE'), 'scripts/fixtures/life-qa')
+        android.buildTypes.getByName('debug').applicationIdSuffix = id.substring('com.crewcheck.app'.length())
+        android.sourceSets.getByName('debug').manifest.srcFile(new File(fixture, 'AndroidManifest.xml'))
+        android.sourceSets.getByName('debug').java.srcDir(new File(fixture, 'java'))
+    }
+}

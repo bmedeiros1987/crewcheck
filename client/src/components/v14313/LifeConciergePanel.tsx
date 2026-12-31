@@ -160,14 +160,16 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
     } catch {}
   }
 
-  function savePreferences() {
+  async function savePreferences() {
     if (!lifeSession.isCurrent()) return;
     const olderMayArrive = olderLifeRemindersPossible();
     const saved = saveLifeAdaptivePreferences(preferences);
     setPreferences(saved);
     setContext(getLifeRoutineContext());
     if (!saved.remindersEnabled) {
-      if (!cancelDailyLifeReminders()) {
+      const cancelled = await cancelDailyLifeReminders();
+      if (!lifeSession.isCurrent()) return;
+      if (!cancelled) {
         toast.warning('Preferências salvas, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Salve de novo para tentar outra vez.');
         return;
       }
@@ -179,9 +181,10 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
     toast.success('Preferências salvas. O concierge continuará aprendendo sem deixar a rotina rígida.');
   }
 
-  function scheduleReminders() {
+  async function scheduleReminders() {
     if (!lifeSession.isCurrent()) return;
-    const count = scheduleLifeRemindersForToday();
+    const count = await scheduleLifeRemindersForToday();
+    if (!lifeSession.isCurrent()) return;
     const native = (window as any).CrewCheckNative || (window as any).AndroidCrewCheckNative;
     if (typeof native?.scheduleNotification === 'function') {
       if (count) toast.success(`${count} lembrete${count > 1 ? 's' : ''} discreto${count > 1 ? 's' : ''} programado${count > 1 ? 's' : ''} para hoje.`);

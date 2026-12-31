@@ -209,7 +209,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
   // While Life is paused or erased its controls are hidden, so finish here any
   // reminder cancellation that could not be confirmed at that moment.
   useEffect(() => {
-    if (!consent.active && lifeSession.isCurrent()) cancelDailyLifeReminders();
+    if (!consent.active && lifeSession.isCurrent()) void cancelDailyLifeReminders();
   }, [consent.active]);
 
   useEffect(() => {
@@ -525,19 +525,20 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     toast.success('Resumo local removido. A revogação do sistema foi solicitada quando disponível.');
   }
 
-  function pauseLife() {
+  async function pauseLife() {
     if (!lifeSession.isCurrent()) return;
     const olderMayArrive = olderLifeRemindersPossible();
     const next = { ...consent, active: false };
     setConsent(next);
     writeStored(KEYS.consent, next);
-    const cancelled = cancelDailyLifeReminders();
+    const cancelled = await cancelDailyLifeReminders();
+    if (!lifeSession.isCurrent()) return;
     if (cancelled && olderMayArrive) toast.info('CrewCheck Life pausado. Lembretes programados antes ainda podem chegar hoje.');
     else if (cancelled) toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
     else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.');
   }
 
-  function deleteLife() {
+  async function deleteLife() {
     if (!lifeSession.isCurrent()) return;
     if (!window.confirm('Apagar os dados locais do CrewCheck Life desta conta? Registros antigos sem conta ficam preservados.')) return;
     if (!lifeSession.isCurrent()) return;
@@ -554,7 +555,11 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     setNativeSummary({});
     setNativeStatus({});
     setConsentChecked(false);
-    if (removed && routineRemoved && olderMayArrive) toast.info('Dados locais desta conta apagados. Lembretes programados antes ainda podem chegar hoje.');
+    // Erasing resets the reminder preference to off, so today's jobs must go too.
+    const cancelled = await cancelDailyLifeReminders();
+    if (!lifeSession.isCurrent()) return;
+    if (removed && routineRemoved && !cancelled) toast.warning('Dados locais desta conta apagados, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.');
+    else if (removed && routineRemoved && olderMayArrive) toast.info('Dados locais desta conta apagados. Lembretes programados antes ainda podem chegar hoje.');
     else if (removed && routineRemoved) toast.success('Dados locais desta conta apagados.');
     else toast.error('Não foi possível confirmar toda a remoção local. Tente novamente.');
   }
