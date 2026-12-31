@@ -24,6 +24,7 @@ async function checkRosterScroll(browser, origin, errors) {
   ]};
   const cases = [], failures = [];
   for (const [width,height,size,theme,inset] of [
+    [412,916,100,'light',24], [412,916,100,'dark',24],
     [390,640,100,'dark',24], [320,568,200,'light',24], [360,640,150,'dark',0],
     [390,844,100,'light',0], [844,390,100,'dark',0], [667,375,200,'light',0], [1440,900,100,'light',0],
     [1440,760,200,'dark',0],
@@ -34,7 +35,14 @@ async function checkRosterScroll(browser, origin, errors) {
     // With enlarged text the deferred second card grows by almost 1000px.
     // Exercise the real Today action across that boundary, not a DOM scroll.
     const todayIso = width===320 ? '2032-02-03' : '2032-02-02';
-    await context.addInitScript(seedScope.seed,{theme,kind:fullMonth,amount:100,language:'pt'});
+    // Include a three-leg duty on the tall phone. A short AIMS sheet can fit
+    // on one screen, so use real entries rather than adding spacer elements.
+    const kind = width===412 ? {...fullMonth,days:fullMonth.days.map((item,i)=>i!==27 ? item : {
+      ...item,legs:[...item.legs,
+        {...item.legs[0],flightNumber:'QA2202',origin:'GRU',destination:'CNF',departureTime:'11:00',arrivalTime:'12:45'},
+        {...item.legs[0],flightNumber:'QA2203',origin:'CNF',destination:'BSB',departureTime:'14:00',arrivalTime:'15:45'}]
+    })} : fullMonth;
+    await context.addInitScript(seedScope.seed,{theme,kind,amount:100,language:'pt'});
     await context.addInitScript(value => localStorage.setItem('crewcheck:text-size:v1:financial-ui-qa',String(value)),size);
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
@@ -69,8 +77,6 @@ async function checkRosterScroll(browser, origin, errors) {
         });
         assert.equal(start.theme,theme);
         assert.equal(Number(start.scale || 1),size/100);
-        const target = Math.ceil(start.y - inset);
-        const travel = Math.min(420,start.max-target);
         const read = () => bar.evaluate(node => {
           const rect = el => el.getBoundingClientRect();
           const visible = el => {
@@ -82,6 +88,10 @@ async function checkRosterScroll(browser, origin, errors) {
           const nav = rect(document.querySelector('body > nav.cz-bottom-nav'));
           const zoom = document.querySelector('.cc-doc-toolbar');
           return {y:scrollY,top:box.top,bottom:box.bottom,footer:nav.top,overflow:document.documentElement.scrollWidth-innerWidth,
+            position:getComputedStyle(node).position,mask:getComputedStyle(node,'::before').position,
+            period:rect(document.querySelector('.cc-roster-period-navigation')).top,
+            heading:rect(document.querySelector('.cc-roster-heading')).top,
+            copies:document.querySelectorAll('.cc-roster-shortcuts').length,
             formats:formats.top,dates:dates.top,stacked:formats.bottom<=dates.top && dates.bottom<=box.bottom+1,
             active:visible(node.querySelector('[data-roster-quick-layout][aria-pressed="true"]')),
             month:visible(node.querySelector('[data-roster-quick-month]')),
@@ -89,57 +99,73 @@ async function checkRosterScroll(browser, origin, errors) {
             zoom:zoom && {top:rect(zoom).top,height:rect(zoom).height,limit:rect(zoom.parentElement).bottom,
               position:getComputedStyle(zoom).position}};
         });
-        const check = (s, expected) => {
-          const detail = JSON.stringify({label,mode,start,s,expected});
-          assert.ok(Math.abs(s.top-expected)<=1 && s.stacked && s.overflow<=1,detail);
-          assert.ok(s.bottom+48<=s.footer && s.active && s.month && s.day,detail);
-          if (mode==='aims') {
+        const initial = await read();
+        const capture = async phase => {
+          const stem='scroll-'+label+'-'+mode+'-'+phase;
+          await page.screenshot({path:path.join(out,stem+'.png')});
+          if(width===412 && ((theme==='light'&&mode==='cards') || (theme==='dark'&&mode==='aims'))){
+            const jpg=await page.screenshot({type:'jpeg',quality:74});
+            console.log('Roster '+stem+' (JPEG): '+jpg.toString('base64'));
+          }
+        };
+        const check = s => {
+          const detail=JSON.stringify({label,mode,start,initial,s});
+          assert.equal(s.copies,1,detail);
+          assert.equal(s.position,'static',detail);
+          assert.notEqual(s.mask,'fixed',detail);
+          assert.ok(s.stacked && s.overflow<=1 && Math.abs(s.footer-initial.footer)<=1,detail);
+          // Compare document coordinates before any focus or click can cause
+          // the browser to scroll controls back into the viewport.
+          for (const key of ['heading','period','top','formats','dates','bottom']) {
+            assert.ok(Math.abs(s[key]+s.y-initial[key])<=1,key+' '+detail);
+          }
+          if(mode==='aims'){
             assert.equal(s.zoom.position,height<=500?'static':'sticky',detail);
-            // Sticky releases at the bottom of its own sheet, without
-            // continuing over the monthly summary or leaving a blank row.
-            if (height>500) {
-              const limit = s.zoom.limit-s.zoom.height;
-              assert.ok(s.zoom.top>=Math.min(s.bottom,limit)-1 && s.zoom.top<=limit+1,detail);
+            if(height>500){
+              const limit=s.zoom.limit-s.zoom.height;
+              const expected=Math.min(Math.max(inset,initial.zoom.top-s.y),limit);
+              assert.ok(Math.abs(s.zoom.top-expected)<=1,detail);
             }
           }
         };
-        // A short monthly document can run out of page before reaching the
-        // inset. Only its inner sheet pans then. Never pad the real fixture.
-        await scroll(target+Math.floor(travel/2));
-        const mid = await read();
-        await scroll(target+travel);
-        const end = await read();
+        check(initial);
+        if(width===412)await capture('top');
+        const travel = Math.min(start.max,Math.ceil(initial.bottom+240));
+        await scroll(Math.min(Math.floor(travel/2),Math.round(start.y+32)));
+        const mid=await read();
+        await scroll(travel);
+        const end=await read();
         console.log('Roster scroll',JSON.stringify({label,mode,start,mid,end}));
-        if (mode!=='aims' || height<=640) assert.ok(travel>=32,JSON.stringify({label,mode,start,travel}));
-        if (travel>=32) {
-          assert.ok(end.y>mid.y+10);
-          check(mid,inset);
-          check(end,inset);
-          assert.ok(Math.abs(end.dates-mid.dates)<=1 && Math.abs(end.formats-mid.formats)<=1);
-        } else {
-          check(end,Math.max(inset,start.y-end.y));
+        check(mid);
+        check(end);
+        assert.ok(mid.y>0 && end.y>mid.y+10,JSON.stringify({label,mode,travel,mid,end}));
+        if(mode!=='aims'||width===412||start.max>=initial.bottom){
+          assert.ok(end.bottom<=0 && !end.active && !end.month && !end.day,JSON.stringify({label,mode,end}));
+        }else{
+          assert.ok(end.y>=start.max-1,'short AIMS reached its natural end');
         }
-        cases.push({label,mode,start,mid,end});
-        const capture = name => page.screenshot({path:path.join(out,'scroll-'+label+'-'+mode+'-'+name+'.png')});
-        await capture('after');
-        if (mode==='cards' && width===390 && height===640) {
-          // Reproduce the pre-fix <670px static positioning on the same build,
-          // scroll offset and roster, then remove the override before input.
-          const old = await page.addStyleTag({content:'.cc-roster-shortcuts{position:static!important;background:transparent!important}.cc-roster-shortcuts::before{content:none!important}'});
+        await capture('down');
+        await scroll(0);
+        const back=await read();
+        check(back);
+        assert.equal(back.y,0);
+        if(width===412)await capture('return');
+        cases.push({label,mode,start,initial,mid,end,back});
+        // A short landscape screen or 200% text may put the controls below
+        // the fold. Scroll normally until both rows fit before testing input.
+        if(back.bottom>back.footer)await scroll(Math.max(0,start.y-inset-12));
+        const ready=await read();
+        assert.ok(ready.active&&ready.month&&ready.day&&ready.bottom<=ready.footer+1,JSON.stringify({label,mode,ready}));
+        if(mode==='cards' && width===390 && height===640)await swipeRosterDates(page,track,paint);
+        if(width===412){
+          const selected=track.locator('[data-roster-quick-day="2032-02-29"]');
+          await selected.click();
+          await page.locator('.cc-roster-period-count').filter({hasText:'29/02/2032'}).waitFor();
+          assert.equal(await selected.getAttribute('aria-pressed'),'true');
+          await bar.locator('[data-roster-quick-month]').click();
+          await bar.locator('[data-roster-quick-month][aria-pressed="true"]').waitFor();
+          await assertRosterFormat(page,mode);
           await paint();
-          const previous = await read();
-          assert.ok(previous.bottom<0 && previous.y===end.y);
-          await capture('before-static');
-          const preview = async phase => {
-            const jpg = await page.screenshot({type:'jpeg',quality:52});
-            console.log('Roster '+phase+' (JPEG): '+jpg.toString('base64'));
-          };
-          await preview('before');
-          await old.evaluate(style => style.remove());
-          await paint();
-          check(await read(),inset);
-          await preview('after');
-          await swipeRosterDates(page,track,paint);
         }
         if (mode==='cards' || mode==='list') {
           const destination = page.locator('.cc-roster-days-v1397 [data-roster-iso="'+todayIso+'"]').first();
@@ -157,13 +183,25 @@ async function checkRosterScroll(browser, origin, errors) {
             throw error;
           });
           await paint();
-          const row = await destination.boundingBox(), pinned = await read();
-          const offset = await destination.evaluate(el => parseFloat(getComputedStyle(el).scrollMarginTop)
-            + (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0));
-          console.log('Today position',JSON.stringify({label,mode,todayIso,top:row.y,offset,bar:pinned.bottom,footer:pinned.footer}));
-          assert.ok(Math.abs(row.y-offset)<=1 && row.y>=pinned.bottom-1 && row.y<pinned.footer-20,JSON.stringify({row,offset,pinned,label,mode}));
+          const row=await destination.boundingBox(), current=await read();
+          const padding=await page.evaluate(()=>parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)||0);
+          const offset=inset+12+padding;
+          console.log('Today position',JSON.stringify({label,mode,todayIso,top:row.y,offset,bar:current.bottom,footer:current.footer}));
+          assert.ok(Math.abs(row.y-offset)<=1 && current.bottom<=0 && row.y<current.footer-20,JSON.stringify({row,offset,current,label,mode}));
         }
-        if (mode==='aims' && width===390 && height===640) {
+        if(mode==='calendar' && width===412){
+          await page.locator('.cc-roster-period-today').click();
+          const button=page.locator('.cc-calendar-roster [data-roster-iso="'+todayIso+'"] header button');
+          await page.waitForFunction(iso=>{
+            const el=document.querySelector('.cc-calendar-roster [data-roster-iso="'+iso+'"] header button');
+            const b=el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+          },todayIso);
+          assert.equal(await button.getAttribute('aria-current'),'date');
+          await scroll(0);
+        }
+        if (mode==='aims' && ((width===390 && height===640)||width===412)) {
+          await scroll(0);
           await page.locator('.cc-roster-period-today').click();
           const today = page.locator('.cc-doc-day[data-roster-iso="2032-02-02"]');
           await page.waitForFunction(() => {
@@ -176,12 +214,14 @@ async function checkRosterScroll(browser, origin, errors) {
           await paint();
           await today.locator('button').first().click();
           await page.locator('.cc-doc-detail').waitFor();
+          await scroll(0);
           await bar.locator('[data-roster-quick-month]').click();
           await page.locator('.cc-doc-detail').waitFor({state:'detached'});
           await page.locator('.cc-doc-viewport').waitFor();
           assert.equal(await page.locator('.cc-doc-day').count(),29);
         }
         if (mode==='list') {
+          await scroll(initial.bottom>initial.footer ? Math.max(0,start.y-inset-12) : 0);
           await track.locator('[data-roster-quick-day="'+todayIso+'"]').focus();
           await page.keyboard.press('End');
           assert.equal(await page.evaluate(() => document.activeElement.dataset.rosterQuickDay),'2032-02-29');
@@ -214,7 +254,8 @@ async function checkRosterScroll(browser, origin, errors) {
   fs.writeFileSync(path.join(out,'roster-scroll.json'),JSON.stringify({cases,failures},null,2));
   errors.push(...failures);
   if (failures.length) return;
-  console.log('PASS real app pinned roster:',cases.length,'formats/viewports, anchors, horizontal swipe, keyboard, leap day and month switch');
+  assert.equal(cases.length,40);
+  console.log('PASS real app in-flow roster:',cases.length,'formats/viewports, anchors, horizontal swipe, keyboard, leap day and month switch');
 }
 
 async function swipeRosterDates(page,track,paint) {

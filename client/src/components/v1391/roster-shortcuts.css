@@ -66,8 +66,7 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
   --quick-surface: #f4f7fa;
   --quick-focus: #055ba2;
 }
-/* Use the document scroller. An overflow:hidden ancestor would pin the
-   controls to the app shell instead of the visible part of the page. */
+/* Keep the normal page scroller and the existing dialog scroll lock. */
 @media screen {
   html body:has(.cz-app[data-view="roster"] .cc-roster-shortcuts) {
     overflow-y: visible !important;
@@ -80,33 +79,19 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
   }
   .cc-roster-premium-v1397 {
     --roster-inset: var(--cc-safe-area-top, env(safe-area-inset-top, 0px));
-    --roster-start: calc(var(--roster-inset) + var(--roster-bar-height, 0px));
   }
+  /* Formats and dates remain in document order, just like the period above.
+     Only the AIMS reader can have a separate zoom toolbar over its sheet. */
   .cc-roster-shortcuts {
-    position: sticky;
-    top: var(--roster-inset);
-    z-index: 3;
     background: var(--quick-surface);
-  }
-  /* Mask only the system inset, never the month/count above the shortcuts. */
-  .cc-roster-shortcuts::before {
-    content: "";
-    position: fixed;
-    inset: 0 0 auto;
-    height: var(--roster-inset);
-    pointer-events: none;
-    background: var(--quick-surface);
+    scroll-margin-top: var(--roster-inset);
   }
   .cc-roster-premium-v1397 :is(.cc-roster-days-v1397, .cc-calendar-roster, .cc-aims-vertical, .cc-roster-finance-row) :is([data-roster-iso], button, summary),
   .cc-roster-premium-v1397 :is(.cc-doc-detail, .cc-doc-picker select, .cc-doc-toolbar button, .cc-calendar-roster-scroll) {
-    scroll-margin-top: calc(var(--roster-start) + 12px) !important;
-  }
-  /* The reader keeps its own pan and zoom, below the two shortcut rows. */
-  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-doc-toolbar {
-    top: var(--roster-start) !important;
+    scroll-margin-top: calc(var(--roster-inset) + 12px) !important;
   }
   .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
-    scroll-margin-top: calc(var(--roster-start) + var(--roster-zoom-height, 0px) + 12px);
+    scroll-margin-top: calc(var(--roster-inset) + var(--roster-zoom-height, 0px) + 12px);
   }
 }
 /* Let the zoom row travel with its document when height is scarce. */
@@ -115,7 +100,7 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
     position: static !important;
   }
   .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
-    scroll-margin-top: calc(var(--roster-start) + 12px);
+    scroll-margin-top: calc(var(--roster-inset) + 12px);
   }
 }
 .cc-roster-quick-formats, .cc-roster-quick-dates, .cc-roster-date-track {

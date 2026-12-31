@@ -324,10 +324,9 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     if (!bar || !host) return;
     const toolbar = host.querySelector<HTMLElement>('.cc-doc-toolbar');
     const row = bar.querySelector<HTMLElement>('.cc-roster-quick-formats');
-    // Keep browser scroll targets below the actual bars, including after a
-    // rotation, font change or return from AIMS detail. No scroll listener.
+    // Only the AIMS zoom controls can cover a scroll target. The shortcuts
+    // scroll away with the page, and only their horizontal focus needs centering.
     const measure = () => {
-      host.style.setProperty('--roster-bar-height', bar.offsetHeight + 'px');
       host.style.setProperty('--roster-zoom-height', (toolbar?.offsetHeight ?? 0) + 'px');
       if (row && row.scrollWidth > row.clientWidth) {
         const button = row.querySelector<HTMLElement>('button:focus') || row.querySelector<HTMLElement>('[aria-pressed="true"]');
@@ -345,22 +344,12 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     setPendingRosterFocusIso(null);
     setFocusedEventId(undefined);
     setRosterFocusStatus('');
-    // If the controls are pinned halfway through a long month, start at the
-    // new content. Leave an already visible title and month in place.
+    // On small screens with enlarged text, keep the focused row clear of
+    // the footer without resetting the page when the shortcuts already fit.
     const bar = shortcuts.current;
-    if (!bar) return;
-    const style = getComputedStyle(bar);
-    const inset = parseFloat(style.top) || 0;
-    const rect = bar.getBoundingClientRect();
-    const footer = document.querySelector('body > nav.cz-bottom-nav')?.getBoundingClientRect().top ?? window.innerHeight;
-    // In a short viewport the title and period alone can fill the screen.
-    // Start at the shortcuts in that case so keyboard focus stays visible.
-    const period = bar.previousElementSibling?.getBoundingClientRect();
-    if (period && period.bottom + window.scrollY + rect.height + 48 > footer) {
-      const top = period.bottom + window.scrollY + (parseFloat(style.marginTop) || 0) - inset;
-      window.scrollTo({ top, behavior: 'instant' });
-    } else if (rect.top <= inset + 1) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
+    const footer = document.querySelector('body > nav.cz-bottom-nav');
+    if (bar && footer && bar.getBoundingClientRect().bottom > footer.getBoundingClientRect().top) {
+      bar.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     }
   }
   const closeOptions = () => { if (optionsDialog.current?.open) optionsDialog.current.close(); };
