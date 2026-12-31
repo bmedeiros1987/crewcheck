@@ -105,7 +105,7 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
   html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-doc-toolbar {
     top: var(--roster-start) !important;
   }
-  .cc-roster-premium-v1397 .cc-doc-viewport {
+  .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
     scroll-margin-top: calc(var(--roster-start) + var(--roster-zoom-height, 0px) + 12px);
   }
 }
@@ -114,7 +114,7 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
   html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-doc-toolbar {
     position: static !important;
   }
-  .cc-roster-premium-v1397 .cc-doc-viewport {
+  .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
     scroll-margin-top: calc(var(--roster-start) + 12px);
   }
 }
@@ -241,6 +241,22 @@ html body #root .cz-app[data-version] .cc-roster-date-track button > time {
 }
 html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"] .cc-roster-quick-marks i { filter: brightness(.65); }
 .cc-roster-date-track button[aria-pressed="true"] .cc-roster-quick-marks i { background: currentColor; }
+/* Two 48px rows in landscape, with weekday, number and markers intact. */
+@media screen and (max-height: 500px) {
+  .cc-roster-shortcuts { padding-block: 1px; }
+  .cc-roster-quick-dates { margin-top: 2px; }
+  html body #root .cz-app[data-version] .cc-roster-shortcuts button {
+    flex-direction: row;
+    padding-block: 2px !important;
+  }
+  html body #root .cz-app[data-version] .cc-roster-date-track button {
+    display: grid !important;
+    grid-template-columns: auto auto;
+    column-gap: 4px !important;
+    align-content: center;
+  }
+  .cc-roster-quick-marks { grid-column: 1 / -1; justify-self: center; }
+}
 /* Keep the first activity above the phone navigation on short screens. */
 @media (max-height: 680px) {
   .cc-roster-heading { margin-block: 0 2px; }

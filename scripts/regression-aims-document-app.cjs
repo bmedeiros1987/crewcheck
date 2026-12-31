@@ -25,7 +25,7 @@ async function checkRosterScroll(browser, origin, errors) {
   const cases = [];
   for (const [width,height,size,theme,inset] of [
     [390,640,100,'dark',24], [320,568,200,'light',24], [360,640,150,'dark',0],
-    [390,844,100,'light',0], [844,390,100,'dark',0], [1440,900,100,'light',0],
+    [390,844,100,'light',0], [844,390,100,'dark',0], [667,375,200,'light',0], [1440,900,100,'light',0],
     [1440,760,200,'dark',0],
   ]) {
     const context = await browser.newContext({viewport:{width,height},isMobile:width<1000,hasTouch:width<1000,
@@ -82,13 +82,22 @@ async function checkRosterScroll(browser, origin, errors) {
             active:visible(node.querySelector('[data-roster-quick-layout][aria-pressed="true"]')),
             month:visible(node.querySelector('[data-roster-quick-month]')),
             day:[...node.querySelectorAll('[data-roster-quick-day]')].some(visible),
-            zoom:zoom && getComputedStyle(zoom).position==='sticky' ? rect(zoom).top : null};
+            zoom:zoom && {top:rect(zoom).top,height:rect(zoom).height,limit:rect(zoom.parentElement).bottom,
+              position:getComputedStyle(zoom).position}};
         });
         const check = (s, expected) => {
           const detail = JSON.stringify({label,mode,start,s,expected});
           assert.ok(Math.abs(s.top-expected)<=1 && s.stacked && s.overflow<=1,detail);
           assert.ok(s.bottom+48<=s.footer && s.active && s.month && s.day,detail);
-          if (s.zoom!==null) assert.ok(s.zoom>=s.bottom-1,detail);
+          if (mode==='aims') {
+            assert.equal(s.zoom.position,height<=500?'static':'sticky',detail);
+            // Sticky releases at the bottom of its own sheet, without
+            // continuing over the monthly summary or leaving a blank row.
+            if (height>500) {
+              const limit = s.zoom.limit-s.zoom.height;
+              assert.ok(s.zoom.top>=Math.min(s.bottom,limit)-1 && s.zoom.top<=limit+1,detail);
+            }
+          }
         };
         // A short monthly document can run out of page before reaching the
         // inset. Only its inner sheet pans then. Never pad the real fixture.
@@ -135,12 +144,33 @@ async function checkRosterScroll(browser, origin, errors) {
           const row = await destination.boundingBox(), pinned = await read();
           assert.ok(row.y>=pinned.bottom-1 && row.y<pinned.footer-20,JSON.stringify({row,pinned,label,mode}));
         }
+        if (mode==='aims' && width===390 && height===640) {
+          await page.locator('.cc-roster-period-today').click();
+          const today = page.locator('.cc-doc-day[data-roster-iso="2032-02-02"]');
+          await page.waitForFunction(() => {
+            const header = document.querySelector('.cc-doc-day[data-roster-iso="2032-02-02"] h3');
+            const b = header.getBoundingClientRect();
+            const button = header.parentElement.querySelector('button').getBoundingClientRect();
+            return header.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)) &&
+              button.bottom<document.querySelector('body > nav.cz-bottom-nav').getBoundingClientRect().top;
+          });
+          await paint();
+          await today.locator('button').first().click();
+          await page.locator('.cc-doc-detail').waitFor();
+          await bar.locator('[data-roster-quick-month]').click();
+          await page.locator('.cc-doc-detail').waitFor({state:'detached'});
+          await page.locator('.cc-doc-viewport').waitFor();
+          assert.equal(await page.locator('.cc-doc-day').count(),29);
+        }
         if (mode==='list') {
           await track.locator('[data-roster-quick-day="2032-02-02"]').focus();
           await page.keyboard.press('End');
           assert.equal(await page.evaluate(() => document.activeElement.dataset.rosterQuickDay),'2032-02-29');
           await page.keyboard.press('Enter');
           await bar.locator('[data-roster-quick-day="2032-02-29"][aria-pressed="true"]').waitFor();
+          await paint();
+          const focus = await read();
+          assert.ok(focus.month && focus.day && focus.bottom<=focus.footer+1,JSON.stringify({label,focus}));
           await bar.locator('[data-roster-quick-month]').click();
           await bar.locator('[data-roster-quick-month][aria-pressed="true"]').waitFor();
           await page.locator('.cc-roster-days-v1397 [data-roster-iso="2032-02-01"]').first().waitFor({state:'attached'});

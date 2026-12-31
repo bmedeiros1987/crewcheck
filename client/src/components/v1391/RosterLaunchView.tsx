@@ -294,20 +294,21 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const listed = layout === 'list';
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const shortcuts = useRef<HTMLDivElement>(null);
+  const [overviewRequest, setOverviewRequest] = useState(0);
   useLayoutEffect(() => {
     const bar = shortcuts.current;
     const host = bar?.parentElement;
     if (!bar || !host) return;
     const toolbar = host.querySelector<HTMLElement>('.cc-doc-toolbar');
-    const active = bar.querySelector<HTMLElement>('[data-roster-quick-layout][aria-pressed="true"]');
+    const row = bar.querySelector<HTMLElement>('.cc-roster-quick-formats');
     // Keep browser scroll targets below the actual bars, including after a
     // rotation, font change or return from AIMS detail. No scroll listener.
     const measure = () => {
       host.style.setProperty('--roster-bar-height', bar.offsetHeight + 'px');
       host.style.setProperty('--roster-zoom-height', (toolbar?.offsetHeight ?? 0) + 'px');
-      const row = active?.parentElement;
-      if (active && row && row.scrollWidth > row.clientWidth) {
-        row.scrollLeft = active.offsetLeft + (active.offsetWidth - row.clientWidth) / 2;
+      if (row && row.scrollWidth > row.clientWidth) {
+        const button = row.querySelector<HTMLElement>('button:focus') || row.querySelector<HTMLElement>('[aria-pressed="true"]');
+        if (button) row.scrollLeft = button.offsetLeft + (button.offsetWidth - row.clientWidth) / 2;
       }
     };
     measure();
@@ -324,7 +325,18 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     // If the controls are pinned halfway through a long month, start at the
     // new content. Leave an already visible title and month in place.
     const bar = shortcuts.current;
-    if (bar && bar.getBoundingClientRect().top <= (parseFloat(getComputedStyle(bar).top) || 0) + 1) {
+    if (!bar) return;
+    const style = getComputedStyle(bar);
+    const inset = parseFloat(style.top) || 0;
+    const rect = bar.getBoundingClientRect();
+    const footer = document.querySelector('body > nav.cz-bottom-nav')?.getBoundingClientRect().top ?? window.innerHeight;
+    // In a short viewport the title and period alone can fill the screen.
+    // Start at the shortcuts in that case so keyboard focus stays visible.
+    const period = bar.previousElementSibling?.getBoundingClientRect();
+    if (period && period.bottom + window.scrollY + rect.height + 48 > footer) {
+      const top = period.bottom + window.scrollY + (parseFloat(style.marginTop) || 0) - inset;
+      window.scrollTo({ top, behavior: 'instant' });
+    } else if (rect.top <= inset + 1) {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
@@ -484,7 +496,11 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
 
   function goToday() {
     const month = todayIso.slice(0, 7);
-    if (months.includes(month)) { setSelectedMonth(month); setSelectedDay(todayIso); }
+    if (months.includes(month)) {
+      setSelectedMonth(month);
+      setSelectedDay(todayIso);
+      if (layout === 'aims') setOverviewRequest(value => value + 1);
+    }
     window.setTimeout(() => document.querySelector(`[data-roster-iso="${todayIso}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
 
@@ -518,7 +534,11 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         <RosterDayStrip month={selectedMonth} today={todayIso} day={zoom === 'day' ? activeDay : undefined}
           events={zoom === 'month' ? visibleEvents : filterRosterEvents(ordered, categoryFilter.filter).filter(inLayout)}
           onDay={iso => { startReading(); selectDay(iso); }}
-          onMonth={() => { startReading(); chooseZoom('month'); }}/>}
+          onMonth={() => {
+            startReading();
+            if (layout === 'aims') setOverviewRequest(value => value + 1);
+            chooseZoom('month');
+          }}/>}
     </div>
     <dialog ref={optionsDialog} className="cc-roster-options-dialog" aria-labelledby="cc-roster-options-title">
       <header><h2 id="cc-roster-options-title">Visualização</h2><button type="button" autoFocus aria-label="Fechar visualização" onClick={closeOptions}><X aria-hidden="true"/></button></header>
@@ -547,7 +567,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     </section>}
 
     {(layout === 'aims' || layout === 'document')
-      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
+      ? <AimsDocumentView overviewRequest={overviewRequest} events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
       : layout === 'calendar' && ordered.length
         ? <CalendarRosterView operationalEvents={operationalEvents} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== 'all'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>
         : <section className="cc-roster-days-v1397" data-roster-layout={layout}>
