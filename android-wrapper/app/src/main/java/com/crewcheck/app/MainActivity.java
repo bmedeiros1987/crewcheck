@@ -165,7 +165,7 @@ public class MainActivity extends Activity {
         rootLayout.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(rootLayout);
 
-        webView = new WebView(this);
+        webView = new CrewCheckGuardedWebView(this);
         webView.setBackgroundColor(Color.WHITE);
         webView.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         rootLayout.addView(webView);
@@ -181,6 +181,7 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 super.onPageStarted(view, url, icon);
+                ((CrewCheckGuardedWebView) view).installLate();
                 if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
             }
             @Override
@@ -734,6 +735,7 @@ public class MainActivity extends Activity {
 
     private void injectCrewCheckBridge() {
         if (webView == null) return;
+        ((CrewCheckGuardedWebView) webView).installLate();
         String js = "(function(){" +
                 "if(window.__crewcheckNativeBridgeInstalled)return;" +
                 "window.__crewcheckNativeBridgeInstalled=true;" +

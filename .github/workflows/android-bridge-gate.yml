@@ -1,0 +1,70 @@
+name: Android bridge gate
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java'
+      - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckBridgeGate.java'
+      - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckGuardedWebView.java'
+      - 'scripts/fixtures/bridge-qa/**'
+      - 'scripts/ci/bridge-gate-qa.init.gradle'
+      - 'scripts/regression-android-bridge-gate.mjs'
+      - '.github/workflows/android-bridge-gate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: node scripts/regression-android-bridge-gate.mjs
+      - run: node scripts/v139/apply.mjs
+      - name: The build preparation keeps every object behind the gate
+        run: node scripts/regression-android-bridge-gate.mjs
+      - run: npx vite build
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator platforms;android-36 build-tools;35.0.0 system-images;android-34;google_apis;x86_64'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - name: Build the isolated package and its tests
+        run: |
+          export BRIDGE_QA_PACKAGE="com.crewcheck.app.bridgeqa${GITHUB_RUN_ID}r${GITHUB_RUN_ATTEMPT}"
+          echo "BRIDGE_QA_PACKAGE=$BRIDGE_QA_PACKAGE" >> "$GITHUB_ENV"
+          gradle -p android-wrapper --init-script "$GITHUB_WORKSPACE/scripts/ci/bridge-gate-qa.init.gradle" --no-daemon --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Start a throwaway emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo no | avdmanager create avd -n bridgeqa -k 'system-images;android-34;google_apis;x86_64' --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd bridgeqa -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'
+          adb shell input keyevent 82
+      - name: Real WebView with synthetic pages and objects
+        run: |
+          adb install -r -t android-wrapper/app/build/outputs/apk/debug/app-debug.apk
+          adb install -r -t android-wrapper/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          runner="$(adb shell pm list instrumentation | tr -d '\r' | sed -n "s/^instrumentation:\(.*\) (target=$BRIDGE_QA_PACKAGE)$/\1/p")"
+          test -n "$runner"
+          adb shell dumpsys webviewupdate | grep -i 'current webview' || true
+          adb shell am instrument -w -r "$runner" > "$RUNNER_TEMP/bridge-gate.txt"
+          cat "$RUNNER_TEMP/bridge-gate.txt"
+          grep -q '^OK (5 tests)' "$RUNNER_TEMP/bridge-gate.txt"
+      - name: Diagnostics
+        if: failure()
+        run: |
+          tail -40 "$RUNNER_TEMP/emulator.log" || true
+          adb logcat -d -t 400 || true

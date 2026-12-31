@@ -1,0 +1,40 @@
+package com.crewcheck.app;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.webkit.WebView;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import org.json.JSONException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+
+/** Android shows an object added with addJavascriptInterface to every frame, embedded third-party pages included.
+ * Here every such object, also the ones the build preparation adds, stays behind CrewCheckBridgeGate and appears
+ * only in the main frame of an official CrewCheck address, with the same names and synchronous methods. */
+public final class CrewCheckGuardedWebView extends WebView {
+    static final List<String> ORIGINS=Collections.unmodifiableList(Arrays.asList(
+        "https://crewcheck.online","https://www.crewcheck.online","https://crewcheck.onrender.com"));
+    private final CrewCheckBridgeGate gate=new CrewCheckBridgeGate();
+    private final boolean atDocumentStart=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+    private ScriptHandler installed;
+
+    @SuppressLint({"JavascriptInterface","AddJavascriptInterface"})
+    CrewCheckGuardedWebView(Context context){super(context);super.addJavascriptInterface(gate,CrewCheckBridgeGate.NAME);}
+
+    @Override public void addJavascriptInterface(Object object,String name){gate.register(object,name);refresh();}
+    @Override public void removeJavascriptInterface(String name){gate.unregister(name);refresh();}
+
+    private String script(){try{return gate.script(ORIGINS);}catch(JSONException impossible){throw new IllegalStateException(impossible);}}
+    private void refresh(){
+        if(!atDocumentStart)return;
+        if(installed!=null)installed.remove();
+        installed=WebViewCompat.addDocumentStartJavaScript(this,script(),new HashSet<>(ORIGINS));
+    }
+    /** An old WebView has no document-start script. evaluateJavascript only ever runs in the main frame, and the
+     * script checks the address itself, so the bridge arrives slightly later there but is never exposed. */
+    void installLate(){if(!atDocumentStart)evaluateJavascript(script(),null);}
+}
