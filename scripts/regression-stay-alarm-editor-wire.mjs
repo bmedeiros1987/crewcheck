@@ -62,11 +62,12 @@ const confirm = 'Confirmar tentativa de notificação neste aparelho';
 const cancel = 'Cancelar despertador deste pernoite';
 const unconfirmed = /Cancelamento não confirmado.*todos os despertadores.*cancele de novo/;
 
-async function open(t, { host = true, holdCancel = false, holdInspect = false, missingAck = false, activeStays, disk, firstInput } = {}) {
+async function open(t, { host = true, holdCancel = false, holdInspect = false, missingAck = false, activeStays, planning = false, disk, firstInput } = {}) {
   // Inert origin metadata for the real editor's origin check. No page or subresource is loaded.
   const dom = new JSDOM('<main></main>', { url: 'https://crewcheck.online/', runScripts: 'outside-only', pretendToBeVisual: true });
   // Date coverage reads the published day from the canonical id.
   const ids = activeStays ? { first: '2030-03-18|stay|BSB', second: '2030-03-19|stay|BSB' } : { first: 'first', second: 'second' };
+  if (planning) ids.second = 'journey-rest|2030-03-19T00:00:00Z|BSB';
   dom.window.activeStays = activeStays?.map(name => ids[name]);
   const w = dom.window, calls = [], unexpected = [], errors = [];
   const child = spawn('java', ['-cp', disk ? diskCp : cp, 'com.crewcheck.app.StayAlarmEditorWireFixture', ...(disk ? [disk] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -130,7 +131,8 @@ async function open(t, { host = true, holdCancel = false, holdInspect = false, m
       timeZone: 'America/Sao_Paulo', apzDate: day, apzConfirmed: true, apzSource: 'manual',
       breakfastPlan: 'with', alarmState: 'not-programmed',
       transport: { pickupDate: day, pickupTime: '00:20', pickupTimeZone: 'America/Sao_Paulo' } };
-    return { id, kind: 'stay', origin: 'BSB', destination: 'BSB', day: { date: day }, canonical: { startDateTime: start, endDateTime: end } };
+    const rest = planning && index ? { kind: 'journey-rest', awayFromBase: true, restMinutes: 720 } : {};
+    return { id, kind: 'stay', origin: 'BSB', destination: 'BSB', day: { date: day }, canonical: { ...rest, startDateTime: start, endDateTime: end } };
   });
   if (firstInput) {
     prefs.stays.first.choice = { mode: 'relative', leadMinutes: 3 };
@@ -420,6 +422,22 @@ test('a history-only stay cannot touch native alarms, also while the active stay
   await h.until(() => offered()[2], 'active stay cannot revalidate');
   await h.select('second');
   assert.deepEqual(offered(), [false, false, false], 'history stay offers validation');
+});
+test('a probable stay is planning only: no native action, now or after the roster is proven', async t => {
+  // The inventory also carries the probable stay, so only its own guard applies.
+  const h = await open(t, { activeStays: ['first', 'second'], planning: true });
+  await h.program();
+  await h.prove(false);
+  await h.select('second');
+  const sent = h.calls.length;
+  const time = h.w.document.querySelector('.cc139-form input[type=time]');
+  Object.getOwnPropertyDescriptor(h.w.HTMLInputElement.prototype, 'value').set.call(time, '23:59');
+  time.dispatchEvent(new h.w.Event('input', { bubbles: true }));
+  await wait(30);
+  await h.prove(true);
+  for (const label of [confirm, cancel, 'Validar sessão deste aparelho']) assert.equal(Boolean(h.button(label)), false, label);
+  assert.equal(h.calls.length, sent, 'a probable stay reached the native host');
+  assert.equal((await h.probe()).states[stayAlarmIdentity('A', '2030-03-18|stay|BSB')], 'scheduled');
 });
 // The active publication can be unproven for a while. An edit made then must
 // still stop the old alarm as soon as the proof returns.
