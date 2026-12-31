@@ -35,10 +35,14 @@ async function measure(browser,origin,entry,out,record=false,theme='light') {
   },theme);
   const page=await context.newPage(), video=page.video();
   const stem='CrewCheck-'+theme;
+  // The module is held for the entry frame. document.fonts.ready can itself
+  // depend on that module, so read the actual compositor without waiting.
+  const cdp=record?await context.newCDPSession(page):null;
   const capture=async label=>{
-    await page.screenshot({path:path.join(out,stem+'-'+label+'.png')});
-    const jpeg=await page.screenshot({type:'jpeg',quality:58});
-    console.log('Boot '+theme+label+' (JPEG): '+jpeg.toString('base64'));
+    const shot=await cdp.send('Page.captureScreenshot',{format:'png',fromSurface:true});
+    fs.writeFileSync(path.join(out,stem+'-'+label+'.png'),Buffer.from(shot.data,'base64'));
+    const jpeg=await cdp.send('Page.captureScreenshot',{format:'jpeg',quality:58,fromSurface:true});
+    console.log('Boot '+theme+label+' (JPEG): '+jpeg.data);
   };
   const responses={
     '/api/auth/me':{ok:true,authenticated:true,user:{id:'boot-a',email:'boot-a@example.invalid',name:'SYNTHETIC boot-a',role:'user'}},
