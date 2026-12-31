@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { dbPool, env, parseJsonColumn, secureCompare, sendJson } from './common.mjs';
-import { sendTelegram } from './delivery.mjs';
+import { sendTelegram, telegramToken } from './delivery.mjs';
 
 export async function bidTelegramLink(db, email) {
   const [rows] = await db.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [`link-email:${email}`]);
@@ -67,7 +67,7 @@ export async function notifyBidRows(db, rows, { now = new Date(), findLink = bid
       : [`Último dia de BIDS — ${row.title}`, 'A janela encerra hoje.', 'Confira sua solicitação no sistema oficial.'].join('\n');
     let result;
     try { result = await send(link.chatId, text); } catch { result = { ok: false, uncertain: true }; }
-    const status = result?.ok === true ? 'accepted' : result?.uncertain === false ? 'pending' : 'uncertain';
+    const status = result?.ok === true ? 'accepted' : result?.uncertain === false || result?.configured === false ? 'pending' : 'uncertain';
     // Never auto-retry a timeout/unknown outcome. A stale dispatch claim stays held.
     await db.query('UPDATE crewcheck_telegram_state SET payload=?,updated_at=NOW(3) WHERE state_key=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,\'$.token\'))=?', [JSON.stringify({ email: row.owner_email, id: row.id, token: claim.token, status }), claim.key, claim.token]);
     // Provider acceptance is not a delivery/read receipt. Failed attempts stay pending.
@@ -89,6 +89,11 @@ export async function handleBidsScheduler(req, res, url) {
   const received = String(req.headers['x-crewcheck-scheduler-secret'] || '');
   if (!configured || !secureCompare(configured, received)) {
     sendJson(res, 403, { ok: false, message: 'Agendador não autorizado.' });
+    return true;
+  }
+  // Without a bot token nothing can be sent. Claiming now would mark the notice as uncertain and it would never go out.
+  if (!telegramToken()) {
+    sendJson(res, 503, { ok: false, configured: false, message: 'Telegram não configurado. Nenhum aviso foi processado.' });
     return true;
   }
   const db = await dbPool();
