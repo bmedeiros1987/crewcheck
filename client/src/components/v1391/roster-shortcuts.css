@@ -66,24 +66,56 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
   --quick-surface: #f4f7fa;
   --quick-focus: #055ba2;
 }
-/* The AIMS reader already has its own sticky zoom. Leave room on short
-   screens and when the reader has increased the text size. */
-@media (min-height: 670px) {
-  html body:has(.cz-app[data-view="roster"] .cc-roster-shortcuts[data-compact="true"]) {
+/* Use the document scroller. An overflow:hidden ancestor would pin the
+   controls to the app shell instead of the visible part of the page. */
+@media screen {
+  html body:has(.cz-app[data-view="roster"] .cc-roster-shortcuts) {
     overflow-y: visible !important;
   }
-  html body #root .cz-app[data-view="roster"]:has(.cc-roster-shortcuts[data-compact="true"]) {
-    overflow-y: clip !important;
-    overflow-x: clip !important;
+  html body:has(.cz-app[data-view="roster"] .cc-roster-shortcuts):is(.crewcheck-menu-open, :has(.cc-roster-detail-screen[open])) {
+    overflow-y: hidden !important;
   }
-  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-roster-shortcuts[data-compact="true"] {
+  html body #root .cz-app[data-view="roster"]:has(.cc-roster-shortcuts) {
+    overflow: clip !important;
+  }
+  .cc-roster-premium-v1397 {
+    --roster-inset: var(--cc-safe-area-top, env(safe-area-inset-top, 0px));
+    --roster-start: calc(var(--roster-inset) + var(--roster-bar-height, 0px));
+  }
+  .cc-roster-shortcuts {
     position: sticky;
-    top: var(--cc-safe-area-top, env(safe-area-inset-top, 0px));
+    top: var(--roster-inset);
     z-index: 3;
     background: var(--quick-surface);
   }
-  html:not([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-roster-days-v1397 :is([data-roster-iso], button, summary) {
-    scroll-margin-top: calc(126px + var(--cc-safe-area-top, env(safe-area-inset-top, 0px))) !important;
+  /* Mask only the system inset, never the month/count above the shortcuts. */
+  .cc-roster-shortcuts::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--roster-inset);
+    pointer-events: none;
+    background: var(--quick-surface);
+  }
+  .cc-roster-premium-v1397 :is(.cc-roster-days-v1397, .cc-calendar-roster, .cc-aims-vertical, .cc-roster-finance-row) :is([data-roster-iso], button, summary),
+  .cc-roster-premium-v1397 :is(.cc-doc-detail, .cc-doc-picker select, .cc-doc-toolbar button, .cc-calendar-roster-scroll) {
+    scroll-margin-top: calc(var(--roster-start) + 12px) !important;
+  }
+  /* The reader keeps its own pan and zoom, below the two shortcut rows. */
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-doc-toolbar {
+    top: var(--roster-start) !important;
+  }
+  .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
+    scroll-margin-top: calc(var(--roster-start) + var(--roster-zoom-height, 0px) + 12px);
+  }
+}
+/* Let the zoom row travel with its document when height is scarce. */
+@media screen and (max-height: 500px) {
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 .cc-doc-toolbar {
+    position: static !important;
+  }
+  .cc-roster-premium-v1397 :is(.cc-doc-viewport, .cc-doc-day) {
+    scroll-margin-top: calc(var(--roster-start) + 12px);
   }
 }
 .cc-roster-quick-formats, .cc-roster-quick-dates, .cc-roster-date-track {
@@ -98,7 +130,12 @@ html[data-crew-theme="light"] .cc-roster-shortcuts {
   background: var(--quick-base);
   border-radius: 15px;
   gap: 2px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  /* Enlarged labels stay on one line. Scrolling formats never moves days. */
+  position: relative;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
 }
 html body #root .cz-app[data-version] .cc-roster-shortcuts button {
   display: flex !important;
@@ -148,6 +185,11 @@ html body #root .cz-app[data-version] .cc-roster-shortcuts button:focus-visible 
 }
 html body #root .cz-app[data-version] .cc-roster-shortcuts button[aria-pressed="true"]:focus-visible {
   outline-color: var(--quick-on-active) !important;
+}
+@media (max-width: 370px) {
+  html body #root .cz-app[data-version] .cc-roster-quick-formats button {
+    padding-inline: 2px !important;
+  }
 }
 @media (min-width: 610px) {
   html body #root .cz-app[data-version] .cc-roster-quick-formats button {
@@ -199,6 +241,22 @@ html body #root .cz-app[data-version] .cc-roster-date-track button > time {
 }
 html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"] .cc-roster-quick-marks i { filter: brightness(.65); }
 .cc-roster-date-track button[aria-pressed="true"] .cc-roster-quick-marks i { background: currentColor; }
+/* Two 48px rows in landscape, with weekday, number and markers intact. */
+@media screen and (max-height: 500px) {
+  .cc-roster-shortcuts { padding-block: 1px; }
+  .cc-roster-quick-dates { margin-top: 2px; }
+  html body #root .cz-app[data-version] .cc-roster-shortcuts button {
+    flex-direction: row;
+    padding-block: 2px !important;
+  }
+  html body #root .cz-app[data-version] .cc-roster-date-track button {
+    display: grid !important;
+    grid-template-columns: auto auto;
+    column-gap: 4px !important;
+    align-content: center;
+  }
+  .cc-roster-quick-marks { grid-column: 1 / -1; justify-self: center; }
+}
 /* Keep the first activity above the phone navigation on short screens. */
 @media (max-height: 680px) {
   .cc-roster-heading { margin-block: 0 2px; }
@@ -229,6 +287,7 @@ html[data-crew-theme="light"] .cc-roster-date-track button[aria-pressed="false"]
    the initial render window. Give the first card a stable position from
    first paint while the rest of the month keeps its deferred layout. */
 @media screen {
+  .cc-roster-days-v1397 > .cc-roster-day-v1397[data-roster-measure],
   .cc-roster-days-v1397 > .cc-roster-day-v1397:first-child {
     content-visibility: visible;
   }

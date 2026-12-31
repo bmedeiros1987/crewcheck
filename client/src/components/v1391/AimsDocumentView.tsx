@@ -20,8 +20,8 @@ const code = (event: Event) => rosterCardPresentation(event).title;
 
 /** Read-only document projection. Array positions identify duplicate IDs without
  * guessing a match, creating events, or using coordinates from a private PDF. */
-export function AimsDocumentView({ events, periodEvents = events, filtered = false, operationalEvents = events, month, day, describe, focusEventId, onReturnToMonth }: {
-  events: Event[]; periodEvents?: Event[]; filtered?: boolean; operationalEvents?: Event[]; month: string; day?: string; describe: (event: Event) => Description; focusEventId?: string; onReturnToMonth?: () => void;
+export function AimsDocumentView({ events, periodEvents = events, filtered = false, operationalEvents = events, month, day, describe, focusEventId, onReturnToMonth, overviewRequest }: {
+  events: Event[]; periodEvents?: Event[]; filtered?: boolean; operationalEvents?: Event[]; month: string; day?: string; describe: (event: Event) => Description; focusEventId?: string; onReturnToMonth?: () => void; overviewRequest?: number;
 }) {
   const id = useId(), viewport = useRef<HTMLDivElement>(null), sheet = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement | HTMLSelectElement | null>(null);
@@ -86,6 +86,9 @@ export function AimsDocumentView({ events, periodEvents = events, filtered = fal
     mouse.current = null;
     if (viewport.current) viewport.current.scrollTo(0, 0);
   }, [owner, month, day]);
+  // The month shortcut also exits a detail opened from the same month.
+  // Keep the current pan and magnification when the period hasn't changed.
+  useLayoutEffect(() => { setSelection(null); }, [overviewRequest]);
   // Scroll after React has applied the new canvas dimensions. A reset uses the
   // current reading point, not the first column. Pinch uses the fingers' midpoint.
   useLayoutEffect(() => {
