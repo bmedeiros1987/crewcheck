@@ -157,6 +157,18 @@ export function addPublishedRestContinuations<T extends RosterPresentationEvent>
   return [...events, ...[...candidates.values()].filter(items => items.length === 1).map(items => items[0])];
 }
 
+// DM (Dispensa Médica) is a display alias only. A title or flight number
+// alone cannot establish it, and conflicting source fields stay verbatim.
+function isPublishedSickDuty(event: RosterPresentationEvent) {
+  const published = event.canonical?.publishedDay;
+  if (event.leg || event.canonical?.leg || event.legs?.length || event.canonical?.legs?.length || event.day?.legs?.length || published?.legs?.length) return false;
+  const kinds = [event.kind, event.canonical?.kind].filter(Boolean);
+  if (!kinds.length || !kinds.every(kind => ['DUTY', 'GROUND', 'ACTIVITY'].includes(normalized(kind)))) return false;
+  const codes = [event.canonical?.code, event.code, event.type, published?.type, event.day?.type,
+    published?.pairingCode, event.day?.pairingCode, event.pairingCode].filter(Boolean);
+  return codes.includes('SICK') && codes.every(value => value === 'SICK' || value === 'OTHER' || value === 'DUTY');
+}
+
 export function rosterCardPresentation(event: RosterPresentationEvent, displayedDay = eventDisplayIso(event) || '') {
   const category = classifyScheduleActivity(event), mode = rosterProgramMode(event);
   const nonOperational = ['rest', 'stay', 'journey-rest'].includes(mode), atBase = isBaseRest(event);
@@ -169,7 +181,8 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   const title = event.restContinuation ? `Continuação · ${restTitle}` : mode === 'rest' ? care?.label || restTitle
     : mode === 'journey-rest' ? atBase ? 'Descanso na base' : isJourneyRestScheduleActivity(event) ? 'Descanso entre jornadas' : 'Descanso'
     : mode === 'stay' ? `Pernoite${city ? ` · ${city}` : ''}`
-    : mode === 'operating' || mode === 'extra' ? event.flightNumber || 'Voo' : code;
+    : mode === 'operating' || mode === 'extra' ? event.flightNumber || 'Voo'
+    : mode === 'duty' && code === 'SICK' && isPublishedSickDuty(event) ? 'DM' : code;
   const zone = event.operationalTimeZone || ROSTER_DISPLAY_TIME_ZONE;
   const flight = mode === 'operating' || mode === 'extra';
   let start = sourceClock(flight ? event.departure : published.dutyReport || day.dutyReport || published.startTime || day.startTime || event.departure);
@@ -245,7 +258,7 @@ export function rosterCardPresentation(event: RosterPresentationEvent, displayed
   const durationKnown = Boolean(clockParts(start) && clockParts(end)) && !datesUnconfirmed
     && instantClock(event.canonical?.startDateTime, zone) === clockParts(start)
     && instantClock(event.canonical?.endDateTime, zone) === clockParts(end);
-  // A ground card is titled by its published code; its source detail would only say it again.
+  // Keep the original code in source details whenever the visible title differs.
   const codeIsTitle = !flight && normalized(code) === normalized(title);
   return { category, mode, title, code, codeIsTitle, context, detail, location, hotel, start, end, durationKnown, startDate, endDate, datesUnconfirmed, presentation, nonOperational, atBase, note: [note, mode === 'rest' && (start === '—' || end === '—') ? 'Horário não informado ou não confirmado; ordem na lista não define sequência.' : ''].filter(Boolean).join(' ') };
 }

@@ -1,7 +1,124 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import http from 'node:http';import {createRequire} from 'node:module';import {buildRosterLegendFixture} from './lib/roster-legend-fixture.mjs';
+import { buildSync } from 'esbuild';
 // Days outside the viewport are drawn when scrolled near, on the next frame.
 const drawn=async(page,locator)=>{await locator.scrollIntoViewIfNeeded();await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));};
 const {captureRosterGeometry}=createRequire(import.meta.url)('./lib/roster-geometry-diagnostics.cjs');
+// Use the production projection of a clockless ground day, including its
+// canonical bounds. Those bounds are not published report/release times.
+function publishedDutyFixture(dir) {
+  const outfile = path.join(dir, 'published-duty.cjs');
+  buildSync({
+    stdin:{contents:`
+      export { buildCanonicalRosterEvents } from './client/src/lib/canonicalRoster';
+      export { rosterCardPresentation } from './client/src/lib/rosterPresentation';
+      export { getRosterCodeDefinition } from './client/src/lib/rosterCodes';
+    `, resolveDir:process.cwd()},
+    platform:'node', format:'cjs', bundle:true, outfile, logLevel:'silent',
+    alias:{'@':path.resolve('client/src')},
+  });
+  const {buildCanonicalRosterEvents, rosterCardPresentation:card, getRosterCodeDefinition} = createRequire(import.meta.url)(outfile);
+  const marker = pairingCode => {
+    const day = {date:'19/10/2032', year:2032, month:10, type:'OTHER', base:'BSB', pairingCode, legs:[], dutyHours:0, flyingHours:0};
+    const source = {year:2032, month:10, airline:'SYNTHETIC', rank:'CC', base:'BSB', days:[day]};
+    const before = JSON.stringify(source);
+    const event = buildCanonicalRosterEvents(source).find(e => e.kind === 'duty' && e.publishedDay.pairingCode === pairingCode);
+    assert.ok(event);
+    assert.equal(JSON.stringify(source),before);
+    return {...event, canonical:event, day:event.publishedDay, title:pairingCode};
+  };
+  const event = marker('SICK');
+  const before = JSON.stringify(event);
+  const display = card(event);
+  assert.equal(getRosterCodeDefinition('SICK').category,'DAY_MARKER');
+  assert.equal(display.title,'DM');
+  assert.equal(display.code,'SICK');
+  assert.equal(display.codeIsTitle,false);
+  assert.equal(display.category,'PROGRAMACAO');
+  assert.equal(display.mode,'duty');
+  assert.deepEqual([display.start,display.end,display.durationKnown],['—','—',false]);
+  const timedDay = {...event.day, dutyReport:'08:15', dutyDebrief:'09:45', dutyReportSource:'published', dutyDebriefSource:'published'};
+  const timed = card({...event, day:timedDay, canonical:{...event.canonical, publishedDay:timedDay,
+    startDateTime:'2032-10-19T08:15:00-03:00', endDateTime:'2032-10-19T09:45:00-03:00'}});
+  assert.deepEqual([timed.title,timed.code,timed.start,timed.end,timed.durationKnown],['DM','SICK','08:15','09:45',true]);
+  for (const code of ['SICA','SICK_CVD','DM']) {
+    const other = card(marker(code));
+    assert.equal(other.title,code);
+    assert.equal(other.code,code);
+  }
+  for (const example of [
+    {kind:'duty', title:'SICK', subtitle:'SICK'},
+    {kind:'duty', flightNumber:'SICK'},
+    {...event, canonical:{...event.canonical, code:'SICA'}},
+    {...event, canonical:{...event.canonical, legs:[{flightNumber:'QA0001'}]}},
+    {...event, day:{...event.day, type:'SICA'}},
+    {...event, leg:{workType:'OP'}},
+    {...event, day:{...event.day,legs:[{flightNumber:'QA0001'}]}},
+    {...event, kind:'flight', canonical:{...event.canonical,kind:'flight',leg:{workType:'OP'}}},
+    {...event, kind:'flight', canonical:{...event.canonical,kind:'flight',leg:{workType:'PS'}}},
+  ]) assert.equal(card(example).title,'SICK','free text, conflicting codes and flights keep their existing titles');
+  const flight = {...event, kind:'flight', flightNumber:'QA1234', canonical:{...event.canonical,kind:'flight',flightNumber:'QA1234'}};
+  assert.equal(card(flight).title,'QA1234');
+  assert.equal(JSON.stringify(event),before);
+  return event;
+}
+
+async function verifyPublishedDuty(page, event, theme) {
+  await page.evaluate(input => {
+    window.__publishedDuty = input;
+    window.__setEvents([input]);
+  },event);
+  const switchTo = layout => page.locator('[data-roster-quick-layout="'+layout+'"]').click();
+  const source = async host => {
+    await host.locator('.cc-roster-source-code > summary').press('Enter');
+    const value = host.locator('.cc-roster-published-code');
+    await value.waitFor();
+    assert.equal(await value.textContent(),'Código da fonte: SICK');
+  };
+  const row = page.locator('.cc-roster-days-v1397 [data-roster-event-id="'+event.id+'"]');
+  await row.waitFor();
+  assert.equal(await row.getAttribute('data-roster-mode'),'duty');
+  assert.equal(await row.locator('.cc-roster-program-head-v1397 h3').textContent(),'DM');
+  assert.deepEqual(await row.locator('.cc-roster-program-time-grid-v1397 b').allTextContents(),['—','—']);
+  await source(row);
+  await switchTo('list');
+  assert.equal(await row.locator('.cc-roster-list-title > strong').textContent(),'DM');
+  assert.equal(await row.locator('.cc-roster-list-clock').textContent(),'Sem horário');
+  await row.locator('button[aria-haspopup="dialog"]').press('Enter');
+  const panel = page.getByRole('dialog',{name:'Detalhes da programação',exact:true});
+  await source(panel);
+  await panel.getByRole('button',{name:'Voltar à escala'}).click();
+  await panel.waitFor({state:'detached'});
+
+  await switchTo('calendar');
+  const entry = page.locator('.cc-calendar-day article[data-roster-event-id] > button');
+  assert.equal(await entry.locator('.cc-roster-card-heading').textContent(),'DM');
+  await entry.press('Enter');
+  const publishedCode = '.cc-aims-activity .cc-aims-source-details dt';
+  assert.equal(await page.locator(publishedCode).textContent(),'Dados da fonte · SICK');
+  await page.locator('[data-roster-quick-month]').click();
+
+  await switchTo('aims');
+  const token = page.locator('.cc-doc-token > button[data-roster-event-id]');
+  assert.equal(await token.locator('.cc-roster-card-heading').textContent(),'DM');
+  assert.match(await token.getAttribute('aria-label'), /: DM, dia /);
+  await page.locator('.cc-doc-picker select').selectOption('0');
+  assert.equal(await page.locator('.cc-doc-detail').locator(publishedCode).textContent(),'Dados da fonte · SICK');
+  await switchTo('cards');
+  await page.evaluate(() => window.__setSurface('home'));
+  const home = page.locator('.cc-home-roster-list > button[data-roster-event-id]');
+  assert.equal(await home.locator('.cc-home-roster-copy > strong').textContent(),'DM');
+  assert.equal(await home.getAttribute('data-activity'),'PROGRAMACAO');
+  assert.equal(await home.getAttribute('data-roster-mode'),'duty');
+  const spoken = await home.getAttribute('aria-label');
+  assert.match(spoken, /^Abrir DM em /);
+  assert.doesNotMatch(spoken + ' ' + (await home.textContent()), /SICK|dispensa|médic/i);
+  assert.deepEqual(await home.locator('.cc-home-roster-clock strong').allTextContents(),['—','—']);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(JSON.stringify(window.__publishedDuty))),JSON.parse(JSON.stringify(event)));
+  await page.evaluate(() => { window.__setEvents(window.__initial); window.__setSurface('roster'); });
+  await page.locator('.cc-roster-days-v1397 [data-roster-event-id="flight"]').waitFor();
+  console.log('PASS published SICK displayed as DM in cards, list, calendar, AIMS and FlightDeck with unchanged source',theme);
+}
+
 async function verifyQuickAccess(page, {width, theme, scale, out}) {
   const quick = value => page.locator(`button[data-roster-quick-layout="${value}"]`);
   const day = iso => page.locator(`button[data-roster-quick-day="${iso}"]`);
@@ -246,9 +363,11 @@ async function verifyCivilRestDays(page,openOptions,choice){
 const {chromium}=createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE||import.meta.url)('playwright');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'roster-actions-'));const css=process.env.ROSTER_PRODUCTION_CSS;assert(css&&fs.existsSync(css),'explicit compiled shipping CSS required');await buildRosterLegendFixture(path.join(dir,'app.js'));
 const server=http.createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('content-type','application/javascript');res.end(fs.readFileSync(path.join(dir,'app.js')));}else if(req.url==='/style.css'){res.setHeader('content-type','text/css');res.end(fs.readFileSync(css));}else{res.setHeader('content-type','text/html');res.end('<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/app.js"></script>');}});let browser;const results=[];const out=path.resolve(process.env.ROSTER_ACTION_EVIDENCE||'artifacts/roster-direct-actions');fs.mkdirSync(out,{recursive:true});
 try{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE});
+const publishedDuty = publishedDutyFixture(dir);
 const shortcutCases = [];
 for(const width of [320,360,390,430,1440])for(const theme of ['light','dark'])for(const scale of (width===1440?[1,2]:[1,1.5,2])){const context=await browser.newContext({viewport:{width,height:900},timezoneId:width===320?'America/Los_Angeles':'UTC',serviceWorkers:'block'});let external=0;const errors=[];await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():(external++,r.abort()));await context.addInitScript(({theme,scale})=>{const RealDate=Date;window.Date=class extends RealDate{constructor(...a){super(...(a.length?a:['2032-10-19T15:00:00Z']));}static now(){return RealDate.parse('2032-10-19T15:00:00Z');}};localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'synthetic-actions-A'}));localStorage.setItem('crewcheck_auth_token','synthetic-only');const apply=()=>{if(!document.documentElement)return false;document.documentElement.dataset.crewTheme=theme;document.documentElement.dataset.crewTextSize=String(scale*100);document.documentElement.style.setProperty('--cc-text-scale',String(scale));return true;};if(!apply())new MutationObserver((_,o)=>{if(apply())o.disconnect();}).observe(document,{childList:true});},{theme,scale});const page=await context.newPage();page.setDefaultTimeout(9000);page.on('pageerror',e=>errors.push(e.message));await page.goto(origin);if(process.env.ROSTER_FALLBACK_FONT){assert.equal(process.env.ROSTER_FALLBACK_FONT,'DejaVu Sans');await page.addStyleTag({content:'html body #root .cz-app[data-version] .cc-roster-options-dialog .cc-roster-view-toolbar :is(button,span),html body #root .cz-app[data-version] .cc-roster-flight-grid-v1397 small{font-family:"DejaVu Sans"!important}'});}if(process.env.ROSTER_SCROLLBAR_GUTTER==='stable')await page.addStyleTag({content:'dialog.cc-roster-options-dialog{scrollbar-gutter:stable}'});await page.evaluate(()=>window.__setSurface('roster'));await page.locator('.cc-roster-premium-v1397').waitFor();const openOptions=async()=>{if(!await page.locator('.cc-roster-options-dialog').evaluate(d=>d.open))await page.getByRole('button',{name:'Exibir opções da escala',exact:true}).click();};
 shortcutCases.push(await verifyQuickAccess(page,{width,theme,scale,out}));
+if (width===390 && scale===1) await verifyPublishedDuty(page,publishedDuty,theme);
 if (width===360 || width===430 || scale===1.5) {
   assert.deepEqual(errors,[]);assert.equal(external,0);await context.close();continue;
 }
