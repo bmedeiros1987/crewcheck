@@ -15,6 +15,9 @@ export function confirmedAccountId(): string | null {
   } catch { return null; }
 }
 
+/** getMe never proves a visitor for local data, so nothing waits for it. */
+export const canBeConfirmed = () => !['visitor', 'guest'].includes(getStoredUser()?.role || '');
+
 let asking: { isCurrent: () => boolean; answer: Promise<unknown> } | null = null;
 /** True when the account of this session is proven, asking the server if it is not known now. */
 export async function confirmAccount(): Promise<boolean> {
@@ -31,7 +34,7 @@ const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 240_000];
 /** For a screen opened before the server said whose session it is: keeps asking, and calls `done` once, in that same session.
  * `known` tells whether the account was already proven when the screen read its values. */
 export function whenAccountConfirmed(known: boolean, isCurrent: () => boolean, done: () => void): () => void {
-  if (known || !getToken()) return () => {};
+  if (known || !getToken() || !canBeConfirmed()) return () => {};
   let ended = false, attempt = 0, timer = 0;
   const events: Array<[EventTarget, string]> = [[window, 'focus'], [window, 'online'], [document, 'visibilitychange']];
   const end = () => { ended = true; window.clearTimeout(timer); for (const [target, name] of events) target.removeEventListener(name, ask); };

@@ -107,6 +107,9 @@ try {
     state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open(); await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); const region = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first();
     await page.getByRole('button', { name: /^Pesquisar/ }).first().click(); await page.waitForTimeout(300); const asked = state.plans.length; assert.ok(asked); await region.selectOption('RJ'); await page.waitForTimeout(300); assert.ok(state.plans.length > asked);
     await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); }); // forgets that region
+    // Coming from another category, whose search says nothing about the plan.
+    await page.evaluate(() => localStorage.setItem('crewcheck:places-category', 'pharmacy')); state.plans = []; await page.goto(origin + '/app'); await open(); await page.getByText('Synthetic place of A').first().waitFor();
+    await page.getByRole('button', { name: /Hospita/ }).first().click(); await page.getByText('Confirmando sua conta para usar o plano salvo').first().waitFor(); await page.waitForTimeout(300); assert.deepEqual(state.plans, []);
     // Leaving the screen before the answer keeps the choice; a region set meanwhile is never mixed with the saved one.
     state.offline = true; await page.goto(origin + '/app'); await open();
     const uf = page.locator('.cc-amil-filter-grid label').filter({ hasText: /^UF/ }).locator('select').first(); await uf.selectOption('SP'); await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'cockpit' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' });

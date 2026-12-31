@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { AccountBoundary, confirmedAccountId, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
+import { AccountBoundary, canBeConfirmed, confirmedAccountId, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { readHealthPlanSetting, rememberHealthPlanRegion, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
 import '@/styles/per-diem-content.css';
@@ -5469,7 +5469,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
   const [regionRevision, setRegionRevision] = useState(0);
   const saveRegion = (state: string, city: string) => { amilRegion.current.edited = true; saveAmil('crewcheck:amil-state', state); saveAmil('crewcheck:amil-city', city); };
   // The plan on screen is not the person's yet: no automatic search shows its hospitals as covered.
-  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token) && !['visitor', 'guest'].includes(getStoredUser()?.role || '')); // the server never confirms visitors
+  const planPending = useRef(!accountKnown && Boolean(captureAuthSession().token) && canBeConfirmed());
   useEffect(() => whenAccountConfirmed(accountKnown, account.isCurrent, () => {
     planPending.current = false;
     const region = amilRegion.current;
@@ -5524,7 +5524,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     }
   }
   async function search() {
-    planPending.current = false; // asked by the person, with the plan on screen
+    if (category === 'hospital') planPending.current = false; // only the person gets here while it is pending, with the plan on screen
     if (!location || (locationMode === 'current' && !coordinates)) return;
     const request = ++searchRequest.current, latest = () => request === searchRequest.current && account.isCurrent();
     if (!latest()) return;
