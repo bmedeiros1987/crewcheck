@@ -372,6 +372,29 @@ await check('two /start at the same time: the one sent later always wins', async
     assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
   }
 });
+await check('four /start at the same time leave the chat with the last one, never with nobody', async () => {
+  for (let round = 0; round < 30; round++) {
+    await db.query('DELETE FROM crewcheck_telegram_state'); const app = server(), people = [1, 2, 3, 4].map(n => `p${n}@example.invalid`);
+    const messages = await Promise.all(people.map((email, n) => started(email, `cc_p${n}`, CHAT, 1000 + n, n + 1)));
+    await Promise.all(messages.map((message, n) => app.telegramTryBindFromWebhook(message, `/start cc_p${n}`)));
+    const holder = await owners.telegramChatHolder(db, CHAT); assert.equal(holder.owner, people[3]); assert.equal(holder.link?.email, people[3]);
+    await owners.retireStaleTelegramAddresses(db); assert.deepEqual(await destinations(app, people[3]), all(CHAT));
+  }
+});
+await check('a late private /start does not replace a group linked later by the same account', async () => {
+  const app = server(); await app.telegramTryBindFromWebhook(await started(OLD, 'cc_group', GROUP, 2000, 1), '/start cc_group');
+  await app.telegramTryBindFromWebhook(await started(OLD, 'cc_late', CHAT, 1000, 1), '/start cc_late'); assert.deepEqual(await destinations(app, OLD), all(GROUP));
+  await app.telegramTryBindFromWebhook(await started(NEW, 'cc_shared', GROUP, 1500, 2), '/start cc_shared'); assert.deepEqual(await destinations(app, NEW), all(GROUP)); assert.deepEqual(await destinations(app, OLD), all(GROUP));
+});
+await check('a /start does not cancel the notice of another account, which locks its link before its chat', async () => {
+  for (let n = 0; n < 40; n++) await seedLink(`p${n}@example.invalid`, String(9000100000 + n), `cc_p${n}`);
+  const app = server(); let busy = true, cancelled = 0, done = 0;
+  const notices = (async () => { while (busy) { const n = done % 40, connection = await db.getConnection();
+    try { await connection.beginTransaction(); for (const key of [`link-email:p${n}@example.invalid`, `link-chat:${9000100000 + n}`]) { await connection.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [key]); await new Promise(resolve => setTimeout(resolve, 2)); } await connection.commit(); }
+    catch { cancelled += 1; await connection.rollback(); } finally { connection.release(); } done += 1; } })();
+  for (let n = 0; n < 60; n++) await app.telegramTryBindFromWebhook(await started(n % 2 ? OLD : NEW, `cc_s${n}`, CHAT, 1000 + n, n), `/start cc_s${n}`);
+  busy = false; await notices; assert(done > 20); assert.equal(cancelled, 0); assert.deepEqual(await destinations(app, OLD), all(CHAT));
+});
 
 // The /ligacao button, with the real charge of server/platform.mjs.
 await db.query('DROP TABLE IF EXISTS crewcheck_platform_usage');

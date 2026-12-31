@@ -3784,7 +3784,8 @@ async function handleTelegramCallCallback(update = {}) {
     return true;
   }
   const token = data.slice('cc_call:confirm:'.length);
-  const usage = await consumePlatformUsage({ email, admin }, 'wakeup_call', 1, { claim: claimCallConfirmation(token, { email, chatId, admin }) });
+  const usage = await consumePlatformUsage({ email, admin }, 'wakeup_call', 1, { claim: claimCallConfirmation(token, { email, chatId, admin }) })
+    .catch(() => ({ allowed: false, message: 'Não consegui pedir a ligação agora. Nada foi cobrado. Envie /ligacao para tentar de novo.' }));
   if (usage.unclaimed) {
     await sendTelegramMessage(chatId, 'Este pedido de ligação já foi usado ou venceu. Nada foi cobrado agora. Envie /ligacao para pedir outra.', { reply_markup: conciergeKeyboard });
     return true;
