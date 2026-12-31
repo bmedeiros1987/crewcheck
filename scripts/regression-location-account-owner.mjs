@@ -53,13 +53,19 @@ values.delete('crewcheck_auth_user'); values.set('crewcheck_last_address', JSON.
 let located; const writes = [];
 const runtime = functions('client/src/lib/crewcheckPremiumRuntime.ts', ['storedAccount', 'persistLocation', 'requestLocation'], {
   localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => { writes.push(key); values.set(key, String(value)); } },
-  bridge: () => null, window: { dispatchEvent() {} }, CustomEvent: class {}, navigator: { geolocation: { getCurrentPosition: resolve => { located = resolve; } } },
+  captureAuthSession, bridge: () => null, window: { dispatchEvent() {} }, CustomEvent: class {}, navigator: { geolocation: { getCurrentPosition: resolve => { located = resolve; } } },
 });
 const observed = Date.now() - 50_000, fix = { timestamp: observed, coords: { latitude: 3, longitude: 4, accuracy: 10 } };
 signIn('A'); let pending = runtime.requestLocation(); signIn('B'); located(fix); assert.equal(await pending, true); assert.ok(!writes.includes('crewcheck_last_geo'));
 pending = runtime.requestLocation(); located(fix); assert.equal(await pending, true); assert.equal(values.get('crewcheck_last_geo'), '3,4');
 if (writes.includes('crewcheck_last_geo_meta')) {
   const meta = JSON.parse(values.get('crewcheck_last_geo_meta'));
+  assert.equal(loadFreshNearbyCurrentGeo(storage).lat, 3, 'its own account reads it');
   assert.equal(meta.accountId, 'B'); assert.equal(Date.parse(meta.capturedAt), observed, 'an older fix is not presented as new');
 }
+// Same rule for accounts stored without an id: B neither receives nor erases by mistake its own position.
+const email = value => { generation++; values.set('crewcheck_auth_user', JSON.stringify({ id: null, email: value })); };
+email('a@fixture.invalid'); values.set('crewcheck_last_geo', ''); pending = runtime.requestLocation(); email('b@fixture.invalid'); located(fix); await pending; assert.equal(values.get('crewcheck_last_geo'), '');
+pending = runtime.requestLocation(); located(fix); await pending; if (writes.includes('crewcheck_last_geo_meta')) assert.equal(loadFreshNearbyCurrentGeo(storage)?.lat, 3);
+values.delete('crewcheck_auth_user'); position(undefined); assert.equal(loadFreshNearbyCurrentGeo(storage, { now }), null, 'nobody signed in reads nothing');
 console.log('PASS: last address, position and hotel stay with the account that saved them');

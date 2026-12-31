@@ -79,7 +79,8 @@ export function loadFreshNearbyCurrentGeo(
       && Number.isFinite(metaLng)
       && Math.abs(metaLat - lat) < 0.000001
       && Math.abs(metaLng - lng) < 0.000001;
-    if (String(meta?.accountId ?? '').trim().toLowerCase() !== currentAccount(storage)) {
+    const account = currentAccount(storage);
+    if (!account || String(meta?.accountId ?? '').trim().toLowerCase() !== account) {
       storage.set(CURRENT_GEO_KEY, '');
       storage.set(CURRENT_GEO_META_KEY, '');
       return null;
@@ -132,6 +133,7 @@ export function loadNearbyPlacesOrigin(
     && Boolean(storedLocation)
     && meta?.mode === 'layover'
     && meta.location === storedLocation
+    && Boolean(meta.accountId)
     && meta.accountId === currentAccount(storage)
     && Number.isFinite(selectedAtMs)
     && ageMs >= 0

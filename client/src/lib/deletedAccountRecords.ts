@@ -55,9 +55,12 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck_profile_rank:', 'email', 'end'],
   ['crewcheck_partner_welcome_seen:cirium-v1:', 'email', 'end'],
 ];
+/** The typed route address keeps its owner as plain text in this key. */
+const MANUAL_ORIGIN_OWNER = 'crewcheck_manual_route_account';
 /** One record per device whose value names the account that saved it: [record with the owner, keys it goes with]. */
 const OWNED_VALUES = [
   ['crewcheck_last_address'],
+  [MANUAL_ORIGIN_OWNER, 'crewcheck_manual_route_origin'],
   ['crewcheck_last_geo_meta', 'crewcheck_last_geo'],
   ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode'],
 ];
@@ -117,10 +120,13 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
   let cleared = true, unidentified = false;
   try {
     const forms = ownerForms(owner, typeof email === 'string' ? email : '');
+    // Saved under the e-mail while the stored account had no id yet.
+    const names = [owner, email].map(value => String(value || '').trim().toLowerCase()).filter(Boolean);
     for (const [record, ...paired] of OWNED_VALUES) {
       let saved = '';
-      try { saved = String(JSON.parse(storage.getItem(record) || 'null')?.accountId ?? '').trim().toLowerCase(); } catch {}
-      if (!saved || saved !== owner.trim().toLowerCase()) continue;
+      const raw = storage.getItem(record) || '';
+      try { saved = record === MANUAL_ORIGIN_OWNER ? raw : String(JSON.parse(raw || 'null')?.accountId ?? ''); } catch {}
+      if (!names.includes(saved.trim().toLowerCase())) continue;
       for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
     }
     const keys: string[] = [];
