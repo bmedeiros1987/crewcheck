@@ -180,7 +180,7 @@ public class SharedPdfDeliveryEmulatorTest {
     /** Under review for longer than its life: still waiting for the answer. A reload starts the wait again. */
     @Test public void aFileBeingImportedDoesNotExpire() throws Exception {
         main(()->web.destroy());start(1000,2500);
-        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
+        load(OFFICIAL);stored(ANA,null);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
         assertEquals("true",js("begin()"));
         SystemClock.sleep(3500);
         assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
@@ -290,7 +290,7 @@ public class SharedPdfDeliveryEmulatorTest {
     /** The session ended during the import: the same page gets the file again, with a new wait, past the page's first limit too. */
     @Test public void aFileGivenBackIsSentAgain() throws Exception {
         main(()->web.destroy());start(600_000,7000);
-        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
+        load(OFFICIAL);stored(ANA,null);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
         assertEquals("not taken yet","false",js("AndroidCrewCheckNative.returnSharedPdf(taken[0],receipt)"));
         assertEquals("true",js("begin()"));
         SystemClock.sleep(4000);
@@ -305,7 +305,7 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** An answer still on its way from the page before: it can no longer take or refuse the file, but a finished import counts. */
     @Test public void thePageLeftBehindCannotRefuseTheFileOfTheNext() throws Exception {
-        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        load(OFFICIAL);stored(ANA,null);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
         String id=taken.get(0).split(":")[0],before=js("at").replace("\"","");
         String given=delivery.take(id,before,"Ana");assertFalse(given.isEmpty());
         load(OFFICIAL);waitForTaken(2);

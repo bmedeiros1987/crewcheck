@@ -31,7 +31,7 @@ final class SharedPdfDelivery {
     static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck para concluir. Se nada aparecer, compartilhe de novo.";
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
-    static final String QUEUED="Outro PDF ainda está sendo importado. Este vem em seguida.";
+    static final String QUEUED="Outro PDF ainda está à espera. Este vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final String FILES="shared_pdf_waiting",UNTIL="shared_pdf_waiting_until",OWNERS="shared_pdf_owners";
     static final String REFUSED="!";

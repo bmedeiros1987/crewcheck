@@ -116,13 +116,13 @@ expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo
 const code = ts.transpileModule(`function mount(){${effect}return Object.assign(consumeNativePdf,{stop(){alive=false;}});}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 // Synthetic app, server and importer. `person` and `token` are the two values stored on the phone; the server knows whose each token is.
 async function share(run, { old = false, owner = 'a', person = 'a', token = 'token-a', receipt = 'receipt', answer = true, waiting, server } = {}) {
-  const calls = [], listeners = {};
+  const calls = [], listeners = {}, later = [];
   const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), document: '4', owner };
   const auth = { person, token, generation: 0 };
   const log = (name, result) => (...given) => { calls.push([name, ...given].join(' ')); return result; };
   const window = {
     atob, confirm: (text) => { calls.push(`ask ${text.includes('a.pdf') ? 'with its name' : text.match(/\S+@\S+(?=\?)/)[0]}`); return typeof answer === 'function' ? answer(auth) : answer; },
-    setTimeout: (work) => setTimeout(work, 0), dispatchEvent: (event) => { calls.push('again'); return event; },
+    setTimeout: (work, after) => { if (after < 1000) setTimeout(work, 0); else later.push(work); }, dispatchEvent: (event) => { calls.push('again'); return event; },
     addEventListener: (name, work) => { assert.ok(!listeners[name], 'one watcher for every Home'); listeners[name] = work; },
     __crewcheckPendingNativePdf: waiting || payload,
     AndroidCrewCheckNative: old ? { acknowledgeSharedPdf: log('ack') }
@@ -151,6 +151,8 @@ async function share(run, { old = false, owner = 'a', person = 'a', token = 'tok
   const first = scope.mount();
   await first(payload);
   await new Promise((done) => setTimeout(done, 5));
+  // The retry asks again only while this file is still the one waiting.
+  for (const work of later) work();
   return { calls, left: window.__crewcheckPendingNativePdf?.shareId };
 }
 const took = 'take share_a 4 a', ask = 'ask same@example.com';
@@ -164,15 +166,15 @@ await outcome(() => 'a', { receipt: '' }, [took], undefined, 'the app no longer 
 await outcome(() => 'a', { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }, [], 'share_b', 'another file took its place');
 // Whose it is: the server's word for this token, by id.
 await outcome(() => 'a', { token: '' }, [], 'share_a', 'signed out');
-await outcome(() => 'a', { token: 'token-b' }, [], 'share_a', 'token of B, stored person A');
-await outcome(() => 'a', { token: 'revoked' }, [], 'share_a', 'revoked, or no connection');
+await outcome(() => 'a', { token: 'token-b' }, ['again'], 'share_a', 'token of B, stored person A');
+await outcome(() => 'a', { token: 'revoked' }, ['again'], 'share_a', 'revoked, or no connection');
 await outcome(() => 'new-a', { person: 'new-a', token: 'token-new-a', receipt: '' }, ['take share_a 4 new-a'], undefined, 'deleted and made again with the same e-mail: the app compares ids');
-await outcome(() => 'a', { server: ({ auth }) => { auth.generation += 1; } }, [], 'share_a', 'away and back to A, with the same token, while the server answered');
+await outcome(() => 'a', { server: ({ auth }) => { auth.generation += 1; } }, ['again'], 'share_a', 'away and back to A, with the same token, while the server answered');
 await outcome(() => 'a', { server: ({ window }) => { delete window.__crewcheckPendingNativePdf; } }, [], undefined, 'dropped while the server answered');
 // Shared with nobody signed in: asked, by the account's name only.
 await outcome(() => 'a', { owner: '' }, [ask, took, 'import', 'ack share_a receipt'], undefined, 'accepted');
 await outcome(() => 'a', { owner: '', answer: false }, [ask, 'decline share_a 4'], undefined, 'not wanted');
-await outcome(() => 'a', { owner: '', answer: (auth) => { auth.token = 'token-b'; return true; } }, [ask], 'share_a', 'account changed on another screen while asking');
+await outcome(() => 'a', { owner: '', answer: (auth) => { auth.token = 'token-b'; return true; } }, [ask, 'again'], 'share_a', 'account changed on another screen while asking');
 // The session ends during the import.
 const ends = (stored) => ({ auth }) => { auth.generation += 1; auth.token = ''; return stored; };
 await outcome(ends(undefined), {}, [took, 'import', 'return share_a receipt'], undefined, 'given back for the same person');
