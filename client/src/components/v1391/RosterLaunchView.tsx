@@ -567,7 +567,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     </section>}
 
     {(layout === 'aims' || layout === 'document')
-      ? <AimsDocumentView overviewRequest={overviewRequest} events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
+      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }} overviewRequest={overviewRequest}/>
       : layout === 'calendar' && ordered.length
         ? <CalendarRosterView operationalEvents={operationalEvents} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== 'all'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>
         : <section className="cc-roster-days-v1397" data-roster-layout={layout}>

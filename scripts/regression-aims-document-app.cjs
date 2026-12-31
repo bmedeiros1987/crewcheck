@@ -170,7 +170,11 @@ async function checkRosterScroll(browser, origin, errors) {
           await bar.locator('[data-roster-quick-day="2032-02-29"][aria-pressed="true"]').waitFor();
           await paint();
           const focus = await read();
-          assert.ok(focus.month && focus.day && focus.bottom<=focus.footer+1,JSON.stringify({label,focus}));
+          const selectedInView = await track.locator('[data-roster-quick-day="2032-02-29"]').evaluate(button => {
+            const box = button.getBoundingClientRect();
+            return document.activeElement===button && button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+          });
+          assert.ok(selectedInView && focus.month && focus.day && focus.bottom<=focus.footer+1,JSON.stringify({label,focus,selectedInView}));
           await bar.locator('[data-roster-quick-month]').click();
           await bar.locator('[data-roster-quick-month][aria-pressed="true"]').waitFor();
           await page.locator('.cc-roster-days-v1397 [data-roster-iso="2032-02-01"]').first().waitFor({state:'attached'});
