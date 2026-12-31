@@ -66,3 +66,13 @@ export function writeHealthPlanSetting(key: string, value: string): boolean {
     return true;
   } catch { return false; }
 }
+
+/** State and city of an address are one region: a new state never keeps the city of the old one, also when both wait for the account. */
+export function rememberHealthPlanRegion(state = '', city = ''): void {
+  try {
+    const savedState = accountKey('crewcheck:amil-state'), savedCity = accountKey('crewcheck:amil-city');
+    if (!savedState || !savedCity) return waitForAccount(() => rememberHealthPlanRegion(state, city));
+    if (city || (state && state !== localStorage.getItem(savedState))) localStorage.setItem(savedCity, city);
+    if (state) localStorage.setItem(savedState, state);
+  } catch {}
+}

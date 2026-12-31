@@ -86,6 +86,9 @@ await signIn('token-P2', 'P', 'p@fixture.invalid'); assert.equal(read('plan'), '
 assert.equal(write('plan', 'S750'), false); await settled(); assert.equal(plan.confirmedAccountId(), 'p', 'the choice renewed the proof'); assert.equal(read('plan'), 'S750'); write('plan', 'S450'); assert.equal(read('plan'), 'S450'); Date.now = realNow;
 // The server's session deadline is shorter than five minutes: it counts.
 await signIn('token-P2', 'P', 'p@fixture.invalid'); lease = 30; await confirm(); assert.equal(read('plan'), 'S450'); await new Promise(resolve => setTimeout(resolve, 50)); assert.equal(plan.confirmedAccountId(), null, 'session deadline'); nobody('after the session deadline'); lease = 3_600_000; await settled(); boundary();
+// The region of an address that waits is saved whole: the state of one place never keeps the city of another.
+await confirm(); write('state', 'DF'); write('city', 'Synthetic city'); later(300_001); plan.rememberHealthPlanRegion('SP', ''); assert.equal(read('state'), 'none'); await settled(); assert.deepEqual([read('state'), read('city')], ['SP', '']);
+plan.rememberHealthPlanRegion('SP', 'Other city'); plan.rememberHealthPlanRegion('SP', ''); assert.equal(read('city'), 'Other city'); localStorage.removeItem('crewcheck:amil:v2:p:state'); localStorage.removeItem('crewcheck:amil:v2:p:city'); Date.now = realNow;
 // Same token and same user, but another generation: the old proof and what was waiting do not come back.
 await confirm(); assert.equal(read('plan'), 'S450'); window.dispatchEvent(new Event('crewcheck:auth-will-change')); assert.equal(plan.confirmedAccountId(), null, 'auth-will-change'); nobody('same token, new generation'); await settled();
 window.dispatchEvent(new Event('crewcheck:auth-will-change')); await confirm(); assert.equal(read('plan'), 'S450', 'what waited before the boundary was dropped'); untouched('and never written');
