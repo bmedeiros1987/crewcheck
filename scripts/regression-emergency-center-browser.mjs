@@ -92,6 +92,25 @@ try {
     return ok({ ok: true, [url.pathname.endsWith('/cancel') ? 'cancelled' : 'assisted']: found && !closeAlready, alertId: body.alertId, ...closeNotice });
   });
   const page = await context.newPage();
+  // Requests the page has not finished handling. One leaves only after its body was read, the code waiting for it ran
+  // and a frame was drawn, so a check that expects nothing on screen cannot pass just because it looked too early.
+  await page.addInitScript(() => {
+    const pending = window.pendingAnswers = {}, original = window.fetch;
+    window.fetch = async (input, init = {}) => {
+      const key = [new Headers(init.headers).get('authorization')?.replace('Bearer ', ''), init.method || 'GET', new URL(input, location.href).pathname.split('/').pop()].join(' ');
+      pending[key] = (pending[key] || 0) + 1;
+      const handled = () => setTimeout(() => requestAnimationFrame(() => setTimeout(() => { pending[key] -= 1; })));
+      try {
+        const response = await original.call(window, input, init), json = response.json.bind(response);
+        response.json = () => json().finally(handled);
+        return response;
+      } catch (error) { handled(); throw error; }
+    };
+  });
+  const handled = async (key, release) => {
+    assert.ok(await page.evaluate(key => window.pendingAnswers[key], key), key + ' must be held before it is released');
+    release(); await page.waitForFunction(key => window.pendingAnswers[key] === 0, key);
+  };
   await page.addInitScript(() => {
     if (!localStorage.getItem('crewcheck_auth_token')) {
       localStorage.setItem('crewcheck_auth_token', 'A');
@@ -162,8 +181,7 @@ try {
     const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve, fail: failing }; });
     const accepted = expectDialog('names-A', 'Recipient A old', true);
     await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending; await whileSending?.();
-    const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
-    delayedClose.resume(); await answered; await page.waitForTimeout(50); delayedClose = null; closeNotice = {};
+    await handled('A POST cancel', delayedClose.resume); delayedClose = null; closeNotice = {};
   };
   const A = user('42', 'a@fixture.invalid'), noId = user(null, 'a@fixture.invalid');
   const kept = [
@@ -221,13 +239,13 @@ try {
   // Old responses cannot expose account A after a switch to B.
   accounts.A = [fixtureAlert('delayed-A', 'Recipient A old')]; holdNext = true;
   const started = new Promise(resolve => { held = resolve; }); await switchAccount('A'); await started;
-  await switchAccount('B'); await card('only-B').waitFor(); releaseHeld();
-  await page.waitForTimeout(100); assert.equal(await card('delayed-A').count(), 0); assert.doesNotMatch(await page.locator('body').innerText(), /Recipient A/);
+  await switchAccount('B'); await card('only-B').waitFor(); await handled('A GET active', releaseHeld);
+  assert.equal(await card('delayed-A').count(), 0); assert.doesNotMatch(await page.locator('body').innerText(), /Recipient A/);
   // Account switch while a close revalidation is pending cancels the action.
   await switchAccount('A'); await card('delayed-A').waitFor(); holdNext = true;
   const preflight = new Promise(resolve => { held = resolve; });
   await card('delayed-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await preflight;
-  await switchAccount('B'); await card('only-B').waitFor(); releaseHeld(); await page.waitForTimeout(100); assert.equal(posts.length, 2);
+  await switchAccount('B'); await card('only-B').waitFor(); await handled('A GET active', releaseHeld); assert.equal(posts.length, 2);
   for (const failure of ['http', 'malformed']) {
     failList = failure === 'http'; malformed = failure === 'malformed'; await page.evaluate(() => window.remount());
     await page.getByRole('alert').waitFor(); assert.doesNotMatch(await page.locator('body').innerText(), /PRIVATE|Recipient/);
@@ -253,7 +271,7 @@ try {
     holdWrite = phase; const pendingSave = new Promise(resolve => { writeStarted = resolve; });
     await save().click(); await pendingSave;
     await switchAccount('B'); await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic B');
-    releaseWrite(); await page.waitForTimeout(100);
+    await handled('A POST ' + phase, releaseWrite);
     assert.equal(await allergies.inputValue(), 'Synthetic B'); assert.deepEqual(medical.B, unchangedB);
     assert.equal(writes.length - before, phase === 'profile' ? 1 : 2);
     assert.ok(writes.slice(before).every(write => write.token === 'A' && write.bearer === 'A'));
@@ -305,7 +323,7 @@ try {
     if (delayedB) await delayedB.wait; else await page.waitForFunction(() => window.pendingLocations.length === 1);
     await page.evaluate(() => { window.toasts = []; });
     const bSendsBefore = syntheticSends.length;
-    delayedClose.resume(); await page.waitForTimeout(100);
+    await handled(phase === 'post' ? 'A POST cancel' : 'A GET active', delayedClose.resume);
     const label = `${phase}/${fail ? 'failure' : 'success'} → B ${next}`;
     const sendButton = page.locator('button.danger');
     assert.equal(await sendButton.isDisabled(), true, label + ': send remains disabled while B is pending');
