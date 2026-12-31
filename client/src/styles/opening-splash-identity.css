@@ -140,6 +140,18 @@ html.dark .cc1270-loader,
 .cc1270-loader.cc-startup-shell .cc1270-loader-card strong { animation:none!important; opacity:1!important; transform:none!important; }
 .cc1270-loader.cc-startup-shell .cc1270-loader-card::before,
 .cc1270-loader.cc-startup-shell .cc1270-loader-card::after { display:none!important; }
+/* More specific than the historical .cc1270-loader .cc1270-loader-brand
+   animation !important. The logo is full-size and static from its first paint,
+   with layout space reserved during download/decode. Never hold admission. */
+.cc1270-loader.cc-startup-shell { align-items: safe center; }
+.cc1270-loader.cc-startup-shell .cc1270-loader-brand {
+  display: block; width: 96px; height: 96px; max-width: 100%; object-fit: contain;
+  animation: none !important; transition: none !important;
+  opacity: 1 !important; transform: none !important; visibility: hidden;
+}
+.cc1270-loader.cc-startup-shell .cc1270-loader-brand[data-logo-ready="true"] {
+  visibility: visible;
+}
 .cc1270-loader.cc-startup-shell .cc-startup-progress[data-delayed="false"] ol {
   position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
 }
