@@ -137,6 +137,19 @@ await check('SOS commands use the account that holds the chat now', async () => 
   await db.query("UPDATE crewcheck_telegram_state SET updated_at='2099-01-01' WHERE state_key=?", [`snapshot:${OLD}`]);
   assert.equal((await profileForChat(db, CHAT)).email, NEW);
 });
+await check('closing an SOS skips a colleague whose chat changed accounts and says the notice is missing', async () => {
+  const sent = [], stored = [
+    { name: OLD, source: 'connection', ok: true, uncertain: false, chatIdCipher: CHAT }, { name: NEW, source: 'connection', ok: true, uncertain: false, chatIdCipher: CHAT },
+    { name: THIRD, source: 'same-hotel', ok: false, uncertain: false, chatIdCipher: '9000054321' }];
+  const { notifyAlertClosed, closureNotice } = build('server/v1391/emergency.mjs', ['alertRecipients', 'recipientMoved', 'notifyAlertClosed', 'closureNotice'], { ...owners, parseJsonColumn: parsedJson,
+    decryptPrivateText: value => value, cleanText: value => String(value || ''), sendTelegramRich: async (chat, text) => { sent.push([chat, text]); return { ok: true }; } });
+  await seedLink(OLD, CHAT, 'cc_old'); await seedLink(NEW, CHAT, 'cc_new'); await put(`link-chat:${CHAT}`, { ...link(NEW, CHAT, 'cc_new'), linkedAt: '2026-10-02T00:00:00Z' });
+  const alerts = { query: (sql, values) => sql.includes('crewcheck_platform_emergency_alerts') ? [[{ recipients: JSON.stringify(stored) }]] : db.query(sql, values) };
+  const outcomes = await notifyAlertClosed(alerts, 'a1', 'closed');
+  assert.deepEqual(outcomes, [{ name: OLD, ok: false }, { name: NEW, ok: true }]); assert.deepEqual(sent, [[CHAT, 'closed']]);
+  const { notice, noticeText } = closureNotice(outcomes);
+  assert.deepEqual(notice, { confirmed: false, notified: 1, pending: [OLD] }); assert.match(noticeText, /não consegui confirmar o aviso a: old@example\.invalid/);
+});
 await check('links saved at the same instant all succeed and leave one owner per chat', async () => {
   const app = server(), people = Array.from({ length: 4 }, (_, i) => [`crew${i}@example.invalid`, `900001000${i}`]);
   for (let round = 0; round < 5; round++) {

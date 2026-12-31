@@ -648,12 +648,13 @@ async function sendAlert(db, identity, input) {
   }
   const successful = results.filter((item) => item.ok);
   if (!successful.length) throw Object.assign(new Error('Os contatos foram encontrados, mas o Telegram não aceitou o alerta agora.'), { status: 502, retrySafe: results.every(result => !result.uncertain) });
-  const persistedRecipients = results.map(({ chatId, name, source, ok }) => ({
+  const persistedRecipients = results.map(({ chatId, name, source, ok, uncertain }) => ({
     chatIdHash: crypto.createHash('sha256').update(String(chatId)).digest('hex'),
     chatIdCipher: encryptPrivateText(String(chatId)),
     name,
     source,
     ok,
+    uncertain,
   }));
   await db.query(
     `INSERT INTO crewcheck_platform_emergency_alerts
@@ -667,7 +668,7 @@ async function sendAlert(db, identity, input) {
 async function alertRecipients(db, alertId) {
   const [rows] = await db.query('SELECT recipients FROM crewcheck_platform_emergency_alerts WHERE id=? LIMIT 1', [alertId]);
   const recipients = parseJsonColumn(rows[0]?.recipients, []) || [];
-  return recipients.map((recipient) => ({ ...recipient, chatId: decryptPrivateText(recipient.chatIdCipher) })).filter((recipient) => recipient.chatId);
+  return recipients.map((recipient) => ({ ...recipient, chatId: decryptPrivateText(recipient.chatIdCipher) }));
 }
 
 // Colleagues are listed by account. Their chat may have changed accounts since it was read or stored.
@@ -677,7 +678,7 @@ async function recipientMoved(db, recipient) {
 
 async function notifyAlertClosed(db, alertId, message) {
   const recipients = await alertRecipients(db, alertId);
-  await Promise.all(recipients.filter((recipient) => recipient.ok).map(async (recipient) => await recipientMoved(db, recipient) ? null : sendTelegramRich(recipient.chatId, message)));
+  return Promise.all(recipients.filter((recipient) => recipient.ok || recipient.uncertain !== false).map(async (recipient) => ({ name: recipient.name, ok: recipient.ok === true && !await recipientMoved(db, recipient) && (await sendTelegramRich(recipient.chatId, message)).ok === true })));
 }
 
 async function closeAlert(db, email, status = 'cancelled', alertId = '') {
@@ -688,8 +689,22 @@ async function closeAlert(db, email, status = 'cancelled', alertId = '') {
   const message = status === 'assisted'
     ? '✅ O tripulante informou que já está sendo assistido. Não se desloque, salvo se ele pedir novamente.'
     : '✅ O tripulante cancelou o alerta e informou que não precisa mais de deslocamento.';
-  await notifyAlertClosed(db, selected, message);
-  return { changed: true, alertId: selected };
+  // Contacts whose SOS delivery was uncertain are not messaged, but are named: they may have received it.
+  // The alert is already closed here. A failed notice must reach the owner, never look like a failed closure.
+  const outcomes = await notifyAlertClosed(db, selected, message).catch(() => null);
+  return { changed: true, alertId: selected, ...closureNotice(outcomes) };
+}
+
+// Contacts may still be on their way: only claim a notice that Telegram confirmed, and name who is left.
+function closureNotice(outcomes) {
+  const pending = (outcomes || []).filter((item) => !item.ok).map((item) => cleanText(item.name, 160) || 'Contato');
+  const notified = (outcomes || []).length - pending.length;
+  if (notified && !pending.length) return { notice: { confirmed: true, notified, pending }, noticeText: '' };
+  const names = pending.join(', ');
+  const noticeText = notified
+    ? `Alerta encerrado, mas não consegui confirmar o aviso a: ${names}. Fale diretamente com quem falta para que não se desloque.`
+    : `Alerta encerrado, mas não consegui confirmar o aviso a nenhum contato${names ? `: ${names}` : ''}. Fale diretamente com quem recebeu o alerta para que não se desloque.`;
+  return { notice: { confirmed: false, notified, pending }, noticeText };
 }
 
 async function activeAlerts(db, email) {
@@ -727,10 +742,14 @@ async function acknowledgeEmergencyHelp(db, alertId, callback = {}) {
   );
   const requester = await telegramLink(db, alert.owner_email);
   const responderContact = telegramContactUrl(responderUsername, chatId);
+  let told = false;
   if (requester?.chatId) {
-    await sendTelegramRich(requester.chatId, `✅ ${responderName} confirmou que vai ajudar no seu alerta.`, responderContact ? { reply_markup: { inline_keyboard: [[{ text: '💬 Falar com quem respondeu', url: responderContact }], [{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } } : { reply_markup: { inline_keyboard: [[{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } });
+    const delivery = await sendTelegramRich(requester.chatId, `✅ ${responderName} confirmou que vai ajudar no seu alerta.`, responderContact ? { reply_markup: { inline_keyboard: [[{ text: '💬 Falar com quem respondeu', url: responderContact }], [{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } } : { reply_markup: { inline_keyboard: [[{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } });
+    told = delivery.ok === true;
   }
-  return { ok: true, message: 'Sua confirmação foi enviada ao tripulante. Entre em contato e confirme a necessidade antes de se deslocar.', requesterContact: telegramContactUrl(requester?.username, requester?.chatId) };
+  return { ok: true, message: told
+    ? 'Sua confirmação foi enviada ao tripulante. Entre em contato e confirme a necessidade antes de se deslocar.'
+    : 'Registrei sua ajuda, mas não consegui confirmar o aviso ao tripulante. Fale diretamente com a pessoa e confirme a necessidade antes de se deslocar.', requesterContact: telegramContactUrl(requester?.username, requester?.chatId) };
 }
 
 async function updateHealthPlan(db, email, provider, code) {
@@ -819,13 +838,13 @@ export async function handleEmergencyRoute(req, res, url) {
   if (url.pathname === '/api/platform/emergency/cancel' && req.method === 'POST') {
     const body = await readBody(req, 100_000);
     const cancelled = body.confirmed === true ? await closeAlert(context.db, context.email, 'cancelled', cleanText(body.alertId, 64)) : { changed: false, alertId: '' };
-    sendJson(res, 200, { ok: true, cancelled: cancelled.changed, alertId: cancelled.alertId, message: cancelled.changed ? 'Alerta selecionado cancelado; os destinatários foram avisados.' : 'O alerta selecionado não está ativo ou não pertence a você.' });
+    sendJson(res, 200, { ok: true, cancelled: cancelled.changed, alertId: cancelled.alertId, notice: cancelled.notice, message: cancelled.changed ? cancelled.noticeText || 'Alerta selecionado cancelado; os destinatários foram avisados.' : 'O alerta selecionado não está ativo ou não pertence a você.' });
     return true;
   }
   if (url.pathname === '/api/platform/emergency/assisted' && req.method === 'POST') {
     const body = await readBody(req, 100_000);
     const assisted = body.confirmed === true ? await closeAlert(context.db, context.email, 'assisted', cleanText(body.alertId, 64)) : { changed: false, alertId: '' };
-    sendJson(res, 200, { ok: true, assisted: assisted.changed, alertId: assisted.alertId, message: assisted.changed ? 'Situação marcada como assistida; todos os destinatários foram avisados para não se deslocarem.' : 'Nenhum alerta ativo encontrado.' });
+    sendJson(res, 200, { ok: true, assisted: assisted.changed, alertId: assisted.alertId, notice: assisted.notice, message: assisted.changed ? assisted.noticeText || 'Situação marcada como assistida; todos os destinatários foram avisados para não se deslocarem.' : 'Nenhum alerta ativo encontrado.' });
     return true;
   }
   if (url.pathname === '/api/platform/emergency/send' && req.method === 'POST') {
@@ -1057,7 +1076,7 @@ async function handleEmergencyTelegramUpdate(update = {}, sendTelegramMessage, o
       await sendTelegramMessage(chatId, 'Confirmação vencida ou já utilizada.'); return true;
     }
     const result = await closeAlert(db, linked.email, intent.filters.status, intent.filters.alertId);
-    await sendTelegramMessage(chatId, result.changed ? 'Alerta encerrado. Destinatários avisados.' : 'Este alerta já estava encerrado.', { reply_markup: conciergeMenuKeyboard });
+    await sendTelegramMessage(chatId, result.changed ? result.noticeText || 'Alerta encerrado. Destinatários avisados.' : 'Este alerta já estava encerrado.', { reply_markup: conciergeMenuKeyboard });
     return true;
   }
 
