@@ -32,7 +32,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class LifeReminderEmulatorTest {
     private static final String OFFICIAL="https://crewcheck.online/", EMBED="https://www.google.com/maps/embed";
     // Each frame reports what it can see through document.title of the top page.
-    private static final String PROBE="<script>function probe(tell){var p=window.CrewCheckLifeHost;if(!p){tell('absent');return;}"
+    private static final String PROBE="<script>function probe(tell){var p=window.CrewCheckLifeHost;"
+        +"if(!p)[parent,top].forEach(function(w){try{p=p||w.CrewCheckLifeHost;}catch(e){}});if(!p){tell('absent');return;}"
         +"var done=false;p.addEventListener('message',function(e){if(!done){done=true;tell('answered');}});"
         +"p.postMessage(JSON.stringify({id:'probe',action:'state'}));setTimeout(function(){if(!done){done=true;tell('silent');}},3000);}</script>";
     private final Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -55,7 +56,7 @@ public class LifeReminderEmulatorTest {
             +"window.seen={};addEventListener('message',function(e){seen[e.origin]=e.data;});probe(function(r){seen.top=r;});</script>");
         JSONObject seen=waitForSeen(3);
         assertEquals("answered",seen.getString("top"));
-        assertEquals("the map embed must not even see the port","absent",seen.getString("https://www.google.com"));
+        assertEquals("the map embed must not see the port, not even through parent or top","absent",seen.getString("https://www.google.com"));
         assertNotEquals("a nested frame must get no answer","answered",seen.getString("https://crewcheck.online"));
     }
     @Test public void anotherSiteInTheMainFrameHasNoPort() throws Exception {

@@ -743,15 +743,19 @@ async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSess
   // Pending from an earlier plan, even if overdue: Android may deliver up to an hour late. Whatever this plan does not replace is cancelled below.
   const outdated = new Set(Object.entries(life?.records ?? {}).filter(([id, record]) => DAILY_REMINDER_ID.test(id) &&
     ['armed', 'arm_pending', 'cancel_pending'].includes(record.phase)).map(([id]) => id));
+  const pending = [...outdated];
   // Still planned for the same time but too close to arm again: leave its alarm alone.
   for (const item of planned) {
     const at = item.time.getTime(), id = dailyReminderId(item);
     if (at <= now.getTime() + 60_000 && life?.records[id]?.at === at) outdated.delete(id);
   }
+  // Those left alone still arrive: count the ones on time, and never call an overdue or unsettled one absent.
+  const kept = pending.filter(id => !outdated.has(id));
+  const onTime = kept.filter(id => life!.records[id].phase === 'armed' && life!.records[id].at > now.getTime());
   // Remembered before arming, so even an interrupted request is known to need a cancel.
   // If that cannot be stored, do not arm what could later look cancelled.
-  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return { count: 0, confirmed: !outdated.size };
-  let count = 0, confirmed = true;
+  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return { count: 0, confirmed: !pending.length };
+  let count = onTime.length, confirmed = kept.length === onTime.length;
   planned.sort((a, b) => a.time.getTime() - b.time.getTime());
   for (const item of planned.slice(0, 3)) {
     if (item.time.getTime() <= now.getTime() + 60_000) continue;

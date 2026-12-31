@@ -114,8 +114,11 @@ full=true;assert.equal(await schedule(),0);assert.equal(confirmed,false,'an olde
 // Still planned and due within the minute: neither re-armed nor cancelled.
 stored='{"remindersEnabled":true,"preferredExercisePeriod":"tarde"}';const noon=clock,due=Date.parse('2026-12-22T16:00:00-03:00');
 clock=due-30_000;records[movement]={revision:5,phase:'armed',at:due};
-await schedule();assert.ok(!calls.some(r=>r.id===movement));
-clock=due+600_000;await schedule();assert.ok(!calls.some(r=>r.id===movement),'late but still planned');
+const others=()=>calls.filter(r=>r.op==='replace').length;
+let told=await schedule();assert.ok(!calls.some(r=>r.id===movement));assert.equal(told,others()+1,'one about to arrive is counted');assert.equal(confirmed,true);
+records[movement].phase='cancel_pending';told=await schedule();assert.equal(told,others());assert.equal(confirmed,false,'an unsettled one is not called absent');records[movement].phase='armed';
+full=true;assert.equal(await schedule(),0);assert.equal(confirmed,false,'one about to arrive when nothing can be stored');full=false;
+clock=due+600_000;told=await schedule();assert.ok(!calls.some(r=>r.id===movement),'late but still planned');assert.equal(told,others());assert.equal(confirmed,false,'an overdue one may still arrive');
 stored='{"remindersEnabled":true,"preferredExercisePeriod":"manha"}';await schedule();
 assert.deepEqual(calls.filter(r=>r.id===movement).map(r=>r.op),['cancel'],'late and no longer planned');
 if (code.includes('function isLifeQuietTime(')) {

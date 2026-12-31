@@ -23,7 +23,8 @@ Anotar modelo, versão do Android e o `sha256` do arquivo `receipt.json`.
 | 10 | Tocar em 2, reiniciar o aparelho e abrir | O aviso não volta sozinho |
 
 Não coberto aqui: o canal entre a tela e o Android (`CrewCheckLifeHost`), que só aceita
-`https://crewcheck.online` no quadro principal, e a atualização por cima do app antigo.
+`https://crewcheck.online` no quadro principal (coberto no emulador da CI; um quadro da própria origem oficial é o mesmo site e pode
+usá-lo por `top`), e a atualização por cima do app antigo.
 Os dois exigem um APK de teste do app completo e autorização à parte.
 
 Ao terminar, desinstalar o app de teste.
