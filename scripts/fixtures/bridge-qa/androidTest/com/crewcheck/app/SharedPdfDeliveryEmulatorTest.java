@@ -48,10 +48,10 @@ public class SharedPdfDeliveryEmulatorTest {
             new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(),BridgeQaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         start(600_000);
     }
-    @After public void close(){main(()->{delivery.abandon(false);web.destroy();activity.finish();});}
+    @After public void close(){main(()->{delivery.abandon(true);web.destroy();activity.finish();});}
 
     @Test public void nothingIsConfirmedBeforeTheOfficialPageSaysSo() throws Exception {
-        main(()->delivery.offer("escala.pdf",file(5000)));
+        main(()->offer("escala.pdf",file(5000)));
         load(OFFICIAL);waitForTaken(1);
         main(()->delivery.pageReady());settle();
         assertEquals("one page gets the file once",1,taken.size());
@@ -68,7 +68,7 @@ public class SharedPdfDeliveryEmulatorTest {
     /** The page is another site when the file is sent: refused, not reported as received, then delivered once on return. */
     @Test public void aPageChangeKeepsTheFileForTheNextOfficialPage() throws Exception {
         load(OFFICIAL);load(OTHER);
-        main(()->delivery.offer("escala.pdf",file(2_000_000)));settle();
+        main(()->offer("escala.pdf",file(2_000_000)));settle();
         assertEquals("0",raw("leaked"));assertEquals("\"undefined\"",raw("typeof __crewcheckPendingNativePdf"));
         assertTrue(taken.toString(),taken.isEmpty());assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
         load(OFFICIAL);waitForTaken(1);settle();
@@ -81,7 +81,7 @@ public class SharedPdfDeliveryEmulatorTest {
         for(int round=0;round<5;round++){
             taken.clear();said.clear();load(OFFICIAL);
             finished=new CountDownLatch(1);
-            main(()->{delivery.offer("escala.pdf",file(2_000_000));web.loadUrl(OTHER);});
+            main(()->{offer("escala.pdf",file(2_000_000));web.loadUrl(OTHER);});
             assertTrue(finished.await(60,TimeUnit.SECONDS));settle();
             assertEquals("0",raw("leaked"));assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
             int before=taken.size();
@@ -93,43 +93,53 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** Cancelled or unreadable: let go without claiming success, and not sent again. A late answer does not touch a newer file. */
     @Test public void aFileThatWasNotImportedIsNeverReportedAsReceived() throws Exception {
-        load(OFFICIAL);main(()->delivery.offer("escala.pdf",file(5000)));waitForTaken(1);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
         assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0])"));settle();
         assertEquals("["+SharedPdfDelivery.NOT_IMPORTED+"]",said.toString());assertFalse(delivery.pending());
         load(OFFICIAL);settle();assertEquals(1,taken.size());
-        main(()->delivery.offer("primeira.pdf",file(10)));waitForTaken(2);
-        main(()->delivery.offer("segunda.pdf",file(20)));waitForTaken(3);
+        main(()->offer("primeira.pdf",file(10)));waitForTaken(2);
+        main(()->offer("segunda.pdf",file(20)));waitForTaken(3);
         assertTrue(said.toString(),said.contains(SharedPdfDelivery.REPLACED));
         assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.REPLACED,"confirmed"));
     }
+    /** A recreated screen reads a share again, so it is not announced as lost; a picked file cannot be read again. */
+    @Test public void aRecreatedScreenLosesNothingInSilence() throws Exception {
+        main(()->{offer("escala.pdf",file(10));delivery.abandon(true);});
+        assertEquals(0,forgotten);assertTrue(said.toString(),said.isEmpty());assertFalse(delivery.pending());
+        main(()->{delivery.offer("escolhida.pdf",file(10),null);delivery.abandon(true);});
+        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        // On the page's own thread, before anything else runs on the main one.
+        main(()->{assertTrue(delivery.acknowledge(taken.get(0).split(":")[0]));assertEquals(1,forgotten);});
+    }
     @Test public void withoutConfirmationTheAppSaysSoOnceAndStillAcceptsIt() throws Exception {
-        main(()->{delivery.abandon(false);web.destroy();});start(1500);
-        load(OFFICIAL);main(()->delivery.offer("escala.pdf",file(5000)));waitForTaken(1);
+        main(()->web.destroy());start(1500);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
         SystemClock.sleep(3500);
         assertEquals("["+SharedPdfDelivery.NOT_CONFIRMED+"]",said.toString());assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_CONFIRMED,"confirmed"));
-        main(()->delivery.offer("outra.pdf",file(10)));main(()->delivery.abandon(true));
+        main(()->offer("outra.pdf",file(10)));main(()->delivery.abandon(false));
         assertEquals("[]",remaining(SharedPdfDelivery.NOT_CONFIRMED,"confirmed",SharedPdfDelivery.LOST));
     }
     @Test public void whenMemoryRunsOutTheAppSaysSoAndNeverClaimsSuccess() throws Exception {
         load(OFFICIAL);
         String data=file(24_000_000);List<byte[]> ballast=new ArrayList<>();
         try{while(true)ballast.add(new byte[4_000_000]);}catch(OutOfMemoryError full){for(int i=0;i<3&&!ballast.isEmpty();i++)ballast.remove(ballast.size()-1);}
-        main(()->delivery.offer("grande.pdf",data));
+        main(()->offer("grande.pdf",data));
         ballast.clear();System.gc();settle();
         assertEquals("["+SharedPdfDelivery.TOO_LARGE+"]",said.toString());
         assertFalse(delivery.pending());assertTrue(taken.toString(),taken.isEmpty());
-        main(()->delivery.offer("menor.pdf",file(5000)));waitForTaken(1);
+        main(()->offer("menor.pdf",file(5000)));waitForTaken(1);
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[]",remaining(SharedPdfDelivery.TOO_LARGE,"confirmed"));
     }
     /** 35 MB as base64, the largest the app accepts: delivered and confirmed, or refused aloud. */
     @Test public void theLargestFileIsDeliveredOrRefusedAloud() throws Exception {
         load(OFFICIAL);
-        main(()->delivery.offer("maior.pdf",file(48_000_000)));
+        main(()->offer("maior.pdf",file(48_000_000)));
         for(int i=0;i<150&&taken.isEmpty()&&said.isEmpty();i++)SystemClock.sleep(200);
         android.util.Log.i("SharedPdf","48000000 characters: taken "+taken+", said "+said+", limit "+Runtime.getRuntime().maxMemory()/1_000_000+" MB");
         if(taken.isEmpty())assertEquals("["+SharedPdfDelivery.TOO_LARGE+"]",said.toString());
@@ -142,7 +152,6 @@ public class SharedPdfDeliveryEmulatorTest {
             web=new CrewCheckGuardedWebView(activity);web.getSettings().setJavaScriptEnabled(true);
             web.addJavascriptInterface(new Bridge(),"AndroidCrewCheckNative");
             delivery=new SharedPdfDelivery(()->web,patience,new SharedPdfDelivery.Listener(){
-                @Override public void settled(){assertFalse(delivery.pending());}
                 @Override public void confirmed(){said.add("confirmed");}
                 @Override public void problem(String message){said.add(message);}
             });
@@ -158,6 +167,8 @@ public class SharedPdfDeliveryEmulatorTest {
             activity.setContentView(web);
         });
     }
+    private void offer(String name,String data){delivery.offer(name,data,()->forgotten++);}
+    private volatile int forgotten;
     private static String file(int size){return new String(new char[size]).replace('\0','a');}
     private String remaining(String... expected){List<String> left=new ArrayList<>(said);for(String one:expected)assertTrue(said.toString(),left.remove(one));return left.toString();}
     private void waitForTaken(int count){for(int i=0;i<100&&taken.size()<count;i++)SystemClock.sleep(200);assertTrue("taken "+taken,taken.size()>=count);}

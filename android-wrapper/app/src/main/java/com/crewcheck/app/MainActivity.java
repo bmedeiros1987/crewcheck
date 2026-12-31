@@ -95,10 +95,6 @@ public class MainActivity extends Activity {
     private boolean iflightPdfReceived = false;
     private String lastIFlightUrl = IFLIGHT_CREW_MAIN_URL;
     private final SharedPdfDelivery sharedPdf = new SharedPdfDelivery(() -> webView, 60_000, new SharedPdfDelivery.Listener() {
-        @Override public void settled() {
-            // Recreating the screen must not import the same share again. A newer share still waiting keeps its intent.
-            if (!MainActivity.this.sharedPdf.pending()) setIntent(new Intent(MainActivity.this, MainActivity.class));
-        }
         @Override public void confirmed() {
             Toast.makeText(getApplicationContext(), "PDF recebido pelo CrewCheck.", Toast.LENGTH_LONG).show();
         }
@@ -158,7 +154,7 @@ public class MainActivity extends Activity {
         lastRendererGoneAt = now;
         if (rootLayout != null) rootLayout.removeView(view);
         // A shared PDF already delivered must not be imported again by the new screen. One still waiting is told as not imported.
-        sharedPdf.abandon(true);
+        sharedPdf.abandon(false);
         setIntent(new Intent(this, MainActivity.class));
         recreate();
         return true;
@@ -1889,7 +1885,7 @@ public class MainActivity extends Activity {
                 uri = intent.getData();
             }
             if (uri == null) return;
-            readIncomingPdfUri(uri);
+            readIncomingPdfUri(uri, () -> intent.setAction(Intent.ACTION_MAIN));
         } catch (OutOfMemoryError tooLarge) {
             Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
         } catch (Exception error) {
@@ -1897,7 +1893,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void readIncomingPdfUri(Uri uri) throws Exception {
+    private void readIncomingPdfUri(Uri uri, Runnable forget) throws Exception {
         String filename = "iFlight_RosterReport.pdf";
         String last = uri.getLastPathSegment();
         if (last != null && last.toLowerCase(Locale.US).contains("pdf")) filename = last.substring(Math.max(0, last.lastIndexOf('/') + 1));
@@ -1917,7 +1913,7 @@ public class MainActivity extends Activity {
         if (bytes.length < 4 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
             throw new Exception("Arquivo recebido não parece ser PDF.");
         }
-        sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP));
+        sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), forget);
     }
 
     private void returnPdfBase64FromPortal(final String filename, final String dataBase64) {
@@ -2793,7 +2789,7 @@ try{
                     getContentResolver().takePersistableUriPermission(uri, takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Exception ignored) {}
                 try {
-                    readIncomingPdfUri(uri);
+                    readIncomingPdfUri(uri, null);
                 } catch (OutOfMemoryError tooLarge) {
                     Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
                 } catch (Exception error) {
@@ -2817,9 +2813,7 @@ try{
 
     @Override
     protected void onDestroy() {
-        // A recreated screen reads a share again from its intent; a picked file, or a closed app, cannot.
-        String action = getIntent() == null ? null : getIntent().getAction();
-        sharedPdf.abandon(isFinishing() || !(Intent.ACTION_SEND.equals(action) || Intent.ACTION_VIEW.equals(action)));
+        sharedPdf.abandon(!isFinishing());
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

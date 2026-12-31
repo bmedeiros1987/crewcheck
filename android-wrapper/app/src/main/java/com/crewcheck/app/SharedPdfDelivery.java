@@ -13,8 +13,6 @@ import java.util.function.Supplier;
  * gets the file at most once; the next official page gets it again while there is no answer. */
 final class SharedPdfDelivery {
     interface Listener {
-        /** The file was let go, for whatever reason. Comes before the message that explains it. */
-        void settled();
         void confirmed();
         void problem(String message);
     }
@@ -30,6 +28,8 @@ final class SharedPdfDelivery {
     private final Listener listener;
     private final Handler main=new Handler(Looper.getMainLooper());
     private String id,name,data;
+    /** Makes a recreated screen forget where the file came from; null when it could not read the file again anyway. */
+    private Runnable forget;
     private int current,sentTo=NONE;
     private boolean ready;
 
@@ -37,10 +37,10 @@ final class SharedPdfDelivery {
 
     synchronized boolean pending(){return data!=null;}
 
-    void offer(String filename,String base64){
+    void offer(String filename,String base64,Runnable forget){
         String offered="share_"+UUID.randomUUID();
         boolean replaced;
-        synchronized(this){replaced=data!=null;id=offered;name=filename;data=base64;sentTo=NONE;}
+        synchronized(this){replaced=data!=null&&release(id);id=offered;name=filename;data=base64;this.forget=forget;}
         if(replaced)listener.problem(REPLACED);
         main.postDelayed(()->{if(waitingFor(offered))listener.problem(NOT_CONFIRMED);},patience);
         deliver();
@@ -62,30 +62,36 @@ final class SharedPdfDelivery {
                 .concat("\";window.__crewcheckPendingNativePdf=payload;window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END);
             web.evaluateJavascript(script,ran->{if(!"true".equals(ran))notDelivered(sending,to);});
         }catch(OutOfMemoryError tooLarge){
-            if(release(sending)){listener.settled();listener.problem(TOO_LARGE);}
+            if(release(sending))listener.problem(TOO_LARGE);
         }catch(JSONException|RuntimeException failed){notDelivered(sending,to);}
     }
     /** From the page, on the bridge thread, once the roster was imported. */
     boolean acknowledge(String received){
         if(received==null||!release(received.trim()))return false;
-        main.post(()->{listener.settled();listener.confirmed();});
+        main.post(()->listener.confirmed());
         return true;
     }
     /** From the page: cancelled, unreadable or no longer allowed. The file is let go, without claiming success. */
     boolean decline(String received){
         if(received==null||!release(received.trim()))return false;
-        main.post(()->{listener.settled();listener.problem(NOT_IMPORTED);});
+        main.post(()->listener.problem(NOT_IMPORTED));
         return true;
     }
-    /** The screen is going away: say so if a file was still waiting. */
-    void abandon(boolean tell){
-        String waiting;synchronized(this){waiting=id;}
-        if(release(waiting)&&tell)listener.problem(LOST);
+    /** The screen is going away: say so if a file was still waiting, unless the next screen reads it again. */
+    void abandon(boolean recreating){
+        synchronized(this){
+            if(data==null)return;
+            if(recreating&&forget!=null){id=name=data=null;forget=null;return;}
+            release(id);
+        }
+        listener.problem(LOST);
     }
     private synchronized boolean waitingFor(String share){return data!=null&&id.equals(share);}
     private synchronized void notDelivered(String share,int to){if(waitingFor(share)&&sentTo==to)sentTo=NONE;}
+    /** At once, on the calling thread: a screen recreated right after must not find the same share again. */
     private synchronized boolean release(String share){
         if(data==null||!id.equals(share))return false;
-        id=name=data=null;sentTo=NONE;return true;
+        if(forget!=null)forget.run();
+        id=name=data=null;forget=null;sentTo=NONE;return true;
     }
 }
