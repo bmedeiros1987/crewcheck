@@ -20,14 +20,14 @@ for (const file of ['client/public/brand/crewcheck-mark.svg', 'client/public/bra
 }
 const manifest = JSON.parse(fs.readFileSync('client/public/manifest.json', 'utf8'));
 for (const icon of [...manifest.icons, ...manifest.shortcuts.flatMap(item => item.icons || [])]) assert(icon.src.includes(`brand=${BRAND_CACHE_TOKEN}`));
-for (const file of ['client/index.html', 'client/src/lib/brand.ts', 'client/src/App.tsx', 'client/src/pages/Home.tsx', 'client/src/styles/brand-mark-2026.css']) {
+for (const file of ['client/index.html', 'client/src/lib/brand.ts', 'client/src/App.tsx', 'client/src/components/TermsGate.tsx', 'client/src/pages/Home.tsx', 'client/src/styles/brand-mark-2026.css']) {
   const urls = fs.readFileSync(file, 'utf8').match(/\/icons\/crewcheck-icon-v[23]\.png(?:\?[^'"`\s<>)]*)?/g);
   assert(urls?.length, file);
   assert(urls.every(url => url.includes(`brand=${BRAND_CACHE_TOKEN}`)), `${file}: old unversioned URL`);
 }
 const sw = fs.readFileSync('client/public/sw.js', 'utf8');
 const shell = JSON.parse(sw.match(/const APP_SHELL = (\[[^\]]*\]);/)[1]);
-for (const file of ['client/index.html', 'client/src/lib/brand.ts', 'client/src/App.tsx', 'client/src/pages/Home.tsx', 'client/src/styles/brand-mark-2026.css']) {
+for (const file of ['client/index.html', 'client/src/lib/brand.ts', 'client/src/App.tsx', 'client/src/components/TermsGate.tsx', 'client/src/pages/Home.tsx', 'client/src/styles/brand-mark-2026.css']) {
   for (const url of fs.readFileSync(file, 'utf8').match(/\/icons\/crewcheck-icon-v[23]\.png(?:\?[^'"`\s<>)]*)?/g) || []) {
     assert(shell.includes(url.replaceAll('&amp;', '&')), `${file}: approved logo alias not precached for first offline boot`);
   }
@@ -49,7 +49,7 @@ for (const module of ['app', 'wear', 'watchface']) {
   }
   assert.match(gradle, /preBuild.dependsOn generateCrew/);
 }
-const watched = ['client/public/brand/crewcheck-mark.svg', 'client/public/brand/crewcheck-play-store-source.svg', 'client/public/manifest.json', 'client/public/sw.js', 'client/index.html', 'client/src/main.tsx', 'client/src/pages/Home.tsx', 'client/src/lib/brand.ts', 'client/src/styles/brand-mark-2026.css'];
+const watched = ['client/public/brand/crewcheck-mark.svg', 'client/public/brand/crewcheck-play-store-source.svg', 'client/public/manifest.json', 'client/public/sw.js', 'client/index.html', 'client/src/main.tsx', 'client/src/App.tsx', 'client/src/components/TermsGate.tsx', 'client/src/pages/Home.tsx', 'client/src/lib/brand.ts', 'client/src/styles/brand-mark-2026.css'];
 const before = watched.map(sha);
 finalizeApprovedBrandAssets();
 assert.deepEqual(watched.map(sha), before, 'Approved-brand finalization is byte-idempotent');
