@@ -49,7 +49,7 @@ const PAIRED: Record<string, string[]> = {
 /** When a flight search was made; 0 for none or unreadable, just above it for a record that does not say. */
 function checkedAt(record: string | null): number {
   if (record === null) return 0;
-  try { return Date.parse(JSON.parse(record)?.checkedAt) || 1; } catch { return 1; }
+  try { const at = Date.parse(JSON.parse(record)?.checkedAt); return at > 0 && at <= Date.now() ? at : 1; } catch { return 1; } // a future time came from a wrong clock
 }
 /** Typed lists are joined, not replaced: the account may already have its own. */
 const PLACES = 'crewcheck:manual-places:v2:';
