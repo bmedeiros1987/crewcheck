@@ -18,14 +18,24 @@ const failures=[],metrics=[];
 const check=(actual,label)=>{if(!actual)failures.push(label);};
 const user=id=>({id,email:id+'@example.invalid',name:'SYNTHETIC '+id,role:'user'});
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function contextFor({choice=true,holdEntry=false,partner=false}={}){
-  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
-  await context.addInitScript(({choice})=>{
+async function contextFor({choice=true,holdEntry=false,partner=false,theme='light',width=390,height=844,reducedMotion='no-preference',holdLogo=false,logoFailure=false,holdDecode=false}={}){
+  const context=await browser.newContext({viewport:{width,height},colorScheme:theme,reducedMotion,serviceWorkers:'block'});
+  await context.addInitScript(({choice,theme,holdDecode})=>{
+    // Delay the real decode promise only for the boot logo to prove its paint
+    // gate. All other assets and app work retain their ordinary behavior.
+    if(holdDecode){
+      const decode=HTMLImageElement.prototype.decode;
+      const barrier=new Promise(resolve=>{window.__releaseStartupLogoDecode=resolve;});
+      HTMLImageElement.prototype.decode=function(){
+        const decoded=decode.call(this);
+        return this.classList.contains('cc1270-loader-brand')?decoded.then(()=>barrier):decoded;
+      };
+    }
     if(sessionStorage.getItem('boot-synthetic-seeded'))return;
     sessionStorage.setItem('boot-synthetic-seeded','1');
     const user=id=>({id,email:id+'@example.invalid',name:'SYNTHETIC '+id,role:'user'});
     localStorage.setItem('crewcheck_auth_user',JSON.stringify(user('boot-a')));localStorage.setItem('crewcheck_auth_token','boot-a');
-    localStorage.setItem('crewcheck_language','pt-BR');localStorage.setItem('crewcheck:first-access-tour:v1434:disabled','1');sessionStorage.setItem('crewcheck:first-access-tour:v1434:session-seen','1');
+    localStorage.setItem('crewcheck_theme_mode',theme);localStorage.setItem('crewcheck_language','pt-BR');localStorage.setItem('crewcheck:first-access-tour:v1434:disabled','1');sessionStorage.setItem('crewcheck:first-access-tour:v1434:session-seen','1');
     const now=new Date(),date=`${String(now.getDate()).padStart(2,'0')}/${String(now.getMonth()+1).padStart(2,'0')}/${now.getFullYear()}`;
     if(choice)for(const id of ['boot-a','boot-b']){
       const roster={crewName:'SYNTHETIC ROSTER '+id,crewId:id==='boot-a'?'900101':'900102',base:'BSB',rank:'CMS',airline:'LA',month:now.getMonth()+1,year:now.getFullYear(),rawText:'SYNTHETIC ONLY',days:[{date,dayOfWeek:'SYN',type:'CRM',pairingCode:'CRM',dutyReport:'08:00',dutyDebrief:'12:00',dutyReportSource:'published',dutyDebriefSource:'published',legs:[],dutyHours:4,flyingHours:0,isNextDay:false,hotel:null,base:'BSB'}]};
@@ -35,14 +45,21 @@ async function contextFor({choice=true,holdEntry=false,partner=false}={}){
       if(document.querySelector('#cc-pre-react-shell')&&!window.__startupMarks.shell)window.__startupMarks.shell=performance.now();
       if(document.querySelector('.cz-app')&&!window.__startupMarks.home)window.__startupMarks.home=performance.now();
     }).observe(document,{subtree:true,childList:true});
-  },{choice});
+  },{choice,theme,holdDecode});
   let releaseEntry;
   const entryBarrier=holdEntry?new Promise(resolve=>{releaseEntry=resolve;}):Promise.resolve();
+  let releaseLogo;
+  const logoBarrier=holdLogo?new Promise(resolve=>{releaseLogo=resolve;}):Promise.resolve();
   const calls=[],pending=[];
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
     if(url.pathname===entry){await entryBarrier;return route.continue();}
+    if(url.pathname==='/icons/crewcheck-icon-v2.png'){
+      await logoBarrier;
+      if(logoFailure)return route.fulfill({status:404,body:'SYNTHETIC missing logo'}).catch(()=>undefined);
+      return route.continue().catch(()=>undefined);
+    }
     if(!url.pathname.startsWith('/api/'))return route.continue();
     calls.push({path:url.pathname,auth:req.headers().authorization});
     if(['/api/auth/me','/api/partner/demo-profile','/api/platform/terms/current'].includes(url.pathname)){
@@ -52,12 +69,39 @@ async function contextFor({choice=true,holdEntry=false,partner=false}={}){
   });
   const page=await context.newPage();
   const waitRequest=async(path,auth)=>{const start=Date.now();while(Date.now()-start<15000){const i=pending.findIndex(x=>x.path===path&&(!auth||x.auth===auth));if(i>=0)return pending.splice(i,1)[0];await delay(20);}throw Error('missing intercepted '+path+' '+auth);};
-  return {context,page,calls,pending,releaseEntry,waitRequest,partner};
+  return {context,page,calls,pending,releaseEntry,releaseLogo,waitRequest,partner};
 }
 const me=id=>({ok:true,authenticated:true,user:user(id)});
 const terms=accepted=>({ok:true,terms:{id:'syn',version:7,title:'Termos SYNTHETIC',body:'SYNTHETIC ONLY',contentHash:'syn',accepted}});
 const profile=partner=>({ok:true,partner,demoRosterEnabled:partner,partnerName:'SYNTHETIC PARTNER'});
-const boot=async f=>f.page.goto(`${origin}/app`,{waitUntil:'commit'});
+const boot=async(f,native=false)=>f.page.goto(`${origin}/app${native?'?app=1':''}`,{waitUntil:'commit'});
+const brandSelector='.cc1270-loader.cc-startup-shell .cc1270-loader-brand';
+const brandMetrics=page=>page.locator(brandSelector).evaluate(image=>{
+  const css=getComputedStyle(image), rect=image.getBoundingClientRect();
+  const preload=document.querySelector('link[rel="preload"][as="image"][href*="crewcheck-icon-v2.png"]');
+  return {visibility:css.visibility,animation:css.animationName,opacity:Number(css.opacity),transform:css.transform,
+    width:rect.width,height:rect.height,left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom,
+    fits:rect.left>=0&&rect.top>=0&&rect.right<=innerWidth+1&&rect.bottom<=innerHeight+1,
+    complete:image.complete,naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,
+    src:image.src,preload:preload?.href,theme:document.documentElement.dataset.crewTheme};
+});
+const snapshotBrand=async(f,label,visible,theme)=>{
+  const visual=await brandMetrics(f.page);
+  metrics.push({case:label,...visual});
+  check(visual.animation==='none'&&visual.opacity===1&&visual.transform==='none',label+': no truncated fade or scale animation');
+  check(visual.visibility===(visible?'visible':'hidden'),label+': logo paint waits for complete decode, not the app');
+  check(visual.width===96&&visual.height===96&&visual.fits,label+': entire square is inside the viewport');
+  check(visual.src===visual.preload,label+': same exact approved preloaded URL');
+  check(visual.theme===theme,label+': correct theme');
+  if(visible)check(visual.complete&&visual.naturalWidth===512&&visual.naturalHeight===512,label+': original full-resolution image');
+  const dir=process.env.CREWCHECK_STARTUP_EVIDENCE_DIR;
+  if(dir){fs.mkdirSync(dir,{recursive:true});await f.page.screenshot({path:path.join(dir,label+'.png')});}
+};
+const waitBrandAttached=f=>f.page.locator(brandSelector).waitFor({state:'attached'});
+const waitBrandLoaded=f=>f.page.waitForFunction(selector=>{
+  const image=document.querySelector(selector);return image?.complete&&image.naturalWidth>0;
+},brandSelector,{timeout:15000});
+const waitBrandVisible=f=>f.page.locator(brandSelector).waitFor({state:'visible',timeout:15000});
 try{
   // Returning real roster: show static neutral shell before module execution;
   // admission still waits for getMe and terms, not the obsolete demo lookup.
@@ -96,6 +140,61 @@ try{
 
   const expired=await contextFor();await boot(expired);const invalid=await expired.waitRequest('/api/auth/me','Bearer boot-a');await invalid.reply(401,{ok:false,code:'AUTH_REQUIRED'});await expired.page.waitForURL('**/login',{timeout:15000});
   check(await expired.page.evaluate(()=>localStorage.getItem('crewcheck_auth_token')===null),'confirmed expiry removes credential');check(await expired.page.locator('.cz-app').count()===0,'expired account never mounts protected Home');await expired.context.close();
+  // Cold phone launch: hold the actual image request and then its real decode.
+  // The auth and terms stages must both reserve a whole logo without a fade.
+  const visual=await contextFor({width:320,height:568,theme:'light',holdLogo:true,holdDecode:true});
+  await boot(visual,true);const visualAuth=await visual.waitRequest('/api/auth/me','Bearer boot-a');await waitBrandAttached(visual);
+  await snapshotBrand(visual,'light-cold-download',false,'light');
+  check(await visual.page.locator('.cz-app').count()===0,'visual download does not bypass auth');
+  visual.releaseLogo();await waitBrandLoaded(visual);
+  await snapshotBrand(visual,'light-cold-decode',false,'light');
+  await visual.page.evaluate(()=>window.__releaseStartupLogoDecode());await waitBrandVisible(visual);
+  await snapshotBrand(visual,'light-session-complete',true,'light');
+  await visualAuth.reply(200,me('boot-a'));const visualTerms=await visual.waitRequest('/api/platform/terms/current');
+  await waitBrandVisible(visual);await snapshotBrand(visual,'light-terms-complete',true,'light');
+  check(await visual.page.locator('.cz-app').count()===0,'visual paint does not bypass terms');
+  await visualTerms.reply(200,terms(true));await visual.page.locator('.cz-app').waitFor({timeout:15000});
+  // Warm navigation from the same synthetic session uses unchanged authorization
+  // and the same approved preloaded image. Releasing decode is visual only.
+  await visual.page.reload({waitUntil:'commit'});const warmAuth=await visual.waitRequest('/api/auth/me','Bearer boot-a');
+  await waitBrandAttached(visual);await waitBrandLoaded(visual);
+  await visual.page.evaluate(()=>window.__releaseStartupLogoDecode());await waitBrandVisible(visual);
+  await snapshotBrand(visual,'light-warm-session',true,'light');
+  await warmAuth.reply(200,me('boot-a'));const warmTerms=await visual.waitRequest('/api/platform/terms/current');
+  await waitBrandVisible(visual);await snapshotBrand(visual,'light-warm-terms',true,'light');
+  await warmTerms.reply(200,terms(true));await visual.page.locator('.cz-app').waitFor({timeout:15000});await visual.context.close();
+
+  // Short landscape, dark theme and reduced motion. Keep all current terms
+  // gates; a failed image must never show a broken glyph or block the launch.
+  const missing=await contextFor({width:430,height:280,theme:'dark',reducedMotion:'reduce',holdLogo:true,logoFailure:true});
+  await boot(missing,true);const missingAuth=await missing.waitRequest('/api/auth/me','Bearer boot-a');await waitBrandAttached(missing);
+  await snapshotBrand(missing,'dark-landscape-download',false,'dark');missing.releaseLogo();
+  await missing.page.waitForFunction(selector=>document.querySelector(selector)?.complete===true,brandSelector,{timeout:15000});
+  await snapshotBrand(missing,'dark-landscape-missing',false,'dark');
+  check(await missing.page.locator('.cc-startup-progress [role="status"]').isVisible(),'missing image still has startup status');
+  await missingAuth.reply(200,me('boot-a'));const missingTerms=await missing.waitRequest('/api/platform/terms/current');
+  await waitBrandAttached(missing);await snapshotBrand(missing,'dark-landscape-terms-missing',false,'dark');
+  await missingTerms.reply(200,terms(true));await missing.page.locator('.cz-app').waitFor({timeout:15000});await missing.context.close();
+
+  // Verify the fully decoded logo in the ordinary dark phone layout, not just
+  // the failed-asset fallback. Reduced-motion preference stays honored.
+  const dark=await contextFor({width:390,height:844,theme:'dark',reducedMotion:'reduce'});
+  await boot(dark,true);const darkAuth=await dark.waitRequest('/api/auth/me','Bearer boot-a');
+  await waitBrandVisible(dark);await snapshotBrand(dark,'dark-session-complete',true,'dark');
+  await darkAuth.reply(200,me('boot-a'));const darkTerms=await dark.waitRequest('/api/platform/terms/current');
+  await waitBrandVisible(dark);await snapshotBrand(dark,'dark-terms-complete',true,'dark');
+  await darkTerms.reply(200,terms(true));await dark.page.locator('.cz-app').waitFor({timeout:15000});await dark.context.close();
+
+  // A genuinely unavailable/slow brand must not add a gate to useful first paint.
+  const slowBrand=await contextFor({width:390,height:844,theme:'dark',holdLogo:true});
+  await boot(slowBrand,true);const slowBrandAuth=await slowBrand.waitRequest('/api/auth/me','Bearer boot-a');await waitBrandAttached(slowBrand);
+  await snapshotBrand(slowBrand,'dark-slow-session',false,'dark');
+  await slowBrandAuth.reply(200,me('boot-a'));const slowBrandTerms=await slowBrand.waitRequest('/api/platform/terms/current');await waitBrandAttached(slowBrand);
+  await snapshotBrand(slowBrand,'dark-slow-terms',false,'dark');
+  await slowBrandTerms.reply(200,terms(true));await slowBrand.page.locator('.cz-app').waitFor({timeout:15000});
+  check(await slowBrand.page.locator(brandSelector).count()===0,'Home opens while logo is still held');
+  slowBrand.releaseLogo();await slowBrand.context.close();
+
   console.log(JSON.stringify({metrics,failures},null,2));assert.deepEqual(failures,[],'startup shell and gating acceptance');
-  console.log('PASS fast startup shell: owned choice, new partner, stale A, B terms, expired session; synthetic browser only');
+  console.log('PASS fast startup shell and complete logo: owned choice, new partner, stale A, B terms, expired session, cold/warm, slow/failed image and light/dark; synthetic browser only');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
