@@ -266,3 +266,28 @@ html body #root .cz-app[data-version] .cc-menu-personalization .cc-fixed-catalog
 /* The question above the search is a plain title, not a bordered field. */
 html body #root .cz-app[data-version] #cc-menu-fixed-heading .cc-home-editor-fixed-heading { padding:10px 0 4px!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important; }
 html body #root .cz-app[data-version] #cc-menu-fixed-heading { border-bottom:0!important; }
+
+/* Planning, Turnazione, Dienstplan and Warnungen need more room than
+   a single fixed column. Wrap whole controls in their original DOM order.
+   The frame already measures the footer's actual height for page clearance. */
+@media (max-width: 900px) {
+  html:is(:lang(fr), :lang(it), :lang(de)):not(.crewcheck-menu-open)
+    body:not(.crewcheck-menu-open) > nav.cz-bottom-nav[aria-label="Navegação principal"] {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+  html:is(:lang(fr), :lang(it), :lang(de)) body > nav.cz-bottom-nav[aria-label="Navegação principal"] > button {
+    flex: 1 0 max-content !important;
+    width: auto !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    height: auto !important;
+  }
+  html:is(:lang(fr), :lang(it), :lang(de)) body > nav.cz-bottom-nav[aria-label="Navegação principal"] > button > span {
+    white-space: nowrap !important;
+    overflow-wrap: normal !important;
+    word-break: normal !important;
+  }
+}

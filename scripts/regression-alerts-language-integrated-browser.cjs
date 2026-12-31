@@ -71,11 +71,16 @@ async function check(page,state,label){
     pt: states.pt.nav,
     fr: ['FlightDeck','Planning','Départ','Alertes','Menu'],
     de: ['FlightDeck','Dienstplan','Abfahrt','Warnungen','Menu'],
+    it: ['FlightDeck','Turnazione','Uscita','Avvisi','Menu'],
+    es: ['FlightDeck','Escala','Salida','Alertas','Menu'],
   };
   for (const [code, roster, heading, dates] of [
     ['pt','Escala','Alertas','Dias a revisar'],
     ['fr','Planning','Alertes','Jours à examiner'],
     ['de','Dienstplan','Hinweise','Zu prüfende Tage'],
+    ['pt','Escala','Alertas','Dias a revisar'],
+    ['it','Turnazione','Avvisi','Giorni da verificare'],
+    ['es','Escala','Alertas','Días a revisar'],
     ['pt','Escala','Alertas','Dias a revisar'],
   ]) {
     await page.evaluate(language => {
@@ -95,6 +100,8 @@ async function check(page,state,label){
       pt: /do dia 30\/09 ao dia 02\/10/,
       fr: /du 30 sept\.? au 2 oct\.?/i,
       de: /30\. Sept?\.? bis 2\. Okt\.?/i,
+      it: /dal 30 set\.? al 2 ott\.?/i,
+      es: /del 30 sept?\.? al 2 oct\.?/i,
     };
     assert.match(dateLine.replace(/\s+/g, ' '), datesByCode[code]);
     const metrics = await page.evaluate(() => {
@@ -104,16 +111,19 @@ async function check(page,state,label){
         const range = document.createRange();
         range.selectNodeContents(span);
         const rects = [...range.getClientRects()];
-        return !rects.length || rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
+        if (bounds.width < 44 || bounds.height < 44 || bounds.left < -1 || bounds.right > innerWidth + 1 ||
+            bounds.top < -1 || bounds.bottom > innerHeight + 1) return true;
+        return rects.length !== 1 || rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
           rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1) ||
           span.scrollHeight > span.clientHeight + 1 || span.scrollWidth > span.clientWidth + 1;
       }).map(button => button.textContent.trim());
-      return [root.dataset.crewTextSize, root.style.getPropertyValue('--cc-text-scale'), cropped];
+      return [root.dataset.crewTextSize, root.style.getPropertyValue('--cc-text-scale'), cropped,
+        root.scrollWidth <= root.clientWidth + 1];
     });
-    assert.deepEqual(metrics, ['200', '2', []], code + ' labels fit at 320 px with 200% preference');
+    assert.deepEqual(metrics, ['200', '2', [], true], code + ' labels fit at 320 px with 200% preference');
     if (code !== 'pt') await shot('device-' + code);
   }
-  console.log('PASS compiled /app device events PT -> FR -> DE -> PT: navigation, AlertCenter, dates and unchanged zone', theme);
+  console.log('PASS compiled /app device events PT -> FR -> DE -> PT -> IT -> ES -> PT: navigation, AlertCenter, dates and unchanged zone', theme);
   // The navigation is part of the layout: the five targets stay usable and inside the viewport.
   const nav=await page.locator('body > nav.cz-bottom-nav').evaluate(el=>{const r=el.getBoundingClientRect();return{inside:r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1,buttons:[...el.querySelectorAll('button')].map(b=>{const x=b.getBoundingClientRect();return x.width>=44&&x.height>=44;})};});
   assert(nav.inside&&nav.buttons.every(Boolean),'real BottomNav inside the viewport with usable targets');
