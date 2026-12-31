@@ -120,13 +120,16 @@ async function checkImportWindows(context, browser) {
                 };
                 const logo=node.querySelector('img');
                 const port=node.querySelector('.cc-pane'), sky=port.getBoundingClientRect();
+                const pane=port.querySelector('.cc-horizon').getBoundingClientRect();
+                const banks=[...port.querySelectorAll('svg')].map(svg=>svg.getBoundingClientRect());
                 return {fits:fits(node)&&fits(status)&&fits(logo)&&fits(port)&&sky.width>0&&sky.bottom<=logo.getBoundingClientRect().top+1,
+                    fullSky:banks.length===2&&banks.every(b=>b.left<=pane.left&&b.right>=pane.right),
                     animations:node.getAnimations({subtree:true}).map(a=>a.animationName),
                     budget:node.getAnimations({subtree:true}).every(a=>a.effect.getComputedTiming().endTime<=9000),
                     brand:logo.currentSrc===document.querySelector('link[rel=preload][as=image][href*="crewcheck-icon-v2.png"]').href,
                     text:status.textContent, details:node.closest('.cz-busy').innerText};
             });
-            assert.ok(geometry.fits && geometry.brand && geometry.budget,JSON.stringify({width,geometry}));
+            assert.ok(geometry.fits && geometry.brand && geometry.budget && geometry.fullSky,JSON.stringify({width,geometry}));
             assert.doesNotMatch(geometry.details,/900001|TESTE|first.pdf|%/);
             if (reduced) assert.deepEqual(geometry.animations,[]);
             else assert.ok(['cc-high-cloud','cc-low-cloud'].every(name=>geometry.animations.includes(name)),JSON.stringify(geometry));
@@ -135,6 +138,7 @@ async function checkImportWindows(context, browser) {
             if(index===0) {
                 await scene.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.animationName==='cc-window-lift').map(a=>a.finished)));
                 await page.screenshot({path:path.join(out,'CrewCheck-reading.png')});
+                console.log('Boot reading (JPEG): '+(await page.screenshot({type:'jpeg',quality:58})).toString('base64'));
             }
             if (key==='new-year' && label!=='zoom') {
                 // Keep the REAL synthetic file pending beyond the longest CSS pass.

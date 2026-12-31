@@ -156,6 +156,10 @@ html.dark .cc1270-loader,
 }
 
 /* First paint */
+@media (prefers-reduced-motion:no-preference) {
+  /* A streamed document may paint before the inline date selector runs. */
+  #cc-pre-react-shell .cc-cabin:not([data-light]) .cc-shade { transform: translateY(0); }
+}
 /* This surface has its own full-bleed wall. Override historical contrast
    and card rules locally, leaving auth and the rest of the UI untouched. */
 html body .cc1270-loader.cc-startup-shell {
@@ -169,8 +173,12 @@ html body .cc1270-loader.cc-startup-shell {
   height:100%!important; min-height:0!important; margin:0!important; overflow:auto!important;
   padding:max(14px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right))
           max(20px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))!important;
-  isolation:isolate; z-index:5; pointer-events:none;
+  isolation:isolate; z-index:9999; pointer-events:none;
 }
+/* The offline banner may include a saved file name. Only show the neutral
+   retry message until activation finishes. No change to the actual banner. */
+body:has(.cc-startup-shell) > #crewcheck-offline-status,
+body:has(.cc-startup-shell) :is(.cc-play-update-notice,.cc-whats-new-notice) { display:none!important; }
 html:is(.dark,[data-crew-theme="dark"],[data-crewcheck-theme="dark"],[data-theme="dark"]) body .cc1270-loader.cc-startup-shell {
   --cc-splash-ink:#f4f8fe; --cc-splash-muted:#becddd;
   --wall-light:radial-gradient(ellipse at 41% 35%,#35475b,#172435 54%,#09121f 98%);

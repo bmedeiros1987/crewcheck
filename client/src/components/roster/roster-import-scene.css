@@ -110,10 +110,12 @@
 }
 .cc-cabin .cc-salute.small { top:29%; left:58%; width:32%; opacity:.7; }
 .cc-cabin .cc-horizon svg {
-  position: absolute; left: -21%; width: 148%; height: 44%; bottom: 2%;
+  /* App-wide responsive media rules cap SVG at 100%. Allow overscan here so
+     the two cloud edges stay outside the glass throughout the pan. */
+  position: absolute; left: -21%; width: 148%; max-width:none; height: 44%; bottom: 2%;
   filter: none; animation: none; transform: none; opacity: .76; overflow: visible;
 }
-.cc-cabin .cc-horizon .cc-cloud-front { bottom: -4%; width: 158%; left: -32%; opacity: 1; }
+.cc-cabin .cc-horizon .cc-cloud-front { bottom: -4%; width: 166%; left: -30%; opacity: 1; }
 .cc-cabin .cc-shade {
   position:absolute; inset:-1px -2px -5%; transform:translateY(-105%);
   border-radius:0 0 18% 18% / 0 0 6% 6%;

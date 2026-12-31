@@ -81,9 +81,12 @@ async function measure(browser,origin,entry,out,record=false,theme='light') {
     await menu.waitFor({timeout:10000});
     await menu.getByRole('button',{name:'FlightDeck',exact:true}).waitFor({timeout:10000});
     if(record){
+      assert.equal(result.lifts,1,'only one opening per recording');
+      await page.locator('.cz-app[data-view="cockpit"]').waitFor({timeout:10000});
       await page.waitForTimeout(650);
       await page.screenshot({path:path.join(out,stem+'-FlightDeck.png')});
       await menu.getByRole('button',{name:'Escala',exact:true}).click({timeout:5000});
+      await page.locator('.cz-app[data-view="roster"]').waitFor({timeout:5000});
     }
   } finally { await context.close(); }
   if(video){

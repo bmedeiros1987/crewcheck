@@ -92,6 +92,7 @@ const brandMetrics=page=>page.locator(brandSelector).evaluate(image=>{
   const css=getComputedStyle(image), rect=image.getBoundingClientRect();
   const preload=document.querySelector('link[rel="preload"][as="image"][href*="crewcheck-icon-v2.png"]');
   return {visibility:css.visibility,animation:css.animationName,opacity:Number(css.opacity),transform:css.transform,
+    pixels:rect.width-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight),fit:css.objectFit,
     width:rect.width,height:rect.height,left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom,
     fits:rect.left>=0&&rect.top>=0&&rect.right<=innerWidth+1&&rect.bottom<=innerHeight+1,
     complete:image.complete,naturalWidth:image.naturalWidth,naturalHeight:image.naturalHeight,
@@ -103,8 +104,13 @@ const snapshotBrand=async(f,label,visible,theme)=>{
     const port=el.querySelector('.cc-pane'), area=port.getBoundingClientRect();
     const mark=el.querySelector('.cc-window-mark').getBoundingClientRect();
     const surface=getComputedStyle(el.closest('.cc1270-loader-card'));
+    const glass=port.querySelector('.cc-horizon').getBoundingClientRect();
+    const clouds=[...port.querySelectorAll('svg')].map(svg=>{
+      const b=svg.getBoundingClientRect();
+      return b.left<=glass.left&&b.right>=glass.right;
+    });
     const animations=el.getAnimations({subtree:true});
-    return {count:el.querySelectorAll('img').length, original:port===window.originalPane, lifts:window.lifts,
+    return {clouds,count:el.querySelectorAll('img').length, original:port===window.originalPane, lifts:window.lifts,
       ratio:area.width/innerWidth,
       widePhone:innerHeight>700&&innerWidth>=360&&innerWidth<460,
       fits:area.width>0&&area.left>=-1&&area.top>=-1&&area.right<=innerWidth+1&&area.bottom<=innerHeight+1,
@@ -115,6 +121,7 @@ const snapshotBrand=async(f,label,visible,theme)=>{
       reduced:matchMedia('(prefers-reduced-motion:reduce)').matches};
   });
   check(pane.count===1&&pane.fits&&pane.separate&&pane.clear,label+': full window, mark outside, no card '+JSON.stringify(pane));
+  check(pane.clouds.length===2&&pane.clouds.every(Boolean),label+': no clipped cloud banks');
   check(pane.original,label+': original physical pane retained');
   if(pane.widePhone)check(pane.ratio>=.65&&pane.ratio<=.8,label+': phone window size');
   const allowed=['cc-window-lift','cc-high-cloud','cc-low-cloud','cc-sky-light','cc-mark-type','cc-mark-light',
@@ -125,6 +132,7 @@ const snapshotBrand=async(f,label,visible,theme)=>{
   check(visual.animation==='none'&&visual.opacity===1&&visual.transform==='none',label+': no truncated fade or scale animation');
   check(visual.visibility===(visible?'visible':'hidden'),label+': logo paint waits for complete decode, not the app');
   check(visual.width===96&&visual.height===96&&visual.fits,label+': entire square is inside the viewport');
+  check(visual.pixels===64&&visual.fit==='contain',label+': 64px mark, unchanged reserved box, no crop');
   check(visual.src===visual.preload,label+': same exact approved preloaded URL');
   check(visual.theme===theme,label+': correct theme');
   if(visible)check(visual.complete&&visual.naturalWidth===512&&visual.naturalHeight===512,label+': original full-resolution image');
@@ -203,6 +211,18 @@ try{
   check(await expired.page.evaluate(()=>localStorage.getItem('crewcheck_auth_token')===null),'confirmed expiry removes credential');check(await expired.page.locator('.cz-app').count()===0,'expired account never mounts protected Home');
   await expired.page.locator('.cc-startup-shell').waitFor({state:'detached'});
   await expired.context.close();
+  // A useful public screen or an actual ErrorBoundary must replace admission,
+  // including when the user profile request has not resolved.
+  for(const error of [false,true]){
+    const test=await contextFor();
+    await test.page.route(origin+'/api/maintenance/status*',route=>route.fulfill({json:{
+      enabled:true,title:error?{invalid:'synthetic'}:'Synthetic maintenance'
+    }}));
+    await boot(test);
+    await test.page.locator(error?'#root [role="alert"] code':'.cc1267-maintenance-page h1').first().waitFor({timeout:15000});
+    check(await test.page.locator('.cc-startup-shell,.cz-app').count()===0,(error?'error':'maintenance')+': no cover or private home');
+    await test.context.close();
+  }
   // Cold phone launch: hold the actual image request and then its real decode.
   // The auth and terms stages must both reserve a whole logo without a fade.
   const visual=await contextFor({width:320,height:568,theme:'light',holdLogo:true,holdDecode:true});
@@ -259,6 +279,9 @@ try{
     Object.defineProperty(navigator,'onLine',{configurable:true,value:false});
     window.dispatchEvent(new Event('offline'));
   });
+  const notice=failure.page.locator('body > #crewcheck-offline-status');
+  await notice.waitFor({state:'attached'});
+  check(!await notice.isVisible(),'no roster provenance visible above opening');
   const retry=failure.page.getByRole('button',{name:'Tentar novamente'});
   await retry.scrollIntoViewIfNeeded();
   check(await retry.isVisible()&&await failure.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'offline retry accessible');
