@@ -92,7 +92,8 @@ jobs:
           python3 scripts/ci/assert-life-qa-manifest.py "$RUNNER_TEMP/life-qa-manifest.xml" "$LIFE_QA_PACKAGE"
           mkdir -p artifacts/life-qa
           cp "$apk" artifacts/life-qa/CrewCheck-Teste-Life-Isolado.apk
-          printf '{"head":"%s","package":"%s","sha256":"%s","physicalAccepted":false,"storeRelease":false}\n' "${{ github.event.pull_request.head.sha || github.sha }}" "$LIFE_QA_PACKAGE" "$(sha256sum "$apk" | cut -d' ' -f1)" | tee artifacts/life-qa/receipt.json
+          printf '{"head":"%s","package":"%s","sha256":"%s","physicalAccepted":false,"storeRelease":false}\n' "${{ github.event.pull_request.head.sha || github.sha }}" "$LIFE_QA_PACKAGE" "$(sha256sum "$apk" | cut -d' ' -f1)" > artifacts/life-qa/receipt.json
+          cat artifacts/life-qa/receipt.json
       - uses: actions/upload-artifact@v4
         with:
           name: CrewCheck-Life-Isolated-QA

@@ -68,10 +68,11 @@ await check('stale account never schedules or reports reminder success',async ()
 
 await check('unconfirmed scheduling never claims that none exist', async () => { const s = setup({ native: { scheduleNotification() { return true; } } }); s.context.scheduleLifeRemindersForToday = () => ({ count: 0, confirmed: false }); await s.context.scheduleReminders(); assert.equal(s.messages[0].kind, 'warning'); assert.match(s.messages[0].message, /podem chegar/); });
 // Switching reminders off must cancel what was already scheduled, and never claim it when it is not confirmed.
-for (const { name, before, after, cancelled, olderJobs, cancels, kind } of [
+for (const { name, before, after, cancelled, olderJobs, cancels, kind, says } of [
   { name: 'off cancels and confirms', before: true, after: false, cancelled: true, olderJobs: false, cancels: 1, kind: 'success' },
   { name: 'off with unconfirmed cancellation warns', before: true, after: false, cancelled: false, olderJobs: false, cancels: 1, kind: 'warning' },
   { name: 'off with older jobs possible says reminders may still arrive', before: true, after: false, cancelled: true, olderJobs: true, cancels: 1, kind: 'info' },
+  { name: 'unconfirmed cancellation also names older jobs', before: true, after: false, cancelled: false, olderJobs: true, cancels: 1, kind: 'warning', says: /programados antes/ },
   { name: 'saving while on cancels nothing', before: true, after: true, cancelled: true, olderJobs: false, cancels: 0, kind: 'success' },
 ]) await check(`saving reminders: ${name}`, async () => {
   const s = setup(); let calls = 0, saves = 0;
@@ -80,6 +81,7 @@ for (const { name, before, after, cancelled, olderJobs, cancels, kind } of [
     cancelDailyLifeReminders: () => { calls++; return Promise.resolve(cancelled); } });
   await s.context.savePreferences();
   assert.equal(saves, 1); assert.equal(calls, cancels); assert.deepEqual(s.messages.map(m => m.kind), [kind]);
+  if (says) assert.match(s.messages[0].message, says);
 });
 await check('stale account never saves or cancels reminders', async () => {
   const s = setup({ sessionCurrent: false });

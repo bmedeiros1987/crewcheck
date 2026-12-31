@@ -170,7 +170,7 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
       const cancelled = await cancelDailyLifeReminders();
       if (!lifeSession.isCurrent()) return;
       if (!cancelled) {
-        toast.warning('Preferências salvas, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Salve de novo para tentar outra vez.');
+        toast.warning('Preferências salvas, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Salve de novo para tentar outra vez.' + (olderMayArrive ? ' Lembretes programados antes também podem chegar hoje.' : ''));
         return;
       }
       if (olderMayArrive) {

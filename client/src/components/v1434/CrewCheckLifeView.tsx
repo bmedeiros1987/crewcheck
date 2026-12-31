@@ -535,7 +535,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     if (!lifeSession.isCurrent()) return;
     if (cancelled && olderMayArrive) toast.info('CrewCheck Life pausado. Lembretes programados antes ainda podem chegar hoje.');
     else if (cancelled) toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
-    else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.');
+    else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.' + (olderMayArrive ? ' Lembretes programados antes também podem chegar hoje.' : ''));
   }
 
   async function deleteLife() {
@@ -558,7 +558,7 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     // Erasing resets the reminder preference to off, so today's jobs must go too.
     const cancelled = await cancelDailyLifeReminders();
     if (!lifeSession.isCurrent()) return;
-    if (removed && routineRemoved && !cancelled) toast.warning('Dados locais desta conta apagados, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.');
+    if (removed && routineRemoved && !cancelled) toast.warning('Dados locais desta conta apagados, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.' + (olderMayArrive ? ' Lembretes programados antes também podem chegar hoje.' : ''));
     else if (removed && routineRemoved && olderMayArrive) toast.info('Dados locais desta conta apagados. Lembretes programados antes ainda podem chegar hoje.');
     else if (removed && routineRemoved) toast.success('Dados locais desta conta apagados.');
     else toast.error('Não foi possível confirmar toda a remoção local. Tente novamente.');
