@@ -702,3 +702,5 @@ html[data-crew-text-size="200"] body #root .cz-app[data-version] .cc-roster-peri
 html[data-crew-text-size="200"] body #root .cz-app[data-version] .cc-roster-period-dialog > label > select { min-height:calc(1.6em + 16px) !important; padding-inline:0 !important; }
 html[data-crew-theme="light"] body #root .cz-app[data-version] .cc-roster-period-dialog > label > span { color:#536d80 !important; opacity:1 !important; }
 html[data-crew-theme="dark"] body #root .cz-app[data-version] .cc-roster-period-dialog > label > span { color:#c8d6e3 !important; opacity:1 !important; }
+/* The modal owns its surface; underlying roster text must not bleed through. */
+html[data-crew-theme="dark"] .cc-roster-period-dialog { background:#102236; }
