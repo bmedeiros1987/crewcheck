@@ -49,7 +49,7 @@ const PAIRED: Record<string, string[]> = {
 /** Typed lists are joined, not replaced: the account may already have its own. */
 const PLACES = 'crewcheck:manual-places:v2:';
 /** What this very token saved before being proven passes to its account. What other tokens left unproven can no longer be read: it is erased. */
-function adoptRecords(label: string, id: string): boolean {
+function adoptRecords(label: string, id: string, again: boolean): boolean {
   let complete = true;
   // Some records keep their own key, a JSON text, inside the value: there the quotes are escaped.
   const forms = (text: string) => { const quoted = JSON.stringify(text); return [JSON.stringify(quoted).slice(1, -1), quoted]; };
@@ -70,7 +70,8 @@ function adoptRecords(label: string, id: string): boolean {
       if (key.includes(from[1]) && value.includes('"status":"checking"')) { localStorage.removeItem(key); continue; }
       const name = rename(key), next = value === label ? id : rename(value);
       if (name === key && next === value) continue;
-      if (name === key || localStorage.getItem(name) === null) localStorage.setItem(name, next); // the account's own is newer
+      // What was saved before the proof is the newest, except when it is tried again: the account may have saved another since.
+      if (name === key || !again || localStorage.getItem(name) === null) localStorage.setItem(name, next);
       if (name !== key) localStorage.removeItem(key);
     } catch { complete = false; }
   }
@@ -89,7 +90,7 @@ function provenId(): string | null {
     const adopt = !linked || (saved.pending && adoptedAt !== provedAt); // what is pending is tried once per proof
     if (now && (adopt || provedAt > saved.provedAt + 60_000)) { // never back in time: two tabs would answer each other forever
       if (adopt) adoptedAt = provedAt;
-      const link = { session: label, accountId: stored, provedAt: linked ? Math.max(provedAt, saved.provedAt) : provedAt, pending: adopt ? !adoptRecords(label, stored) : saved.pending };
+      const link = { session: label, accountId: stored, provedAt: linked ? Math.max(provedAt, saved.provedAt) : provedAt, pending: adopt ? !adoptRecords(label, stored, linked) : saved.pending };
       try { localStorage.setItem(LINK, JSON.stringify(link)); unsaved = null; } catch { unsaved = link; }
     }
     if (!now && !linked) return null;
