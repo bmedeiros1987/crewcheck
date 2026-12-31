@@ -1,4 +1,4 @@
-import { CabinWindow } from '@/components/roster/CabinWindow';
+import { CabinWindow, OpeningSurface } from '@/components/roster/CabinWindow';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -41,7 +41,7 @@ export default function TermsGate({ children }: { children: ReactNode }) {
     } finally { setBusy(false); }
   }
 
-  if (!ready) return <div className="cc1270-loader cc-startup-shell"><div className="cc1270-loader-bg"/><div className="cc1270-loader-card"><CabinWindow variant="handoff"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="async" fetchPriority="high" onLoad={revealStartupBrand}/></CabinWindow><strong>CrewCheck</strong><StartupProgress stage="profile"/></div></div>;
+  if (!ready) return <OpeningSurface fallback={<CabinWindow variant="handoff"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="async" fetchPriority="high" onLoad={revealStartupBrand}/></CabinWindow>}><StartupProgress stage="profile"/></OpeningSurface>;
   return <>{children}{terms && <div className="cc-terms-gate" role="dialog" aria-modal="true" aria-labelledby="cc-terms-title">
     <section className="cc-terms-dialog">
       <header><ShieldCheck/><h1 id="cc-terms-title">{terms.title}</h1><p>Versão {terms.version}. Alterações materiais pedem um novo aceite.</p></header>

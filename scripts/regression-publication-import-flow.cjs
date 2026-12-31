@@ -119,7 +119,8 @@ async function checkImportWindows(context, browser) {
                     return b.left>=-1 && b.right<=innerWidth+1 && b.top>=-1 && b.bottom<=innerHeight+1;
                 };
                 const logo=node.querySelector('img');
-                return {fits:fits(node)&&fits(status)&&fits(logo),
+                const port=node.querySelector('.cc-pane'), sky=port.getBoundingClientRect();
+                return {fits:fits(node)&&fits(status)&&fits(logo)&&fits(port)&&sky.width>0&&sky.bottom<=logo.getBoundingClientRect().top+1,
                     animations:node.getAnimations({subtree:true}).map(a=>a.animationName),
                     budget:node.getAnimations({subtree:true}).every(a=>a.effect.getComputedTiming().endTime<=9000),
                     brand:logo.currentSrc===document.querySelector('link[rel=preload][as=image][href*="crewcheck-icon-v2.png"]').href,
@@ -129,6 +130,7 @@ async function checkImportWindows(context, browser) {
             assert.doesNotMatch(geometry.details,/900001|TESTE|first.pdf|%/);
             if (reduced) assert.deepEqual(geometry.animations,[]);
             else assert.ok(['cc-high-cloud','cc-low-cloud'].every(name=>geometry.animations.includes(name)),JSON.stringify(geometry));
+            if(!reduced)assert.equal(geometry.animations.filter(a=>a==='cc-distant-gold').length,key==='new-year'?2:0);
             if (index < themes.length) samples.set(key,await scene.evaluate(node=>node.outerHTML));
             if(index===0) {
                 await scene.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.animationName==='cc-window-lift').map(a=>a.finished)));

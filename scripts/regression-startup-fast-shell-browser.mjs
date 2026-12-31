@@ -1,5 +1,6 @@
 // Synthetic real prepared app. No accounts, provider calls or network outside localhost.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -41,6 +42,11 @@ async function contextFor({choice=true,holdEntry=false,partner=false,theme='ligh
         return this.classList.contains('cc1270-loader-brand')?decoded.then(()=>barrier):decoded;
       };
     }
+    window.__startupMarks={};new MutationObserver(()=>{
+      if(!window.originalPane)window.originalPane=document.querySelector('#cc-pre-react-shell .cc-pane');
+      if(document.querySelector('#cc-pre-react-shell')&&!window.__startupMarks.shell)window.__startupMarks.shell=performance.now();
+      if(document.querySelector('.cz-app')&&!window.__startupMarks.home)window.__startupMarks.home=performance.now();
+    }).observe(document,{subtree:true,childList:true});
     if(sessionStorage.getItem('boot-synthetic-seeded'))return;
     sessionStorage.setItem('boot-synthetic-seeded','1');
     const user=id=>({id,email:id+'@example.invalid',name:'SYNTHETIC '+id,role:'user'});
@@ -51,10 +57,6 @@ async function contextFor({choice=true,holdEntry=false,partner=false,theme='ligh
       const roster={crewName:'SYNTHETIC ROSTER '+id,crewId:id==='boot-a'?'900101':'900102',base:'BSB',rank:'CMS',airline:'LA',month:now.getMonth()+1,year:now.getFullYear(),rawText:'SYNTHETIC ONLY',days:[{date,dayOfWeek:'SYN',type:'CRM',pairingCode:'CRM',dutyReport:'08:00',dutyDebrief:'12:00',dutyReportSource:'published',dutyDebriefSource:'published',legs:[],dutyHours:4,flyingHours:0,isNextDay:false,hotel:null,base:'BSB'}]};
       localStorage.setItem('crewcheck_roster_choice_v1_'+id,JSON.stringify({owner:id,roster,selection:'explicit',cacheSchema:'p0-operational-date-anchor-v2',sourceFileName:'SYNTHETIC'}));
     }
-    window.__startupMarks={};new MutationObserver(()=>{
-      if(document.querySelector('#cc-pre-react-shell')&&!window.__startupMarks.shell)window.__startupMarks.shell=performance.now();
-      if(document.querySelector('.cz-app')&&!window.__startupMarks.home)window.__startupMarks.home=performance.now();
-    }).observe(document,{subtree:true,childList:true});
   },{choice,theme,holdDecode,rejectDecode,scale});
   let releaseEntry;
   const entryBarrier=holdEntry?new Promise(resolve=>{releaseEntry=resolve;}):Promise.resolve();
@@ -64,7 +66,7 @@ async function contextFor({choice=true,holdEntry=false,partner=false,theme='ligh
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin!==origin)return route.abort();
-    if(url.pathname===entry){await entryBarrier;return route.continue();}
+    if(url.pathname===entry){await entryBarrier;return route.continue().catch(()=>undefined);}
     if(url.pathname==='/icons/crewcheck-icon-v2.png'){
       await logoBarrier;
       if(logoFailure)return route.fulfill({status:404,body:'SYNTHETIC missing logo'}).catch(()=>undefined);
@@ -98,15 +100,27 @@ const brandMetrics=page=>page.locator(brandSelector).evaluate(image=>{
 const snapshotBrand=async(f,label,visible,theme)=>{
   const visual=await brandMetrics(f.page);
   const pane=await f.page.locator('.cc-startup-shell .cc-cabin').evaluate(el=>{
-    const area=el.getBoundingClientRect();
-    return {count:el.querySelectorAll('img').length, variant:el.dataset.scene, lifts:window.lifts,
-      fits:area.left>=-1&&area.top>=-1&&area.right<=innerWidth+1&&area.bottom<=innerHeight+1,
-      animations:el.getAnimations({subtree:true}).map(a=>a.animationName),
+    const port=el.querySelector('.cc-pane'), area=port.getBoundingClientRect();
+    const mark=el.querySelector('.cc-window-mark').getBoundingClientRect();
+    const surface=getComputedStyle(el.closest('.cc1270-loader-card'));
+    const animations=el.getAnimations({subtree:true});
+    return {count:el.querySelectorAll('img').length, original:port===window.originalPane, lifts:window.lifts,
+      ratio:area.width/innerWidth,
+      widePhone:innerHeight>700&&innerWidth>=360&&innerWidth<460,
+      fits:area.width>0&&area.left>=-1&&area.top>=-1&&area.right<=innerWidth+1&&area.bottom<=innerHeight+1,
+      separate:mark.top>=area.bottom-1||mark.left>=area.right-1,
+      clear:surface.boxShadow==='none'&&surface.borderTopWidth==='0px',
+      animations:animations.map(a=>a.animationName),
+      finite:animations.every(a=>a.effect.getComputedTiming().endTime<=9000),
       reduced:matchMedia('(prefers-reduced-motion:reduce)').matches};
   });
-  check(pane.count===1&&pane.fits,label+': single window fits');
-  check(pane.lifts<=1&&pane.animations.every(name=>name==='cc-window-lift'),label+': one short lift only');
-  if(pane.reduced||pane.variant==='handoff')check(!pane.animations.length,label+': static handoff/reduced motion');
+  check(pane.count===1&&pane.fits&&pane.separate&&pane.clear,label+': full window, mark outside, no card '+JSON.stringify(pane));
+  check(pane.original,label+': original physical pane retained');
+  if(pane.widePhone)check(pane.ratio>=.65&&pane.ratio<=.8,label+': phone window size');
+  const allowed=['cc-window-lift','cc-high-cloud','cc-low-cloud','cc-sky-light','cc-mark-type','cc-mark-light',
+    'cc-distant-gold','cc-first-light','cc-prism','cc-starlight'];
+  check(pane.lifts<=1&&pane.finite&&pane.animations.every(name=>allowed.includes(name)),label+': single lift and finite effects');
+  if(pane.reduced)check(!pane.animations.length,label+': static reduced motion');
   metrics.push({case:label,...visual});
   check(visual.animation==='none'&&visual.opacity===1&&visual.transform==='none',label+': no truncated fade or scale animation');
   check(visual.visibility===(visible?'visible':'hidden'),label+': logo paint waits for complete decode, not the app');
@@ -123,17 +137,42 @@ const waitBrandLoaded=f=>f.page.waitForFunction(selector=>{
 },brandSelector,{timeout:15000});
 const waitBrandVisible=f=>f.page.locator(brandSelector).waitFor({state:'visible',timeout:15000});
 try{
-  // Returning real roster: show static neutral shell before module execution;
+  // Power and visibility changes cannot replay the shade, even before React.
+  for(const mode of ['background','data','motion']){
+    const test=await contextFor({holdEntry:true});
+    if(mode==='data')await test.page.addInitScript(()=>Object.defineProperty(navigator,'connection',{value:{saveData:true}}));
+    await boot(test);
+    await test.page.locator('#cc-pre-react-shell .cc-pane').waitFor();
+    if(mode==='background')await test.page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      Reflect.deleteProperty(document,'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    if(mode==='motion'){
+      await test.page.emulateMedia({reducedMotion:'reduce'});
+      await test.page.locator('.cc-cabin[data-lift]').waitFor({state:'detached'});
+      await test.page.emulateMedia({reducedMotion:'no-preference'});
+    }
+    check(await test.page.locator('.cc-cabin').evaluate(el=>!el.dataset.lift&&!el.getAnimations({subtree:true}).length),mode+': no replay');
+    test.releaseEntry();
+    await test.context.close();
+  }
+  // Returning real roster: check the first physical pane before module execution;
   // admission still waits for getMe and terms, not the obsolete demo lookup.
   const w=await contextFor({holdEntry:true});await boot(w);await w.page.waitForTimeout(650);
   const shell=await w.page.locator('#cc-pre-react-shell').isVisible();check(shell,'pre-React neutral shell is visible with entry held');
   check(await w.page.locator('.cz-app').count()===0,'no private shell while JS or auth is pending');
+  await waitBrandVisible(w);
+  await snapshotBrand(w,'pre-module',true,'light');
+  check(await w.page.evaluate(()=>window.lifts===1),'shade starts before React');
   w.releaseEntry();const request=await w.waitRequest('/api/auth/me','Bearer boot-a');
   check(await w.page.locator('.cz-app').count()===0,'private Home stays closed until auth');
   const answered=Date.now();await request.reply(200,me('boot-a'));
   const driver=(async()=>{const t=Date.now();while(Date.now()-t<6000){const i=w.pending.findIndex(x=>x.path==='/api/partner/demo-profile');if(i>=0){const p=w.pending.splice(i,1)[0];await delay(3800);await p.reply(200,profile(false));return;}if(w.pending.some(x=>x.path==='/api/platform/terms/current'))return;await delay(20);}})();
   const term=await w.waitRequest('/api/platform/terms/current');const termDelay=Date.now()-answered;
   check(await w.page.locator('.cz-app').count()===0,'terms verification still gates private Home');
+  await snapshotBrand(w,'terms-same-pane',true,'light');
   await term.reply(200,terms(true));await w.page.locator('.cz-app').waitFor({timeout:15000});await driver;
   const marks=await w.page.evaluate(()=>({marks:window.__startupMarks,paint:performance.getEntriesByType('paint').map(x=>({name:x.name,ms:Math.round(x.startTime)}))}));
   metrics.push({case:'returning-owned-choice',staticShellBeforeJs:shell,authToTermsMs:termDelay,authToHomeMs:Date.now()-answered,partnerRequests:w.calls.filter(x=>x.path==='/api/partner/demo-profile').length,...marks});
@@ -156,10 +195,14 @@ try{
   await b.reply(200,me('boot-b'));
   const switchedDriver=(async()=>{const t=Date.now();while(Date.now()-t<6000){const i=s.pending.findIndex(x=>x.path==='/api/partner/demo-profile');if(i>=0){const p=s.pending.splice(i,1)[0];return p.reply(200,profile(false));}if(s.pending.some(x=>x.path==='/api/platform/terms/current'))return;await delay(20);}})();
   const bTerms=await s.waitRequest('/api/platform/terms/current');await bTerms.reply(200,terms(false));await switchedDriver;
-  await s.page.getByRole('dialog',{name:'Termos SYNTHETIC'}).waitFor({timeout:15000});check(await s.page.locator('button').filter({hasText:'Aceitar e continuar'}).isDisabled(),'terms remain explicit consent, not auto-accepted');await s.context.close();
+  await s.page.getByRole('dialog',{name:'Termos SYNTHETIC'}).waitFor({timeout:15000});check(await s.page.locator('button').filter({hasText:'Aceitar e continuar'}).isDisabled(),'terms remain explicit consent, not auto-accepted');
+  check(await s.page.locator('.cc-startup-shell').count()===0,'explicit terms never covered');
+  await s.context.close();
 
   const expired=await contextFor();await boot(expired);const invalid=await expired.waitRequest('/api/auth/me','Bearer boot-a');await invalid.reply(401,{ok:false,code:'AUTH_REQUIRED'});await expired.page.waitForURL('**/login',{timeout:15000});
-  check(await expired.page.evaluate(()=>localStorage.getItem('crewcheck_auth_token')===null),'confirmed expiry removes credential');check(await expired.page.locator('.cz-app').count()===0,'expired account never mounts protected Home');await expired.context.close();
+  check(await expired.page.evaluate(()=>localStorage.getItem('crewcheck_auth_token')===null),'confirmed expiry removes credential');check(await expired.page.locator('.cz-app').count()===0,'expired account never mounts protected Home');
+  await expired.page.locator('.cc-startup-shell').waitFor({state:'detached'});
+  await expired.context.close();
   // Cold phone launch: hold the actual image request and then its real decode.
   // The auth and terms stages must both reserve a whole logo without a fade.
   const visual=await contextFor({width:320,height:568,theme:'light',holdLogo:true,holdDecode:true});
@@ -257,3 +300,7 @@ try{
   console.log(JSON.stringify({metrics,failures},null,2));assert.deepEqual(failures,[],'startup shell and gating acceptance');
   console.log('PASS fast startup shell and complete logo: owned choice, new partner, stale A, B terms, expired session, cold/warm, slow/failed image and light/dark; synthetic browser only');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+
+// The same prepared dist is warmed by its real worker. Reopen it with the
+// server stopped, then verify identity changes and the offline login screen.
+execFileSync(process.execPath,['scripts/audit-pwa-offline-cold-browser.mjs'],{stdio:'inherit',timeout:120000});
