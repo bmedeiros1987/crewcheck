@@ -30,7 +30,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   se algum WebView que o abre cai nesse caso.
 
 - Respostas do app (compra, localização, saúde, escala importada) que chegam depois que a página mudou não são
-  entregues a outro endereço: a própria página confere a origem no instante em que o código roda.
+  entregues a outro endereço: a própria página confere a origem no instante em que o código roda. Acima de 1 milhão
+  de caracteres (PDF importado), a conferência vem logo antes do envio, para não duplicar o arquivo na memória.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.
@@ -75,7 +76,7 @@ sem rede:
 - quadro de outra origem sem acesso pela própria janela, por `parent` ou por `top`;
 - quadro da origem oficial alcançando a ponte por `top`, registrado como limite;
 - oficial, outro site e oficial de novo na mesma tela, com respostas atrasadas, também no caminho de WebView antigo;
-- texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva (35 MB), com e sem a proteção;
+- texto de 48 milhões de caracteres, equivalente ao maior arquivo que o app salva ou importa (35 MB), nos dois sentidos;
 - controle que mostra o acesso indevido quando a proteção não está presente.
 
 Um segundo trabalho instala o app real da main, com outro identificador, e depois esta versão por cima, também em

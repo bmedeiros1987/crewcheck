@@ -106,6 +106,17 @@ public class BridgeGateEmulatorTest {
         }
         web=null;
     }
+    /** The other way: an imported PDF of the same size goes into the official page, and never into another site. */
+    @Test public void theLargestImportReachesOnlyTheOfficialPage() throws Exception {
+        String script="(function(){var file='"+new String(new char[48_000_000]).replace('\0','a')+"';window.got=file.length;document.title='got|'+file.length;return file.length;})()";
+        open(true,OFFICIAL,"");
+        assertEquals("48000000",js(script));assertEquals("48000000",js("got"));
+        main(()->web.destroy());
+        open(true,"https://example.com/","<title>untouched</title>");
+        assertEquals("null",js(script));SystemClock.sleep(500);
+        AtomicReference<String> title=new AtomicReference<>();main(()->title.set(web.getTitle()));
+        assertEquals("untouched",title.get());
+    }
     @Test public void pagesFromAnotherOriginReachNothing() throws Exception {
         framed(true);
         assertEquals("neither its own window nor parent nor top","nothing",frames().getString("https://www.google.com"));

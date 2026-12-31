@@ -20,6 +20,7 @@ import java.util.List;
 public final class CrewCheckGuardedWebView extends WebView {
     static final List<String> ORIGINS=Collections.unmodifiableList(Arrays.asList(
         "https://crewcheck.online","https://www.crewcheck.online","https://crewcheck.onrender.com"));
+    private static final int LARGE=1_000_000;
     private final CrewCheckBridgeGate gate=new CrewCheckBridgeGate();
     private final boolean atDocumentStart;
     private ScriptHandler installed;
@@ -43,7 +44,13 @@ public final class CrewCheckGuardedWebView extends WebView {
     /** Answers from the app (purchase, location, health, imported roster) can come back after the page changed.
      * The page itself decides at the moment the script runs, so another site gets nothing and reports null. */
     @Override public void evaluateJavascript(String script,ValueCallback<String> result){
-        super.evaluateJavascript("if("+CrewCheckBridgeGate.onlyAt(ORIGINS)+localDevelopment()+"){"+script+"\n}",result);
+        String here=CrewCheckBridgeGate.onlyAt(ORIGINS)+localDevelopment();
+        if(script.length()<=LARGE){super.evaluateJavascript("if("+here+"){"+script+"\n}",result);return;}
+        // An imported PDF is tens of megabytes inside its script: ask first instead of holding one more copy of it.
+        super.evaluateJavascript(here,answer->{
+            if("true".equals(answer))super.evaluateJavascript(script,result);
+            else if(result!=null)result.onReceiveValue("null");
+        });
     }
     /** MainActivity lets a debuggable build open a local server and checks that its page mounted. It still gets no bridge. */
     private String localDevelopment(){
