@@ -53,9 +53,12 @@ public class BridgeUpdateTest {
         assertEquals("\"https://crewcheck.online\"",js("location.origin"));
     }
     @Test public void beforeUpdate() throws Exception {
-        assertFalse("previous version, without the gate",web.getClass().getSimpleName().contains("Guarded"));
         theBridgeWorks("TESTE pronto");
-        assertTrue("control: an embedded page of another origin reaches the old bridge",embedded().contains("AndroidCrewCheckBilling"));
+        // Before the gate, an embedded page of another origin reaches the bridge: the control for afterUpdate.
+        // Once main has the gate, the previous version must hold it too.
+        String reached=embedded();Log.i("BridgeUpdate","previous "+web.getClass().getSimpleName()+" embedded page reaches "+reached);
+        if("WebView".equals(web.getClass().getSimpleName()))assertTrue(reached,reached.contains("AndroidCrewCheckBilling"));
+        else assertEquals("nothing",reached);
         js("localStorage.setItem('crewcheck-bridge-qa','mantido')");
         // Far enough to arrive after the new version is installed over this one, before it is opened.
         assertEquals("true",schedule("TESTE antes",Long.parseLong(InstrumentationRegistry.getArguments().getString("noticeInSeconds"))));

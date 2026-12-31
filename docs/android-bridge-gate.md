@@ -12,7 +12,7 @@ incorporadas, como o mapa do Google na tela inicial, e não informa quem chamou.
 | `AndroidCrewCheckBilling` | consultar planos, abrir a tela de compra, restaurar e confirmar compra |
 | `AndroidCrewCheckIFlight` | abrir a tela do portal e iniciar a importação |
 | `AndroidCrewCheckNative` | permissões, localização, avisos, downloads, relógio, resumo do Life, links externos |
-| `AndroidCrewCheckHealth` | pedidos ao Health Connect (entra na preparação do build) |
+| `AndroidCrewCheckHealth` | ponte de saúde (entra na preparação do build). No app da loja ela está desligada e só devolve `false` |
 
 A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há indício de uso indevido.
 
@@ -81,18 +81,15 @@ sem rede:
 Um segundo trabalho instala o app real da main, com outro identificador, e depois esta versão por cima, também em
 emulador descartável e sem rede. O site é o que vai dentro do APK, então não há consulta à produção. Ele confere que:
 
-- na versão anterior, um quadro de outra origem alcança a ponte; na nova, não;
+- na versão anterior sem a proteção, um quadro de outra origem alcança a ponte; na nova, não;
 - o que o site guardou no aparelho continua lá;
 - um aviso fictício marcado pela versão anterior chega com a nova instalada e ainda fechada;
 - as quatro pontes, as permissões e um aviso novo funcionam depois da atualização.
 
-O emulador não comprova o app físico. Compra, portal e Health Connect reais não são testados.
+O emulador não comprova o app físico. Compra e portal reais não são testados. O Health Connect não faz parte do app da loja (`store-policy.gradle`).
 
-## Achados fora desta mudança
+## Achado fora desta mudança
 
-- A ponte de saúde (`CrewCheckHealthBridge.kt`) lê o endereço da tela a partir da linha de execução da ponte, e o
-  Android recusa isso com um erro. O teste reproduz a recusa com e sem a proteção. Pelo código, os pedidos de saúde
-  vindos do site falham já hoje; falta confirmar em aparelho.
 - O app não confere a assinatura de quem fornece o resumo do Life.
 
 ## Teste físico pendente
