@@ -62,6 +62,8 @@ function currentLocationUrl(): Promise<string> {
   });
 }
 
+const UNCONFIRMED_WITHOUT_NAMES = 'Um SOS foi encerrado neste aparelho sem confirmação de aviso a todos os contatos. Se foi você, fale diretamente com quem recebeu o alerta.';
+
 function signedInOwner() {
   const token = getToken() || '';
   const user = token ? getStoredUser() : null;
@@ -69,46 +71,30 @@ function signedInOwner() {
   return { token, id: key(user?.id), email: key(user?.email) };
 }
 
-// A new session of the same person is still the same person, also when the stored user gains its id.
-// Two different ids are always two accounts; the e-mail only decides while one side has no id,
-// and the unchanged session token only when no stored user was known. Nothing here is saved.
-function isStillSignedIn(owner: ReturnType<typeof signedInOwner>) {
+// Names belong to the exact session that closed the SOS. The stored user proves nothing for another token: it is
+// written after the token and an e-mail can be reused. Under the same token it may only gain or refresh its data.
+function isSameSession(owner: ReturnType<typeof signedInOwner>) {
   const now = signedInOwner();
+  if (!owner.token || owner.token !== now.token) return false;
   if (owner.id && now.id) return owner.id === now.id;
-  if (owner.id || owner.email) return Boolean(owner.email) && owner.email === now.email;
-  return Boolean(owner.token) && owner.token === now.token;
+  return !owner.email || !now.email || owner.email === now.email;
 }
 
 // Contacts without a confirmed notice may still be on their way: it stays until dismissed, never as success.
-// It names contacts, so it is on screen only while the same person is signed in: hidden when the session ends
-// (also in another tab), back if that person returns, dropped for another account. Memory only, nothing is saved.
+// On any session change the names are replaced at once by a text without names, and never come back.
 function warnUnconfirmedNotice(message: string, owner: ReturnType<typeof signedInOwner>) {
-  const events = ['crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage'];
-  let shown: string | number | undefined;
-  let stopped = false;
-  const stop = () => { stopped = true; for (const name of events) window.removeEventListener(name, sync); };
-  const sync = (event?: Event) => {
-    if (stopped) return;
-    const now = signedInOwner();
-    if (isStillSignedIn(owner)) {
-      owner = { token: now.token, id: now.id || owner.id, email: now.email || owner.email };
-      if (shown === undefined && event?.type === 'storage') {
-        // Another tab may be signing in someone else: its token arrives before its user. Look again once both are stored.
-        window.setTimeout(sync, 500);
-      } else if (shown === undefined) {
-        const id = toast.warning(message, { duration: Infinity, closeButton: true, onDismiss: () => { if (shown === id) stop(); } });
-        shown = id;
-      }
-      return;
-    }
-    const hidden = shown;
-    shown = undefined;
-    if (hidden !== undefined) toast.dismiss(hidden);
-    // A sign-in elsewhere writes the token before the user: only a known identity is another account.
-    if (now.id || now.email) stop();
+  const options = { duration: Infinity, closeButton: true };
+  if (!isSameSession(owner)) { toast.warning(UNCONFIRMED_WITHOUT_NAMES, options); return; }
+  const events = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage', 'focus'];
+  const stop = () => { for (const name of events) window.removeEventListener(name, check); };
+  const id = toast.warning(message, { ...options, onDismiss: stop });
+  const check = (event: Event) => {
+    if (event.type !== 'crewcheck:auth-will-change' && isSameSession(owner)) return;
+    stop();
+    // Same toast, new text: dismissing would keep the names during the exit animation, or while the tab is hidden.
+    toast.warning(UNCONFIRMED_WITHOUT_NAMES, { ...options, id });
   };
-  for (const name of events) window.addEventListener(name, sync);
-  sync();
+  for (const name of events) window.addEventListener(name, check);
 }
 
 export default function EmergencyCenterView() {

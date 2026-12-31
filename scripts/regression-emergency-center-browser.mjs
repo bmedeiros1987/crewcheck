@@ -20,7 +20,7 @@ const bundled = await build({
     builder.onResolve({ filter: /^sonner$/ }, () => ({ path: 'toast', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: name === 'css' ? '' : name === 'shell'
       ? 'export const V139Header = () => null;'
-      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:(t,o)=>{if(o?.duration!==Infinity||!o.closeButton)throw new Error('warning must stay until dismissed');window.closeWarning=o.onDismiss;record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
+      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:(t,o)=>{if(o?.duration!==Infinity||!o.closeButton)throw new Error('warning must stay until dismissed');window.closeWarning=o.onDismiss;window.warningIds=[...(window.warningIds||[]),o.id];record('warning',t);return 'warning-id'}, dismiss:id=>record('dismiss',id) };`, loader: 'js' }));
     builder.onResolve({ filter: /^@\// }, ({ path: name }) => ({ path: path.resolve('client/src', name.slice(2) + '.ts') }));
   } }],
 });
@@ -139,98 +139,62 @@ try {
   const assisted = expectDialog('recent-A', 'Recipient A recent', true);
   await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted; await empty();
   assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
-  // Session expiry hides the names; the same person signing in again sees them, until they close the warning.
-  const expire = () => page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); window.dispatchEvent(new Event('crewcheck:auth-expired')); });
-  const signIn = token => page.evaluate(token => { localStorage.setItem('crewcheck_auth_token', token); window.dispatchEvent(new Event('crewcheck:auth-changed')); }, token);
-  const trail = () => page.evaluate(() => window.toasts.filter(item => ['warning', 'dismiss'].includes(item.type)).map(item => item.type).join(' '));
-  await expire(); assert.equal(await trail(), 'warning dismiss', 'contact names leave with the session');
-  await signIn('A-again'); assert.equal(await trail(), 'warning dismiss warning', 'the same person sees it again');
-  await page.evaluate(() => window.closeWarning()); await expire(); await signIn('A'); assert.equal(await trail(), 'warning dismiss warning', 'closed by the person stays closed');
+  // Closed by the person: a later session change does not bring anything back.
+  const NAMED = 'Synthetic: nobody confirmed', GENERIC = /^Um SOS foi encerrado neste aparelho sem confirmação/;
+  const texts = () => page.evaluate(() => (window.toasts || []).filter(item => item.type === 'warning').map(item => item.text));
+  const fire = (name, changes = {}) => page.evaluate(([name, changes]) => {
+    for (const [key, value] of Object.entries(changes)) { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }
+    window.dispatchEvent(name === 'storage' ? new StorageEvent('storage', { key: Object.keys(changes)[0] || 'unrelated' }) : new Event(name));
+  }, [name, changes]);
+  const TOKEN = 'crewcheck_auth_token', USER = 'crewcheck_auth_user', user = (id, email) => JSON.stringify({ id, email });
+  await page.evaluate(() => window.closeWarning()); await fire('crewcheck:auth-expired', { [TOKEN]: null }); assert.deepEqual(await texts(), [NAMED]);
+  await fire('crewcheck:auth-changed', { [TOKEN]: 'A' });
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
-  // Leaving the screen while the closure is sent: the same account still gets the warning, another account never does.
-  for (const next of ['A', 'A-new-session', 'B']) {
-    accounts.A = [fixtureAlert('left-A', 'Recipient A old')]; await switchAccount('A'); await page.reload(); await card('left-A').waitFor();
-    closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
+  // Names are shown only under the exact session that closed the SOS. Any other session, even one that looks like the
+  // same person, gets at most the text without names, and the names never come back.
+  const closeUnconfirmed = async (stored, whileSending) => {
+    accounts.A = [fixtureAlert('names-A', 'Recipient A old')]; await switchAccount('A'); await fire('storage', { [USER]: stored }); await page.reload(); await card('names-A').waitFor();
+    closeNotice = { message: NAMED, notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
     const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
-    const accepted = expectDialog('left-A', 'Recipient A old', true);
-    await card('left-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending;
-    if (next === 'B') await switchAccount('B'); else await page.evaluate(() => window.remount());
-    // Same person, new session token written by another tab.
-    const renew = () => page.evaluate(() => { localStorage.setItem('crewcheck_auth_token', 'A-renewed'); window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_token' })); });
-    if (next === 'A-new-session') await renew();
+    const accepted = expectDialog('names-A', 'Recipient A old', true);
+    await card('names-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending; await whileSending?.();
     const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
-    delayedClose.resume(); await answered; await page.waitForTimeout(100);
-    const warnings = await page.evaluate(() => (window.toasts || []).filter(item => item.type === 'warning').map(item => item.text));
-    assert.deepEqual(warnings, next !== 'B' ? ['Synthetic: nobody confirmed'] : [], 'warning after leaving, next account ' + next);
-    delayedClose = null; closeNotice = {};
-    if (next === 'A') {
-      const dismissed = () => page.evaluate(() => window.toasts.filter(item => item.type === 'dismiss').length);
-      await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }))); assert.equal(await dismissed(), 0, 'unrelated storage keeps the warning');
-      await renew(); assert.equal(await dismissed(), 0, 'a new session of the same person keeps the warning');
-      await switchAccount('B'); assert.equal(await dismissed(), 1, 'account change in another tab removes contact names');
-    }
+    delayedClose.resume(); await answered; await page.waitForTimeout(50); delayedClose = null; closeNotice = {};
+  };
+  const A = user('42', 'a@fixture.invalid'), noId = user(null, 'a@fixture.invalid');
+  const kept = [
+    ['screen left', A, () => page.evaluate(() => window.remount())],
+    ['unrelated storage', A, () => fire('storage')],
+    ['user gains its id', noId, () => fire('storage', { [USER]: user('42', 'A@fixture.invalid') })],
+    ['same tab gains its id', noId, () => fire('crewcheck:auth-changed', { [USER]: A })],
+    ['e-mail updated', A, () => fire('storage', { [USER]: user('42', 'new@fixture.invalid') })],
+    ['missing user restored', null, () => fire('storage', { [USER]: A })],
+  ];
+  const replaced = [
+    ['new token beside the previous user', A, () => fire('storage', { [TOKEN]: 'B' })],
+    ['new token beside a user without id', noId, () => fire('storage', { [TOKEN]: 'B' })],
+    ['new token without a stored user', null, () => fire('storage', { [TOKEN]: 'B' })],
+    ['new token found on focus', A, () => fire('focus', { [TOKEN]: 'B' })],
+    ['reused e-mail, other id', A, async () => { await fire('crewcheck:auth-expired', { [TOKEN]: null }); await fire('crewcheck:auth-changed', { [TOKEN]: 'B', [USER]: user('43', 'a@fixture.invalid') }); }],
+    ['reused e-mail, first without id', noId, async () => { await fire('storage', { [TOKEN]: null }); await fire('storage', { [TOKEN]: 'B' }); await fire('storage', { [USER]: user('43', 'a@fixture.invalid') }); }],
+    ['same person, new session', A, async () => { await fire('crewcheck:auth-expired', { [TOKEN]: null }); await fire('crewcheck:auth-changed', { [TOKEN]: 'A-again' }); }],
+    ['other id under the same token', A, () => fire('storage', { [USER]: user('43', 'a@fixture.invalid') })],
+    ['signed out', A, () => fire('storage', { [TOKEN]: null })],
+  ];
+  for (const [list, names] of [[kept, true], [replaced, false]]) for (const [label, stored, change] of list) {
+    await closeUnconfirmed(stored, change); let seen = await texts(); assert.equal(seen.length, 1, label);
+    if (names) assert.equal(seen[0], NAMED, 'in flight: ' + label); else assert.match(seen[0], GENERIC, 'in flight: ' + label);
+    await closeUnconfirmed(stored); assert.deepEqual(await texts(), [NAMED]);
+    await change(); seen = await texts();
+    if (names) { assert.deepEqual(seen, [NAMED], 'open: ' + label); continue; }
+    assert.equal(seen.length, 2, 'open: ' + label); assert.match(seen[1], GENERIC, 'open: ' + label);
+    assert.equal(await page.evaluate(() => window.warningIds.at(-1)), 'warning-id', 'the names are overwritten in place');
   }
-  // The stored user gains its id (getMe) while the warning is open or the closure is in flight: same person, same warning.
-  // A different id is another account, even with the same e-mail.
-  const storeUser = user => page.evaluate(user => { localStorage.setItem('crewcheck_auth_user', JSON.stringify(user)); window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_user' })); }, user);
-  const shown = type => page.evaluate(type => (window.toasts || []).filter(item => item.type === type).length, type);
-  for (const [before, after, kept] of [
-    [{ id: null, email: 'a@fixture.invalid' }, { id: '42', email: 'A@fixture.invalid' }, true],
-    [{ id: '42', email: 'a@fixture.invalid' }, { id: '42', email: 'new@fixture.invalid' }, true],
-    [{ id: '42', email: 'a@fixture.invalid' }, { id: '43', email: 'a@fixture.invalid' }, false],
-    [{ id: null, email: 'a@fixture.invalid' }, { id: '43', email: 'b@fixture.invalid' }, false],
-    [null, { id: '42', email: 'a@fixture.invalid' }, true],
-  ]) for (const moment of ['open', 'in flight']) {
-    const label = JSON.stringify([before, after, moment]);
-    accounts.A = [fixtureAlert('id-A', 'Recipient A old')]; await switchAccount('A'); await storeUser(before); await page.reload(); await card('id-A').waitFor();
-    closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
-    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
-    const accepted = expectDialog('id-A', 'Recipient A old', true);
-    await card('id-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending;
-    if (moment === 'in flight') await storeUser(after);
-    const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
-    delayedClose.resume(); await answered; await page.waitForTimeout(50);
-    if (moment === 'open') { assert.equal(await shown('warning'), 1, label); await storeUser(after); }
-    assert.equal(await shown('warning'), moment === 'open' || kept ? 1 : 0, label); assert.equal(await shown('dismiss'), moment === 'open' && !kept ? 1 : 0, label);
-    delayedClose = null; closeNotice = {};
-  }
-  // Expiry while the closure is in flight: nothing without a session, back for the same person, never for another.
-  for (const next of ['A', 'B']) {
-    accounts.A = [fixtureAlert('expired-A', 'Recipient A old')]; await switchAccount('A'); await page.reload(); await card('expired-A').waitFor();
-    closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
-    const sending = new Promise(resolve => { delayedClose = { token: 'A', path: '/api/platform/emergency/cancel', method: 'POST', started: resolve }; });
-    const accepted = expectDialog('expired-A', 'Recipient A old', true);
-    await card('expired-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await accepted; await sending; await expire();
-    const answered = page.waitForResponse(response => response.url().endsWith('/emergency/cancel'));
-    delayedClose.resume(); await answered; await page.waitForTimeout(50); assert.equal(await shown('warning'), 0);
-    if (next === 'B') { await switchAccount('B'); assert.equal(await shown('warning'), 0); await switchAccount('A'); assert.equal(await shown('warning'), 0, 'dropped once another account signs in'); }
-    else { await signIn('A-again'); assert.equal(await shown('warning'), 1); }
-    delayedClose = null; closeNotice = {};
-  }
-  // Identity completed in two steps, in this tab and then in another one.
-  accounts.A = [fixtureAlert('steps-A', 'Recipient A old')]; await switchAccount('A'); await storeUser({ id: null, email: 'a@fixture.invalid' }); await page.reload(); await card('steps-A').waitFor();
-  closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
-  const steps = expectDialog('steps-A', 'Recipient A old', true);
-  await card('steps-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await steps; await empty(); closeNotice = {};
-  await page.evaluate(() => { localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: '42', email: 'a@fixture.invalid' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); });
-  await storeUser({ id: '42', email: 'new@fixture.invalid' }); assert.equal(await trail(), 'warning');
-  // Another tab signs out and in: it writes the token before the user.
-  const otherTab = (key, value) => page.evaluate(([key, value]) => { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); window.dispatchEvent(new StorageEvent('storage', { key })); }, [key, value]);
-  await otherTab('crewcheck_auth_token'); await otherTab('crewcheck_auth_user'); await otherTab('crewcheck_auth_token', 'A-again'); assert.equal(await trail(), 'warning dismiss', 'nothing while the person is unknown');
-  await otherTab('crewcheck_auth_user', JSON.stringify({ id: '42', email: 'new@fixture.invalid' })); await page.waitForTimeout(700); assert.equal(await trail(), 'warning dismiss warning');
-  // Session expired (its user stays stored), then another account signs in elsewhere: the names never come back.
-  await otherTab('crewcheck_auth_token'); await otherTab('crewcheck_auth_token', 'B'); assert.equal(await trail(), 'warning dismiss warning dismiss', 'new token beside the previous user shows nothing');
-  await otherTab('crewcheck_auth_user', JSON.stringify({ id: 'B', email: 'b@fixture.invalid' })); await page.waitForTimeout(700); assert.equal(await trail(), 'warning dismiss warning dismiss');
-  // A session whose stored user is missing still gets the warning on the open screen.
-  accounts.A = [fixtureAlert('nouser-A', 'Recipient A old')]; await switchAccount('A');
-  await page.evaluate(() => localStorage.removeItem('crewcheck_auth_user')); await page.reload(); await card('nouser-A').waitFor();
-  closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A old'] } };
-  const noUser = expectDialog('nouser-A', 'Recipient A old', true);
-  await card('nouser-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await noUser; await empty();
-  assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
-  await page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_token' })); });
-  assert.equal(await page.evaluate(() => window.toasts.at(-1).type), 'dismiss', 'sign-out in another tab removes contact names without a stored user');
+  // The names hide before the session is written, and a late or failed user write never restores them.
+  await closeUnconfirmed(A); await fire('crewcheck:auth-will-change'); assert.match((await texts()).at(-1), GENERIC);
+  await fire('storage', { [TOKEN]: 'B' }); await page.waitForTimeout(700); await fire('storage', { [TOKEN]: 'A' }); await fire('focus');
+  assert.equal((await texts()).filter(text => text === NAMED).length, 1, 'names never come back');
   posts.length = 2; await switchAccount('A');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];
   await card('already-A').getByRole('button', { name: 'Estou bem / encerrar este alerta' }).click(); await empty(); assert.equal(posts.length, 2, 'already closed preflight cannot close a different alert');
