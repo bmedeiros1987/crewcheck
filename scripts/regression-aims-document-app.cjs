@@ -128,6 +128,7 @@ async function checkRosterScroll(browser, origin, errors) {
             }
           }
         };
+        assert.equal(initial.y,0,JSON.stringify({label,mode,initial}));
         check(initial);
         if(width===412)await capture('top');
         const travel = Math.min(start.max,Math.ceil(initial.bottom+240));
@@ -190,8 +191,25 @@ async function checkRosterScroll(browser, origin, errors) {
           assert.ok(Math.abs(row.y-offset)<=1 && current.bottom<=0 && row.y<current.footer-20,JSON.stringify({row,offset,current,label,mode}));
         }
         if(mode==='calendar' && width===412){
-          await page.locator('.cc-roster-period-today').click();
+          // Today schedules a smooth scroll. The first calendar cell may
+          // already be visible. Wait for the actual vertical and horizontal
+          // movement to settle before switching to the next format.
+          await scroll(0);
           const button=page.locator('.cc-calendar-roster [data-roster-iso="'+todayIso+'"] header button');
+          await page.locator('.cc-roster-period-today').click();
+          await page.waitForFunction(()=>scrollY>0);
+          await page.evaluate(async()=>{
+            const row=document.querySelector('.cc-calendar-roster-scroll');
+            let last='',steady=0;
+            for(let frame=0;frame<180;frame++){
+              await new Promise(resolve=>requestAnimationFrame(resolve));
+              const position=[scrollY,row.scrollLeft,row.scrollTop].join('/');
+              steady=last===position?steady+1:0;
+              if(steady>=6)return;
+              last=position;
+            }
+            throw Error('Today did not settle in the calendar');
+          });
           await page.waitForFunction(iso=>{
             const el=document.querySelector('.cc-calendar-roster [data-roster-iso="'+iso+'"] header button');
             const b=el.getBoundingClientRect();
@@ -221,7 +239,18 @@ async function checkRosterScroll(browser, origin, errors) {
           assert.equal(await page.locator('.cc-doc-day').count(),29);
         }
         if (mode==='list') {
-          await scroll(initial.bottom>initial.footer ? Math.max(0,start.y-inset-12) : 0);
+          const short=initial.bottom>initial.footer;
+          if(short){
+            // A partial row can be reached by keyboard when the fixed footer
+            // covers its lower edge. Keep the focused button accessible.
+            await scroll(Math.ceil(initial.bottom-initial.footer-18));
+            await quick.focus();
+            await page.keyboard.press('Enter');
+            await paint();
+            const aligned=await read();
+            assert.ok(aligned.bottom<=aligned.footer+1 && aligned.active,JSON.stringify({label,aligned}));
+          }
+          await scroll(short ? Math.max(0,start.y-inset-12) : 0);
           await track.locator('[data-roster-quick-day="'+todayIso+'"]').focus();
           await page.keyboard.press('End');
           assert.equal(await page.evaluate(() => document.activeElement.dataset.rosterQuickDay),'2032-02-29');

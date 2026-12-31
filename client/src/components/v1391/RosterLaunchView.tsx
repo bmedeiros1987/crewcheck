@@ -318,6 +318,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const optionsDialog = useRef<HTMLDialogElement>(null);
   const shortcuts = useRef<HTMLDivElement>(null);
   const [overviewRequest, setOverviewRequest] = useState(0);
+  const todayRequest = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(todayRequest.current), []);
   useLayoutEffect(() => {
     const bar = shortcuts.current;
     const host = bar?.parentElement;
@@ -341,6 +343,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     return () => observer.disconnect();
   }, [layout, zoom]);
   function startReading() {
+    // A later shortcut must take precedence over a pending Today jump.
+    window.clearTimeout(todayRequest.current);
     setPendingRosterFocusIso(null);
     setFocusedEventId(undefined);
     setRosterFocusStatus('');
@@ -348,8 +352,13 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     // the footer without resetting the page when the shortcuts already fit.
     const bar = shortcuts.current;
     const footer = document.querySelector('body > nav.cz-bottom-nav');
-    if (bar && footer && bar.getBoundingClientRect().bottom > footer.getBoundingClientRect().top) {
-      bar.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    if (!bar || !footer) return;
+    const rect = bar.getBoundingClientRect();
+    const overlap = rect.bottom - footer.getBoundingClientRect().top;
+    if (overlap > 0) {
+      const inset = parseFloat(getComputedStyle(bar).scrollMarginTop) || 0;
+      const shift = Math.min(overlap + 12, rect.top - inset);
+      if (shift > 0) window.scrollBy({ top: shift, behavior: 'instant' });
     }
   }
   const closeOptions = () => { if (optionsDialog.current?.open) optionsDialog.current.close(); };
@@ -392,6 +401,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     setSelectedMonth(iso.slice(0, 7)); setSelectedDay(iso); showOnce('day');
   }
   function showFullRoster() {
+    window.clearTimeout(todayRequest.current);
     setRosterFocusStatus(''); setSelectedDay(''); showOnce('month');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -513,7 +523,8 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
       setSelectedDay(todayIso);
       if (layout === 'aims') setOverviewRequest(value => value + 1);
     }
-    window.setTimeout(() => {
+    window.clearTimeout(todayRequest.current);
+    todayRequest.current = window.setTimeout(() => {
       const today = shortcuts.current?.parentElement?.querySelector<HTMLElement>(`[data-roster-iso="${todayIso}"]`);
       if (today) revealRosterDay(today);
     }, 60);
