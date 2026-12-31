@@ -121,10 +121,11 @@ async function checkImportWindows(context, browser) {
                 const logo=node.querySelector('img');
                 return {fits:fits(node)&&fits(status)&&fits(logo),
                     animations:node.getAnimations({subtree:true}).map(a=>a.animationName),
+                    budget:node.getAnimations({subtree:true}).every(a=>a.effect.getComputedTiming().endTime<=9000),
                     brand:logo.currentSrc===document.querySelector('link[rel=preload][as=image][href*="crewcheck-icon-v2.png"]').href,
                     text:status.textContent, details:node.closest('.cz-busy').innerText};
             });
-            assert.ok(geometry.fits && geometry.brand,JSON.stringify({width,geometry}));
+            assert.ok(geometry.fits && geometry.brand && geometry.budget,JSON.stringify({width,geometry}));
             assert.doesNotMatch(geometry.details,/900001|TESTE|first.pdf|%/);
             if (reduced) assert.deepEqual(geometry.animations,[]);
             else assert.ok(['cc-high-cloud','cc-low-cloud'].every(name=>geometry.animations.includes(name)),JSON.stringify(geometry));
@@ -132,6 +133,43 @@ async function checkImportWindows(context, browser) {
             if(index===0) {
                 await scene.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).filter(a=>a.animationName==='cc-window-lift').map(a=>a.finished)));
                 await page.screenshot({path:path.join(out,'CrewCheck-reading.png')});
+            }
+            if (key==='new-year' && label!=='zoom') {
+                // Keep the REAL synthetic file pending beyond the longest CSS pass.
+                // Only the test controls this barrier. The app has no sleep or deadline.
+                await page.waitForTimeout(9300);
+                const atRest = () => scene.evaluate(node=>({
+                    active:node.closest('.cz-busy').getAnimations({subtree:true}).length,
+                    message:node.closest('.cz-busy').querySelector('[role=status]').textContent,
+                    shade:getComputedStyle(node.querySelector('.cc-shade')).transform,
+                    cloud:getComputedStyle(node.querySelector('.cc-cloud-front')).transform,
+                    reads:window.readAttempts
+                }));
+                const rest=await atRest();
+                assert.equal(rest.active,0,'no animated layers after 9 s');
+                assert.equal(rest.message,'Lendo sua escala');
+                assert.equal(rest.cloud,'none');
+                assert.equal(rest.reads,1);
+                assert.equal(await page.locator('.cc-import-confirm-overlay').count(),0);
+                await page.screenshot({path:path.join(out,'CrewCheck-pdf-pending-static.png')});
+                await page.waitForTimeout(220);
+                assert.deepEqual(await atRest(),rest,'the window remains still during a stalled read');
+                console.log('PASS held PDF at 9.3s: zero active loader animations, still reading once, no premature review');
+            }
+            if (key==='christmas') {
+                await page.emulateMedia({reducedMotion:'reduce'});
+                await page.waitForFunction(()=>!document.querySelector('.cc-import-scene [data-lift]'));
+                await page.emulateMedia({reducedMotion:'no-preference'});
+                assert.equal(await scene.evaluate(el=>el.getAnimations({subtree:true}).length),0,'no replay on motion change');
+            }
+            if (key==='carnival') {
+                await page.evaluate(()=> {
+                    Object.defineProperty(document,'hidden',{value:true,configurable:true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                    Reflect.deleteProperty(document,'hidden');
+                    document.dispatchEvent(new Event('visibilitychange'));
+                });
+                assert.equal(await scene.evaluate(el=>el.getAnimations({subtree:true}).length),0,'no replay on return');
             }
             // Keep the production PDF and its time-dependent validation in the fixture's October.
             await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
@@ -141,6 +179,7 @@ async function checkImportWindows(context, browser) {
             assert.equal(await page.locator('.cz-busy').isVisible(),false);
             assert.equal(await page.evaluate(()=>window.readAttempts),1,'single PDF read');
             assert.equal(await chosen(),previous,'confirmation remains explicit');
+            if (key==='new-year' && label!=='zoom') console.log('PASS held PDF released: confirmation visible, window detached, history unchanged');
             await page.keyboard.press('Escape');
             await closed();
             assert.equal(await chosen(),previous,'cancel preserves history');

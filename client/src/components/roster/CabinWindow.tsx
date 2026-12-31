@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import './roster-import-scene.css';
 
 // Decoration only. No roster date, provider, account, holiday/pay rules or storage.
@@ -60,20 +60,37 @@ function CloudBank({ near = false }: { near?: boolean }) {
 // The access check and TermsGate mount separate trees. Only the first mount
 // owns the short lift. Never schedule a callback to release an app screen.
 let opened = false;
-function startOnce(node: HTMLDivElement | null) {
-  if (!node || opened) return;
-  opened = true;
-  if (window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) node.dataset.lift = 'true';
-}
-
 export function CabinWindow({ variant, children }: {
   variant: 'startup' | 'handoff' | 'import';
   children: ReactNode;
 }) {
   const [light] = useState(() => cabinLight(new Date()));
-  const reading = variant === 'import';
-  return <div ref={variant === 'startup' ? startOnce : undefined} className="cc-cabin"
-    data-scene={variant} data-light={light} data-lift={reading || undefined}>
+  const windowRef = useRef<HTMLDivElement>(null);
+  const claimed = useRef(false);
+  useLayoutEffect(() => {
+    const node = windowRef.current;
+    if (!node || variant === 'handoff') return;
+    if (variant === 'startup') {
+      if (opened && !claimed.current) return;
+      opened = claimed.current = true;
+    }
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (document.hidden || !reduce || reduce.matches) return;
+    // Skip the remaining animation when backgrounded. Returning to the app
+    // never lowers the shade again or waits for a visual operation.
+    node.dataset.lift = 'true';
+    const settle = () => { delete node.dataset.lift; };
+    const onVisibility = () => { if (document.hidden) settle(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', settle);
+    reduce.addEventListener?.('change', settle);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', settle);
+      reduce.removeEventListener?.('change', settle);
+    };
+  }, [variant]);
+  return <div ref={windowRef} className="cc-cabin" data-scene={variant} data-light={light}>
     <div className="cc-pane">
       <div className="cc-horizon" aria-hidden="true">
         <div className="cc-sunlight"/>

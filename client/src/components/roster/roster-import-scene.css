@@ -151,19 +151,22 @@ body:has(> .cc-import-confirm-overlay) .cz-app .cz-busy { visibility: hidden; }
   .cc-cabin[data-lift="true"] .cc-shade {
     animation: cc-window-lift var(--lift-time) cubic-bezier(.38,.04,.22,1) backwards;
   }
-  .cc-cabin[data-scene="import"] .cc-cloud-back { animation: cc-high-cloud 14s ease-in-out infinite alternate; }
-  .cc-cabin[data-scene="import"] .cc-cloud-front { animation: cc-low-cloud 9s ease-in-out infinite alternate; }
-  .cc-cabin[data-scene="import"] .cc-reflections { animation: cc-sky-light 6s ease-in-out infinite alternate; }
-  .cc-cabin[data-scene="import"][data-light="easter"] .cc-sunlight { animation: cc-first-light 7s ease-in-out infinite alternate; }
-  .cc-cabin[data-scene="import"][data-light="carnival"] .cc-reflections { animation: cc-prism 5s ease-in-out infinite alternate; }
-  .cc-cabin[data-scene="import"] .cc-salute { animation: cc-distant-gold 3.6s ease-in-out infinite alternate; }
-  .cc-cabin[data-scene="import"] .cc-salute.small { animation-delay: -2.3s; }
-  .cc-cabin[data-scene="import"] .cc-winter-stars { animation: cc-sky-light 4s ease-in-out infinite alternate; }
+  /* Finite passes return to the base styles, freeing the compositor layers.
+     Keep the reading status available even when a provider is stalled. */
+  .cc-cabin[data-scene="import"][data-lift] .cc-cloud-back { animation: cc-high-cloud 9s ease-in-out; }
+  .cc-cabin[data-scene="import"][data-lift] .cc-cloud-front { animation: cc-low-cloud 8s ease-in-out; }
+  .cc-cabin[data-scene="import"][data-lift] .cc-reflections { animation: cc-sky-light 8s ease-in-out; }
+  .cc-cabin[data-light="easter"][data-scene="import"][data-lift] .cc-sunlight { animation: cc-first-light 7s ease-in-out; }
+  .cc-cabin[data-light="carnival"][data-scene="import"][data-lift] .cc-reflections { animation: cc-prism 8s ease-in-out; }
+  .cc-cabin[data-scene="import"][data-lift] .cc-salute { animation: cc-distant-gold 4.4s ease-in-out backwards; }
+  .cc-cabin[data-scene="import"][data-lift] .cc-salute.small { animation-delay: 1.3s; }
+  .cc-cabin[data-scene="import"][data-lift] .cc-winter-stars { animation: cc-starlight 4s ease-in-out 2; }
 }
 @keyframes cc-window-lift { from { transform: translateY(0); } to { transform: translateY(-104%); } }
-@keyframes cc-high-cloud { from { transform: translateX(-6%); } to { transform: translateX(7%); } }
-@keyframes cc-low-cloud { from { transform: translateX(-12%); } to { transform: translateX(17%); } }
-@keyframes cc-sky-light { from { opacity: .42; } to { opacity: .86; } }
-@keyframes cc-distant-gold { from { opacity: .32; transform: scale(.76); } to { opacity: .93; transform: scale(1.02); } }
-@keyframes cc-first-light { from { opacity: .64; transform: translateY(1%); } to { opacity: 1; transform: translateY(-3%); } }
-@keyframes cc-prism { from { opacity: .48; transform: scale(1.02); } to { opacity: .86; transform: scale(1.18); } }
+@keyframes cc-high-cloud { from { transform: translateX(-8%); } to { transform: none; } }
+@keyframes cc-low-cloud { from { transform: translateX(-16%); } to { transform: none; } }
+@keyframes cc-sky-light { 50% { opacity: .86; } }
+@keyframes cc-distant-gold { 0% { opacity: .32; transform: scale(.76); } 60% { opacity: .95; transform: scale(1.04); } }
+@keyframes cc-first-light { 50% { opacity: 1; transform: translateY(-3%); } }
+@keyframes cc-prism { 50% { opacity: .86; transform: scale(1.18); } }
+@keyframes cc-starlight { 50% { opacity: .5; } }
