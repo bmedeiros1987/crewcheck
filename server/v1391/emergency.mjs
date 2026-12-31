@@ -742,10 +742,14 @@ async function acknowledgeEmergencyHelp(db, alertId, callback = {}) {
   );
   const requester = await telegramLink(db, alert.owner_email);
   const responderContact = telegramContactUrl(responderUsername, chatId);
+  let told = false;
   if (requester?.chatId) {
-    await sendTelegramRich(requester.chatId, `✅ ${responderName} confirmou que vai ajudar no seu alerta.`, responderContact ? { reply_markup: { inline_keyboard: [[{ text: '💬 Falar com quem respondeu', url: responderContact }], [{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } } : { reply_markup: { inline_keyboard: [[{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } });
+    const delivery = await sendTelegramRich(requester.chatId, `✅ ${responderName} confirmou que vai ajudar no seu alerta.`, responderContact ? { reply_markup: { inline_keyboard: [[{ text: '💬 Falar com quem respondeu', url: responderContact }], [{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } } : { reply_markup: { inline_keyboard: [[{ text: '✅ Já estou sendo assistido', callback_data: `cc_emergency_ok:${alertId}` }]] } });
+    told = delivery.ok === true;
   }
-  return { ok: true, message: 'Sua confirmação foi enviada ao tripulante. Entre em contato e confirme a necessidade antes de se deslocar.', requesterContact: telegramContactUrl(requester?.username, requester?.chatId) };
+  return { ok: true, message: told
+    ? 'Sua confirmação foi enviada ao tripulante. Entre em contato e confirme a necessidade antes de se deslocar.'
+    : 'Registrei sua ajuda, mas não consegui confirmar o aviso ao tripulante. Fale diretamente com a pessoa e confirme a necessidade antes de se deslocar.', requesterContact: telegramContactUrl(requester?.username, requester?.chatId) };
 }
 
 async function updateHealthPlan(db, email, provider, code) {

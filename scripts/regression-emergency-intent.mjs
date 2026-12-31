@@ -254,6 +254,30 @@ for (const [failures, expected] of [[{}, claimsEveryone], [{ 1000: 'reject' }, /
   assert.equal(alerts.get(id).status, 'cancelled'); assert.match(messages.at(-1).text, expected);
   if (Object.keys(failures).length) assert.doesNotMatch(messages.at(-1).text, claimsEveryone);
 }
+// "Vou ajudar" only says the crew member was told when Telegram confirmed it; the offer is recorded either way.
+const plainQuery = db.query; let helpRecorded = 0;
+db.query = async (sql, args) => {
+  if (sql.includes('SELECT owner_email,status,recipients')) return [[alerts.get(args[0])].filter(Boolean)];
+  if (sql.includes('INSERT INTO crewcheck_platform_emergency_responses')) { helpRecorded += 1; return [{}]; }
+  return plainQuery(sql, args);
+};
+for (const failure of ['', 'reject', 'timeout', 'malformed', 'contradictory']) {
+  const id = await openSos(1); helpRecorded = 0;
+  context.fetch = async (url, opts) => {
+    const payload = JSON.parse(opts.body);
+    if (!failure || !/confirmou que vai ajudar/.test(payload.text || '')) return originalFetch(url, opts);
+    sends.push(payload);
+    if (failure === 'timeout') throw new Error('Mock timeout');
+    return { ok: failure === 'contradictory', json: async () => { if (failure === 'malformed') throw new Error('Mock malformed response'); return { ok: false }; } };
+  };
+  await handle({ callback_query: { id: 'help-tap', data: `cc_emergency_help:${id}`, from: { id: 999, first_name: 'Helper' }, message: { chat: { id: 999, type: 'private' } } } }, send);
+  assert.equal(helpRecorded, 1); assert.equal(sends.filter(payload => payload.chat_id === '10' && /vai ajudar/.test(payload.text)).length, 1, 'no automatic resend');
+  const expected = failure ? /^Registrei sua ajuda, mas não consegui confirmar o aviso/ : /^Sua confirmação foi enviada ao tripulante/;
+  assert.match(messages.at(-1).text, expected); assert.equal(messages.at(-1).chatId, '999');
+  const popup = sends.find(payload => payload.callback_query_id === 'help-tap'); assert.equal(popup.text, messages.at(-1).text, 'popup is not truncated');
+}
+db.query = plainQuery;
 context.fetch = originalFetch;
+console.log('PASS: "Vou ajudar" reports the crew member as told only when Telegram confirmed it');
 console.log('PASS: SOS closure reports only confirmed notices (none, partial, unreadable, database failure) in app and Telegram');
 console.log('PASS: original SOS safety and delivery recovery; closure ACK on every path; stable concurrent retry tokens and TTL; single exact closure; authenticated active context/privacy/failures; explicit menu entry has no contact sends');
