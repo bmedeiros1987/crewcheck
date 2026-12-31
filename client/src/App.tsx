@@ -1,7 +1,8 @@
+import { CabinWindow, OpeningSurface } from '@/components/roster/CabinWindow';
 import BackToTop from './components/BackToTop';
 import WhatsNewNotice from './components/WhatsNewNotice';
 import { useStartupCopy } from './components/startupCopy';
-import { StartupProgress, type StartupStage } from "./components/StartupProgress";
+import { revealStartupBrand, StartupProgress, type StartupStage } from "./components/StartupProgress";
 import { useEffect, useState, type ReactNode } from "react";
 import { Toaster } from "sonner";
 import { Route, Switch, useLocation } from "wouter";
@@ -61,7 +62,7 @@ function applyCrewThemeMode(mode: CrewThemeMode) {
 
 function CrewCheckOpeningSplash({ label, stage = "session" }: { label?: string; stage?: StartupStage }) {
   const copy = useStartupCopy();
-  return <div className="cc1270-loader cc-startup-shell" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="sync" fetchPriority="high" /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;
+  return <OpeningSurface label={label || copy.opening} fallback={<CabinWindow variant="startup"><img className="cc1270-loader-brand" src="/icons/crewcheck-icon-v2.png" alt="CrewCheck" width="96" height="96" decoding="async" fetchPriority="high" onLoad={revealStartupBrand} /></CabinWindow>}><StartupProgress stage={stage} /></OpeningSurface>;
 }
 
 async function enablePartnerDemoRoster(isCurrent: () => boolean, accountKey: string) {

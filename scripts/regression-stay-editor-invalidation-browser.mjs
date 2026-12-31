@@ -38,8 +38,9 @@ function App() {
   useEffect(() => {
     window.__setEvents = events => setState(current => ({ ...current, events }));
     window.__remount = () => setState(current => ({ ...current, key: current.key + 1 }));
+    window.__scope = (events, active, dates, selected, remount = false) => setState(current => ({ ...current, events, active, dates, selected, key: current.key + (remount ? 1 : 0) }));
   }, []);
-  return <PresentationStayManagerView key={state.key} events={state.events} initialStayId="next" embedded/>;
+  return <PresentationStayManagerView key={state.key} events={state.events} initialStayId={state.selected || "next"} alarmInventory={state.active} knownStayDates={state.dates ? new Set(state.dates) : undefined} embedded/>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
 `;
@@ -206,6 +207,54 @@ try {
     await edit(page); await settle(page);
     assert.ok(await count(page) >= 1, `${name}: a real edit revokes durable authority`);
     await finish(run, [name]);
+  }
+  // History display is not authority to program/cancel/revoke native alarms.
+  {
+    const run = await open('history-only-stay'); const { page } = run;
+    await page.evaluate(() => {
+      const [one, two] = window.__makeEvents();
+      one.id = '2031-11-20|stay|ACTIVE'; two.id = '2031-11-23|stay|HISTORY';
+      window.__scoped = { one, two };
+      window.__scope([one,two], [one], ['2031-11-20'], two.id, true);
+    });
+    await settle(page); await reset(page);
+    assert.equal(await page.getByRole('button', { name:'Cancelar despertador deste pernoite' }).count(),0);
+    await page.getByRole('textbox', { name:'Hotel', exact:true }).fill('Hotel futuro sintético');
+    await settle(page);
+    assert.equal(await count(page),0,'editing future history must not revoke active authority');
+    await page.getByRole('button', { name:'Salvar alterações do pernoite', exact:true }).click();
+    await settle(page);
+    assert.equal(await count(page),0,'future save while native host exists must not emit authority invalidation');
+    assert.equal(await page.evaluate(()=>Boolean(window.__store.load().stays[window.__scoped.two.id])),false);
+    await page.evaluate(() => { const {one,two}=window.__scoped; window.__scope([one,two],[one],[],one.id,true); });
+    await settle(page); await reset(page);
+    await page.evaluate(() => { const {one,two}=window.__scoped;window.__scope([one,two],[one],['2031-11-20'],one.id); });
+    await settle(page); assert.equal(await count(page),0,'pending -> authoritative active identical does not revoke');
+    await page.getByRole('textbox', { name:'Hotel', exact:true }).fill('Hotel ativo alterado');
+    await settle(page); assert.ok(await count(page)>=1,'active edit still revokes');
+    await reset(page);
+    await page.evaluate(() => { const {two}=window.__scoped; window.__scope([two],[two],['2031-11-20'],two.id); });
+    await settle(page); assert.ok(await count(page)>=1,'proved active date removal revokes');
+    await finish(run,['future edit/cancel/save isolated from native host','pending recovery','active edit and removal revoke']);
+  }
+  {
+    const run = await open('history-only-local-planning-host-off'); const { page } = run;
+    await page.evaluate(() => {
+      const [active, future] = window.__makeEvents();
+      active.id = '2031-11-20|stay|ACTIVE'; future.id = '2031-11-23|stay|HISTORY';
+      window.__stayHost = null;
+      window.__scope([active,future],[active],['2031-11-20'],future.id,true);
+    });
+    await settle(page); await reset(page);
+    await page.getByRole('textbox', { name:'Hotel', exact:true }).fill('Hotel de janeiro sintético');
+    await page.getByRole('button', { name:'Salvar alterações do pernoite', exact:true }).click();
+    await settle(page);
+    const saved = await page.evaluate(()=>window.__store.load().stays['2031-11-23|stay|HISTORY']);
+    assert.equal(saved?.draft.hotelName,'Hotel de janeiro sintético');
+    assert.equal(saved?.apzConfirmed,false);
+    assert.equal(saved?.alarmState,'not-programmed');
+    assert.equal(await count(page),0);
+    await finish(run,['history-only private save with host OFF','no APZ or alarm invented']);
   }
   // 3. Real roster changes revoke, including on a fresh mount.
   {

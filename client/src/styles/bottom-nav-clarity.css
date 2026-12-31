@@ -140,6 +140,8 @@ body > nav.cz-bottom-nav[aria-label="Navegação principal"] > button {
   padding: 4px 2px !important;
   box-sizing: border-box !important;
   border-radius: 14px !important;
+  /* Keep the tap target fixed; preserve the decorative icon animation. */
+  transform: none !important;
 }
 
 body > nav.cz-bottom-nav[aria-label="Navegação principal"] > button > svg {

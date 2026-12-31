@@ -2,6 +2,15 @@ import type { CrewRoster, RosterDay } from './pdfParser';
 import { rosterDisplayIso } from './rosterDisplayDate';
 
 type DisplayDay = RosterDay & { continuityInferred?: boolean };
+// Only the account/crew-fenced display merge can attest that many independent
+// publications were read. JSON imports cannot carry this marker.
+const reconciledWindow = Symbol('reconciled roster display window');
+export function markReconciledRosterWindow(roster: CrewRoster): CrewRoster {
+  return { ...roster, [reconciledWindow]: true } as CrewRoster;
+}
+export function isReconciledRosterWindow(roster: CrewRoster): boolean {
+  return (roster as CrewRoster & { [reconciledWindow]?: boolean })[reconciledWindow] === true;
+}
 
 export type RosterPublication = {
   roster: CrewRoster;
@@ -18,7 +27,9 @@ const value = (input: unknown) => String(input ?? '').trim().toUpperCase();
 export function rosterDayActivity(day: RosterDay): string {
   return JSON.stringify([value(day.type), value(day.pairingCode), value(day.dutyReport), value(day.dutyDebrief),
     (day.legs || []).map((leg) => [value(leg.flightNumber), value(leg.origin), value(leg.destination),
-      value(leg.departureTime), value(leg.arrivalTime), value(leg.workType)])]);
+      value(leg.departureTime), value(leg.arrivalTime), value(leg.workType)]),
+    day.legs?.length ? null : day.publishedRestWindow ? [value(day.publishedRestWindow.start), value(day.publishedRestWindow.end)] : null,
+    emptyDisplayDay(day)]);
 }
 
 export const rosterDayKey = (day: RosterDay): string | null => rosterDisplayIso({ day });
@@ -42,6 +53,18 @@ export function rosterImportInstant(createdAt?: string | null): number | null {
 const PUBLISHED = 2;
 const MERGED = 1;
 const INFERRED = 0;
+const EMPTY = -1;
+
+// Only a proven generated calendar spacer (including a server-sanitized copy
+// retaining its marker) is not a published change. It may keep a date visible only when no source proves
+// a real activity for that date.
+export function emptyDisplayDay(day: RosterDay): boolean {
+  const raw = String(day.rawText || '').trim();
+  return value(day.type) === 'OTHER' && !value(day.pairingCode)
+    && Array.isArray(day.legs) && !day.legs.length && (day.dutyHours == null || day.dutyHours === 0) && (day.flyingHours == null || day.flyingHours === 0) && !day.isNextDay && !day.dutyReport && !day.dutyDebrief && !day.hotel
+    && !day.publishedRestWindow && !day.freeDayStartEvidence && !day.publishedWithoutClock
+    && ((day.continuityPlaceholder === true && !raw) || raw === 'CrewCheck: dia incluído automaticamente para manter continuidade visual da escala publicada.');
+}
 
 type Claim = { rows: RosterDay[]; tier: number; importedAt: number | null; nominal: boolean };
 
@@ -67,7 +90,7 @@ export function resolveRosterDays(publications: RosterPublication[]): { days: Ro
     for (const day of roster.days || []) {
       const key = rosterDayKey(day);
       if (!key) { loose.push(day); continue; }
-      const tier = (day as DisplayDay).continuityInferred === true ? INFERRED : !own || own.has(dayIdentity(day)) ? PUBLISHED : MERGED;
+      const tier = emptyDisplayDay(day) ? EMPTY : (day as DisplayDay).continuityInferred === true ? INFERRED : !own || own.has(dayIdentity(day)) ? PUBLISHED : MERGED;
       const claim = claims.get(key);
       if (!claim || tier > claim.tier) claims.set(key, { rows: [day], tier, importedAt, nominal: key.startsWith(monthPrefix) });
       else if (tier === claim.tier) claim.rows.push(day);
