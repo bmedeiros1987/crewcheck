@@ -1,6 +1,8 @@
 package com.crewcheck.app;
 
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -48,6 +50,8 @@ final class SharedPdfDelivery {
         String owner="";
         /** Only the first page to get it may say whose it is without asking the person. */
         boolean fresh=true;
+        /** The page that was open when it was shared; NONE until the first one is ready. */
+        int born=NONE;
         /** Given to the page that took it, for that one import, and the only thing that answers for it. */
         String receipt="";final Set<String> receipts=new HashSet<>();
         long deadline,end=Long.MAX_VALUE;int armed;
@@ -63,8 +67,8 @@ final class SharedPdfDelivery {
     private final Set<String> late=new HashSet<>();
     /** Android opens a second screen for a share; screens are used on the main thread and leave in abandon. */
     private static final List<SharedPdfDelivery> SCREENS=new ArrayList<>();
-    /** Answered or let go since the app started. */
-    private static final Set<String> SETTLED=ConcurrentHashMap.newKeySet();
+    /** Answered or let go; also kept on the phone, as a hash and a time, for when Android closes the app after save. */
+    static final Set<String> SETTLED=ConcurrentHashMap.newKeySet();
     /** What reopen allowed to be read again, for the offer that follows. */
     private Intent restored;private String restoredOwner;private long restoredEnd;
     /** The screen whose page is importing a file: a second import would cancel the review of the first. */
@@ -93,7 +97,7 @@ final class SharedPdfDelivery {
         String file=file(opened);long left=saved==null?0:saved.getLong(UNTIL)-System.currentTimeMillis();
         boolean again=saved==null&&(opened.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)==0,lost=false;
         for(String waited:files){
-            if(SETTLED.contains(waited))continue;
+            if(settled(waited))continue;
             if(!again&&!file.isEmpty()&&waited.startsWith(file+"#")&&left>0&&left<=3*LIFE){
                 again=true;restored=opened;restoredEnd=SystemClock.elapsedRealtime()+left;
                 restoredOwner=owners==null||owners.size()!=files.size()?"":owners.get(files.indexOf(waited));
@@ -138,9 +142,9 @@ final class SharedPdfDelivery {
             }
             // Shared now by whoever is here, unless Android is only opening the screen again.
             share.fresh=source==null||source!=restored;
-            share.end=Long.MAX_VALUE;
+            share.end=Long.MAX_VALUE;share.born=ready?current:NONE;
             if(!share.fresh){share.owner=restoredOwner;share.end=restoredEnd;restored=null;}
-            SETTLED.remove(key(share));
+            settle(share,false);
             if(waiting.peek()==share&&!busy)arm();
         }
         if(busy)listener.problem(IN_PROGRESS);
@@ -164,7 +168,10 @@ final class SharedPdfDelivery {
         if(!waiting.isEmpty()&&waiting.peek().taken)arm();
     }
     /** An official page finished loading. */
-    void pageReady(){synchronized(this){ready=true;}deliver();}
+    void pageReady(){
+        synchronized(this){ready=true;for(Share share:waiting)if(share.born==NONE)share.born=current;}
+        deliver();
+    }
 
     /** The first file starts waiting for an answer, from now. */
     private synchronized void arm(){
@@ -227,10 +234,10 @@ final class SharedPdfDelivery {
         Share share=held(received);
         if(share==null||!fromCurrentPage(document))return REFUSED;
         String now=account==null?"":account.trim();
-        if(share.fresh&&signedIn&&share.owner.isEmpty())share.owner=now;
+        if(share.fresh&&share.born==current&&signedIn&&share.owner.isEmpty())share.owner=now;
         share.fresh=false;
         if(share.owner.isEmpty()||share.owner.equals(now))return share.owner;
-        lose(share);return REFUSED;
+        loseAll();return REFUSED;
     }
     /** From the page, on the bridge thread, right before it imports, with the account the server has just confirmed. Empty
      * when the app no longer holds the file, sent it to a later page or keeps it for another account: then it must not.
@@ -238,7 +245,7 @@ final class SharedPdfDelivery {
     synchronized String take(String received,String document,String account){
         Share share=held(received);String now=account==null?"":account.trim();
         if(share==null||!fromCurrentPage(document)||now.isEmpty()||share.taken||SystemClock.elapsedRealtime()>=share.deadline)return "";
-        if(!share.owner.isEmpty()&&!share.owner.equals(now)){lose(share);return "";}
+        if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}
         if(!IMPORTING.compareAndSet(null,this))return WAIT;
         share.owner=now;
         share.taken=true;share.receipts.add(share.receipt=UUID.randomUUID().toString());
@@ -286,9 +293,11 @@ final class SharedPdfDelivery {
         Share share=waiting.peek();
         return share!=null&&received!=null&&share.id.equals(received.trim())?share:null;
     }
-    private void lose(Share share){
-        release(share.id);
-        main.post(()->{listener.problem(LOST);deliver();});
+    /** The account changed: what waits behind was not shared by whoever is here now either. */
+    private void loseAll(){
+        for(Share share:waiting)forget(share);
+        waiting.clear();arm();
+        main.post(()->listener.problem(LOST));
     }
     /** This screen is over. */
     void abandon(){
@@ -313,5 +322,27 @@ final class SharedPdfDelivery {
         forget(waiting.remove());arm();return true;
     }
     /** At once, on the calling thread: a screen recreated right after must not find the same share again. */
-    private static void forget(Share share){if(share.source!=null)share.source.setAction(Intent.ACTION_MAIN);SETTLED.add(key(share));}
+    private void forget(Share share){if(share.source!=null)share.source.setAction(Intent.ACTION_MAIN);settle(share,true);}
+    private void settle(Share share,boolean over){
+        String key=key(share);if(over)SETTLED.add(key);else SETTLED.remove(key);
+        SharedPreferences kept=kept();if(kept==null)return;
+        SharedPreferences.Editor edit=kept.edit();long now=System.currentTimeMillis();
+        for(java.util.Map.Entry<String,?> old:kept.getAll().entrySet())if(!recent(old.getValue(),now))edit.remove(old.getKey());
+        if(over)edit.putLong(hash(key),now);else edit.remove(hash(key));
+        edit.apply();
+    }
+    private boolean settled(String key){
+        SharedPreferences kept=kept();
+        return SETTLED.contains(key)||kept!=null&&recent(kept.getAll().get(hash(key)),System.currentTimeMillis());
+    }
+    /** No saved screen waits longer than this. */
+    private static boolean recent(Object time,long now){return time instanceof Long&&Math.abs(now-(Long)time)<=4*LIFE;}
+    private SharedPreferences kept(){
+        WebView web=page.get();
+        return web==null?null:web.getContext().getSharedPreferences("shared_pdf_settled",Context.MODE_PRIVATE);
+    }
+    private static String hash(String key){
+        try{return new java.math.BigInteger(1,java.security.MessageDigest.getInstance("SHA-256").digest(key.getBytes(java.nio.charset.StandardCharsets.UTF_8))).toString(16);}
+        catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
+    }
 }

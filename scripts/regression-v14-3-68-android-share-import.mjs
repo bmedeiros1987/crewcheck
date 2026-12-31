@@ -44,9 +44,9 @@ function nativeContract(delivery) {
   expect(method('synchronized boolean leave(String received)').includes('!share.receipts.isEmpty()') && !method('synchronized boolean leave(String received)').includes('confirmed'), 'O site antigo solta o PDF, mas não declara sucesso.');
   const take = method('synchronized String take(String received,String document,String account)');
   expect(take.includes('!fromCurrentPage(document)') && take.includes('now.isEmpty()') && take.includes('||share.taken||') && take.includes('SystemClock.elapsedRealtime()>=share.deadline'), 'Só a página atual, com conta confirmada e dentro do prazo, pega o PDF, e uma vez.');
-  expect(take.includes('if(!share.owner.isEmpty()&&!share.owner.equals(now)){lose(share);return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this))return WAIT;') && take.includes('share.receipts.add(share.receipt=UUID.randomUUID().toString())'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
+  expect(take.includes('if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this))return WAIT;') && take.includes('share.receipts.add(share.receipt=UUID.randomUUID().toString())'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
   const own = method('synchronized String own(String received,String document,String account,boolean signedIn)');
-  expect(own.includes('if(share.fresh&&signedIn&&share.owner.isEmpty())share.owner=now;') && own.includes('share.fresh=false;') && own.includes('lose(share);return REFUSED;'), 'Só a primeira página, com sessão, diz de quem é o PDF; outra conta não o recebe.');
+  expect(own.includes('if(share.fresh&&share.born==current&&signedIn&&share.owner.isEmpty())share.owner=now;') && own.includes('share.fresh=false;') && own.includes('loseAll();return REFUSED;'), 'Só a primeira página, com sessão, diz de quem é o PDF; outra conta não o recebe.');
   expect(method('synchronized boolean decline(String received,String proof)').includes('share.taken?proof.equals(share.receipt):fromCurrentPage(proof)'), 'Página anterior não pode recusar o PDF da atual.');
   expect(method('synchronized boolean giveBack(String received,String receipt)').includes('!share.taken||!share.receipt.equals(receipt)'), 'Só quem está importando devolve o PDF.');
   expect(method('synchronized boolean discard(String document)').includes('!fromCurrentPage(document)'), 'Página anterior não pode descartar o PDF da atual.');
@@ -87,13 +87,14 @@ for (const [label, before, after] of [
   ['ACK without the same id', '!waiting.peek().id.equals(share)', 'false'],
   ['ACK without a receipt of this file', 'share.receipts.contains(receipt)&&', ''],
   ['file taken without an account', 'now.isEmpty()||share.taken', 'share.taken'],
-  ['file taken by another account', 'if(!share.owner.isEmpty()&&!share.owner.equals(now)){lose(share);return "";}', ''],
+  ['file taken by another account', 'if(!share.owner.isEmpty()&&!share.owner.equals(now)){loseAll();return "";}', ''],
   ['two imports at once on two screens', 'if(!IMPORTING.compareAndSet(null,this))return WAIT;', ''],
   ['file taken twice', '||share.taken||', '||'],
   ['file taken after its time', '||SystemClock.elapsedRealtime()>=share.deadline)return "";', ')return "";'],
-  ['owner without a session', 'share.fresh&&signedIn&&', 'share.fresh&&'],
+  ['owner without a session', 'share.born==current&&signedIn&&', 'share.born==current&&'],
+  ['owner given by a page that came later', 'share.fresh&&share.born==current&&', 'share.fresh&&'],
   ['owner changed by a later page', 'share.fresh=false;', ''],
-  ['delivery to another account', 'lose(share);return REFUSED;', 'return share.owner;'],
+  ['delivery to another account', 'loseAll();return REFUSED;', 'return share.owner;'],
   ['reopened file without its owner', 'share.owner=restoredOwner;', ''],
   ['success right after sending', 'if(!"true".equals(ran))notDelivered(share,to);', 'listener.confirmed();'],
   ['file released by sending it', 'if(!"true".equals(ran))notDelivered(share,to);', 'release(share.id);'],

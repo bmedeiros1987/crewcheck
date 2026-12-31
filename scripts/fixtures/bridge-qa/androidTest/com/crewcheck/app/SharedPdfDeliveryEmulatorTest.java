@@ -212,6 +212,29 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("true",js("begin()"));
         assertEquals("a file with a receipt needs it","false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
     }
+    /** The account changed while the page was reloading: the file behind is not offered to the new person as theirs. */
+    @Test public void whatWaitsBehindDoesNotPassToAnotherAccount() throws Exception {
+        load(OFFICIAL);stored(ANA,"synthetic");main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);said.clear();
+        stored("'{\"id\":\"other\"}'","synthetic");load(OFFICIAL);settle();
+        assertEquals(1,taken.size());assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
+        // The first was answered, and only then the account changed: the second is asked about.
+        stored(ANA,"synthetic");main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(2);
+        String id=taken.get(1).split(":")[0],page=js("at").replace("\"","");stored("'{\"id\":\"other\"}'","synthetic");
+        finished=new CountDownLatch(1);
+        main(()->{String receipt=delivery.take(id,page,"Ana");web.loadUrl(OFFICIAL);delivery.pageStarted();assertTrue(delivery.acknowledge(id,receipt));});
+        assertTrue(finished.await(60,TimeUnit.SECONDS));waitForTaken(3);
+        assertEquals("\"\"",owner());main(()->delivery.abandon());stored("'null'",null);
+    }
+    /** Answered after Android asked what to keep, and then the whole app was closed: only the phone remembers. */
+    @Test public void anAnswerSurvivesTheEndOfTheApp() throws Exception {
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        Bundle saved=new Bundle();main(()->delivery.save(saved));
+        assertEquals("true",js("confirmLast()"));settle();said.clear();
+        SharedPdfDelivery.SETTLED.clear();
+        assertEquals(Intent.ACTION_MAIN,reopen(saved,"escala.pdf",0));assertEquals("[]",remaining());
+        main(()->offer("escala.pdf",file(10)));waitForTaken(2);SharedPdfDelivery.SETTLED.clear();
+        assertEquals("shared again: waiting again",Intent.ACTION_SEND,reopen(saved,"escala.pdf",0));
+    }
     /** Two different files on two screens: the second import waits, or it would cancel the review of the first. */
     @Test public void onlyOneScreenImportsAtATime() throws Exception {
         load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("true",js("begin()"));
