@@ -221,6 +221,24 @@ const rosterFormats = [
   { value: 'aims', label: 'AIMS', name: 'CrewCheck AIMS', Icon: FileText },
 ] as const;
 
+function revealRosterDay(target: HTMLElement) {
+  if (!target.matches('.cc-roster-day-v1397')) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  // A deferred day just above the destination may grow on first paint,
+  // especially with large fonts. Re-align once after layout, unless the
+  // reader has moved on. Do not observe scroll or lay out the whole month.
+  const align = () => target.scrollIntoView({ behavior: 'instant', block: 'start' });
+  align();
+  const initialY = window.scrollY;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!target.isConnected || Math.abs(window.scrollY - initialY) > 1 || document.querySelector('dialog[open]')) return;
+    const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    if (Math.abs(target.getBoundingClientRect().top - margin) > 1) align();
+  }));
+}
+
 const weekdayShort = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: ROSTER_DISPLAY_TIME_ZONE });
 
 function RosterDayStrip({ month, day, today, events, onDay, onMonth }: {
@@ -404,7 +422,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         setPendingRosterFocusIso(null);
         return;
       }
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      revealRosterDay(target);
       if (target.tabIndex >= 0) target.focus({ preventScroll: true });
       const [year, month, day] = pendingRosterFocusIso.split('-');
       setRosterFocusStatus(`Programação localizada em ${day}/${month}/${year}.`);
@@ -501,7 +519,10 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
       setSelectedDay(todayIso);
       if (layout === 'aims') setOverviewRequest(value => value + 1);
     }
-    window.setTimeout(() => document.querySelector(`[data-roster-iso="${todayIso}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    window.setTimeout(() => {
+      const today = shortcuts.current?.parentElement?.querySelector<HTMLElement>(`[data-roster-iso="${todayIso}"]`);
+      if (today) revealRosterDay(today);
+    }, 60);
   }
 
   return <div className="cc-roster-premium-v1397">

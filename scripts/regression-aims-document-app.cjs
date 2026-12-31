@@ -22,7 +22,7 @@ async function checkRosterScroll(browser, origin, errors) {
     ...Array.from({length:29}, (_,i) => day(String(i+1).padStart(2,'0')+'/02/2032','QA'+(1001+i))),
     ...roster.days.slice(2),
   ]};
-  const cases = [];
+  const cases = [], failures = [];
   for (const [width,height,size,theme,inset] of [
     [390,640,100,'dark',24], [320,568,200,'light',24], [360,640,150,'dark',0],
     [390,844,100,'light',0], [844,390,100,'dark',0], [667,375,200,'light',0], [1440,900,100,'light',0],
@@ -31,6 +31,9 @@ async function checkRosterScroll(browser, origin, errors) {
     const context = await browser.newContext({viewport:{width,height},isMobile:width<1000,hasTouch:width<1000,
       serviceWorkers:'block',timezoneId:'America/Sao_Paulo',reducedMotion:'reduce'});
     await context.route('**/*', localOnly(origin));
+    // With enlarged text the deferred second card grows by almost 1000px.
+    // Exercise the real Today action across that boundary, not a DOM scroll.
+    const todayIso = width===320 ? '2032-02-03' : '2032-02-02';
     await context.addInitScript(seedScope.seed,{theme,kind:fullMonth,amount:100,language:'pt'});
     await context.addInitScript(value => localStorage.setItem('crewcheck:text-size:v1:financial-ui-qa',String(value)),size);
     const page = await context.newPage();
@@ -43,6 +46,7 @@ async function checkRosterScroll(browser, origin, errors) {
     const label = [width,height,theme,size].join('-');
     try {
       await page.goto(origin+'/app');
+      if (width===320) await page.clock.setFixedTime(new Date(todayIso+'T15:00:00Z'));
       await page.locator('body > nav.cz-bottom-nav').getByRole('button',{name:'Escala',exact:true}).click();
       await bar.waitFor();
       await page.evaluate(async top => {
@@ -138,8 +142,12 @@ async function checkRosterScroll(browser, origin, errors) {
           await swipeRosterDates(page,track,paint);
         }
         if (mode==='cards' || mode==='list') {
-          const destination = page.locator('.cc-roster-days-v1397 [data-roster-iso="2032-02-03"]').first();
-          await destination.evaluate(day => day.scrollIntoView({block:'start',behavior:'instant'}));
+          const destination = page.locator('.cc-roster-days-v1397 [data-roster-iso="'+todayIso+'"]').first();
+          await page.locator('.cc-roster-period-today').click();
+          await page.waitForFunction(iso => {
+            const day = document.querySelector('.cc-roster-days-v1397 [data-roster-iso="'+iso+'"]');
+            return day && Math.abs(day.getBoundingClientRect().top-parseFloat(getComputedStyle(day).scrollMarginTop))<=1;
+          },todayIso);
           await paint();
           const row = await destination.boundingBox(), pinned = await read();
           assert.ok(row.y>=pinned.bottom-1 && row.y<pinned.footer-20,JSON.stringify({row,pinned,label,mode}));
@@ -163,7 +171,7 @@ async function checkRosterScroll(browser, origin, errors) {
           assert.equal(await page.locator('.cc-doc-day').count(),29);
         }
         if (mode==='list') {
-          await track.locator('[data-roster-quick-day="2032-02-02"]').focus();
+          await track.locator('[data-roster-quick-day="'+todayIso+'"]').focus();
           await page.keyboard.press('End');
           assert.equal(await page.evaluate(() => document.activeElement.dataset.rosterQuickDay),'2032-02-29');
           await page.keyboard.press('Enter');
@@ -186,9 +194,15 @@ async function checkRosterScroll(browser, origin, errors) {
       await picker.getByRole('button',{name:'Ver escala',exact:true}).click();
       await page.waitForFunction(() => document.querySelectorAll('[data-roster-quick-day]').length===31);
       assert.equal(await bar.locator('[data-roster-quick-day="2032-03-31"]').count(),1);
+    } catch (error) {
+      console.error('Roster failure',label,error);
+      failures.push({label,error:String(error)});
+      await page.screenshot({path:path.join(out,'failure-'+label+'.png')}).catch(() => {});
     } finally { await context.close(); }
   }
-  fs.writeFileSync(path.join(out,'roster-scroll.json'),JSON.stringify(cases,null,2));
+  fs.writeFileSync(path.join(out,'roster-scroll.json'),JSON.stringify({cases,failures},null,2));
+  errors.push(...failures);
+  if (failures.length) return;
   console.log('PASS real app pinned roster:',cases.length,'formats/viewports, anchors, horizontal swipe, keyboard, leap day and month switch');
 }
 
