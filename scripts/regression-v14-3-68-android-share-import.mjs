@@ -51,7 +51,9 @@ expect(android.includes('sharedPdf.pageStarted();') && android.includes('sharedP
 
 expect(delivery.includes('.put("shareId",share.id)'), 'Payload nativo não envia shareId.');
 const dispatchBody = javaMethodBody(delivery, 'private void send(WebView web,Share share,int to,long left)');
-expect(delivery.includes("addEventListener('crewcheck:auth-will-change'") && fs.readFileSync('client/src/lib/authClient.ts', 'utf8').split("new Event('crewcheck:auth-will-change')").length >= 4, 'Sair ou trocar de conta precisa descartar o PDF que ninguém importou.');
+const auth = fs.readFileSync('client/src/lib/authClient.ts', 'utf8');
+const notifies = (name) => auth.slice(auth.indexOf(`export function ${name}(`)).split('\n}\n')[0].includes("'crewcheck:auth-changed'");
+expect(/USER_KEY = 'crewcheck_auth_user'/.test(auth) && notifies('clearSession') && !notifies('expireSession') && delivery.includes("addEventListener('crewcheck:auth-changed'"), 'Sair ou trocar de conta precisa descartar o PDF que ninguém importou.');
 expect(dispatchBody, 'Não foi possível isolar a entrega.');
 expect(!dispatchBody.includes('confirmed'), 'Android ainda declara sucesso logo após disparar o evento.');
 expect(dispatchBody.split('release(').length === 2 && dispatchBody.includes('if(release(share.id)){listener.problem(TOO_LARGE);'), 'Só a falta de memória pode soltar o PDF antes do ACK, e com aviso.');

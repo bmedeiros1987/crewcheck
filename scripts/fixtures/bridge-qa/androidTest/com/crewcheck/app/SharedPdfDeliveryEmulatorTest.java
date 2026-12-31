@@ -107,7 +107,7 @@ public class SharedPdfDeliveryEmulatorTest {
         assertTrue(taken.get(2),taken.get(2).endsWith(":20"));
         assertEquals("false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
         assertEquals("true",js("confirmLast()"));settle();
-        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.NOT_IMPORTED,"confirmed"));assertFalse(delivery.pending());
+        assertEquals("[]",remaining(SharedPdfDelivery.NOT_IMPORTED,SharedPdfDelivery.QUEUED,SharedPdfDelivery.NOT_IMPORTED,"confirmed"));assertFalse(delivery.pending());
     }
     /** A recreated screen reads a share again, so it is not announced as lost; a picked file cannot be read again. */
     @Test public void aRecreatedScreenLosesNothingInSilence() throws Exception {
@@ -142,12 +142,23 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[confirmed]",said.toString());
     }
-    @Test public void signingOutDropsEveryWaitingFile() throws Exception {
-        load(OFFICIAL);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);
-        js("dispatchEvent(new Event('crewcheck:auth-will-change'))");settle();
-        assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));
-        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
-        load(OFFICIAL);settle();assertEquals(1,taken.size());
+    /** As the sign-in code of the site does it: the stored person changes, then the event. */
+    @Test public void signingInKeepsTheFileAndLeavingDropsIt() throws Exception {
+        for(String next:new String[]{"null","'{\"id\":\"other\"}'"}){
+            said.clear();taken.clear();load(OFFICIAL);account("null");
+            main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);
+            js("dispatchEvent(new Event('crewcheck:auth-will-change'))");
+            account("'{\"id\":\"Ana\"}'");account("'{\"id\":\"ana\"}'");settle();
+            assertEquals("["+SharedPdfDelivery.QUEUED+"]",said.toString());assertTrue(delivery.pending());
+            assertEquals("\"object\"",js("typeof __crewcheckPendingNativePdf"));
+            account(next);settle();
+            assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));
+            assertEquals("["+SharedPdfDelivery.QUEUED+", "+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
+            load(OFFICIAL);settle();assertEquals(1,taken.size());
+        }
+    }
+    private void account(String user) throws Exception {
+        js("(localStorage.setItem('crewcheck_auth_user',"+user+"),dispatchEvent(new CustomEvent('crewcheck:auth-changed')))");
     }
     /** The page did not take it: sharing it again sends the same id again, and it is still one import. */
     @Test public void theSameFileSharedAgainIsOneImport() throws Exception {
@@ -198,7 +209,7 @@ public class SharedPdfDeliveryEmulatorTest {
 
     private void start(long patience,long life){
         main(()->{
-            web=new CrewCheckGuardedWebView(activity);web.getSettings().setJavaScriptEnabled(true);
+            web=new CrewCheckGuardedWebView(activity);web.getSettings().setJavaScriptEnabled(true);web.getSettings().setDomStorageEnabled(true);
             web.addJavascriptInterface(new Bridge(),"AndroidCrewCheckNative");
             delivery=new SharedPdfDelivery(()->web,patience,life,new SharedPdfDelivery.Listener(){
                 @Override public void confirmed(){said.add("confirmed");}

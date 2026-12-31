@@ -25,6 +25,7 @@ final class SharedPdfDelivery {
     static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck para concluir. Se nada aparecer, compartilhe de novo.";
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
+    static final String QUEUED="Outro PDF ainda está sendo importado. Este vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
@@ -32,7 +33,7 @@ final class SharedPdfDelivery {
         final String id="share_"+UUID.randomUUID(),name,data;
         /** Where a recreated screen would read the file again; null for a picked file, which it cannot. */
         Intent source;
-        /** The page is importing it, perhaps waiting for the person to review: no notice and no expiry until it reloads. */
+        /** The page is importing it, perhaps waiting for the person to review: no notice, and more time. */
         boolean taken;
         long deadline;int armed;
         Share(String name,String data,Intent source){this.name=name;this.data=data;this.source=source;}
@@ -52,11 +53,11 @@ final class SharedPdfDelivery {
     synchronized boolean pending(){return !waiting.isEmpty();}
 
     void offer(String filename,String base64,Intent source){
-        boolean busy=false;
+        boolean busy=false,queued=false;
         synchronized(this){
             Share share=null;
             for(Share same:waiting)if(same.data.equals(base64))share=same;
-            if(share==null)waiting.add(share=new Share(filename,base64,source));
+            if(share==null){queued=!waiting.isEmpty();waiting.add(share=new Share(filename,base64,source));}
             else{
                 // Shared again, as the notice suggests: still one import, sent once more unless it is under way.
                 if(share.source!=source)forget(share);
@@ -65,6 +66,7 @@ final class SharedPdfDelivery {
             if(waiting.peek()==share&&!busy)arm();
         }
         if(busy)listener.problem(IN_PROGRESS);
+        if(queued)listener.problem(QUEUED);
         deliver();
     }
     synchronized void pageStarted(){
@@ -77,12 +79,13 @@ final class SharedPdfDelivery {
     /** The first file starts waiting for an answer, from now. */
     private synchronized void arm(){
         sentTo=NONE;Share share=waiting.peek();if(share==null)return;
-        share.taken=false;share.deadline=SystemClock.elapsedRealtime()+life;
+        share.taken=false;
         // Only the id: the file must not stay in memory after its answer.
         String id=share.id;int turn=++share.armed;
         main.postDelayed(()->{if(unanswered(id,turn))listener.problem(NOT_CONFIRMED);},patience);
-        main.postDelayed(()->{if(unanswered(id,turn))deliver();},life);
+        expireIn(share,life);
     }
+    private void expireIn(Share share,long time){share.deadline=SystemClock.elapsedRealtime()+time;main.postDelayed(this::deliver,time);}
     private synchronized boolean unanswered(String id,int turn){
         Share share=waiting.peek();
         return share!=null&&share.id.equals(id)&&share.armed==turn&&!share.taken;
@@ -92,7 +95,7 @@ final class SharedPdfDelivery {
         boolean expired=false;WebView web=page.get();Share share;int to;long left;
         synchronized(this){
             // Real time, sleep included; the timer alone stops while the phone sleeps.
-            while(!waiting.isEmpty()&&!waiting.peek().taken&&SystemClock.elapsedRealtime()>=waiting.peek().deadline){release(waiting.peek().id);expired=true;}
+            while(!waiting.isEmpty()&&SystemClock.elapsedRealtime()>=waiting.peek().deadline){release(waiting.peek().id);expired=true;}
             share=waiting.peek();to=current;
             left=share==null?0:share.deadline-SystemClock.elapsedRealtime();
             if(web==null||!ready||sentTo==current)share=null;
@@ -107,8 +110,13 @@ final class SharedPdfDelivery {
             // concat allocates each result once at its exact size; a builder would hold more copies of a large file.
             String script=(CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.dataBase64=\"").concat(share.data)
                 .concat("\";payload.expiresAt=Date.now()+"+left+";window.__crewcheckPendingNativePdf=payload;"
-                    +"function drop(){if(window.__crewcheckPendingNativePdf===payload)delete window.__crewcheckPendingNativePdf;}setTimeout(drop,"+left+");"
-                    +"window.addEventListener('crewcheck:auth-will-change',function(){drop();try{AndroidCrewCheckNative.discardSharedPdfs();}catch(e){}},{once:true});"
+                    // These stay after the answer, so they hold the id and never the file.
+                    +"var id=payload.shareId;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===id)delete window.__crewcheckPendingNativePdf;}"
+                    +"function who(){try{var u=JSON.parse(localStorage.getItem('crewcheck_auth_user'));return String(u.id||u.email||'').toLowerCase();}catch(e){return '';}}"
+                    +"var owner=who();setTimeout(drop,"+left+");"
+                    // Signing in, or again as the same person, keeps the file. Signing out or another account drops it.
+                    +"window.addEventListener('crewcheck:auth-changed',function changed(){var now=who();if(!owner||now===owner){owner=now;return;}"
+                    +"window.removeEventListener('crewcheck:auth-changed',changed);drop();try{AndroidCrewCheckNative.discardSharedPdfs();}catch(e){}});"
                     +"window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END);
             web.evaluateJavascript(script,ran->{if(!"true".equals(ran))notDelivered(share,to);});
         }catch(OutOfMemoryError tooLarge){
@@ -118,6 +126,7 @@ final class SharedPdfDelivery {
     /** From the page, on the bridge thread, when it starts importing. */
     synchronized boolean take(String received){
         if(received==null||waiting.isEmpty()||!waiting.peek().id.equals(received.trim()))return false;
+        expireIn(waiting.peek(),3*life);
         return waiting.peek().taken=true;
     }
     /** From the page, on the bridge thread, once the roster was imported. */
