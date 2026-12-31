@@ -65,6 +65,8 @@ try {
     assert.equal(await today.innerText(), '24', label + 'botão só com o calendário de hoje');
     await today.click(); await count.filter({ hasText: 'em 24/12/2026' }).waitFor();
     assert.deepEqual(await days(), [TODAY], label + 'calendário do início abre só hoje');
+    await page.locator('.cc-roster-day-v1397').scrollIntoViewIfNeeded();
+    await page.locator('.cc-roster-day-v1397').getByText(TODAY_FLIGHT,{exact:false}).first().waitFor();
     assert.match(await page.locator('.cc-roster-day-v1397').innerText(), new RegExp(TODAY_FLIGHT));
     assert.equal(await page.locator('.cz-global-header [data-back-to]').getAttribute('data-back-to'), 'cockpit', label + 'voltar mostra o FlightDeck');
     const cockpitButton=page.locator('.cz-bottom-nav button').first(), headerButton=page.locator('.cz-global-header button:has([data-back-to="cockpit"])');
