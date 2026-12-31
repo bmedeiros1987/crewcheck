@@ -148,7 +148,7 @@ public class SharedPdfDeliveryEmulatorTest {
             said.clear();taken.clear();load(OFFICIAL);account("null");
             main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);
             js("dispatchEvent(new Event('crewcheck:auth-will-change'))");
-            account("'{\"id\":\"Ana\"}'");account("'{\"id\":\"ana\"}'");settle();
+            account("'{\"id\":\"Ana\"}'");account("'{\"id\":\"ana\",\"email\":\"Ana@example.com\"}'");account("'{\"email\":\"ana@example.com\"}'");account("'{\"id\":\"7\",\"email\":\"ana@example.com\"}'");settle();
             assertEquals("["+SharedPdfDelivery.QUEUED+"]",said.toString());assertTrue(delivery.pending());
             assertEquals("\"object\"",js("typeof __crewcheckPendingNativePdf"));
             account(next);settle();
@@ -159,6 +159,30 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     private void account(String user) throws Exception {
         js("(localStorage.setItem('crewcheck_auth_user',"+user+"),dispatchEvent(new CustomEvent('crewcheck:auth-changed')))");
+    }
+    /** A share usually opens another screen: the first one lets the same file go, without a late "not imported". */
+    @Test public void theSameFileOnAnotherScreenIsNotWaitedForTwice() throws Exception {
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        String[] id={taken.get(0).split(":")[0]};SharedPdfDelivery first=delivery;List<String> other=new CopyOnWriteArrayList<>();
+        main(()->{
+            SharedPdfDelivery second=new SharedPdfDelivery(()->null,600_000,new SharedPdfDelivery.Listener(){
+                @Override public void confirmed(){other.add("confirmed");}
+                @Override public void problem(String message){other.add(message);}
+            });
+            second.offer("escala.pdf",file(10),null);
+            assertFalse(first.pending());assertFalse("the first page may no longer import it",first.take(id[0]));assertTrue(second.pending());
+            second.abandon(null);
+        });
+        settle();assertTrue(said.toString(),said.isEmpty());assertEquals("["+SharedPdfDelivery.LOST+"]",other.toString());
+    }
+    /** The review was left open past the limit and then confirmed: the last word is that it was imported. */
+    @Test public void aLateImportStillCorrectsTheMessage() throws Exception {
+        main(()->web.destroy());start(600_000,700);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(5000)));waitForTaken(1);
+        assertEquals("true",js("AndroidCrewCheckNative.takeSharedPdf(taken[0])"));SystemClock.sleep(3000);
+        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("["+SharedPdfDelivery.LOST+", confirmed]",said.toString());assertEquals("false",js("confirmLast()"));
     }
     /** The page did not take it: sharing it again sends the same id again, and it is still one import. */
     @Test public void theSameFileSharedAgainIsOneImport() throws Exception {

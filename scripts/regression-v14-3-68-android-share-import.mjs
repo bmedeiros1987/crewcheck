@@ -67,15 +67,16 @@ expect(manifest.includes('android:mimeType="application/octet-stream"'), 'Manife
 expect(chain.includes("await import('../v14368/apply.mjs');"), 'Hotfix v14.3.68 não está na preparação canônica.');
 
 // The prepared code itself, with a synthetic app object and importer.
-const effect = home.slice(home.indexOf('    let alive = true;\n    // On window'), home.indexOf('    const onNativePdf = '));
+const effect = home.slice(home.indexOf('    let alive = true;\n    let leaving = false;'), home.indexOf('    const onNativePdf = '));
 expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
 const code = ts.transpileModule(`function mount(){${effect}return consumeNativePdf;}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-async function share(outcome, { old = false, waiting, twice = false, expiresAt } = {}) {
+async function share(outcome, { old = false, waiting, twice = false, expiresAt, held = true, leaves = false } = {}) {
   const calls = [];
   const payload = { shareId: 'share_a', filename: 'a.pdf', dataBase64: Buffer.from('%PDF-synthetic').toString('base64'), expiresAt };
-  const window = { atob, __crewcheckPendingNativePdf: waiting || payload, AndroidCrewCheckNative: { acknowledgeSharedPdf: (id) => calls.push(`ack ${id}`) } };
-  if (!old) Object.assign(window.AndroidCrewCheckNative, { declineSharedPdf: (id) => calls.push(`decline ${id}`), takeSharedPdf: (id) => calls.push(`take ${id}`) });
-  const scope = vm.createContext({ window, File, Uint8Array, setView() {}, toast: { message() {}, error() {} }, handleFile: async () => { calls.push('import'); return outcome(); } });
+  const listeners = {};
+  const window = { atob, addEventListener: (name, run) => { listeners[name] = run; }, __crewcheckPendingNativePdf: waiting || payload, AndroidCrewCheckNative: { acknowledgeSharedPdf: (id) => calls.push(`ack ${id}`) } };
+  if (!old) Object.assign(window.AndroidCrewCheckNative, { declineSharedPdf: (id) => calls.push(`decline ${id}`), takeSharedPdf: (id) => { calls.push(`take ${id}`); return held; } });
+  const scope = vm.createContext({ window, File, Uint8Array, setView() {}, toast: { message() {}, error() {} }, handleFile: async () => { calls.push('import'); if (leaves) listeners.pagehide(); return outcome(); } });
   vm.runInContext(code, scope);
   await Promise.all([scope.mount()(payload), ...(twice ? [scope.mount()(payload)] : [])]);
   return { calls, left: window.__crewcheckPendingNativePdf?.shareId };
@@ -86,6 +87,8 @@ assert.deepEqual(await share(() => { throw new Error('synthetic'); }), { calls: 
 assert.deepEqual(await share(() => undefined, { old: true }), { calls: ['import', 'ack share_a'], left: undefined });
 assert.deepEqual(await share(() => true, { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }), { calls: ['take share_a', 'import', 'ack share_a'], left: 'share_b' });
 assert.deepEqual(await share(() => true, { expiresAt: 1 }), { calls: ['decline share_a'], left: undefined });
+assert.deepEqual(await share(() => true, { held: false }), { calls: ['take share_a'], left: undefined });
+assert.deepEqual(await share(() => undefined, { leaves: true }), { calls: ['take share_a', 'import'], left: 'share_a' });
 assert.deepEqual(await share(() => true, { twice: true }), { calls: ['take share_a', 'import', 'ack share_a'], left: undefined });
 
 console.log('[v14.3.68] OK — PDF compartilhado permanece pendente até ACK, usa handleFile e sincroniza Telegram/plataforma.');
