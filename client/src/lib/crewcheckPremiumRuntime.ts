@@ -43,7 +43,7 @@ function storedAccount(): string | undefined {
   try { return JSON.parse(localStorage.getItem('crewcheck_auth_user') || 'null')?.id ?? undefined; } catch { return undefined; }
 }
 
-function persistLocation(lat?: number, lng?: number, accuracy?: number) {
+function persistLocation(lat?: number, lng?: number, accuracy?: number, capturedAt = Date.now()) {
   try {
     localStorage.setItem('crewcheck_location_permission', 'granted');
     if (Number.isFinite(lat) && Number.isFinite(lng)) localStorage.setItem('crewcheck_last_geo', `${lat},${lng}`);
@@ -64,7 +64,7 @@ async function requestLocation(): Promise<boolean> {
     const account = storedAccount();
     const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
     if (account !== storedAccount()) return true;
-    persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0));
+    persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0), Number(position.timestamp) || Date.now());
     return true;
   } catch {
     try { localStorage.setItem('crewcheck_location_permission', 'denied'); } catch {}

@@ -16,7 +16,7 @@ const storage = { get: (key, fallback = '') => values.get(key) ?? fallback, set:
 const user = () => JSON.parse(values.get('crewcheck_auth_user') || 'null');
 let generation = 0;
 const signIn = id => { generation++; values.set('crewcheck_auth_user', JSON.stringify({ id })); };
-const captureAuthSession = () => { const mine = generation; return { isCurrent: () => mine === generation }; };
+const captureAuthSession = () => { const mine = generation; return { owner: String(user()?.id || user()?.email || '').toLowerCase(), isCurrent: () => mine === generation }; };
 
 let answer;
 const home = functions('client/src/pages/Home.tsx', ['coordinatePair', 'loadNearbyAddress', 'reverseGeocodePosition'], {
@@ -42,14 +42,24 @@ position(undefined); assert.equal(loadFreshNearbyCurrentGeo(storage, { now }), n
 signIn('A'); saveNearbyPlacesOrigin(storage, 'layover', 'Fictional hotel', now); assert.equal(loadNearbyPlacesOrigin(storage, { now }).location, 'Fictional hotel');
 signIn('B'); assert.deepEqual([loadNearbyPlacesOrigin(storage, { now }).mode, values.get('crewcheck:places-location')], ['current', '']);
 
+// Two accounts stored without an id are not the same person, and nobody signed in is not an owner.
+values.set('crewcheck_auth_user', JSON.stringify({ id: null, email: 'a@fixture.invalid' })); saveNearbyPlacesOrigin(storage, 'layover', 'Fictional hotel', now);
+const byEmail = home.reverseGeocodePosition(1, 2); answer(); await byEmail; assert.equal(home.loadNearbyAddress().shortAddress, 'Fictional A');
+values.set('crewcheck_auth_user', JSON.stringify({ id: null, email: 'b@fixture.invalid' }));
+assert.equal(loadNearbyPlacesOrigin(storage, { now }).location, ''); assert.equal(home.loadNearbyAddress(), null);
+values.delete('crewcheck_auth_user'); values.set('crewcheck_last_address', JSON.stringify({ shortAddress: 'Old', coordinates: {} })); assert.equal(home.loadNearbyAddress(), null);
+
 // A position asked by one account and answered after another signed in is not saved.
 let located; const writes = [];
 const runtime = functions('client/src/lib/crewcheckPremiumRuntime.ts', ['storedAccount', 'persistLocation', 'requestLocation'], {
   localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => { writes.push(key); values.set(key, String(value)); } },
   bridge: () => null, window: { dispatchEvent() {} }, CustomEvent: class {}, navigator: { geolocation: { getCurrentPosition: resolve => { located = resolve; } } },
 });
-const fix = { coords: { latitude: 3, longitude: 4, accuracy: 10 } };
+const observed = Date.now() - 50_000, fix = { timestamp: observed, coords: { latitude: 3, longitude: 4, accuracy: 10 } };
 signIn('A'); let pending = runtime.requestLocation(); signIn('B'); located(fix); assert.equal(await pending, true); assert.ok(!writes.includes('crewcheck_last_geo'));
 pending = runtime.requestLocation(); located(fix); assert.equal(await pending, true); assert.equal(values.get('crewcheck_last_geo'), '3,4');
-if (writes.includes('crewcheck_last_geo_meta')) assert.equal(JSON.parse(values.get('crewcheck_last_geo_meta')).accountId, 'B');
+if (writes.includes('crewcheck_last_geo_meta')) {
+  const meta = JSON.parse(values.get('crewcheck_last_geo_meta'));
+  assert.equal(meta.accountId, 'B'); assert.equal(Date.parse(meta.capturedAt), observed, 'an older fix is not presented as new');
+}
 console.log('PASS: last address, position and hotel stay with the account that saved them');

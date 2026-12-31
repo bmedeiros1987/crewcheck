@@ -50,6 +50,12 @@ signIn('token-B', 'A', 'b@fixture.invalid'); write('plan', 'S750');
 plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage);
 assert.equal(read('plan'), 'S750'); signIn('token-A', 'A:1', 'a@fixture.invalid'); assert.equal(read('plan'), 'none');
 
+// The location records name their owner too: they go with the deleted account and only with it.
+const place = owner => { localStorage.setItem('crewcheck_last_address', JSON.stringify({ accountId: owner })); localStorage.setItem('crewcheck_last_geo', '1,2'); localStorage.setItem('crewcheck_last_geo_meta', JSON.stringify({ accountId: owner })); };
+const places = () => ['crewcheck_last_address', 'crewcheck_last_geo', 'crewcheck_last_geo_meta'].filter(key => localStorage.getItem(key) !== null).length;
+place('B'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 3);
+place('a:1'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 0);
+
 // Every reader and writer in the app goes through the account storage.
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))
   assert.doesNotMatch(fs.readFileSync('client/src/' + file, 'utf8'), /(?:localStorage|storage)\.\w+\(\s*['"`]crewcheck:amil/, file);

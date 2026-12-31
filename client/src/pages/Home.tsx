@@ -412,7 +412,7 @@ function loadNearbyAddress(origin = ''): NearbyAddress | null {
     const saved = JSON.parse(storage.get(LAST_ADDRESS_STORAGE_KEY, 'null')) as NearbyAddress | null;
     if (!saved?.shortAddress || !saved.coordinates) return null;
     // An address belongs to the account that looked it up; one without an owner says nothing about whose it is.
-    if ((saved.accountId ?? null) !== (getStoredUser()?.id ?? null)) { storage.set(LAST_ADDRESS_STORAGE_KEY, ''); return null; }
+    if (!saved.accountId || saved.accountId !== captureAuthSession().owner) { storage.set(LAST_ADDRESS_STORAGE_KEY, ''); return null; }
     const pair = coordinatePair(origin);
     if (!pair) return saved;
     const samePoint = Math.abs(pair.lat - Number(saved.coordinates.latitude)) < 0.001 && Math.abs(pair.lng - Number(saved.coordinates.longitude)) < 0.001;
@@ -435,7 +435,7 @@ async function reverseGeocodePosition(lat: number, lng: number): Promise<NearbyA
       state: String(payload.state || ''),
       coordinates: { latitude: lat, longitude: lng },
       updatedAt: new Date().toISOString(),
-      accountId: getStoredUser()?.id ?? null,
+      accountId: session.owner,
     };
     // The account changed while the answer was on its way: it is neither saved nor shown.
     if (!session.isCurrent()) return null;

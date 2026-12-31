@@ -135,7 +135,7 @@ update('client/src/lib/crewcheckPremiumRuntime.ts', (source) => {
   const newPersist = [
     '    if (Number.isFinite(lat) && Number.isFinite(lng)) {',
     "      localStorage.setItem('crewcheck_last_geo', `${lat},${lng}`);",
-    "      localStorage.setItem('crewcheck_last_geo_meta', JSON.stringify({ lat, lng, accuracy, capturedAt: new Date().toISOString(), accountId: storedAccount(), source: 'runtime' }));",
+    "      localStorage.setItem('crewcheck_last_geo_meta', JSON.stringify({ lat, lng, accuracy, capturedAt: new Date(capturedAt).toISOString(), accountId: storedAccount(), source: 'runtime' }));",
     '    }',
   ].join('\n');
   next = replaceRequired(next, oldPersist, newPersist, 'metadados da posição no runtime');

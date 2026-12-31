@@ -55,6 +55,12 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck_profile_rank:', 'email', 'end'],
   ['crewcheck_partner_welcome_seen:cirium-v1:', 'email', 'end'],
 ];
+/** One record per device whose value names the account that saved it: [record with the owner, keys it goes with]. */
+const OWNED_VALUES = [
+  ['crewcheck_last_address'],
+  ['crewcheck_last_geo_meta', 'crewcheck_last_geo'],
+  ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode'],
+];
 /** Erased by their own helpers, which also handle writes still in progress. */
 const OWN_HELPERS = [FORECAST_DRAFT_PREFIX, FINANCIAL_CACHE_PREFIX];
 /** Settings of the device, with nothing about a person. */
@@ -111,6 +117,12 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
   let cleared = true, unidentified = false;
   try {
     const forms = ownerForms(owner, typeof email === 'string' ? email : '');
+    for (const [record, ...paired] of OWNED_VALUES) {
+      let saved = '';
+      try { saved = String(JSON.parse(storage.getItem(record) || 'null')?.accountId ?? '').trim().toLowerCase(); } catch {}
+      if (!saved || saved !== owner.trim().toLowerCase()) continue;
+      for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
+    }
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key) keys.push(key); }
     for (const key of keys) {
