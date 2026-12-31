@@ -1970,8 +1970,15 @@ public class MainActivity extends Activity {
             pendingSharedPdfName = null;
             Toast.makeText(this, "Dados recebidos pelo CrewCheck. Importando escala...", Toast.LENGTH_LONG).show();
         } catch (OutOfMemoryError tooLarge) {
+            dropPendingSharedPdf();
             Toast.makeText(this, "PDF grande demais para a memória deste aparelho. Importe um arquivo menor.", Toast.LENGTH_LONG).show();
         } catch (Exception ignored) {}
+    }
+
+    /** Only when it cannot be delivered at all: otherwise every page load would try the same file again. */
+    private void dropPendingSharedPdf() {
+        pendingSharedPdfBase64 = null;
+        pendingSharedPdfName = null;
     }
 
     private void injectIFlightAutomation(WebView view) {
