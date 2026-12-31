@@ -372,7 +372,9 @@ await check('two /start at the same time: the one sent later always wins', async
     assert.deepEqual(await destinations(app, OLD), all(null)); assert.deepEqual(await destinations(app, NEW), all(CHAT));
   }
 });
-await check('four /start at the same time leave the chat with the last one, never with nobody', async () => {
+for (const level of ['REPEATABLE READ', 'READ COMMITTED']) await check(`four /start at the same time leave the chat with the last one, never with nobody (server default ${level})`, async () => {
+  const held = await Promise.all([1, 2, 3, 4].map(() => db.getConnection()));
+  for (const connection of held) { await connection.query(`SET SESSION TRANSACTION ISOLATION LEVEL ${level}`); connection.release(); }
   for (let round = 0; round < 30; round++) {
     await db.query('DELETE FROM crewcheck_telegram_state'); const app = server(), people = [1, 2, 3, 4].map(n => `p${n}@example.invalid`);
     const messages = await Promise.all(people.map((email, n) => started(email, `cc_p${n}`, CHAT, 1000 + n, n + 1)));

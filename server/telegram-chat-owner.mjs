@@ -58,6 +58,8 @@ export async function inTransaction(pool, run, retries = 3, before = null) {
   const connection = await pool.getConnection();
   try {
     const found = await before?.(connection);
+    // Applies to this transaction only. A weaker level would let two first links of a chat miss each other.
+    await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     await connection.beginTransaction();
     const result = await run(connection, found);
     await connection.commit();
@@ -97,8 +99,8 @@ export async function moveTelegramChat(pool, link) {
     OR LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.email')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.account'))))=?)`, [chat, owner]))[0].map(linkRow);
   const emailKeys = (rows) => [...new Set([mine, ...rows.map((row) => row.key).filter((key) => key.startsWith('link-email:'))])].sort();
   return inTransaction(pool, async (connection, locked) => {
-    // Everyone locks `link-email` before `link-chat`, and only the rows in use: another order, or a lock on
-    // all links, would cancel transactions of other accounts. The rows are found first, without a lock,
+    // Notices lock `link-email` before `link-chat`, so the same order here, and only the rows in use: another
+    // order, or a lock on all links, would cancel transactions of other accounts. The rows are found first, without a lock,
     // and read again after it, because a link may have been saved in between.
     for (const key of [...locked, `link-chat:${chat}`]) await connection.query('SELECT state_key FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE', [key]);
     const rows = await related(connection);
