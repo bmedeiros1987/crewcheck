@@ -147,6 +147,12 @@ accounts.set('token-R', { id: 'R:2', email: 'r@fixture.invalid' }); await app.ge
 localStorage.setItem(`crewcheck_positioning_flight:["${label}","leg"]`, '1'); localStorage.setItem('crewcheck:manual-places:v2:' + encodeURIComponent(label), '[]'); app.eraseDeletedAccountRecords('R:1', 'r@fixture.invalid', localStorage);
 assert.equal([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter(key => /session/.test(key) || /positioning/.test(key)).length, 0, 'the link and what was never proven leave with the account');
 
+// A device without room: nothing saved before the proof is lost, and it joins the account at a later proof.
+accounts.set('token-F', { id: 'an-id-longer-than-any-label-of-a-session', email: 'f@fixture.invalid' }); storeToken('token-F'); storeUser('an-id-longer-than-any-label-of-a-session', 'f@fixture.invalid'); online = false; app = await restart(); const full = app.recordOwner(); place(full);
+const write_ = localStorage.setItem.bind(localStorage); localStorage.setItem = (key, value) => { if (key.startsWith('crewcheck_auth')) return write_(key, value); throw new Error('QuotaExceededError'); };
+online = true; await app.getMe(); assert.equal(app.recordOwner(), 'an-id-longer-than-any-label-of-a-session'); assert.equal(ownerOf('crewcheck_last_address'), full); assert.equal(app.ownsRecord(full), true, 'still read');
+localStorage.setItem = write_; await new Promise(resolve => setTimeout(resolve, 5)); await app.getMe(); assert.equal(app.recordOwner(), 'an-id-longer-than-any-label-of-a-session'); assert.equal(ownerOf('crewcheck_last_address'), 'an-id-longer-than-any-label-of-a-session', 'joined later');
+
 // Every reader and writer in the app goes through the account storage.
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))
   assert.doesNotMatch(fs.readFileSync('client/src/' + file, 'utf8'), /(?:localStorage|storage)\.\w+\(\s*['"`]crewcheck:amil/, file);

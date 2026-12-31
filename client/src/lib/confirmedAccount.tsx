@@ -28,7 +28,7 @@ export function confirmedAccountId(): string | null {
 const LINK = 'crewcheck_confirmed_session_v1', LINK_MS = 24 * 60 * 60_000;
 if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { unsaved = null; try { localStorage.removeItem(LINK); } catch {} });
 /** The link when the device has no room for it. */
-let unsaved: { session: string; accountId: string; provedAt: number } | null = null;
+let unsaved: { session: string; accountId: string; provedAt: number; pending: boolean } | null = null;
 const UNPROVEN = 'session:';
 /** One-way mark of a token: enough to tell sessions apart, useless to sign in. */
 function sessionLabel(token: string): string {
@@ -48,12 +48,13 @@ const PAIRED: Record<string, string[]> = {
 /** Typed lists are joined, not replaced: the account may already have its own. */
 const PLACES = 'crewcheck:manual-places:v2:';
 /** What this very token saved before being proven passes to its account. What other tokens left unproven can no longer be read: it is erased. */
-function adoptRecords(label: string, id: string): void {
+function adoptRecords(label: string, id: string): boolean {
+  let complete = true;
   // Some records keep their own key, a JSON text, inside the value: there the quotes are escaped.
   const forms = (text: string) => { const quoted = JSON.stringify(text); return [JSON.stringify(quoted).slice(1, -1), quoted]; };
   const from = forms(label), to = forms(id), rename = (text: string) => from.reduce((result, form, index) => result.replaceAll(form, to[index]), text);
   for (const key of [...Array(localStorage.length)].map((_, index) => localStorage.key(index) || '').filter(name => name.startsWith('crewcheck'))) {
-    // A full device keeps the label, which this session still reads.
+    // A full device keeps the label, which this session still reads, and it is tried again at the next proof.
     try {
       if ((key.includes('["' + UNPROVEN) || key.includes(encodeURIComponent(UNPROVEN))) && !key.includes(from[1]) && !key.endsWith(encodeURIComponent(label))) { localStorage.removeItem(key); continue; }
       const value = localStorage.getItem(key) || '', owner = value.startsWith(UNPROVEN) ? value : /"account(?:Id)?":"(session:[a-z0-9-]+)"/.exec(value)?.[1];
@@ -70,8 +71,9 @@ function adoptRecords(label: string, id: string): void {
       if (name === key && next === value) continue;
       localStorage.setItem(name, next);
       if (name !== key) localStorage.removeItem(key);
-    } catch {}
+    } catch { complete = false; }
   }
+  return complete;
 }
 
 /** Id proven for the token in use, now or in the last LINK_MS. Only for records of the device. */
@@ -82,9 +84,9 @@ function provenId(): string | null {
   try {
     const saved = unsaved ?? JSON.parse(localStorage.getItem(LINK) || 'null'), age = Date.now() - Number(saved?.provedAt);
     const linked = saved?.session === label && String(saved.accountId).toLowerCase() === stored.toLowerCase() && age >= 0 && age < LINK_MS;
-    if (now && !linked) adoptRecords(label, stored);
-    if (now && (!linked || age > 60_000)) {
-      const link = { session: label, accountId: stored, provedAt: captureConfirmedGetMe()?.verifiedAt ?? 0 };
+    const provedAt = now ? captureConfirmedGetMe()?.verifiedAt ?? 0 : 0;
+    if (now && (!linked || saved.provedAt !== provedAt)) {
+      const link = { session: label, accountId: stored, provedAt, pending: linked && !saved.pending ? false : !adoptRecords(label, stored) };
       try { localStorage.setItem(LINK, JSON.stringify(link)); unsaved = null; } catch { unsaved = link; }
     }
     if (!now && !linked) return null;
@@ -104,7 +106,7 @@ export function ownsRecord(owner: unknown): boolean {
 }
 
 /** The label of the token in use: what it saved before being proven. */
-function unprovenOwner(): string | null { const token = getToken(); return token ? sessionLabel(token) : null; }
+export function unprovenOwner(): string | null { const token = getToken(); return token ? sessionLabel(token) : null; }
 
 /** False while nobody proved whose session this is, the demonstration included: records of someone else are not shown, but not erased either. */
 export function ownerSettled(): boolean { return provenId() !== null; }

@@ -61,7 +61,7 @@ import { measureCanonicalDuty } from '@/lib/canonicalDutyMeasurement';
 import { financialIntervalEvidenceIssue, financialPublishedFlightIntervalIssue, aimsFlightSourceCoveragePending } from '@/lib/financialIntervalEvidence';
 import { NotificationReadiness } from '@/components/notifications/NotificationReadiness';
 import { isFinancialSetting, readFinancialSetting, writeFinancialSetting } from '@/lib/financialSettingStore';
-import { AccountBoundary, canBeConfirmed, confirmedAccountId, ownerSettled, ownsRecord, recordOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
+import { AccountBoundary, canBeConfirmed, confirmedAccountId, ownerSettled, ownsRecord, recordOwner, unprovenOwner, useAccountSession, whenAccountConfirmed } from '@/lib/confirmedAccount';
 import { bindNearbyPlacesOwner } from '@/lib/nearbyPlacesOrigin';
 import { readHealthPlanSetting, rememberHealthPlanRegion, writeHealthPlanSetting } from '@/lib/healthPlanPreference';
 import { useReducer, type ReactNode } from 'react';
@@ -666,11 +666,20 @@ function parseManualPlaces(value: string | null): NearbyPlace[] {
 }
 // Until the server says whose session it is, the list is of that very token; then it joins the account's own (confirmedAccount).
 function loadManualPlaces(): NearbyPlace[] {
-  return parseManualPlaces(storage.get(manualPlacesKey(), '[]'));
+  const own = manualPlacesKey(), waiting = waitingPlacesKey(own); // in this order: finding the owner joins the lists
+  return [...(waiting ? parseManualPlaces(storage.get(waiting, '[]')) : []), ...parseManualPlaces(storage.get(own, '[]'))];
+}
+/** What a full device could not join yet. */
+function waitingPlacesKey(own: string): string {
+  const label = unprovenOwner(), key = label ? manualPlacesKey(label) : '';
+  return key === own ? '' : key;
 }
 
 function saveManualPlaces(places: NearbyPlace[]): boolean {
-  return storage.set(manualPlacesKey(), JSON.stringify(places.slice(0, 120)));
+  const own = manualPlacesKey(), waiting = waitingPlacesKey(own);
+  if (!storage.set(own, JSON.stringify(places.slice(0, 120)))) return false;
+  if (waiting) try { localStorage.removeItem(waiting); } catch {}
+  return true;
 }
 
 function todayRosterKey(now = new Date()) {
