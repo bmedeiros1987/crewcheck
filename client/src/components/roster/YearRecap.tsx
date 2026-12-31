@@ -13,10 +13,10 @@ import { listOwnedPlannedRosters } from '@/lib/plannedRosterStore';
 import { listArchivedRosters } from '@/lib/rosterArchive';
 import { loadStayEditor } from '@/lib/stayEditorStore';
 import { buildYearRecap, countLabel, hoursLabel, monthName, periodLabel, recapChanges, recapDays, recapOpening, recapPeriods, recapTitle, type MonthChange, type MoneyDelta, type Ranking, type RecapPoint, type RosterChanges, type SavedStay, type YearRecap as Recap } from '@/lib/yearRecap';
-import { captureAuthSession, getStoredUser } from '@/lib/authClient';
-import { buildRecapShareModel, recapGroundTime } from '@/lib/recapExportMetrics';
-import { requestBlobDownload } from '@/lib/blobDownload';
-import { downloadYearRecap, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
+import { captureAuthSession } from '@/lib/authClient';
+import { admitRecapDelivery, captureRecapSource, isRecapSourceCurrent, RECAP_REMOTE_DELIVERY_AVAILABLE, RECAP_REMOTE_UNAVAILABLE, type RecapSource } from '@/lib/recapDeliveryGuard';
+import { recapGroundTime } from '@/lib/recapExportMetrics';
+import { downloadYearRecap, downloadYearRecapStory, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
 import { RecapMagnitudeCard } from './RecapMagnitudeCard';
 import './year-recap.css';
 
@@ -106,7 +106,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   const [busy, setBusy] = useState('');
   const [account, setAccount] = useState(0);
   const track = useRef<HTMLDivElement>(null);
-  const loaded = useRef<{ roster: CrewRoster; session: ReturnType<typeof captureAuthSession> } | null>(null);
+  const loaded = useRef<{ roster: CrewRoster; session: ReturnType<typeof captureAuthSession>; source: RecapSource | null } | null>(null);
   const selectedExport = useRef('');
   const [now] = useState(brasiliaNow);
 
@@ -121,6 +121,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
     let alive = true;
     loaded.current = null;
     const session = captureAuthSession();
+    const source = captureRecapSource(financialRosterCrewIdentity(roster), financialRosterCrewIdentity);
     const current = () => alive && session.isCurrent();
     void (async () => {
       const [history, archived] = await Promise.all([
@@ -132,7 +133,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
       const crew = financialRosterCrewIdentity(roster);
       const months = archivedRosterByMonth(archived.filter((item) => !!crew && !!item.roster && financialRosterCrewIdentity(item.roster) === crew));
       setBase(roster.days?.length ? roster.base : months[months.length - 1]?.chosen.roster.base || '');
-      loaded.current = { roster, session };
+      loaded.current = { roster, session, source };
       setDays(recapDays(history.days || [], months));
       // Slower reads complete the cards afterwards and never hold the screen.
       void savedStays().then((value) => { if (current()) setStays(value); }, () => undefined);
@@ -185,31 +186,21 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
     setBusy(name);
     try { await action(); } catch (error) { toast.error(error instanceof Error ? error.message : 'Não consegui enviar agora.'); } finally { setBusy(''); }
   };
-  const telegram = () => run('telegram', async () => {
-    if (await sendYearRecapToTelegram(recap)) toast.success('Retrospectiva enviada no seu Telegram.');
-    else toast.message('Conecte seu Telegram para receber.', { action: { label: 'Conectar', onClick: () => { window.location.href = '/telegram'; } } });
-  });
-  const email = () => run('email', async () => { toast.success(`Retrospectiva enviada para ${await sendYearRecapByEmail(recap)}.`); });
-  // Local exports are admitted only for the same account generation and a
-  // matching crew ID. A name, an absent ID, or a previous session is not proof.
+  // Bind all four actions to the same loaded snapshot, account generation and
+  // canonical getMe proof. Remote recipient validation is not available yet.
   const evidence = loaded.current;
-  const exportCurrent = () => {
-    const user = getStoredUser();
-    return !!evidence && loaded.current === evidence && evidence.roster === roster && evidence.session.isCurrent()
-      && !!evidence.session.token && !!evidence.session.owner && !!user?.crewId
-      && !['visitor', 'guest'].includes(user.role || '') && !!roster.crewId
-      && financialRosterCrewIdentity({ crewId: user.crewId, crewName: '' } as CrewRoster) === financialRosterCrewIdentity(roster)
-      && financialRosterCrewIdentity(roster).startsWith('ID:') && selectedExport.current === recap.period;
-  };
-  const exportReady = exportCurrent();
-  const pdf = () => run('pdf', () => downloadYearRecap(recap, ground, exportCurrent));
-  const story = () => run('story', async () => {
-    if (!exportCurrent()) return;
-    const model = buildRecapShareModel(recap, ground);
-    const { recapStoryPng } = await import('@/lib/recapStoryImage');
-    const png = await recapStoryPng(model);
-    if (exportCurrent()) await requestBlobDownload(png, `CrewCheck_Retrospectiva_${recap.period}_Stories.png`, { localOnly: true, isCurrent: exportCurrent });
-  });
+  const snapshotCurrent = () => !!evidence && loaded.current === evidence && evidence.roster === roster
+    && evidence.session.isCurrent() && selectedExport.current === recap.period;
+  const exportReady = snapshotCurrent() && isRecapSourceCurrent(evidence?.source || null);
+  const exportAction = (name: string, deliver: (ticket: Awaited<ReturnType<typeof admitRecapDelivery>>) => Promise<unknown>) =>
+    run(name, async () => {
+      const ticket = await admitRecapDelivery(evidence?.source || null, recap, snapshotCurrent);
+      await deliver(ticket);
+    });
+  const telegram = () => exportAction('telegram', ticket => sendYearRecapToTelegram(recap, ticket));
+  const email = () => exportAction('email', ticket => sendYearRecapByEmail(recap, ticket));
+  const pdf = () => exportAction('pdf', ticket => downloadYearRecap(recap, ground, ticket));
+  const story = () => exportAction('story', ticket => downloadYearRecapStory(recap, ground, ticket));
 
   return <section className="cc-recap" aria-label={`Retrospectiva de ${recap.title}`}>
     <div className="cc-recap-period">
@@ -225,11 +216,12 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
       <button type="button" aria-label="Próximo" disabled={card === cards.length - 1} onClick={() => go(card + 1)}><ChevronRight aria-hidden="true"/></button>
     </nav>
     <div className="cc-recap-send">
-      <button type="button" disabled={Boolean(busy)} onClick={telegram}><Send aria-hidden="true"/>{busy === 'telegram' ? 'Enviando…' : 'Telegram'}</button>
-      <button type="button" disabled={Boolean(busy)} onClick={email}><Mail aria-hidden="true"/>{busy === 'email' ? 'Enviando…' : 'E-mail'}</button>
+      <button type="button" disabled={Boolean(busy) || !exportReady || !RECAP_REMOTE_DELIVERY_AVAILABLE} onClick={telegram}><Send aria-hidden="true"/>{busy === 'telegram' ? 'Enviando…' : 'Telegram'}</button>
+      <button type="button" disabled={Boolean(busy) || !exportReady || !RECAP_REMOTE_DELIVERY_AVAILABLE} onClick={email}><Mail aria-hidden="true"/>{busy === 'email' ? 'Enviando…' : 'E-mail'}</button>
       <button type="button" disabled={Boolean(busy) || !exportReady} onClick={pdf}><FileDown aria-hidden="true"/>PDF</button>
     </div>
     <div className="cc-recap-social">
+      {!RECAP_REMOTE_DELIVERY_AVAILABLE && <p className="cc-recap-note" role="status">{RECAP_REMOTE_UNAVAILABLE}</p>}
       <button type="button" disabled={Boolean(busy) || !exportReady} onClick={story}><ImageDown aria-hidden="true"/>{busy === 'story' ? 'Montando arte…' : 'Baixar arte Stories'}</button>
       <p className="cc-recap-note">PNG 1080 × 1920, sem nome, trajetos ou detalhes pessoais. Revise antes de compartilhar. Passageiros: indisponível sem configuração e ocupação verificáveis.</p>
       {!exportReady && <p className="cc-recap-note" role="status">Para baixar, confirme que a matrícula da escala corresponde à conta atual.</p>}

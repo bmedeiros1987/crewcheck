@@ -1,17 +1,18 @@
-/** Sends the recap of a year or a month to the crew member: their own Telegram, their own e-mail, or a PDF. */
-import { authFetch, getStoredUser } from './authClient';
+/** Local export only: the remote recipients remain fail-closed. */
+import { assertRecapDelivery, recapDeliveryStep, requireRecapRecipient, type RecapDelivery } from './recapDeliveryGuard';
 import { requestBlobDownload } from './blobDownload';
 import { CREWCHECK_BRAND, addCrewCheckPdfLogo, crewCheckLogoDataUrl } from './brand';
-import { countLabel, hoursLabel, recapTitle, sharedRankings, yearRecapText, type YearRecap } from './yearRecap';
+import { countLabel, hoursLabel, recapTitle, sharedRankings, type YearRecap } from './yearRecap';
 import { buildRecapShareModel, type RecapGround } from './recapExportMetrics';
 
 const fileName = (recap: YearRecap) => `CrewCheck_Retrospectiva_${recap.period}.pdf`;
 /** The standard PDF fonts have no arrows. */
 const plain = (value: string) => value.replace(/\s*[⇄→]\s*/g, ' - ');
 
-export async function yearRecapPdf(recap: YearRecap, ground?: RecapGround): Promise<Blob> {
+async function yearRecapPdf(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery): Promise<Blob> {
+  assertRecapDelivery(ticket, recap);
   const model = buildRecapShareModel(recap, ground);
-  const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([import('jspdf'), import('jspdf-autotable'), crewCheckLogoDataUrl()]);
+  const [{ jsPDF }, { default: autoTable }, logo] = await recapDeliveryStep(ticket, recap, () => Promise.all([import('jspdf'), import('jspdf-autotable'), crewCheckLogoDataUrl()]));
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const width = doc.internal.pageSize.getWidth();
   doc.setFillColor(2, 8, 23); doc.rect(0, 0, width, 40, 'F');
@@ -44,44 +45,31 @@ export async function yearRecapPdf(recap: YearRecap, ground?: RecapGround): Prom
     table(ranking.title, ranking.items.slice(0, 10).map((item, index) => [`${index + 1}.`, plain(item.detail ? `${item.label} (${item.detail})` : item.label), countLabel(item.count, ranking.unit)]));
   }
   if (recap.records.length) table('Recordes', recap.records.map((record) => ['', `${record.title}: ${record.value}`, plain(record.detail)]));
+  assertRecapDelivery(ticket, recap);
   return doc.output('blob');
 }
 
-export async function downloadYearRecap(recap: YearRecap, ground: RecapGround, isCurrent: () => boolean): Promise<void> {
-  if (!isCurrent()) return;
-  const blob = await yearRecapPdf(recap, ground);
-  if (isCurrent()) await requestBlobDownload(blob, fileName(recap), { localOnly: true, isCurrent });
+export async function downloadYearRecap(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery): Promise<void> {
+  const blob = await recapDeliveryStep(ticket, recap, () => yearRecapPdf(recap, ground, ticket));
+  assertRecapDelivery(ticket, recap);
+  await recapDeliveryStep(ticket, recap, () => requestBlobDownload(blob, fileName(recap), { localOnly: true, isCurrent: ticket.isCurrent }));
 }
 
-/** False when the account has no Telegram connected yet: nothing was sent. */
-export async function sendYearRecapToTelegram(recap: YearRecap): Promise<boolean> {
-  // An account without Telegram answers 200 with ok:false, which authFetch reports as an error.
-  const status = await authFetch<{ linked?: boolean }>('/api/telegram/link/status').catch((error) => {
-    if (error?.status === 200 && error?.payload?.linked === false) return error.payload as { linked?: boolean };
-    throw error;
-  });
-  if (!status?.linked) return false;
-  await authFetch('/api/telegram/send', { method: 'POST', body: JSON.stringify({ text: yearRecapText(recap) }) });
-  return true;
+export async function downloadYearRecapStory(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery): Promise<void> {
+  assertRecapDelivery(ticket, recap);
+  const model = buildRecapShareModel(recap, ground);
+  const { recapStoryPng } = await recapDeliveryStep(ticket, recap, () => import('./recapStoryImage'));
+  const png = await recapDeliveryStep(ticket, recap, () => recapStoryPng(model, () => assertRecapDelivery(ticket, recap)));
+  assertRecapDelivery(ticket, recap);
+  await recapDeliveryStep(ticket, recap, () => requestBlobDownload(png, `CrewCheck_Retrospectiva_${recap.period}_Stories.png`, { localOnly: true, isCurrent: ticket.isCurrent }));
 }
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
-/** Always to the address of the signed-in account; returns it so the screen can say where it went. */
-export async function sendYearRecapByEmail(recap: YearRecap): Promise<string> {
-  const to = String(getStoredUser()?.email || '').trim();
-  if (!to) throw new Error('Sua conta não tem e-mail cadastrado.');
-  const message = yearRecapText(recap);
-  const bytes = new Uint8Array(await (await yearRecapPdf(recap)).arrayBuffer());
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-  await authFetch('/api/email/share', {
-    method: 'POST',
-    body: JSON.stringify({
-      to, subject: `${recapTitle(recap)} no CrewCheck`, message,
-      html: `<!doctype html><html lang="pt-BR"><body style="margin:0;padding:24px 12px;background:#F4F3FB;color:#071D33;font-family:Inter,Arial,sans-serif"><div style="max-width:560px;margin:0 auto;padding:24px;background:#FFFFFF;border-top:5px solid #EC2C86;border-radius:16px;font-size:15px;line-height:1.6;white-space:pre-line">${escapeHtml(message)}</div></body></html>`,
-      attachment: { fileName: fileName(recap), mimeType: 'application/pdf', contentBase64: btoa(binary) },
-    }),
-  });
-  return to;
+/** Must stay unavailable until a dedicated server endpoint atomically validates
+ * the same authenticated generation, owner and expected recipient. #1546.
+ * No legacy GET, PDF/arrayBuffer preparation, or POST is permitted here. */
+export async function sendYearRecapToTelegram(recap: YearRecap, ticket: RecapDelivery): Promise<never> {
+  return requireRecapRecipient(ticket, recap);
+}
+export async function sendYearRecapByEmail(recap: YearRecap, ticket: RecapDelivery): Promise<never> {
+  return requireRecapRecipient(ticket, recap);
 }

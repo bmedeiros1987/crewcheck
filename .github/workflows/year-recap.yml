@@ -9,6 +9,8 @@ on:
       - 'client/src/lib/recapMilestones.ts'
       - 'client/src/lib/recapExportMetrics.ts'
       - 'client/src/lib/recapStoryImage.ts'
+      - 'client/src/lib/recapDeliveryGuard.ts'
+      - 'scripts/regression-recap-delivery-guard.mjs'
       - 'scripts/regression-recap-export-metrics.mjs'
       - 'client/src/lib/yearRecapDelivery.ts'
       - 'client/src/lib/absenceImpact.ts'
@@ -43,6 +45,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node scripts/regression-year-recap.mjs
       - run: node scripts/regression-recap-export-metrics.mjs
+      - run: node scripts/regression-recap-delivery-guard.mjs
       - run: node scripts/v139/apply.mjs
       - run: npx tsc --noEmit
       - run: npx vite build

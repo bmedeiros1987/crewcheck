@@ -28,6 +28,12 @@ try {
   assert.match(JSON.stringify(model),/45|0h45/);
   assert.match(JSON.stringify(model),/filmes de 2 horas/);
   assert.doesNotMatch(JSON.stringify(model),/SYNTHETIC|99999999|QA0001|BSB|GRU|10\/10\/2032/);
+  const invalidDistance=buildYearRecap([{...day,legs:[...day.legs,leg('QA0003','BSB','BAD','15:00','16:00')]}],{period:'2032',now,base:'BSB',pointOf:code=>({code,lat:code==='BAD'?NaN:code==='BSB'?-15:-23,lon:code==='BSB'?-47:-46})});
+  assert.equal(invalidDistance.coverage.distanceSectors,2);
+  assert.equal(invalidDistance.totals.km, recap.totals.km);
+  assert.ok(Number.isFinite(invalidDistance.totals.km));
+  assert.match(buildRecapShareModel(invalidDistance,ground).coverage,/cobertura parcial/);
+  assert.doesNotMatch(buildRecapShareModel({...recap,complete:true},ground).coverage,/encerrado/);
   const row={sector:'s1',capacity:200,occupancy:.8,configurationSource:'synthetic config',occupancySource:'synthetic rate'};
   assert.equal(estimateRecapPassengers(['s1'],[row]),160);
   for (const [ids,evidence] of [[[],[]],[['s1','s2'],[row]],[['s1','s1'],[row,row]],[['s1'],[{...row,occupancy:1.5}]],[['s1'],[{...row,configurationSource:''}]]]) assert.equal(estimateRecapPassengers(ids,evidence),null);

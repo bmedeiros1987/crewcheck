@@ -17,9 +17,13 @@ function loadLogo(dataUrl: string): Promise<HTMLImageElement | null> {
 
 /** Build pixels locally from the whitelisted aggregate snapshot: no HTML capture,
  * metadata, account identifiers, external URLs, routes, or underlying roster. */
-export async function recapStoryPng(model: RecapShareModel): Promise<Blob> {
+export async function recapStoryPng(model: RecapShareModel, assertCurrent: () => void): Promise<Blob> {
   // Approved static brand asset only; a wordmark is the offline fallback.
-  const logo = await loadLogo(await crewCheckLogoDataUrl().catch(() => ''));
+  assertCurrent();
+  const logoData = await crewCheckLogoDataUrl().catch(() => '');
+  assertCurrent();
+  const logo = await loadLogo(logoData);
+  assertCurrent();
   const canvas = document.createElement('canvas');
   canvas.width = STORY_WIDTH; canvas.height = STORY_HEIGHT;
   const ctx = canvas.getContext('2d');
@@ -69,6 +73,9 @@ export async function recapStoryPng(model: RecapShareModel): Promise<Blob> {
   text('Escalas disponíveis; não comprovação de voos realizados.', 64, 1758, 25, '#acbfd9', 952, 500);
   text('Equivalências ilustrativas. Mês registrado não prova todos os dias.', 64, 1796, 23, '#acbfd9', 952, 500);
   text('CREWCHECK  •  MINHA RETROSPECTIVA', 64, 1854, 23, '#9cecff', 952, 800);
+  assertCurrent();
   return new Promise((resolve, reject) =>
-    canvas.toBlob(blob => blob?.size ? resolve(blob) : reject(new Error('Não consegui gerar o PNG.')), 'image/png'));
+    canvas.toBlob(blob => {
+      try { assertCurrent(); if (!blob?.size) throw new Error('Não consegui gerar o PNG.'); resolve(blob); } catch (error) { reject(error); }
+    }, 'image/png'));
 }

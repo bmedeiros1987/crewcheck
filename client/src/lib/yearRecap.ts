@@ -128,9 +128,10 @@ function rank(entries: Iterable<{ label: string; detail?: string; weight?: numbe
 }
 
 function distanceKm(a: RecapPoint, b: RecapPoint): number {
+  if (![a.lat, a.lon, b.lat, b.lon].every(Number.isFinite) || Math.abs(a.lat) > 90 || Math.abs(b.lat) > 90 || Math.abs(a.lon) > 180 || Math.abs(b.lon) > 180) return NaN;
   const rad = (value: number) => value * Math.PI / 180;
   const s = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.sqrt(s));
+  return 2 * 6371 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, s))));
 }
 
 /** Consecutive days are one occurrence. The crew member's own answer about a day wins over the roster code. */
@@ -245,7 +246,8 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
     const a = point(sector.from), b = point(sector.to);
     if (!a || !b) return sum;
     const distance = distanceKm(a, b);
-    if (Number.isFinite(distance)) distanceSectors++;
+    if (!Number.isFinite(distance) || distance < 0) return sum;
+    distanceSectors++;
     return sum + distance;
   }, 0);
   const longest = flown.reduce<Sector | null>((best, sector) => (!best || sector.hours > best.hours ? sector : best), null);

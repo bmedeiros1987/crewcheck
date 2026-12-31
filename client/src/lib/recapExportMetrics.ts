@@ -102,7 +102,7 @@ export function buildRecapShareModel(recap: YearRecap, ground: RecapGround = EMP
       { label: 'Cidades visitadas', value: number(totals.cities), note: 'Segundo a escala' },
     ],
     facts,
-    coverage: `${covered}/${expected} ${expected === 1 ? 'mês' : 'meses'} com registros${partial ? ' · cobertura parcial' : ' · período encerrado'}`,
+    coverage: `${covered}/${expected} ${expected === 1 ? 'mês' : 'meses'} com registros${partial ? ' · cobertura parcial' : ' · registros disponíveis'}`,
     footnote: 'Escalas disponíveis, não comprovação de voos realizados. Equivalências ilustrativas; mês com registro não comprova todos os dias.',
   };
 }

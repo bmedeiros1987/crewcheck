@@ -55,17 +55,19 @@ try {
   browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, locale: 'pt-BR', serviceWorkers: 'block', reducedMotion: 'reduce', deviceScaleFactor: 2 });
   const posts = [];
-  let linked = false;
+  const requests = [];
+  const syntheticUser = { id:'SYNTHETIC-A', name:'SYNTHETIC OWNER', crewId:'99999999', email:'owner@example.invalid', emailVerified:true, role:'user' };
   await context.route('**/*', (route) => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith('/api/')) return route.continue();
+    requests.push({path:url.pathname, method:request.method()});
+    if (url.pathname === '/api/auth/me') return route.fulfill({json:{ok:true,authenticated:true,user:syntheticUser,stayAlarmLease:{serverNow:0,sessionExpiresAt:600000}}});
     if (request.method() !== 'GET') posts.push({ path: url.pathname, body: request.postDataJSON?.() });
     if (url.pathname === '/api/rosters') return route.fulfill({ json: { ok: true, rosters: [summary] } });
     if (url.pathname === '/api/rosters/active') return route.fulfill({ json: { ok: true, roster: summary, data: { roster: active, compliance: { score: 100, alerts: [] }, gym: [] } } });
     if (url.pathname === '/api/rosters/synthetic-active') return route.fulfill({ json: { ok: true, data: { roster: active, compliance: { score: 100, alerts: [] }, gym: [] } } });
-    if (url.pathname === '/api/telegram/link/status') return route.fulfill({ json: { ok: linked, linked } });
-    if (['/api/telegram/send', '/api/email/share'].includes(url.pathname)) return route.fulfill({ json: { ok: true } });
+    if (['/api/telegram/link/status', '/api/telegram/send', '/api/email/share'].includes(url.pathname)) return route.abort();
     return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
   });
   await context.addInitScript(({ data, planned }) => {
@@ -185,23 +187,13 @@ try {
   await page.getByRole('button', { name: 'Ano', exact: true }).click();
   await page.getByRole('heading', { name: 'Meu 2026' }).waitFor();
 
-  // Nothing leaves until asked, and never before Telegram is connected.
+  // Both remote destinations are blocked, even with a confirmed session.
   posts.length = 0;
+  requests.length = 0;
   const send = page.locator('.cc-recap-send');
-  await send.getByRole('button', { name: 'Telegram' }).click();
-  await page.getByText('Conecte seu Telegram para receber.').waitFor();
-  assert.equal(posts.length, 0);
-  linked = true;
-  await send.getByRole('button', { name: 'Telegram' }).click();
-  await page.getByText('Retrospectiva enviada no seu Telegram.').waitFor();
-  await send.getByRole('button', { name: 'E-mail' }).click();
-  await page.getByText('Retrospectiva enviada para owner@example.invalid.').waitFor();
-  const [telegram, email] = posts;
-  assert.deepEqual(posts.map((post) => post.path), ['/api/telegram/send', '/api/email/share']);
-  assert.match(telegram.body.text, /Onde mais pernoitei\n1\. Recife/);
-  assert.equal(email.body.to, 'owner@example.invalid');
-  assert.equal(Buffer.from(email.body.attachment.contentBase64, 'base64').subarray(0, 5).toString(), '%PDF-');
-  assert.doesNotMatch(JSON.stringify([telegram.body.text, email.body.message, email.body.html]), /COLLEAGUE|Quarto|Licença|Perdeu|Synthetic Inn|Synthetic Gym/);
+  assert.equal(await send.getByRole('button', { name:'Telegram' }).isDisabled(),true);
+  assert.equal(await send.getByRole('button', { name:'E-mail' }).isDisabled(),true);
+  await page.getByText('Envio direto temporariamente indisponível.', {exact:false}).waitFor();
   const [download] = await Promise.all([page.waitForEvent('download'), send.getByRole('button', { name: 'PDF' }).click()]);
   assert.equal(download.suggestedFilename(), 'CrewCheck_Retrospectiva_2026.pdf');
   await download.saveAs(path.join(out, 'SYNTHETIC-recap.pdf'));
@@ -213,7 +205,9 @@ try {
   assert.equal(image.subarray(1,4).toString(), 'PNG');
   assert.equal(image.readUInt32BE(16),1080);
   assert.equal(image.readUInt32BE(20),1920);
-  assert.equal(posts.length, 2, 'local PDF and PNG never send the data');
+  assert.equal(posts.length, 0, 'local PDF and PNG never send the data');
+  assert.ok(requests.some(r=>r.path==='/api/auth/me'));
+  assert.deepEqual(requests.filter(r=>/telegram\/link\/status|telegram\/send|email\/share|api\/downloads/.test(r.path)),[]);
   assert.equal(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), stored, 'the active roster is untouched');
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent('crewcheck:auth-will-change'));
@@ -222,9 +216,9 @@ try {
     window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
   });
   await page.waitForFunction(() => [...document.querySelectorAll('.cc-recap-send button, .cc-recap-social button')].filter(button => ['PDF','Baixar arte Stories'].includes(button.textContent.trim())).every(button => button.disabled));
-  assert.deepEqual(posts.slice(2).filter(post => /telegram\/send|email\/share|blob|download|retrospectiv/i.test(post.path)), [], 'no export/send after the account generation changes');
+  assert.deepEqual(posts.filter(post => /telegram\/send|email\/share|blob|download|retrospectiv/i.test(post.path)), [], 'no export/send after the account generation changes');
   assert.deepEqual(errors, []);
-  console.log('PASS year recap in the app: archive, both themes, mocked direct sends, local PDF + PNG dimensions, active roster untouched, account switch denied');
+  console.log('PASS year recap in the app: archive, both themes, remote sends fail closed, local PDF + PNG dimensions, active roster untouched, account switch denied');
 } finally {
   await browser?.close();
   server.close();
