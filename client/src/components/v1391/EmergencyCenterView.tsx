@@ -217,7 +217,9 @@ export default function EmergencyCenterView() {
       if (!current()) return;
       if (payload[action === 'cancel' ? 'cancelled' : 'assisted']) {
         if (deliveryReport?.alertId === alertId) setDeliveryReport(null);
-        toast.success(payload.message || 'Alerta selecionado encerrado.');
+        // Contacts without a confirmed notice may still be on their way: keep it on screen longer, never as success.
+        if (payload.notice?.confirmed === false) toast.warning(payload.message, { duration: 60_000, closeButton: true });
+        else toast.success(payload.message || 'Alerta selecionado encerrado.');
       } else toast.info('Este alerta já foi encerrado ou não está disponível nesta conta.');
       await active.refresh();
     } catch {

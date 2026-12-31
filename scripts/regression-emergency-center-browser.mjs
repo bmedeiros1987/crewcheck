@@ -20,7 +20,7 @@ const bundled = await build({
     builder.onResolve({ filter: /^sonner$/ }, () => ({ path: 'toast', namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: name }) => ({ contents: name === 'css' ? '' : name === 'shell'
       ? 'export const V139Header = () => null;'
-      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t) };`, loader: 'js' }));
+      : `const record = (type, text) => { window.toasts ||= []; window.toasts.push({type,text}); }; export const toast = { error:t=>record('error',t), success:t=>record('success',t), info:t=>record('info',t), warning:t=>record('warning',t) };`, loader: 'js' }));
     builder.onResolve({ filter: /^@\// }, ({ path: name }) => ({ path: path.resolve('client/src', name.slice(2) + '.ts') }));
   } }],
 });
@@ -33,7 +33,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 const fixtureAlert = (alertId, name) => ({ alertId, kind: 'security', createdAt: '2026-10-07T00:00:00Z', sent: 1, failed: 0, recipients: [{ name, source: 'saved-contact', ok: true }] });
 const accounts = { A: [fixtureAlert('old-A', 'Recipient A old'), fixtureAlert('recent-A', 'Recipient A recent')], B: [fixtureAlert('only-B', 'Recipient B')] };
-let failList = false, malformed = false, failClose = false, closeAlready = false, holdNext = false, held, releaseHeld;
+let closeNotice = {}, failList = false, malformed = false, failClose = false, closeAlready = false, holdNext = false, held, releaseHeld;
 const posts = [], gets = [];
 const medical = { A: { allergies: 'Synthetic A', healthPlanProvider: 'Amil', healthPlanCode: 'S450' }, B: { allergies: 'Synthetic B' } };
 const savedPreferences = { A: { includeLocation: false }, B: { includeLocation: false } };
@@ -89,7 +89,7 @@ try {
     if (failClose) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false, message: 'PRIVATE CLOSE DETAIL' }) });
     const found = accounts[token]?.some(alert => alert.alertId === body.alertId);
     accounts[token] = (accounts[token] || []).filter(alert => alert.alertId !== body.alertId);
-    return ok({ ok: true, [url.pathname.endsWith('/cancel') ? 'cancelled' : 'assisted']: found && !closeAlready, alertId: body.alertId });
+    return ok({ ok: true, [url.pathname.endsWith('/cancel') ? 'cancelled' : 'assisted']: found && !closeAlready, alertId: body.alertId, ...closeNotice });
   });
   const page = await context.newPage();
   await page.addInitScript(() => {
@@ -134,8 +134,11 @@ try {
   await card('old-A').waitFor({ state: 'detached' }); await card('recent-A').waitFor();
   assert.deepEqual(posts[0], { token: 'A', path: '/api/platform/emergency/cancel', body: { alertId: 'old-A', confirmed: true } });
   await page.reload(); await card('recent-A').waitFor();
+  // Telegram confirmed nobody: the screen must warn, never show the closure as a delivered notice.
+  closeNotice = { message: 'Synthetic: nobody confirmed', notice: { confirmed: false, notified: 0, pending: ['Recipient A recent'] } };
   const assisted = expectDialog('recent-A', 'Recipient A recent', true);
   await card('recent-A').getByRole('button', { name: 'Já estou sendo assistido' }).click(); await assisted; await empty();
+  assert.deepEqual(await page.evaluate(() => window.toasts), [{ type: 'warning', text: 'Synthetic: nobody confirmed' }]); closeNotice = {};
   assert.equal(posts.length, 2); assert.equal(posts[1].body.alertId, 'recent-A'); assert.match(posts[1].path, /assisted$/);
   assert.equal(await page.getByRole('button', { name: 'Estou bem / encerrar este alerta' }).count(), 0, 'no alert has no silent close button');
   accounts.A = [fixtureAlert('already-A', 'Recipient A old')]; await page.reload(); await card('already-A').waitFor(); accounts.A = [];

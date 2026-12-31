@@ -208,4 +208,52 @@ await nav.callback({callback_query:{id:'sos-return',data:returnButton,from:{id:1
 assert(decorated.at(-1).extra.reply_markup.inline_keyboard.flat().some(x=>x.text==='📅 Programação'));
 assert.equal(alerts.size,0);
 assert.equal(sends.filter(item=>item.text?.includes('ALERTA CREWCHECK')).length,0,'return from SOS must not send contacts');
+// Closing an SOS only claims the notices Telegram confirmed, in the app and in the chat.
+const originalFetch = context.fetch;
+const closureOutcome = failures => {
+  context.fetch = async (url, opts) => {
+    const payload = JSON.parse(opts.body), failure = /cancelou o alerta|sendo assistido/.test(payload.text || '') ? failures[payload.chat_id] : '';
+    if (!failure) return originalFetch(url, opts);
+    sends.push(payload);
+    if (failure === 'timeout') throw new Error('Mock timeout');
+    return { ok: failure === 'contradictory', json: async () => { if (failure === 'malformed') throw new Error('Mock malformed response'); return { ok: false }; } };
+  };
+};
+const claimsEveryone = /(?:destinatários foram avisados|Destinatários avisados)/i;
+const openSos = async (contacts = 2) => { context.fetch = originalFetch; reset(); contactCount = contacts; await handle(cb(await draft()), send); return [...alerts.keys()][0]; };
+for (const [path, flag] of [['cancel', 'cancelled'], ['assisted', 'assisted']]) {
+  let id = await openSos();
+  response = await route(owner, path, { alertId: id, confirmed: true });
+  assert.equal(response.payload[flag], true); assert.match(response.payload.message, claimsEveryone);
+  const complete = response.payload;
+  for (const failure of ['reject', 'timeout', 'malformed', 'contradictory']) {
+    id = await openSos(); closureOutcome({ 999: failure, 1000: failure });
+    response = await route(owner, path, { alertId: id, confirmed: true });
+    assert.equal(response.payload[flag], true, 'the closure itself is still reported'); assert.equal(alerts.get(id).status, flag);
+    assert.doesNotMatch(response.payload.message, claimsEveryone); assert.match(response.payload.message, /nenhum contato: Mock contact, Second mock contact\./);
+    assert.equal(response.payload.notice.confirmed, false); assert.equal(response.payload.notice.notified, 0);
+  }
+  id = await openSos(); closureOutcome({ 1000: 'reject' });
+  response = await route(owner, path, { alertId: id, confirmed: true });
+  assert.doesNotMatch(response.payload.message, claimsEveryone); assert.match(response.payload.message, /confirmar o aviso a: Second mock contact\./);
+  assert.equal(response.payload.notice.notified, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(complete.notice)), { confirmed: true, notified: 2, pending: [] });
+  // A stored chat that can no longer be read is a missing notice, not a skipped one.
+  id = await openSos(1); const stored = JSON.parse(alerts.get(id).recipients); stored[0].chatIdCipher = 'unreadable'; alerts.get(id).recipients = JSON.stringify(stored);
+  response = await route(owner, path, { alertId: id, confirmed: true });
+  assert.match(response.payload.message, /nenhum contato: Mock contact\./);
+  // Reading the recipients fails after the closure was saved.
+  id = await openSos(1); const query = db.query;
+  db.query = async (sql, args) => { if (sql.includes('SELECT recipients FROM')) throw new Error('PRIVATE DATABASE DETAIL'); return query(sql, args); };
+  response = await route(owner, path, { alertId: id, confirmed: true }); db.query = query;
+  assert.equal(response.payload[flag], true); assert.match(response.payload.message, /nenhum contato\. Fale/); assert.doesNotMatch(JSON.stringify(response.payload), /PRIVATE/);
+}
+for (const [failures, expected] of [[{}, claimsEveryone], [{ 1000: 'reject' }, /confirmar o aviso a: Second mock contact\./], [{ 999: 'timeout', 1000: 'reject' }, /nenhum contato: Mock contact, Second mock contact\./]]) {
+  const id = await openSos(); await handle(closure(starts[1] + id), send); closureOutcome(failures);
+  await handle(closure(button('cc_emergency_finish:')), send);
+  assert.equal(alerts.get(id).status, 'cancelled'); assert.match(messages.at(-1).text, expected);
+  if (Object.keys(failures).length) assert.doesNotMatch(messages.at(-1).text, claimsEveryone);
+}
+context.fetch = originalFetch;
+console.log('PASS: SOS closure reports only confirmed notices (none, partial, unreadable, database failure) in app and Telegram');
 console.log('PASS: original SOS safety and delivery recovery; closure ACK on every path; stable concurrent retry tokens and TTL; single exact closure; authenticated active context/privacy/failures; explicit menu entry has no contact sends');
