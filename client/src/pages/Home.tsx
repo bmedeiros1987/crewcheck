@@ -677,9 +677,11 @@ function waitingPlacesKey(own: string): string {
 
 function saveManualPlaces(places: NearbyPlace[]): boolean {
   const own = manualPlacesKey(), waiting = waitingPlacesKey(own);
-  if (!storage.set(own, JSON.stringify(places.slice(0, 120)))) return false;
-  if (waiting) try { localStorage.removeItem(waiting); } catch {}
-  return true;
+  const held = waiting ? storage.get(waiting, '') : '';
+  if (held) try { localStorage.removeItem(waiting); } catch {} // first, because its room may be what is missing
+  if (storage.set(own, JSON.stringify(places.slice(0, 120)))) return true;
+  if (held) storage.set(waiting, held);
+  return false;
 }
 
 function todayRosterKey(now = new Date()) {

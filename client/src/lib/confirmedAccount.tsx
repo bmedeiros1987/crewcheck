@@ -29,6 +29,7 @@ const LINK = 'crewcheck_confirmed_session_v1', LINK_MS = 24 * 60 * 60_000;
 if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { unsaved = null; try { localStorage.removeItem(LINK); } catch {} });
 /** The link when the device has no room for it. */
 let unsaved: { session: string; accountId: string; provedAt: number; pending: boolean } | null = null;
+let adoptedAt = 0;
 const UNPROVEN = 'session:';
 /** One-way mark of a token: enough to tell sessions apart, useless to sign in. */
 function sessionLabel(token: string): string {
@@ -69,7 +70,7 @@ function adoptRecords(label: string, id: string): boolean {
       if (key.includes(from[1]) && value.includes('"status":"checking"')) { localStorage.removeItem(key); continue; }
       const name = rename(key), next = value === label ? id : rename(value);
       if (name === key && next === value) continue;
-      localStorage.setItem(name, next);
+      if (name === key || localStorage.getItem(name) === null) localStorage.setItem(name, next); // the account's own is newer
       if (name !== key) localStorage.removeItem(key);
     } catch { complete = false; }
   }
@@ -85,8 +86,10 @@ function provenId(): string | null {
     const saved = unsaved ?? JSON.parse(localStorage.getItem(LINK) || 'null'), age = Date.now() - Number(saved?.provedAt);
     const linked = saved?.session === label && String(saved.accountId).toLowerCase() === stored.toLowerCase() && age >= 0 && age < LINK_MS;
     const provedAt = now ? captureConfirmedGetMe()?.verifiedAt ?? 0 : 0;
-    if (now && (!linked || saved.provedAt !== provedAt)) {
-      const link = { session: label, accountId: stored, provedAt, pending: linked && !saved.pending ? false : !adoptRecords(label, stored) };
+    const adopt = !linked || (saved.pending && adoptedAt !== provedAt); // what is pending is tried once per proof
+    if (now && (adopt || provedAt > saved.provedAt + 60_000)) { // never back in time: two tabs would answer each other forever
+      if (adopt) adoptedAt = provedAt;
+      const link = { session: label, accountId: stored, provedAt: linked ? Math.max(provedAt, saved.provedAt) : provedAt, pending: adopt ? !adoptRecords(label, stored) : saved.pending };
       try { localStorage.setItem(LINK, JSON.stringify(link)); unsaved = null; } catch { unsaved = link; }
     }
     if (!now && !linked) return null;
