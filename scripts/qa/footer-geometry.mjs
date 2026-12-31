@@ -87,10 +87,62 @@ try {
         return m;
       };
       const ref = await capture('initial');
+      const sample=width===390&&reducedMotion==='no-preference';
+      const save=async (target,name)=>{
+        const png=await target.screenshot({path:path.join(out,'FlightDeck-'+theme+'-'+name+'.png')});
+        console.log('Cockpit '+theme+name+' (PNG): '+png.toString('base64'));
+      };
+      if(sample){
+        await save(nav,'footer');
+        // Preserve the previous two paths only in this comparison fixture.
+        // Use the mounted SVG for the new symbol and leave the app untouched.
+        const live=await buttons.first().locator('svg.cc-flightdeck-icon').evaluate(svg=>({
+          markup:svg.outerHTML,color:getComputedStyle(svg).color,width:svg.getBoundingClientRect().width
+        }));
+        assert.equal(Math.round(live.width),22);
+        const sheet=await context.newPage();
+        try {
+          await sheet.setViewportSize({width:390,height:180});
+          await sheet.setContent('<main></main>');
+          await sheet.evaluate(({live,theme,before})=>{
+            const board=document.querySelector('main');
+            document.body.style.cssText='margin:0;font:600 14px system-ui;background:'+(theme==='dark'?'#101828;color:#eaf1fd':'#f8fafc;color:#263344');
+            board.style.cssText='display:grid;align-items:center;text-align:center;grid-template-columns:120px repeat(3,1fr);grid-template-rows:36px 66px 66px;padding:6px 12px';
+            const label=value=>{const cell=document.createElement('span');cell.textContent=value;board.append(cell);};
+            const template=new DOMParser().parseFromString(live.markup,'text/html').querySelector('svg');
+            const sizes=[22,24,32];
+            ['FlightDeck',...sizes.map(s=>s+' px')].forEach(label);
+            for(const old of [true,false]){
+              label(old?'Anterior':'Atual');
+              for(const size of sizes){
+                const svg=template.cloneNode(true);
+                if(old){
+                  svg.setAttribute('stroke-width','2');
+                  svg.replaceChildren(...before.map(d=>{
+                    const path=document.createElementNS(svg.namespaceURI,'path');
+                    path.setAttribute('d',d);
+                    return path;
+                  }));
+                }
+                svg.style.cssText='margin:auto;color:'+live.color+';height:'+size+'px;width:'+size+'px';
+                board.append(svg);
+              }
+            }
+          },{live,theme,before:["M3 12 6 5h12l3 7v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 12h18M12 5v7","M7 16h2m6 0h2"]});
+          await save(sheet.locator('main'),'compare');
+        } finally { await sheet.close(); }
+      }
       for (const [index, view] of [[1, 'roster'], [2, 'departure'], [3, 'alerts'], [0, 'cockpit']]) {
         await buttons.nth(index).click();
         await onView(view);
         await capture(view, ref);
+        if(sample&&view==='roster'){
+          const header=page.locator('.cz-global-header').filter({has:page.locator('[data-back-to="cockpit"]')});
+          const icon=header.locator('svg.cc-flightdeck-icon');
+          assert.equal(Math.round((await icon.boundingBox()).width),24);
+          await save(header,'header');
+          await save(nav,'inactive');
+        }
       }
       await buttons.nth(4).click();
       await page.locator('.cz-menu-overlay').waitFor();
