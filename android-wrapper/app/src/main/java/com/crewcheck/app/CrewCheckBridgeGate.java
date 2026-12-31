@@ -59,6 +59,12 @@ public final class CrewCheckBridgeGate {
         if(type==double.class)return number.doubleValue();
         throw new IllegalArgumentException("unsupported parameter "+type);
     }
+    /** Plain comparisons only: nothing here may depend on functions the page can replace. */
+    static String onlyAt(List<String> origins){
+        StringBuilder official=new StringBuilder("false");
+        for(String origin:origins)official.append("||location.origin===").append(JSONObject.quote(origin));
+        return official.toString();
+    }
     /** Recreates the same window objects, with the key kept in a closure. */
     String script(List<String> origins) throws JSONException {
         JSONObject shape=new JSONObject();
@@ -67,11 +73,8 @@ public final class CrewCheckBridgeGate {
             for(String signature:object.getValue().keySet())names.put(signature.substring(0,signature.indexOf('/')));
             shape.put(object.getKey(),names);
         }
-        // Plain comparisons only: nothing here may depend on functions the page can replace.
-        StringBuilder official=new StringBuilder("false");
-        for(String origin:origins)official.append("||location.origin===").append(JSONObject.quote(origin));
         return "(function(){'use strict';"
-            +"if(window!==window.top||!("+official+"))return;"
+            +"if(window!==window.top||!("+onlyAt(origins)+"))return;"
             +"var key="+JSONObject.quote(key)+",shape="+shape+";"
             +"function method(object,name){return function(){"
             +"var out=window."+NAME+".call(key,object,name,JSON.stringify(Array.prototype.slice.call(arguments)));"

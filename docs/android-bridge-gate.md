@@ -29,18 +29,50 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   podem não encontrá-la até reabrir. O site já é compilado para Chrome 107 ou mais novo; falta confirmar em aparelho
   se algum WebView que o abre cai nesse caso.
 
-## O que fica de fora
+- Respostas do app (compra, localização, saúde, escala importada) que chegam depois que a página mudou não são
+  entregues a outro endereço: a própria página confere a origem no instante em que o código roda.
 
+## O que ela não promete
+
+- **Não isola quadros da mesma origem.** Um quadro de `https://crewcheck.online` dentro da página oficial é o mesmo
+  site: o navegador deixa que ele use `top` e, por ali, a ponte. Um canal nativo que confira `isMainFrame` também não
+  resolve sozinho, porque esse quadro pode mandar a página principal chamar por ele. A barreira é contra **outra
+  origem**. O único quadro da mesma origem hoje é o manual (`/manual.html`), página nossa. Conteúdo não confiável precisa
+  vir de outra origem ou de um quadro com `sandbox` sem `allow-same-origin`.
+- Código que rode dentro da própria página oficial continua com acesso, como antes.
 - `AndroidCrewCheckPortal`, na tela separada do iFlight, funciona de propósito dentro do portal da empresa. A
   troca dessa tela pelo navegador oficial é assunto da #1446.
 - `http://localhost` e `10.0.2.2`, aceitos na navegação de builds de teste, não recebem a ponte.
-- Código que rode dentro da própria página oficial continua com acesso, como antes.
+
+## Assinaturas dos métodos antigos
+
+Lidas do código preparado para o build: Native 33, iFlight 1, Billing 6, Health 2. Todas recebem só texto ou booleano,
+devolvem booleano, texto ou nada, e nenhum nome se repete no mesmo objeto (sem sobrecarga). A regressão falha se isso mudar.
+
+| Valor enviado | Antes | Agora |
+| --- | --- | --- |
+| texto, texto vazio, acentos, JSON | igual | igual |
+| `null` em texto; `null` ou texto em booleano | `null`; `false` | igual |
+| inteiro pequeno ou booleano em texto | vira texto | igual |
+| quantidade errada de argumentos, falha no Android | erro na página | igual |
+| `undefined` em texto | depende da plataforma | `null` |
+| número grande em texto | depende da plataforma | todos os dígitos |
+
+As duas últimas linhas são diferenças aceitas: o horário dos avisos já vai como texto, e nos métodos de compra `null`
+é tratado como conta ausente.
 
 ## Provas
 
 `Android bridge gate` na CI roda em emulador próprio e descartável, com WebView real, páginas e objetos fictícios,
-sem rede: página oficial com os mesmos métodos, quadros incorporados e outros sites sem acesso, e um controle que
-mostra o acesso indevido quando a proteção não está presente. Compra, portal e Health Connect reais não são testados.
+sem rede:
+
+- página oficial com os mesmos métodos desde o primeiro código, e conversões comparadas com a ponte da plataforma;
+- quadro de outra origem sem acesso pela própria janela, por `parent` ou por `top`;
+- quadro da origem oficial alcançando a ponte por `top`, registrado como limite;
+- oficial, outro site e oficial de novo na mesma tela, com respostas atrasadas, também no caminho de WebView antigo;
+- controle que mostra o acesso indevido quando a proteção não está presente.
+
+O emulador não comprova o app físico. Compra, portal e Health Connect reais não são testados.
 
 ## Teste físico pendente
 

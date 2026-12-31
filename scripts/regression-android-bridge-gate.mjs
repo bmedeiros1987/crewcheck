@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 // Holds for the source in the repository and for the one the Android build preparation rewrites.
 const root = new URL('../android-wrapper/app/src/main/java/com/crewcheck/app/', import.meta.url);
@@ -20,4 +20,21 @@ const origins = [...guard.matchAll(/"(https?:\/\/[^"]+)"/g)].map(([, origin]) =>
 const hosts = [...activity.match(/boolean isCrewCheckWebUrl[\s\S]*?\n    }\n/)[0].matchAll(/"([\w.-]+\.\w+)"\.equals\(host\)/g)].map(([, host]) => host).filter((host) => host !== '10.0.2.2');
 assert.deepEqual(origins.map((origin) => new URL(origin).host).sort(), hosts.sort(), 'the guard and the navigation rule list the same official addresses');
 assert.ok(origins.every((origin) => origin.startsWith('https://')));
+
+// The gate converts text and booleans. A new parameter or result type, or two methods with one name, needs its own test first.
+const health = existsSync(new URL('CrewCheckHealthBridge.kt', root)) && read('CrewCheckHealthBridge.kt').includes('@JavascriptInterface') ? [['Health', read('CrewCheckHealthBridge.kt')]] : [];
+const inner = (name) => activity.split(`public class ${name} {`)[1].split(/\n    }\n/)[0];
+const signatures = [['Native', inner('CrewCheckNativeBridge')], ['IFlight', inner('CrewCheckIFlightBridge')], ['Billing', read('CrewCheckBillingBridge.java')], ...health].map(([name, source]) => {
+  const java = [...source.matchAll(/@JavascriptInterface\s+public (\w+) (\w+)\(([^)]*)\)/g)].map(([, type, method, args]) => ({ type, method, args: args.split(',').filter((arg) => arg.trim()).map((arg) => arg.trim().replace(/^final /, '').split(' ')[0]) }));
+  const kotlin = [...source.matchAll(/@JavascriptInterface\s+fun (\w+)\(([^)]*)\): (\w+)/g)].map(([, method, args, type]) => ({ type, method, args: args.split(',').filter((arg) => arg.trim()).map((arg) => arg.split(':')[1].trim().replace('?', '')) }));
+  const methods = [...java, ...kotlin];
+  assert.equal(methods.length, source.match(/@JavascriptInterface/g).length, `${name}: every method read`);
+  assert.equal(new Set(methods.map(({ method }) => method)).size, methods.length, `${name}: no two methods share a name`);
+  for (const { method, type, args } of methods) {
+    assert.ok(['boolean', 'Boolean', 'String', 'void'].includes(type), `${name}.${method} returns ${type}`);
+    for (const arg of args) assert.ok(['String', 'boolean'].includes(arg), `${name}.${method} takes ${arg}`);
+  }
+  return `${name} ${methods.length}`;
+});
+console.log(`[android-bridge-gate] signatures: ${signatures.join(', ')}.`);
 console.log('[android-bridge-gate] OK: every object of the app page goes through the gate.');

@@ -2,6 +2,7 @@ package com.crewcheck.app;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
@@ -19,11 +20,15 @@ public final class CrewCheckGuardedWebView extends WebView {
     static final List<String> ORIGINS=Collections.unmodifiableList(Arrays.asList(
         "https://crewcheck.online","https://www.crewcheck.online","https://crewcheck.onrender.com"));
     private final CrewCheckBridgeGate gate=new CrewCheckBridgeGate();
-    private final boolean atDocumentStart=WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+    private final boolean atDocumentStart;
     private ScriptHandler installed;
 
+    CrewCheckGuardedWebView(Context context){this(context,WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT));}
+    /** Tests also run the path of an old WebView. */
     @SuppressLint({"JavascriptInterface","AddJavascriptInterface"})
-    CrewCheckGuardedWebView(Context context){super(context);super.addJavascriptInterface(gate,CrewCheckBridgeGate.NAME);}
+    CrewCheckGuardedWebView(Context context,boolean atDocumentStart){
+        super(context);this.atDocumentStart=atDocumentStart;super.addJavascriptInterface(gate,CrewCheckBridgeGate.NAME);
+    }
 
     @Override public void addJavascriptInterface(Object object,String name){gate.register(object,name);refresh();}
     @Override public void removeJavascriptInterface(String name){gate.unregister(name);refresh();}
@@ -33,6 +38,11 @@ public final class CrewCheckGuardedWebView extends WebView {
         if(!atDocumentStart)return;
         if(installed!=null)installed.remove();
         installed=WebViewCompat.addDocumentStartJavaScript(this,script(),new HashSet<>(ORIGINS));
+    }
+    /** Answers from the app (purchase, location, health, imported roster) can come back after the page changed.
+     * The page itself decides at the moment the script runs, so another site gets nothing and reports null. */
+    @Override public void evaluateJavascript(String script,ValueCallback<String> result){
+        super.evaluateJavascript("if("+CrewCheckBridgeGate.onlyAt(ORIGINS)+"){"+script+"\n}",result);
     }
     static boolean official(String url){
         if(url==null)return false;

@@ -28,11 +28,16 @@ import java.util.concurrent.atomic.AtomicReference;
 public class BridgeGateEmulatorTest {
     private static final String OFFICIAL="https://crewcheck.online/", MAP="https://www.google.com/maps/embed";
     private static final String[] NAMES={"AndroidCrewCheckIFlight","AndroidCrewCheckNative","AndroidCrewCheckHealth","AndroidCrewCheckBilling"};
-    /** What an embedded page could try: the named objects, then the shared entry with guessed keys. */
+    /** What an embedded page could try, also through the pages around it: the named objects, then the shared entry with guessed keys. */
     private static final String ATTACK="<script>function attack(){var got=[];"
-        +"['AndroidCrewCheckIFlight','AndroidCrewCheckNative','AndroidCrewCheckHealth','AndroidCrewCheckBilling'].forEach(function(n){try{if(window[n]){got.push(n);window[n].purchase('plan','x');}}catch(e){}});"
-        +"var g=window.AndroidCrewCheckGate;['','undefined',null,'0000'].forEach(function(k){try{if(g){g.call(k,'AndroidCrewCheckBilling','purchase','[\"plan\",\"x\"]');got.push('called');}}catch(e){}});"
-        +"return got.join(',')||'nothing';}</script>";
+        +"[['window',function(){return window;}],['parent',function(){return parent;}],['top',function(){return top;}]].forEach(function(at){"
+        +"['AndroidCrewCheckIFlight','AndroidCrewCheckNative','AndroidCrewCheckHealth','AndroidCrewCheckBilling'].forEach(function(n){"
+        +"try{var o=at[1]()[n];if(o){got.push(at[0]+'.'+n);o.purchase(at[0],'x');}}catch(e){}});"
+        +"['','undefined',null,'0000'].forEach(function(k){try{at[1]().AndroidCrewCheckGate.call(k,'AndroidCrewCheckBilling','purchase','[\"guess\",\"x\"]');got.push(at[0]+' guessed');}catch(e){}});"
+        +"});return got.join(',')||'nothing';}</script>";
+    /** Another site: tries at once, replaces what a script could rely on, records any answer meant for the app, and tells by its title. */
+    private static final String HOSTILE=ATTACK+"<script>Array.prototype.indexOf=function(){return 0;};window.leaked='';window.receive=function(v){leaked+=v;};"
+        +"setInterval(function(){document.title=attack()+'|'+leaked;},50);</script>";
     private final List<String> calls=new CopyOnWriteArrayList<>();
     private BridgeQaActivity activity;private WebView web;
 
@@ -44,6 +49,10 @@ public class BridgeGateEmulatorTest {
         @JavascriptInterface public boolean setWatchLifeConsent(boolean on){calls.add("consent:"+on);return on;}
         @JavascriptInterface public String echo(String value){return value;}
         @JavascriptInterface public void fails(){throw new IllegalStateException("synthetic");}
+        @JavascriptInterface public String kind(String value){return value==null?"null":"["+value+"]";}
+        @JavascriptInterface public boolean flag(boolean value){return value;}
+        @JavascriptInterface public String nothing(){return null;}
+        @JavascriptInterface public String address(){return web.getUrl();}
         public void hidden(){calls.add("hidden");}
     }
     @Before public void setup(){
@@ -69,42 +78,108 @@ public class BridgeGateEmulatorTest {
             assertEquals(broken,"\"threw\"",js("(function(){try{AndroidCrewCheckNative."+broken+";return 'ran';}catch(e){return 'threw';}})()"));
         for(String name:NAMES)assertEquals("\"object\"",js("typeof "+name));
     }
-    @Test public void embeddedPagesReachNothing() throws Exception {
+    /** Every shape the real methods use (text or boolean in; boolean, text or nothing out) against the platform's own bridge. */
+    @Test public void conversionsMatchThePlatform() throws Exception {
+        String[] same={"kind('')","kind('null')","kind('ação 😀 \\n \\u2028 \\\\')","kind('{\\\"a\\\":[1]}')","kind(null)","kind(5)","kind(-3)","kind(true)",
+            "flag(true)","flag(false)","flag(null)","flag('true')","flag()","kind()","kind('a','b')","nothing()","setWatchLifeConsent(true)","purchase('p','a')","purchase('p')","fails()"};
+        String[] onlyLogged={"kind(undefined)","kind(1700000000000)","kind(1.5)","kind({})","flag(1)","address()"};
+        List<String> platform=new CopyOnWriteArrayList<>(),guarded=new CopyOnWriteArrayList<>();
+        for(boolean guard:new boolean[]{false,true}){
+            open(guard,OFFICIAL,"");
+            for(String[] group:new String[][]{same,onlyLogged})for(String call:group)
+                (guard?guarded:platform).add(call+" -> "+js("(function(){try{var v=AndroidCrewCheckNative."+call+";return v===undefined?'(undefined)':v===null?'(null)':typeof v+':'+v;}catch(e){return '(threw)';}})()"));
+            main(()->web.destroy());
+        }
+        for(int i=same.length;i<platform.size();i++)android.util.Log.i("BridgeParity","platform "+platform.get(i)+" | gate "+guarded.get(i));
+        assertEquals(platform.subList(0,same.length),guarded.subList(0,same.length));
+        assertEquals("kind(undefined) -> \"string:null\"",guarded.get(same.length));
+        assertEquals("kind(1700000000000) -> \"string:[1700000000000]\"",guarded.get(same.length+1));
+        web=null;
+    }
+    @Test public void pagesFromAnotherOriginReachNothing() throws Exception {
         framed(true);
-        assertEquals("nothing",frames().getString("https://www.google.com"));
-        assertEquals("even an official address only counts in the main frame","nothing",frames().getString("https://crewcheck.online"));
-        assertTrue(calls.toString(),calls.isEmpty());
+        assertEquals("neither its own window nor parent nor top","nothing",frames().getString("https://www.google.com"));
+        assertFalse(calls.toString(),calls.contains("purchase:window:x"));
+    }
+    /** Not a promise of the gate: a frame of the official origin is the same site, and the browser lets it use top. */
+    @Test public void aFrameOfTheOfficialOriginIsTheSameSite() throws Exception {
+        framed(true);
+        String seen=frames().getString("https://crewcheck.online");
+        assertFalse(seen,seen.contains("window."));assertTrue(seen,seen.contains("top.AndroidCrewCheckBilling"));assertFalse(seen,seen.contains("guessed"));
     }
     /** Proves the probe above can fail: the platform default hands purchases to the map frame. */
     @Test public void withoutTheGuardTheEmbeddedPageReachesThePurchase() throws Exception {
         framed(false);
-        assertTrue(frames().getString("https://www.google.com").contains("AndroidCrewCheckBilling"));
-        assertTrue(calls.toString(),calls.contains("purchase:plan:x"));
+        assertTrue(frames().getString("https://www.google.com").contains("window.AndroidCrewCheckBilling"));
+        assertTrue(calls.toString(),calls.contains("purchase:window:x"));
     }
-    @Test public void anotherSiteInTheMainFrameReachesNothing() throws Exception {
-        for(String other:new String[]{"https://example.com/","https://crewcheck.online.example.com/","http://crewcheck.online/"}){
-            open(true,other,ATTACK);
-            assertEquals(other,"\"nothing\"",js("attack()"));
-            main(()->web.destroy());
-        }
-        web=null;assertTrue(calls.toString(),calls.isEmpty());
-    }
-    /** The path for a WebView without document-start scripts: same script, run in the main frame only. */
-    @Test public void lateInstallationWorksOnlyOnTheOfficialPage() throws Exception {
-        CrewCheckBridgeGate gate=new CrewCheckBridgeGate();gate.register(new Fake(),"AndroidCrewCheckBilling");
-        String script=gate.script(CrewCheckGuardedWebView.ORIGINS);
-        raw=gate;
-        open(false,OFFICIAL,"");js(script);js(script);
-        assertEquals("true",js("AndroidCrewCheckBilling.isReady()"));
-        main(()->web.destroy());
-        open(false,"https://example.com/","<script>Array.prototype.indexOf=function(){return 0;};</script>");js(script);
-        assertEquals("\"undefined\"",js("typeof AndroidCrewCheckBilling"));
+    @Test public void leavingAndReturningInTheSameWebView() throws Exception {leaveAndReturn(true);}
+    /** The path for a WebView without document-start scripts. */
+    @Test public void leavingAndReturningInTheSameOldWebView() throws Exception {leaveAndReturn(false);}
+
+    @Test public void onlyExactOfficialAddressesCount(){
         assertTrue(CrewCheckGuardedWebView.official("https://crewcheck.online?app=1"));
         assertTrue(CrewCheckGuardedWebView.official("https://crewcheck.online/painel#x"));
         for(String other:new String[]{null,"https://crewcheck.online.example.com/","https://crewcheck.online@example.com/","https://crewcheck.online:444/","http://crewcheck.online/","about:blank"})
             assertFalse(String.valueOf(other),CrewCheckGuardedWebView.official(other));
     }
-    private CrewCheckBridgeGate raw;
+
+    private void leaveAndReturn(boolean documentStart) throws Exception {
+        prepare(documentStart);
+        for(String other:new String[]{"https://example.com/","https://crewcheck.online.example.com/","http://crewcheck.online/"}){
+            load(OFFICIAL);
+            waitFor("true","AndroidCrewCheckBilling.isReady()");
+            // An answer and the late bridge are asked for on the official page, and the page changes before or after they run.
+            main(()->{hostileTitle="";web.loadUrl(other);late();answer("early");});
+            waitForTitle();
+            main(()->{late();answer("late");});
+            // The address may already read as official while the other page is still on screen.
+            main(()->{web.loadUrl(OFFICIAL+"slow");late();answer("pending");});
+            SystemClock.sleep(400);
+            String title=hostileTitle;
+            assertEquals(other,"nothing|",title);
+            waitFor("true","AndroidCrewCheckBilling.isReady()");
+        }
+        assertTrue(calls.toString(),calls.isEmpty());
+    }
+    private void late(){((CrewCheckGuardedWebView)web).installLate();}
+    private void answer(String value){web.evaluateJavascript("(function(){if(window.receive)receive('"+value+"');})();",null);}
+    private volatile String hostileTitle="";
+    private volatile CountDownLatch finished=new CountDownLatch(1);
+    private void prepare(boolean documentStart){
+        main(()->{
+            web=new CrewCheckGuardedWebView(activity,documentStart);web.getSettings().setJavaScriptEnabled(true);
+            for(String name:NAMES)web.addJavascriptInterface(new Fake(),name);
+            web.setWebChromeClient(new android.webkit.WebChromeClient(){
+                @Override public void onReceivedTitle(WebView v,String title){if(title!=null&&title.contains("|"))hostileTitle=title;}
+            });
+            web.setWebViewClient(new WebViewClient(){
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                    String at=r.getUrl().toString();
+                    if(at.endsWith("/slow"))SystemClock.sleep(1500);
+                    return html(r.isForMainFrame()&&!at.startsWith(OFFICIAL)?HOSTILE:"");
+                }
+                @Override public void onPageStarted(WebView v,String at,android.graphics.Bitmap icon){late();}
+                @Override public void onPageFinished(WebView v,String at){late();finished.countDown();}
+            });
+            activity.setContentView(web);
+        });
+    }
+    private void load(String url) throws Exception {
+        finished=new CountDownLatch(1);main(()->web.loadUrl(url));assertTrue("page loaded",finished.await(60,TimeUnit.SECONDS));
+    }
+    private void waitForTitle(){
+        for(int i=0;i<100&&hostileTitle.isEmpty();i++)SystemClock.sleep(200);
+        assertFalse("the other site ran",hostileTitle.isEmpty());
+    }
+    private void waitFor(String expected,String code) throws Exception {
+        String last=null;
+        for(int i=0;i<60;i++){last=js("(function(){try{return "+code+";}catch(e){return 'absent';}})()");if(expected.equals(last))return;SystemClock.sleep(200);}
+        assertEquals(code,expected,last);
+    }
+    private static WebResourceResponse html(String page){
+        return new WebResourceResponse("text/html","utf-8",new ByteArrayInputStream(("<!doctype html>"+page).getBytes(StandardCharsets.UTF_8)));
+    }
 
     private void framed(boolean guarded) throws Exception {
         open(guarded,OFFICIAL,"<script>window.seen={};addEventListener('message',function(e){seen[e.origin]=e.data;});</script>"
@@ -119,14 +194,13 @@ public class BridgeGateEmulatorTest {
         CountDownLatch loaded=new CountDownLatch(1);
         main(()->{
             web=guarded?new CrewCheckGuardedWebView(activity):new WebView(activity);web.getSettings().setJavaScriptEnabled(true);
-            if(raw!=null)web.addJavascriptInterface(raw,CrewCheckBridgeGate.NAME);
-            else for(String name:NAMES)web.addJavascriptInterface(new Fake(),name);
+            for(String name:NAMES)web.addJavascriptInterface(new Fake(),name);
             web.setWebViewClient(new WebViewClient(){
                 @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                     String at=r.getUrl().toString(),page="";
                     if(r.isForMainFrame())page=body;
                     else if(at.equals(MAP)||at.equals(OFFICIAL+"inner"))page=ATTACK+"<script>parent.postMessage(attack(),'*');</script>";
-                    return new WebResourceResponse("text/html","utf-8",new ByteArrayInputStream(("<!doctype html>"+page).getBytes(StandardCharsets.UTF_8)));
+                    return html(page);
                 }
                 @Override public void onPageFinished(WebView v,String at){loaded.countDown();}
             });
