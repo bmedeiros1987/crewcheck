@@ -1084,7 +1084,8 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean acknowledgeSharedPdf(final String shareId) {
-            return sharedPdf.leave(shareId);
+            // Only the earlier app versions let a file go by its id alone; here it takes a receipt or an offer.
+            return false;
         }
 
         @JavascriptInterface

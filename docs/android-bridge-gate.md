@@ -41,7 +41,7 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   página mudar ou recarregar antes da confirmação, a próxima página oficial recebe de novo, com o mesmo identificador, e a
   página anterior não pode mais pegar nem recusar o arquivo. Se a sessão vencer no meio da importação, o app entrega de
   novo e o arquivo espera a mesma pessoa entrar.
-  Um segundo PDF espera a resposta do primeiro; o mesmo PDF compartilhado de novo não vira outra importação. Se a
+  Um segundo PDF espera a resposta do primeiro, até o limite da memória reservada, e o que passar dele é recusado com aviso; o mesmo PDF compartilhado de novo não vira outra importação. Se a
   página não começar a importar em 10 minutos, não terminar em 30, ou se a pessoa sair ou trocar de conta, o arquivo é descartado com aviso.
   Enquanto a conta não é confirmada, a página só sabe que há um PDF à espera: recebe um número da entrega, sem o nome
   nem o conteúdo, que ficam no app. O PDF pertence à conta, pelo identificador e nunca pelo e-mail: antes de importar, a
@@ -57,7 +57,7 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
 
   Se o Android fechar o app e reabrir a tela, só o PDF que a abriu e ainda estava à espera é lido de novo; um já
   respondido, descartado ou vencido não é oferecido a quem abrir, e o que não puder ser lido é avisado como perdido.
-  Para isso o aparelho guarda por até 40 minutos só um código e a hora, nunca o nome nem o conteúdo do arquivo; se o app
+  Para isso o aparelho guarda por até 30 dias só um código e a hora, nunca o nome nem o conteúdo do arquivo; se o app
   cair com um PDF à espera, a próxima abertura avisa que ele se perdeu.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os

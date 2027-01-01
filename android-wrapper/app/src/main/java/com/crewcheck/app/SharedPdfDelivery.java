@@ -34,10 +34,13 @@ final class SharedPdfDelivery {
         void problem(String message);
     }
     static final String TOO_LARGE="PDF grande demais para a memória deste aparelho. Importe um arquivo menor.";
-    static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck para concluir. Se nada aparecer, compartilhe de novo.";
+    static final String NOT_CONFIRMED="O PDF ainda não foi importado. Entre no CrewCheck para concluir. Se já entrou, feche o app, abra e compartilhe de novo.";
     static final String NOT_IMPORTED="O PDF não foi importado. Se quiser tentar de novo, compartilhe outra vez.";
     static final String IN_PROGRESS="Este PDF já está sendo importado. Conclua a importação no CrewCheck.";
     static final String QUEUED="Outro PDF ainda está à espera. Este vem em seguida.";
+    static final String FULL="Há PDFs demais à espera. Conclua os anteriores e compartilhe este de novo.";
+    /** In characters of base64, enough for the largest file accepted: they all stay in memory. */
+    private static final int ROOM=50_000_000;
     private static final String OPEN="open:";
     static final String ELSEWHERE="Outra importação está aberta em outra tela do CrewCheck. Conclua ou cancele, e este PDF vem em seguida.";
     static final String LOST="O PDF não chegou a ser importado. Compartilhe de novo.";
@@ -47,6 +50,8 @@ final class SharedPdfDelivery {
     static final int PIECE=1<<20;
     private static final int NONE=-1;
     private static final long LIFE=10*60_000;
+    /** Android may open a screen again days later, with what it saved before the answer. */
+    private static final long ANSWERED=30L*24*60*60_000;
     /** For whom, where and for which file an import was allowed. Everything it says about itself must match. */
     private static final class Grant {
         final String id,document,owner;
@@ -153,6 +158,10 @@ final class SharedPdfDelivery {
             if(source!=null)source.setAction(Intent.ACTION_MAIN);
             listener.problem(IN_PROGRESS);return;
         }
+        if(full(base64)){
+            if(source!=null)source.setAction(Intent.ACTION_MAIN);
+            listener.problem(FULL);return;
+        }
         if(!SCREENS.contains(this))SCREENS.add(this);
         synchronized(this){
             Share share=null;
@@ -173,6 +182,12 @@ final class SharedPdfDelivery {
         if(busy)listener.problem(IN_PROGRESS);
         if(queued)listener.problem(QUEUED);
         deliver();
+    }
+    /** One file always fits, and so does the same one again. */
+    private synchronized boolean full(String base64){
+        long taken=base64.length();
+        for(Share share:waiting){if(share.data.equals(base64))return false;taken+=share.data.length();}
+        return !waiting.isEmpty()&&taken>ROOM;
     }
     /** The same file is now with another screen of the app, so this one stops waiting for it, unless its import is under way: then true. */
     private boolean handOver(String base64){
@@ -330,13 +345,6 @@ final class SharedPdfDelivery {
         main.post(()->{listener.confirmed();deliver();});
         return true;
     }
-    /** From an older copy of the page, which knows no offers and cannot import: the file is let go and the app claims nothing. */
-    synchronized boolean leave(String received){
-        Share share=held(received);
-        if(share==null||!share.receipts.isEmpty())return false;
-        release(share.id);main.post(this::deliver);
-        return true;
-    }
     /** From the page: the session changed, though not to another account. What was offered or allowed before is over. */
     synchronized boolean renew(String document){
         if(!fromCurrentPage(document))return false;
@@ -406,7 +414,7 @@ final class SharedPdfDelivery {
         String key=key(share);if(over)SETTLED.add(key);else SETTLED.remove(key);
         SharedPreferences kept=kept();if(kept==null)return;
         SharedPreferences.Editor edit=kept.edit();long now=System.currentTimeMillis();
-        for(java.util.Map.Entry<String,?> old:kept.getAll().entrySet())if(!recent(old.getValue(),now))edit.remove(old.getKey());
+        for(java.util.Map.Entry<String,?> old:kept.getAll().entrySet())if(!recent(old.getValue(),now,old.getKey().startsWith(OPEN)?4*LIFE:ANSWERED))edit.remove(old.getKey());
         if(over)edit.putLong(hash(key),now);else edit.remove(hash(key));
         if(over)edit.remove(mark(key));else edit.putLong(mark(key),now);
         edit.apply();
@@ -417,7 +425,7 @@ final class SharedPdfDelivery {
         SharedPreferences kept=kept();if(kept==null||!SCREENS.isEmpty())return false;
         boolean lost=false;SharedPreferences.Editor edit=kept.edit();
         for(java.util.Map.Entry<String,?> mark:kept.getAll().entrySet())if(mark.getKey().startsWith(OPEN)){
-            lost|=recent(mark.getValue(),System.currentTimeMillis())&&(file.isEmpty()||!mark.getKey().startsWith(OPEN+hash(file)));
+            lost|=recent(mark.getValue(),System.currentTimeMillis(),4*LIFE)&&(file.isEmpty()||!mark.getKey().startsWith(OPEN+hash(file)));
             edit.remove(mark.getKey());
         }
         edit.apply();return lost;
@@ -430,10 +438,9 @@ final class SharedPdfDelivery {
     private static String mark(String key){return OPEN+hash(key.substring(0,key.lastIndexOf('#')))+hash(key);}
     private boolean settled(String key){
         SharedPreferences kept=kept();
-        return SETTLED.contains(key)||kept!=null&&recent(kept.getAll().get(hash(key)),System.currentTimeMillis());
+        return SETTLED.contains(key)||kept!=null&&recent(kept.getAll().get(hash(key)),System.currentTimeMillis(),ANSWERED);
     }
-    /** No saved screen waits longer than this. */
-    private static boolean recent(Object time,long now){return time instanceof Long&&Math.abs(now-(Long)time)<=4*LIFE;}
+    private static boolean recent(Object time,long now,long limit){return time instanceof Long&&Math.abs(now-(Long)time)<=limit;}
     private SharedPreferences kept(){
         WebView web=page.get();
         return web==null?null:web.getContext().getSharedPreferences("shared_pdf_settled",Context.MODE_PRIVATE);

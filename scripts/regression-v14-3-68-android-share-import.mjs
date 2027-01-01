@@ -43,7 +43,7 @@ function nativeContract(delivery) {
   expect(delivery.includes('return this.id.equals(id)&&this.document.equals(document)&&this.owner.equals(owner);'), 'O recibo vale só para o seu PDF, a sua página e a sua conta.');
   expect(delivery.split('listener.confirmed(').length === 2 && !delivery.includes('listener::confirmed'), 'Só o ACK confirma.');
   expect(javaMethodBody(delivery, 'private synchronized boolean release(String share)').includes('!waiting.peek().id.equals(share)'), 'ACK de outro PDF não pode liberar este.');
-  expect(method('synchronized boolean leave(String received)').includes('!share.receipts.isEmpty()') && !method('synchronized boolean leave(String received)').includes('confirmed'), 'O site antigo solta o PDF, mas não declara sucesso.');
+  expect(!delivery.includes('boolean leave('), 'Só o recibo ou a oferta em vigor respondem por um PDF.');
   const take = method('synchronized String take(String received,String document,String offer,String account,boolean agreed)');
   expect(take.includes('offered(received,document,offer)') && take.includes('now.isEmpty()') && take.includes('||share.taken||') && take.includes('SystemClock.elapsedRealtime()>=share.deadline'), 'Só a página atual, com conta confirmada e dentro do prazo, pega o PDF, e uma vez.');
   expect(take.includes('if((share.ask||share.bound().isEmpty())&&!agreed)return "";'), 'Sem dono ou depois de mudar a sessão, só com a escolha da pessoa.');

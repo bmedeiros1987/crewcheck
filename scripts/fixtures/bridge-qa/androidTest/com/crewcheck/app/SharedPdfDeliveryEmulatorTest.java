@@ -47,7 +47,6 @@ public class SharedPdfDeliveryEmulatorTest {
     public final class Bridge {
         @JavascriptInterface public void took(String id,String offer){taken.add(id);}
         @JavascriptInterface public boolean confirmSharedPdf(String id,String receipt,String page,String account,String commit){return delivery.acknowledge(id,receipt,page,account,commit);}
-        @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.leave(id);}
         @JavascriptInterface public String ownSharedPdf(String id,String page,String offer,String account,boolean signedIn){return delivery.own(id,page,offer,account,signedIn);}
         @JavascriptInterface public String takeSharedPdf(String id,String page,String offer,String account,boolean agreed){return delivery.take(id,page,offer,account,agreed);}
         @JavascriptInterface public boolean holdSharedPdf(String id,String page,String offer){return delivery.hold(id,page,offer);}
@@ -225,13 +224,14 @@ public class SharedPdfDeliveryEmulatorTest {
             load(OFFICIAL);settle();assertEquals(1,taken.size());
         }
     }
-    /** A copy of the site from before the receipts, kept by the phone: no loop, and no word of success from the app. */
-    @Test public void anOlderPageLetsTheFileGoWithoutAnyClaim() throws Exception {
-        load(OFFICIAL);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);said.clear();
-        assertEquals("true",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[0])"));waitForTaken(2);
-        assertTrue(said.toString(),said.isEmpty());
-        assertEquals("true",js("begin()"));assertEquals("20",js("size()"));
-        assertEquals("a file with a receipt needs it","false",js("AndroidCrewCheckNative.acknowledgeSharedPdf(taken[1])"));assertTrue(delivery.pending());
+    /** Files wait in memory, so there is a limit; the same one again is not another. */
+    @Test public void tooManyFilesAreRefusedAloud() throws Exception {
+        load(OFFICIAL);main(()->{offer("escala.pdf",file(20_000_000));offer("outra.pdf",file(20_000_001));offer("demais.pdf",file(20_000_002));});waitForTaken(1);
+        assertEquals("["+SharedPdfDelivery.QUEUED+", "+SharedPdfDelivery.FULL+"]",said.toString());assertEquals(Intent.ACTION_MAIN,source.getAction());
+        main(()->offer("escala.pdf",file(20_000_000)));assertEquals(2,said.size());
+        assertEquals("true",js("confirmLast()"));waitForTaken(2);assertEquals("true",js("begin()"));assertEquals("20000001",js("size()"));
+        assertEquals("true",js("confirmLast()"));settle();
+        assertEquals("[]",remaining(SharedPdfDelivery.QUEUED,SharedPdfDelivery.FULL,"confirmed","confirmed"));assertFalse(delivery.pending());
     }
     /** The account changed while the page was reloading: the file behind is not offered to the new person as theirs. */
     @Test public void whatWaitsBehindDoesNotPassToAnotherAccount() throws Exception {
@@ -269,7 +269,12 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("true",js("confirmLast()"));settle();said.clear();
         SharedPdfDelivery.SETTLED.clear();
         assertEquals(Intent.ACTION_MAIN,reopen(saved,"escala.pdf",0));assertEquals("[]",remaining());
-        main(()->offer("escala.pdf",file(10)));waitForTaken(2);SharedPdfDelivery.SETTLED.clear();
+        // Android may keep a screen for days; the answer is remembered as long.
+        android.content.SharedPreferences kept=activity.getSharedPreferences("shared_pdf_settled",0);
+        for(java.util.Map.Entry<String,?> one:kept.getAll().entrySet())kept.edit().putLong(one.getKey(),(Long)one.getValue()-3*24*3_600_000L).commit();
+        for(String key:saved.keySet())if(key.endsWith("until"))saved.putLong(key,System.currentTimeMillis()-3*24*3_600_000L);
+        assertEquals(Intent.ACTION_MAIN,reopen(saved,"escala.pdf",0));assertEquals("[]",remaining());
+        main(()->{offer("escala.pdf",file(10));delivery.save(saved);});waitForTaken(2);SharedPdfDelivery.SETTLED.clear();
         assertEquals("shared again: waiting again",Intent.ACTION_SEND,reopen(saved,"escala.pdf",0));
     }
     /** Two different files on two screens: the second import waits, or it would cancel the review of the first. */
