@@ -37,7 +37,7 @@ await assert.rejects(()=>applyNativeProtocolMutation(poison,identity,{...wire,ex
 assert.deepEqual(await nativeProtocolHost(poison),{enabled:false,configured:false,registered:false,received:null});count++;
 assert.equal(accesses,0);count++;
 // Execute the real platform SQL adapter, not a copy of its result/parameter API.
-function platformFixture({commitFailure=false,queryFailure=false,beginFailure=false,rollbackFailure=false}={}) {
+function platformFixture({commitFailure=false,queryFailure=false,beginFailure=false,rollbackFailure=false,lockedCredential=0,lockedCredentialMissing=false}={}) {
   const calls=[];let opens=0,releases=0,discards=0,profile=true;
   const native={getConnection:async()=>{opens++;return {
     query:async(sql,params=[])=>{
@@ -48,6 +48,7 @@ function platformFixture({commitFailure=false,queryFailure=false,beginFailure=fa
       if(rollbackFailure&&sql==='ROLLBACK')throw Error('SYNTHETIC_ROLLBACK_UNCERTAIN');
       if(sql.startsWith('DELETE FROM crewcheck_platform_profiles')){profile=false;return [{affectedRows:1}];}
       if(sql.startsWith('SELECT public_id'))return [profile?[{public_id:identity.ownerId}]:[]];
+      if(sql==='SELECT must_change_password AS session_must_change_password FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE')return [lockedCredentialMissing?[]:[{session_must_change_password:lockedCredential}]];
       if(sql.startsWith('SELECT'))return [[]];
       return [{affectedRows:0}];
     },release(){releases++;},destroy(){discards++;}
@@ -175,16 +176,24 @@ const commonAst=createRequire(import.meta.url)('@babel/parser').parse(commonSour
 const commonFunctions=['secureCompare','safeEmail','verifyJwt','requestToken','hasMainSessionClaims','matchesSessionProfile','currentSessionProfile','requireExistingIdentity'].map(name=>{
  const n=commonAst.program.body.map(n=>n.type==='ExportNamedDeclaration'?n.declaration:n).find(n=>n?.type==='FunctionDeclaration'&&n.id.name===name);assert(n);return commonSource.slice(n.start,n.end);
 }).join('\n');
-function existingIdentityFixture({claims={},profilePatch={},clock=()=>Date.now(),failRead=false,changeAt=Infinity,keyUnavailable=false,changeDbAt=Infinity}={}){
- const f=platformFixture();let authReads=0,poolReads=0;
+function existingIdentityFixture({claims={},profilePatch={},accountCredential=0,accountMissing=false,accountUnknown=false,accountPublicId,clock=()=>Date.now(),failRead=false,changeAt=Infinity,keyUnavailable=false,changeDbAt=Infinity,lockedCredential=0,lockedCredentialMissing=false}={}){
+ const f=platformFixture({lockedCredential,lockedCredentialMissing});let authReads=0,poolReads=0,accountReads=0;
+ const currentProfile=()=>({email:identity.email,public_id:authReads>=changeAt?'synthetic-recreated-owner':identity.ownerId,name:'SYNTHETIC_PRIVATE_PROFILE',...profilePatch});
  const raw={...f.native,query:async(sql,params)=>{
-  authReads++;if(failRead)throw Error('SYNTHETIC_AUTH_DB_FAILURE');assert.equal(sql,'SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1');assert.deepEqual(params,[identity.email]);
-  return [[{email:identity.email,public_id:authReads>=changeAt?'synthetic-recreated-owner':identity.ownerId,must_change_password:0,name:'SYNTHETIC_PRIVATE_PROFILE',...profilePatch}]];
+  if(failRead)throw Error('SYNTHETIC_AUTH_DB_FAILURE');assert.deepEqual(params,[identity.email]);
+  if(sql==='SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1'){authReads++;return [[currentProfile()]];}
+  // Model the actual canonical LEFT JOIN on profiles and separate accounts.
+  assert.match(sql,/LEFT JOIN crewcheck_platform_accounts a ON a.email=p.email/);
+  assert.match(sql,/a.must_change_password AS session_must_change_password/);
+  accountReads++;
+  const view=currentProfile();if(accountPublicId!==undefined)view.public_id=accountPublicId;
+  if(!accountUnknown)view.session_must_change_password=accountMissing?null:accountCredential;
+  return [[view]];
  }};
  const identify=Function('crypto','authSecret','dbPool','sendJson','isAdminEmail',commonFunctions+';return requireExistingIdentity;')(crypto,()=>{if(keyUnavailable)throw Object.assign(Error('SYNTHETIC_KEY_UNAVAILABLE'),{status:503});return fixtureSecret;},async()=>++poolReads>=changeDbAt?{...raw}:raw,(res,status,body)=>{res.writeHead(status);res.end(JSON.stringify(body));},()=>false);
  const token=jwt({iss:'crewcheck',aud:'crewcheck-web',sub:identity.ownerId,mustChangePassword:false,...claims});
  const handler=createNativeRegistryExistingIdentityHandler({enabled:true,identify,admitIngress:()=>true,allowedOrigin:()=> 'https://synthetic.example.test',admitRequest:()=>true,clock});
- return {...f,handler,token,authReads:()=>authReads};
+ return {...f,handler,token,authReads:()=>authReads,accountReads:()=>accountReads};
 }
 {
  let calls=0;const handler=createNativeRegistryExistingIdentityHandler({identify(){calls++;throw Error('OFF authority I/O');}});
@@ -192,15 +201,24 @@ function existingIdentityFixture({claims={},profilePatch={},clock=()=>Date.now()
  const f=existingIdentityFixture(),reply=await invoke(f.handler,{headers:{authorization:'Bearer '+f.token,'x-crewcheck-email':'other@example.test'}});
  check(()=>assert.equal(reply.status,200));check(()=>assert.equal(reply.body.registryConfirmed,true));check(()=>assert.equal(f.opens(),1));
  check(()=>assert.equal(f.authReads(),5,'existing identity rechecked across awaits'));
+ check(()=>assert.equal(f.accountReads(),5,'real account authority rechecked across awaits'));
+ check(()=>assert.deepEqual(f.calls.map(c=>c.sql),['BEGIN','SELECT public_id FROM crewcheck_platform_profiles WHERE email=? FOR UPDATE','SELECT must_change_password AS session_must_change_password FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE','SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE','COMMIT']));
  check(()=>assert(!JSON.stringify(reply.body).includes(f.token)&&!JSON.stringify(reply.body).includes('SYNTHETIC_PRIVATE_PROFILE')));
 }
 for(const options of [
  {claims:{iss:'other'}},{claims:{aud:'crewcheck-visitor',role:'visitor'}},{claims:{aud:'other'}},{claims:{exp:undefined}},
  {claims:{exp:String(Math.floor(Date.now()/1000)+120)}},{claims:{mustChangePassword:undefined}},{claims:{mustChangePassword:true}},
- {profilePatch:{public_id:'synthetic-recreated-owner'}},{profilePatch:{must_change_password:1}},{profilePatch:{must_change_password:'1'}},{profilePatch:{must_change_password:undefined}},
+ {profilePatch:{public_id:'synthetic-recreated-owner'}},{accountCredential:1},{accountCredential:'1'},{accountCredential:'0'},{accountCredential:2},{accountUnknown:true},{accountMissing:true},{accountPublicId:'synthetic-recreated-owner'},{profilePatch:{must_change_password:false},accountMissing:true},{profilePatch:{must_change_password:false},accountCredential:1},
  ]){
  const f=existingIdentityFixture(options),reply=await invoke(f.handler,{headers:{authorization:'Bearer '+f.token}});
  check(()=>assert.equal(reply.status,401));check(()=>assert.equal(f.opens(),0,'invalid canonical authority cannot start registry transaction'));
+}
+// Credential can change after the last pre-transaction authority read. The
+// canonical profile and account row locks must deny before any registry DML.
+for(const options of [{lockedCredential:1},{lockedCredential:null},{lockedCredential:'0'},{lockedCredential:2},{lockedCredentialMissing:true}]){
+ const f=existingIdentityFixture(options),reply=await invoke(f.handler,{headers:{authorization:'Bearer '+f.token}});
+ check(()=>assert.equal(reply.status,401));check(()=>assert.equal(reply.body.registryConfirmed,false));check(()=>assert.equal(f.opens(),1));
+ check(()=>assert.deepEqual(f.calls.map(c=>c.sql),['BEGIN','SELECT public_id FROM crewcheck_platform_profiles WHERE email=? FOR UPDATE','SELECT must_change_password AS session_must_change_password FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE','ROLLBACK']));
 }
 for(const options of [{failRead:true},{keyUnavailable:true}]){
  const f=existingIdentityFixture(options),reply=await invoke(f.handler,{headers:{authorization:'Bearer '+f.token}});

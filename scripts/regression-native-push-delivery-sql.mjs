@@ -38,7 +38,8 @@ const NOW = 1_700_000_000_000;
 const timing = {scheduledAt:NOW,expiresAt:NOW+60_000};
 const settings = {enabled:true,db:registryDb,protection,clock:()=>NOW};
 const queue = createNativeDeliveryQueue(settings);
-const scope = name => ({identity:{ownerId:`delivery-owner-${name}`,email:`delivery-${name}@example.test`},
+const fixturePublicId = name => { const digest=crypto.createHash('sha256').update(name).digest('hex').toUpperCase();return 'CC-'+digest.slice(0,4)+'-'+digest.slice(4,8); };
+const scope = name => ({identity:{ownerId:fixturePublicId(name),email:`delivery-${name}@example.test`},
   installationId:`delivery-install-${name}`,eventKey:`fixture-event-${name}`});
 const token = name => `SYNTHETIC_DELIVERY_TOKEN_${name}`;
 async function register(name) {
@@ -171,7 +172,7 @@ try {
   const digest = crypto.createHash('sha256').update(erased.identity.ownerId).digest('hex');
   const [outbox] = await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key LIKE ?',[`crewcheck-native-push:outbox:${digest}:%`]);
   assert.equal(outbox.length,0,'successful deletion erases job and dedupe state');
-  await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[erased.identity.email,'delivery-owner-recreated']);
+  await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[erased.identity.email,fixturePublicId('recreated')]);
   await assert.rejects(queue.authorityFor(erased)(erasedJob.id,noSend),{code:'NATIVE_SESSION_REVOKED'});
   assert.equal(unexpected,0,'no rejected, stale or already claimed job reached the callback');
 
@@ -187,6 +188,51 @@ try {
     const result=await client.query('SELECT state_key FROM crewcheck_telegram_state WHERE state_key IN ($1,$2) OR state_key LIKE $3 ORDER BY state_key',[routeBinding,routeTokenKey,routePrefix+'%']);
     return result.rows.map(row=>row.state_key);
   };
+  // Official profile IDs are VARCHAR(24), with no minimum of eight. A
+  // legacy short owner can erase its canonical account without enrollment.
+  // Test the real borrowed MySQL transaction, not an email-only shortcut.
+  const legacy={email:'legacy-short@example.test',ownerId:'SYNTHC'};
+  await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[legacy.email,legacy.ownerId]);
+  const [peerBefore]=await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[routeBinding]);
+  const legacyTx=await platformDb.connect();
+  try {
+    await legacyTx.query('BEGIN');
+    assert.equal(await eraseNativeRegistryInPlatformTransaction(legacyTx,legacy),0);
+    await legacyTx.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[legacy.email]);
+    await legacyTx.query('ROLLBACK');
+  } finally {legacyTx.release();}
+  assert.equal((await pool.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=?',[legacy.email]))[0][0].public_id,legacy.ownerId);
+  for(const wrong of ['synthc','SYNTHC2']) {
+    const client=await platformDb.connect();
+    try {
+      await client.query('BEGIN');
+      await assert.rejects(eraseNativeRegistryInPlatformTransaction(client,{...legacy,ownerId:wrong}),{code:'NATIVE_SESSION_REVOKED'});
+      await client.query('ROLLBACK');
+    } finally {client.release();}
+  }
+  // A corrupt foreign binding under the short owner's digest cannot erase
+  // the actual foreign claim. Staged corruption/erasure stays synthetic.
+  const foreignKey='crewcheck-native-push:binding:'+crypto.createHash('sha256').update(legacy.ownerId).digest('hex')+':'+crypto.createHash('sha256').update(routeErase.installationId).digest('hex');
+  await pool.query('INSERT INTO crewcheck_telegram_state(state_key,payload,updated_at) VALUES(?,?,NOW(3))',[foreignKey,peerBefore[0].payload]);
+  const corruptTx=await platformDb.connect();
+  try {
+    await corruptTx.query('BEGIN');
+    await assert.rejects(eraseNativeRegistryInPlatformTransaction(corruptTx,legacy),{code:'NATIVE_REGISTRY_STATE_INVALID'});
+    assert.equal((await corruptTx.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=$1',[foreignKey])).rows.length,1);
+    await corruptTx.query('ROLLBACK');
+  } finally {corruptTx.release();}
+  await pool.query('DELETE FROM crewcheck_telegram_state WHERE state_key=?',[foreignKey]);
+  await pool.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',['SYNTHC2',legacy.email]);
+  const successorTx=await platformDb.connect();
+  try {
+    await successorTx.query('BEGIN');
+    await assert.rejects(eraseNativeRegistryInPlatformTransaction(successorTx,legacy),{code:'NATIVE_SESSION_REVOKED'});
+    assert.equal(await eraseNativeRegistryInPlatformTransaction(successorTx,{...legacy,ownerId:'SYNTHC2'}),0);
+    await successorTx.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[legacy.email]);
+    await successorTx.query('COMMIT');
+  } finally {successorTx.release();}
+  assert.equal((await pool.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=?',[legacy.email]))[0].length,0);
+  assert.deepEqual((await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[routeBinding]))[0],peerBefore);
   const beforeRouteState=await routeState(platformDb);
   assert.equal(beforeRouteState.length,3);
   const ownClaim=(await pool.query('SELECT payload FROM crewcheck_telegram_state WHERE state_key=?',[routeTokenKey]))[0][0].payload;
@@ -265,7 +311,7 @@ try {
   const settled=await pending;
   assert(settled.every(item=>item.status==='rejected'&&item.reason.code==='NATIVE_SESSION_REVOKED'));
   assert.deepEqual(await routeState(platformDb),[]);
-  const successor={ownerId:'delivery-owner-route-successor',email:routeErase.identity.email};
+  const successor={ownerId:fixturePublicId('route-successor'),email:routeErase.identity.email};
   await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[successor.email,successor.ownerId]);
   await assert.rejects(readNativeInstallation(registryDb,routeErase.identity,routeErase.installationId),{code:'NATIVE_SESSION_REVOKED'});
   await assert.rejects(queue.authorityFor(routeErase)(routeJob.id,noSend),{code:'NATIVE_SESSION_REVOKED'});

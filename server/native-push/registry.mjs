@@ -14,6 +14,7 @@ const NATIVE_PLATFORM_STATEMENTS = new Set([
     'SELECT payload FROM crewcheck_telegram_state WHERE state_key=? FOR UPDATE',
     'UPDATE crewcheck_telegram_state SET payload=?,updated_at=NOW(3) WHERE state_key=?',
     'SELECT public_id FROM crewcheck_platform_profiles WHERE email=? FOR UPDATE',
+    'SELECT must_change_password AS session_must_change_password FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE',
     'DELETE FROM crewcheck_telegram_state WHERE state_key=?',
     'SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',
   ]);
@@ -27,7 +28,8 @@ async function queryPlatformNativeStatement(client,sql,params=[]) {
   if(!result||!Array.isArray(result.rows))fail('NATIVE_PLATFORM_RESULT_INVALID',503);
   return [result.rows];
 }
-export function createNativeRegistryPlatformAdapter(platformDb) {
+export function createNativeRegistryPlatformAdapter(platformDb,{requireCurrentCredential=false}={}) {
+  if(typeof requireCurrentCredential!=='boolean')fail('NATIVE_PLATFORM_DB_REQUIRED',503);
   if (platformDb?.dialect !== 'mysql' || typeof platformDb.connect !== 'function') fail('NATIVE_PLATFORM_DB_REQUIRED',503);
   const owned = new WeakMap();
   const registryDb = {async getConnection() {
@@ -41,7 +43,15 @@ export function createNativeRegistryPlatformAdapter(platformDb) {
       async beginTransaction(){live();if(state.active)fail('NATIVE_PLATFORM_TRANSACTION_INVALID',503);try{await client.query('BEGIN');state.active=true;}catch(error){state.mustDiscard=true;throw error;}},
       async query(sql,params=[]) {
         live();if(!state.active)fail('NATIVE_PLATFORM_TRANSACTION_REQUIRED',503);
-        return queryPlatformNativeStatement(client,sql,params);
+        const result=await queryPlatformNativeStatement(client,sql,params);
+        if(requireCurrentCredential&&sql==='SELECT public_id FROM crewcheck_platform_profiles WHERE email=? FOR UPDATE'&&result[0].length===1){
+          // The canonical profile lock is acquired first, the account
+          // credential row second, on this same transaction/connection.
+          // Alias keeps the MySQL adapter from coercing unknown to false.
+          const [accounts]=await queryPlatformNativeStatement(client,'SELECT must_change_password AS session_must_change_password FROM crewcheck_platform_accounts WHERE email=? FOR UPDATE',params);
+          if(accounts.length!==1||![false,0].includes(accounts[0].session_must_change_password))fail('NATIVE_AUTH_REQUIRED',401);
+        }
+        return result;
       },
       async commit(){live();if(!state.active)fail('NATIVE_PLATFORM_TRANSACTION_REQUIRED',503);await client.query('COMMIT');state.active=false;},
       async rollback(){live();try{await client.query('ROLLBACK');state.active=false;}catch(error){state.mustDiscard=true;throw error;}},
@@ -71,6 +81,18 @@ export const validNativeDeliveryId = value => typeof value === 'string'
 const tokenKey = tokenHash => PREFIX + 'token:' + tokenHash;
 function identityChecked(identity) {
   if (!id(identity?.ownerId) || typeof identity.email !== 'string' || identity.email.length > 254 || !identity.email.includes('@')) fail('NATIVE_IDENTITY_REQUIRED', 401);
+}
+// Canonical erasure is authorized by the verified platform generation and
+// its locked row, not enrollment identifier rules. Profiles.public_id is
+// VARCHAR(24) NOT NULL (unique), without an enrollment minimum of 8.
+// Do not normalize/coerce IDs: exact row equality and the UTF-8 digest own
+// the namespace, including older short identifiers. Reject malformed IDs.
+function canonicalErasureIdentityChecked(identity) {
+  const ownerId=identity?.ownerId,email=identity?.email;
+  if (typeof ownerId!=='string' || !ownerId.isWellFormed() || [...ownerId].length<1 || [...ownerId].length>24
+      || /[\p{White_Space}\p{Cc}\p{Cf}\p{Cs}]/u.test(ownerId)
+      || typeof email!=='string' || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    fail('NATIVE_IDENTITY_REQUIRED',401);
 }
 function checked(input) {
   identityChecked(input?.identity);
@@ -279,7 +301,7 @@ export async function nativeRegistryHost() {
 // Registration, rotation, revoke and each delivery phase use this same first
 // lock; a stale worker cannot recreate a deleted generation's namespace.
 async function eraseNativeRegistryOnTransaction(connection,identity) {
-  identityChecked(identity);
+  // Public entrypoints validate the identity for their distinct authority before borrowing/opening a transaction.
   await lockIdentity(connection,identity);
   const prefix = bindingPrefix(identity);
   const [rows] = await connection.query('SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE ? ORDER BY state_key FOR UPDATE',[prefix+'%']);
@@ -323,6 +345,7 @@ async function eraseNativeRegistryOnTransaction(connection,identity) {
 // This erasure is not controlled by the native registration/sender OFF flags.
 export async function eraseNativeRegistryInPlatformTransaction(client,identity) {
   if(typeof client?.query!=='function')fail('NATIVE_PLATFORM_CONNECTION_INVALID',503);
+  canonicalErasureIdentityChecked(identity);
   return eraseNativeRegistryOnTransaction({query:(sql,params)=>queryPlatformNativeStatement(client,sql,params)},identity);
 }
 

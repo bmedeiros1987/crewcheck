@@ -48,8 +48,11 @@ const input=(owner=owners[0],overrides={})=>({identity:owner,installationId:'syn
 const mutate=(v,extra={})=>mutateNativeInstallation(db,v,{protection,now:1700000000000,...extra});
 try {
  await db.query('DROP TABLE IF EXISTS crewcheck_telegram_state');
+ await db.query('DROP TABLE IF EXISTS crewcheck_platform_accounts');
  await db.query('DROP TABLE IF EXISTS crewcheck_platform_profiles');
- await db.query('CREATE TABLE crewcheck_platform_profiles (email VARCHAR(254) PRIMARY KEY,public_id VARCHAR(160) NOT NULL,must_change_password BOOLEAN NOT NULL DEFAULT FALSE) ENGINE=InnoDB');
+ // Schema-compatible slices from the official profiles/accounts migrations.
+ await db.query('CREATE TABLE crewcheck_platform_profiles (email VARCHAR(254) PRIMARY KEY,public_id VARCHAR(24) NOT NULL UNIQUE) ENGINE=InnoDB');
+ await db.query('CREATE TABLE crewcheck_platform_accounts (email VARCHAR(254) PRIMARY KEY,password_hash CHAR(128) NOT NULL,password_salt VARCHAR(64) NOT NULL,must_change_password TINYINT(1) NOT NULL DEFAULT 0) ENGINE=InnoDB');
  await db.query('CREATE TABLE crewcheck_telegram_state (state_key VARCHAR(190) PRIMARY KEY,payload LONGTEXT NOT NULL,updated_at DATETIME(3) NOT NULL) ENGINE=InnoDB');
  for(const owner of owners)await db.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[owner.email,owner.ownerId]);
  const initial=input();const first=await mutate(initial);
@@ -139,8 +142,10 @@ try {
  assertCheck(!(await readNativeProtocolInstallation(db,owners[0],protocolWire.installationId)).registered,'wire GET reports committed revocation');
  await assert.rejects(applyNativeProtocolMutation(db,owners[0],{...protocolWire,mutationId:'synthetic-protocol-stale',expectedRevision:2,expectedConsentRevision:2},{protection}),e=>e.code==='NATIVE_GENERATION_REVOKED');checks++;
  // Real production platform adapter → isolated native bridge → actual MySQL.
- const platformOwner={ownerId:'synthetic-native-platform',email:'native-platform@example.test'};
+ const platformOwner={ownerId:'CC-PLAT-FIX1',email:'native-platform@example.test'};
  await db.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[platformOwner.email,platformOwner.ownerId]);
+ const seedAccount=owner=>db.query('INSERT INTO crewcheck_platform_accounts(email,password_hash,password_salt,must_change_password) VALUES(?,?,?,FALSE)',[owner.email,'a'.repeat(128),'synthetic-not-real-salt']);
+ await seedAccount(platformOwner);
  let platformOpens=0,lastThreadId;
  const platformPool={getConnection:async()=>{platformOpens++;const c=await db.getConnection();lastThreadId=c.threadId;return c;}};
  const platformBridge=createNativeRegistryPlatformAdapter(mysqlAdapter(platformPool));
@@ -201,20 +206,56 @@ try {
  assertCheck(!JSON.stringify(duplicateReply.value).includes(hostRotate.token),'host receipt redacts token');
  const deniedHost=createNativeRegistryAuthenticatedHandler({...hostOptions,identityProvider:()=>({...platformOwner,ownerId:'synthetic-unmatched-owner',authenticated:true,role:'owner'})});
  const deniedReply=await invokeHost(deniedHost);assertCheck(deniedReply.status===401&&deniedReply.value.code==='NATIVE_SESSION_REVOKED','canonical profile mismatch blocks host state read');
+ // Extract the complete actual canonical identity helper dependency chain.
+ // Only secret provider, db pool and HTTP response are synthetic adapters.
+ const commonSource=fs.readFileSync(new URL('../server/v139/common.mjs',import.meta.url),'utf8');
+ const commonAst=createRequire(import.meta.url)('@babel/parser').parse(commonSource,{sourceType:'module'});
+ const commonCode=['secureCompare','safeEmail','verifyJwt','requestToken','hasMainSessionClaims','matchesSessionProfile','currentSessionProfile','requireExistingIdentity'].map(name=>{const n=commonAst.program.body.map(n=>n.type==='ExportNamedDeclaration'?n.declaration:n).find(n=>n?.type==='FunctionDeclaration'&&n.id.name===name);assert(n);return commonSource.slice(n.start,n.end);}).join('\n');
+ const makeIdentifyClient=pool=>Function('crypto','authSecret','dbPool','sendJson','isAdminEmail',commonCode+';return requireExistingIdentity;')(crypto,()=>clientAuthKey,async()=>pool,(res,status,body)=>{res.writeHead(status);res.end(JSON.stringify(body));},()=>false);
+ const identifyClient=makeIdentifyClient(db);
+ const signClient=(owner,claims={})=>{const prefix=[{alg:'HS256',typ:'JWT'},{iss:'crewcheck',aud:'crewcheck-web',sub:owner.ownerId,email:owner.email,role:'free',mustChangePassword:false,exp:Math.floor(Date.now()/1000)+300,...claims}].map(v=>Buffer.from(JSON.stringify(v)).toString('base64url')).join('.');return prefix+'.'+crypto.createHmac('sha256',clientAuthKey).update(prefix).digest('base64url');};
+ const platformBearer=signClient(platformOwner);
+ const signedHeader=(bearer=platformBearer)=>({headers:{authorization:'Bearer '+bearer,origin:'https://synthetic.example.test','content-type':'application/json'}});
+ async function identifyDirect(bearer,extraHeaders={}) {
+   let status;const result=await identifyClient({headers:{authorization:'Bearer '+bearer,...extraHeaders}},{writeHead(value){status=value;},end(){}});
+   return {status,result};
+ }
+ const canonicalCurrent=await identifyDirect(platformBearer,{cookie:'crewcheck_auth_token=invalid'});
+ assertCheck(canonicalCurrent.result?.profile?.public_id===platformOwner.ownerId&&!canonicalCurrent.status,'actual canonical helper authenticates exact existing profile and bearer takes precedence');
+ assertCheck(!Object.hasOwn(canonicalCurrent.result.profile,'must_change_password'),'official profile row does not invent account credential column');
+ for(const claims of [{iss:'wrong'},{aud:'wrong'},{role:'visitor'},{exp:undefined},{exp:Math.floor(Date.now()/1000)-1},{sub:undefined},{sub:platformOwner.ownerId.toLowerCase()},{sub:'CC-OLD-FIX1'}]) {
+   const denied=await identifyDirect(signClient(platformOwner,claims));assertCheck(denied.result===null&&denied.status===401,'canonical helper rejects absent/stale/wrong claims');
+ }
+ for(const bearer of [platformBearer.slice(0,-1)+'!',signClient({email:'missing@example.test',ownerId:'CC-MISS-FIX1'})]) {
+   const denied=await identifyDirect(bearer);assertCheck(denied.result===null&&denied.status===401,'canonical helper rejects invalid signature or missing profile');
+ }
  let existingReads=0;
  const existingHost=createNativeRegistryExistingIdentityHandler({enabled:true,allowedOrigin:hostOptions.allowedOrigin,admitIngress:hostOptions.admitIngress,admitRequest:()=>true,protectionProvider:()=>protection,
-   identify:async(_req,sink)=>{
-     existingReads++;const [rows]=await db.query('SELECT * FROM crewcheck_platform_profiles WHERE email=? LIMIT 1',[platformOwner.email]);
-     if(!rows.length){sink.writeHead(401);sink.end('{}');return null;}
-     return {db,email:platformOwner.email,profile:rows[0],payload:{iss:'crewcheck',aud:'crewcheck-web',sub:platformOwner.ownerId,email:platformOwner.email,role:'free',mustChangePassword:false,exp:Math.floor(Date.now()/1000)+120}};
-   }});
- const existingReply=await invokeHost(existingHost);assertCheck(existingReply.status===200&&existingReply.value.revision===3,'existing-owner context composes actual pool and registry');
+   identify:async(req,sink)=>{existingReads++;return identifyClient(req,sink);}});
+ const existingReply=await invokeHost(existingHost,{requestPatch:signedHeader()});
+ assertCheck(existingReply.status===200&&existingReply.value.revision===3,'canonical existing-owner host requires actual account credential authority, not a fictitious profile field; got '+existingReply.status+' '+existingReply.value?.code);
  assertCheck(existingReads===5,'existing-owner authority refreshed across all async boundaries');
- await db.query('UPDATE crewcheck_platform_profiles SET must_change_password=TRUE WHERE email=?',[platformOwner.email]);
- const passwordReply=await invokeHost(existingHost);assertCheck(passwordReply.status===401&&!passwordReply.value.registryConfirmed,'current password-change requirement overrides stale JWT flag');
- await db.query('UPDATE crewcheck_platform_profiles SET must_change_password=FALSE,public_id=? WHERE email=?',['synthetic-recreated-profile',platformOwner.email]);
- const recreatedReply=await invokeHost(existingHost);assertCheck(recreatedReply.status===401&&!recreatedReply.value.registryConfirmed,'recreated profile cannot inherit old native identity');
+ await db.query('UPDATE crewcheck_platform_accounts SET must_change_password=TRUE WHERE email=?',[platformOwner.email]);
+ const passwordReply=await invokeHost(existingHost,{requestPatch:signedHeader()});assertCheck(passwordReply.status===401&&!passwordReply.value.registryConfirmed,'current password-change requirement overrides stale JWT flag');
+ await db.query('DELETE FROM crewcheck_platform_accounts WHERE email=?',[platformOwner.email]);
+ const missingCredential=await invokeHost(existingHost,{requestPatch:signedHeader()});assertCheck(missingCredential.status===401&&!missingCredential.value.registryConfirmed,'missing current account credential cannot enroll');
+ await seedAccount(platformOwner);
+ await db.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',['CC-PLAT-FIX2',platformOwner.email]);
+ const recreatedReply=await invokeHost(existingHost,{requestPatch:signedHeader()});assertCheck(recreatedReply.status===401&&!recreatedReply.value.registryConfirmed,'recreated profile cannot inherit old native identity');
  await db.query('UPDATE crewcheck_platform_profiles SET public_id=? WHERE email=?',[platformOwner.ownerId,platformOwner.email]);
+ // The authority snapshot can be valid immediately before SQL acquisition.
+ // Force a real credential transition in the synthetic fixture just before
+ // borrowing the registry connection; the account-row lock must stop DML.
+ let credentialRace=0;
+ const lockRacePool={query:(...args)=>db.query(...args),getConnection:async()=>{
+   credentialRace++;await db.query('UPDATE crewcheck_platform_accounts SET must_change_password=TRUE WHERE email=?',[platformOwner.email]);return db.getConnection();
+ }};
+ const lockRaceHost=createNativeRegistryExistingIdentityHandler({enabled:true,identify:makeIdentifyClient(lockRacePool),allowedOrigin:hostOptions.allowedOrigin,admitIngress:hostOptions.admitIngress,admitRequest:()=>true,protectionProvider:()=>protection});
+ const raceMutation={...hostRotate,expectedRevision:3,mutationId:'synthetic-credential-lock-rotate',tokenRevision:'4',token:token+'LOCK_CREDENTIAL_ROTATED'};
+ const credentialRaceReply=await invokeHost(lockRaceHost,{method:'POST',query:'',body:raceMutation,requestPatch:signedHeader()});
+ assertCheck(credentialRace===1&&credentialRaceReply.status===401&&!credentialRaceReply.value.registryConfirmed,'actual SQL account-row lock prevents post-admission invalid credential from mutating');
+ assertCheck((await readNativeProtocolInstallation(platformBridge.registryDb,platformOwner,platformWire.installationId)).revision===3,'credential invalidation leaves original SQL binding revision unchanged');
+ await db.query('UPDATE crewcheck_platform_accounts SET must_change_password=FALSE WHERE email=?',[platformOwner.email]);
  const abortOpensBefore=platformOpens;let abortAuthCalls=0;
  const earlyAbortHost=createNativeRegistryAuthenticatedHandler({...hostOptions,identityProvider:()=>{abortAuthCalls++;throw Error('SYNTHETIC_NO_ABORTED_AUTH');}});
  const earlyAbort=await invokeHost(earlyAbortHost,{requestPatch:{aborted:true}});
@@ -243,18 +284,13 @@ try {
  assertCheck(platformOpens===opensBeforeDelete+1,'canonical deletion acquires only one connection');
  assertCheck(platformDeleted.registryDeleted===1&&platformDeleted.registryConfirmed,'canonical and native deletion confirm together');
  await assert.rejects(readNativeProtocolInstallation(platformBridge.registryDb,platformOwner,platformWire.installationId),e=>e.code==='NATIVE_SESSION_REVOKED');checks++;
- const erasedReply=await invokeHost(existingHost);assertCheck(erasedReply.status===401&&!erasedReply.value.registryConfirmed,'deleted existing identity is not recreated');
+ const erasedReply=await invokeHost(existingHost,{requestPatch:signedHeader()});assertCheck(erasedReply.status===401&&!erasedReply.value.registryConfirmed,'deleted existing identity is not recreated');
  assertCheck((await db.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=?',[platformOwner.email]))[0].length===0,'authority read creates no replacement profile');
  // Pinned real client → actual existing-account/JWT helper → host → platform
  // adapter → real SQL. Only socket transport, native device and Web Locks are
  // simulated. This does not execute or integrate the Android branch itself.
  const clientOwners=['alpha','bravo'].map(tag=>({ownerId:'synthetic-client-'+tag,email:'client-'+tag+'@example.test'}));
- for(const owner of clientOwners)await db.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[owner.email,owner.ownerId]);
- const commonSource=fs.readFileSync(new URL('../server/v139/common.mjs',import.meta.url),'utf8');
- const commonAst=createRequire(import.meta.url)('@babel/parser').parse(commonSource,{sourceType:'module'});
- const commonCode=['secureCompare','safeEmail','verifyJwt','requestToken','requireExistingIdentity'].map(name=>{const n=commonAst.program.body.map(n=>n.type==='ExportNamedDeclaration'?n.declaration:n).find(n=>n?.type==='FunctionDeclaration'&&n.id.name===name);assert(n);return commonSource.slice(n.start,n.end);}).join('\n');
- const identifyClient=Function('crypto','authSecret','dbPool','sendJson','isAdminEmail',commonCode+';return requireExistingIdentity;')(crypto,()=>clientAuthKey,async()=>db,(res,status,body)=>{res.writeHead(status);res.end(JSON.stringify(body));},()=>false);
- const signClient=owner=>{const prefix=[{alg:'HS256',typ:'JWT'},{iss:'crewcheck',aud:'crewcheck-web',sub:owner.ownerId,email:owner.email,role:'free',mustChangePassword:false,exp:Math.floor(Date.now()/1000)+300}].map(v=>Buffer.from(JSON.stringify(v)).toString('base64url')).join('.');return prefix+'.'+crypto.createHmac('sha256',clientAuthKey).update(prefix).digest('base64url');};
+ for(const owner of clientOwners){await db.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[owner.email,owner.ownerId]);await seedAccount(owner);}
  const clientIdentities=clientOwners.map(owner=>({ownerId:owner.ownerId,session:signClient(owner)}));
  const clientHost=createNativeRegistryExistingIdentityHandler({enabled:true,identify:identifyClient,admitIngress:()=>true,admitRequest:()=>true,allowedOrigin:hostOptions.allowedOrigin,protectionProvider:()=>protection});
  const journal=new Map(),locks=new Map(),clientRequests=[];let currentClient=clientIdentities[0],clientSeq=0,loseClientAck=false,failClientRevoke=false;

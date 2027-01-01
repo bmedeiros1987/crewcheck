@@ -1,6 +1,6 @@
 import {mutateNativeInstallation,readNativeInstallation,NATIVE_PROJECT,NATIVE_PACKAGE,createNativeRegistryPlatformAdapter} from './registry.mjs';
 import {createHash} from 'node:crypto';
-import {requireExistingIdentity,safeEmail} from '../v139/common.mjs';
+import {requireExistingIdentity,currentSessionAccountView,safeEmail} from '../v139/common.mjs';
 import {mysqlAdapter} from '../mysql-platform-adapter.mjs';
 
 // Unmounted protocol only. This module neither obtains authority nor enables I/O.
@@ -88,7 +88,8 @@ const publicErrors=new Set(['NATIVE_PROTOCOL_INVALID','NATIVE_IDENTITY_REQUIRED'
  * adapters. This factory never verifies an owner hint, obtains a key or creates
  * a pool; no environment flag or current router invokes it.
  */
-export function createNativeRegistryAuthenticatedHandler({enabled=false,admitIngress,identityProvider,isIdentityCurrent,admitRequest,poolProvider,protectionProvider,allowedOrigin}={}){
+export function createNativeRegistryAuthenticatedHandler({enabled=false,admitIngress,identityProvider,isIdentityCurrent,admitRequest,poolProvider,protectionProvider,allowedOrigin,requireCurrentCredential=false}={}){
+  if(typeof requireCurrentCredential!=='boolean')throw hostError('NATIVE_HOST_UNCONFIGURED',503);
   if(typeof enabled!=='boolean')throw hostError('NATIVE_HOST_UNCONFIGURED',503);
   return async(req,res,url)=>{
     if(url.pathname!==NATIVE_REGISTRY_PATH)return false;
@@ -131,7 +132,7 @@ export function createNativeRegistryAuthenticatedHandler({enabled=false,admitIng
       if(await waitLive(isIdentityCurrent(req,captured))!==true)throw hostError('NATIVE_IDENTITY_CHANGED',401);
       const platformDb=await waitLive(poolProvider());
       if(await waitLive(isIdentityCurrent(req,captured))!==true)throw hostError('NATIVE_IDENTITY_CHANGED',401);
-      const {registryDb}=createNativeRegistryPlatformAdapter(platformDb);
+      const {registryDb}=createNativeRegistryPlatformAdapter(platformDb,{requireCurrentCredential});
       const receipt=await waitLive(req.method==='GET'?readNativeProtocolInstallation(registryDb,identity,installationId):applyNativeProtocolMutation(registryDb,identity,body,{protection}));
       // A mutation may already be durable. A late revoked/replaced scope gets no
       // ACK; the client's fixed mutation ID must reconcile any uncertainty.
@@ -164,14 +165,20 @@ export function createNativeRegistryExistingIdentityHandler({enabled=false,ident
       if(!Number.isFinite(now)||typeof db?.getConnection!=='function'||typeof db.query!=='function')throw hostError('NATIVE_HOST_UNCONFIGURED',503);
       if(currentDb&&currentDb!==db)throw hostError('NATIVE_IDENTITY_CHANGED',401);
       if(!email||payload?.iss!=='crewcheck'||payload.aud!=='crewcheck-web'||payload.role==='visitor'
-        ||payload.mustChangePassword!==false||![false,0].includes(profile?.must_change_password)
+        ||payload.mustChangePassword!==false
         ||typeof payload.exp!=='number'||!Number.isFinite(payload.exp)||payload.exp*1000<=now
         ||!identifier(payload.sub)||profile?.public_id!==payload.sub||safeEmail(payload.email)!==email||safeEmail(profile?.email)!==email)throw hostError('NATIVE_AUTH_REQUIRED',401);
+      // Canonical account view joins the actual accounts credential row to
+      // the exact current profile in one statement (never a fabricated field
+      // on profiles). Missing/unknown/required credentials deny authority.
+      const accountView=await currentSessionAccountView(db,payload);
+      if(!accountView||accountView.public_id!==profile.public_id||safeEmail(accountView.email)!==email
+        ||![false,0].includes(accountView.session_must_change_password))throw hostError('NATIVE_AUTH_REQUIRED',401);
       currentDb=db;
       return Object.freeze({authenticated:true,role:'owner',ownerId:payload.sub,email,
         sessionFingerprint:createHash('sha256').update(req.headers.authorization).digest('hex')});
     };
-    return createNativeRegistryAuthenticatedHandler({enabled,allowedOrigin,admitIngress,admitRequest,protectionProvider,
+    return createNativeRegistryAuthenticatedHandler({enabled,allowedOrigin,admitIngress,admitRequest,protectionProvider,requireCurrentCredential:true,
       identityProvider:readAuthority,
       isIdentityCurrent:async(_request,captured)=>{
         const fresh=await readAuthority();return ['ownerId','email','sessionFingerprint'].every(key=>fresh[key]===captured[key]);
