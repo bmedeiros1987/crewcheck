@@ -79,6 +79,12 @@ export function patchFlyDeckHomeV14353(source) {
     "import OperationalDayTimeline from '@/components/v14349/OperationalDayTimeline';",
     'import da Linha do Dia',
   );
+  next = insertAfterRequired(
+    next,
+    "import OperationalDayTimeline from '@/components/v14349/OperationalDayTimeline';",
+    "import { FlightDeckClockBoundary } from '@/components/v1391/RosterClockBoundary';",
+    'import do limite de data publicado',
+  );
   next = ensureProgramClassificationImport(next);
 
   next = patchBlock(
