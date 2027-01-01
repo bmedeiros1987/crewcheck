@@ -68,7 +68,7 @@ try {
   await pwa.evaluate(async () => { const reg = await navigator.serviceWorker.ready, real = reg.showNotification.bind(reg); window.realShow = real; reg.showNotification = async (...args) => { if (args[0].startsWith('Lento')) await new Promise(r => { window.release = r; }); if (args[0].startsWith('Recusado')) throw new Error('synthetic'); return real(...args); }; });
   await notify('Lento de A'); await pwa.waitForFunction(() => window.release);
   await login(pwa, 'synthetic-B', 'owner-bbbb');
-  await notify('Aviso de B'); await until(list => list.includes('Aviso de B'), 'aviso de B');
+  await notify('Aviso de B'); await pwa.waitForTimeout(300);
   await pwa.evaluate(() => window.release());
   await pwa.waitForTimeout(400);
   await until(list => !list.includes('Lento de A') && list.includes('Aviso de B'), 'só o atrasado de A fecha');
@@ -134,6 +134,44 @@ try {
   await login(two, 'synthetic-A', 'owner-aaaa');
   await wait([], 'troca fecha os avisos anteriores sem ajuda da aba 1');
   await tabs.close();
+  // 10b. Exibição presa por mais de 1 s: a limpeza da outra aba espera a vez; nada lê os avisos no meio.
+  const slow = await browser.newContext({ permissions: ['notifications'] });
+  await slow.addInitScript(seed);
+  await slow.addInitScript(() => {
+    function Mobile() { throw new TypeError('Illegal constructor'); } Object.defineProperty(Mobile, 'permission', { get: () => 'granted' }); window.Notification = Mobile;
+    const proto = ServiceWorkerRegistration.prototype, show = proto.showNotification, read = proto.getNotifications;
+    window.shows = []; window.readsNow = 0;
+    proto.showNotification = async function (...args) { window.shows.push(args[0]); if (args[0].startsWith('Preso')) await new Promise(r => { window.release = r; }); return show.apply(this, args); };
+    proto.getNotifications = function (...args) { window.readsNow++; return read.apply(this, args); };
+  });
+  const left = await slow.newPage(); await left.goto(origin);
+  await left.evaluate(async () => { const claimed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await claimed; });
+  const right = await slow.newPage(); await right.goto(origin); await right.waitForTimeout(300);
+  const titles = () => left.evaluate(() => navigator.locks.request('crewcheck-local:fila', async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => n.title).sort()));
+  const settle = async (expected, label) => { let now; for (let i = 0; i < 60; i++) { now = await titles(); if (JSON.stringify(now) === JSON.stringify(expected)) return; await left.waitForTimeout(50); } assert.deepEqual(now, expected, label); };
+  await from(left, 'Preso de A'); await left.waitForFunction(() => window.release);
+  await Promise.all([left, right].map(page => page.evaluate(() => { window.readsNow = 0; })));
+  await login(right, 'synthetic-B', 'owner-bbbb'); await from(right, 'B espera a vez'); await right.waitForTimeout(1600);
+  assert.deepEqual(await Promise.all([left, right].map(page => page.evaluate(() => window.readsNow))), [0, 0], 'nenhuma leitura durante a exibição presa');
+  assert.deepEqual(await right.evaluate(() => window.shows), [], 'nenhuma exibição concorrente');
+  await left.evaluate(() => window.release()); await settle(['B espera a vez'], 'o preso de A fecha e B aparece');
+  // 10c. A prova vence na fila: sem servidor o aviso não sai; com a prova renovada sai uma vez.
+  const hold = () => left.evaluate(() => new Promise(held => { navigator.locks.request('crewcheck-local:fila', () => { held(); return new Promise(r => { window.free = r; }); }); }));
+  const ahead = ms => right.evaluate(ms => { window.clock ??= Date.now; Date.now = () => window.clock() + ms; }, ms);
+  await hold(); await from(right, 'prova vencida'); await right.waitForTimeout(200); await ahead(301_000); online = false;
+  await left.evaluate(() => window.free()); await right.waitForTimeout(400);
+  assert.deepEqual(await right.evaluate(() => window.shows), ['B espera a vez'], 'prova vencida na fila');
+  online = true; await right.evaluate(() => window.dispatchEvent(new Event('online'))); await settle(['B espera a vez', 'prova vencida'], 'prova renovada');
+  // 10d. Conta revogada ou prazo vencido na fila: o aviso não sai nem volta depois.
+  await hold(); await from(right, 'vencido'); await right.waitForTimeout(200); await ahead(1_000_000);
+  await left.evaluate(() => window.free()); await right.waitForTimeout(300); await right.evaluate(() => window.dispatchEvent(new Event('online'))); await right.waitForTimeout(300);
+  await ahead(0); await right.evaluate(() => window.dispatchEvent(new Event('online')));
+  await hold(); await from(right, 'revogado'); await right.waitForTimeout(200); await ahead(301_000); delete accounts['synthetic-B'];
+  await left.evaluate(() => window.free()); await right.waitForTimeout(500); accounts['synthetic-B'] = 'owner-bbbb';
+  await right.evaluate(() => window.dispatchEvent(new Event('online'))); await right.waitForTimeout(300);
+  assert.deepEqual(await right.evaluate(() => window.shows), ['B espera a vez', 'prova vencida'], 'vencido e revogado não aparecem');
+  await settle([], 'sessão revogada fecha os avisos');
+  await slow.close();
   // 11. Token de uma conta com usuário salvo de outra, ou servidor fora: nada aparece.
   const mixed = await browser.newContext();
   await mixed.addInitScript(() => { window.made = []; window.Notification = class { static permission = 'granted'; constructor(title) { window.made.push(title); } close() {} }; });

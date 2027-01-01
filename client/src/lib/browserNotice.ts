@@ -58,21 +58,25 @@ async function confirm(owner: string): Promise<boolean> {
   return proven(owner);
 }
 
+let tail: Promise<unknown> = Promise.resolve();
 /**
  * Uma operação por vez, em todas as abas. No Chrome, ler os avisos enquanto outro está sendo exibido
- * apaga o registro dele: ninguém mais o encontra para fechar. Quem passar de 1s não segura a fila.
+ * apaga o registro dele: ninguém mais o encontra para fechar. A vez só passa quando a operação termina,
+ * mesmo lenta; ninguém na tela espera por ela, e fechar a página a libera. Sem travas, vale só nesta página.
  */
 async function inTurn(run: () => Promise<void>): Promise<void> {
-  if (!navigator.locks?.request) return run();
-  let work: Promise<void> | undefined;
-  await navigator.locks.request(`${TAG}fila`, async () => {
-    work = run();
-    await Promise.race([work.catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1000))]);
-  });
-  return work;
+  if (navigator.locks?.request) return navigator.locks.request(`${TAG}fila`, run);
+  const turn = tail.then(run);
+  tail = turn.catch(() => undefined);
+  return turn;
 }
 
-function display(title: string, body: string, tag: string, admitted: Epoch, current: () => boolean): boolean {
+/** `show`: pode exibir agora. `prove`: a prova do servidor venceu. `drop`: a sessão mudou ou o prazo passou. */
+type Verdict = 'show' | 'prove' | 'drop';
+type Request = { title: string; body: string; tag: string; epoch: Epoch; current: () => boolean; verdict: () => Verdict; prove: () => void };
+
+/** Quem chama já tem `show` neste instante. O service worker espera; por isso, consulta de novo ao exibir. */
+function display({ title, body, tag, epoch: admitted, current, verdict, prove }: Request): boolean {
   try {
     const notice = new Notification(title, { body, tag });
     desktop.add(notice);
@@ -85,11 +89,15 @@ function display(title: string, body: string, tag: string, admitted: Epoch, curr
     ready = navigator.serviceWorker.ready;
   } catch { return false; }
   void Promise.all([ready, admitted.held]).then(async ([registration]) => {
+    let now: Verdict = 'drop';
     await inTurn(async () => {
-      if (current()) await registration.showNotification(title, { body, tag, icon: '/icons/crewcheck-icon-v2.png', data: { route: '/app', local: true, session: admitted.id, born: admitted.born } });
+      now = verdict();
+      if (now !== 'show') return;
+      await registration.showNotification(title, { body, tag, icon: '/icons/crewcheck-icon-v2.png', data: { route: '/app', local: true, session: admitted.id, born: admitted.born } });
+      // A sessão pode ter mudado enquanto o sistema exibia: fecha só este aviso, ainda na mesma vez.
+      if (!current()) for (const notice of await registration.getNotifications({ tag })) notice.close();
     });
-    // A sessão pode ter mudado enquanto o sistema exibia: fecha só este aviso.
-    if (!current()) await inTurn(async () => { for (const notice of await registration.getNotifications({ tag })) notice.close(); });
+    if (now as Verdict === 'prove') prove();
   }).catch(() => undefined);
   return true;
 }
@@ -97,8 +105,8 @@ function display(title: string, body: string, tag: string, admitted: Epoch, curr
 /**
  * Mostra um aviso com a página aberta. `new Notification` lança TypeError no Chrome do Android e em
  * quase todo navegador de celular; nesses casos só o service worker consegue exibir.
- * Aviso com dados da conta exige prova atual do servidor; sem ela, espera até 10 minutos e é descartado. `personal: false` é só
- * para texto genérico, que não identifica conta nem escala.
+ * Aviso com dados da conta exige prova atual do servidor; sem ela, espera até 10 minutos e é
+ * descartado. `personal: false` é só para texto genérico, que não identifica conta nem escala.
  * `true` quer dizer pedido aceito, nunca entrega confirmada.
  */
 export function showBrowserNotice(title: string, body: string, { key = `${title}|${body}`, personal = true } = {}): boolean {
@@ -116,13 +124,22 @@ export function showBrowserNotice(title: string, body: string, { key = `${title}
   };
   const tag = tags.get(key) || `${TAG}${opaque()}`;
   tags.set(key, tag);
-  if (!personal || proven(session.owner)) return display(title, body, tag, admitted, current);
   const asked = Date.now();
-  const attempt = () => void confirm(session.owner).then(ok => {
-    if (!current() || Date.now() - asked > WAIT_MS) return;
-    if (ok) display(title, body, tag, admitted, current); else waiting.set(key, attempt);
+  const verdict = (): Verdict => {
+    const age = Date.now() - asked;
+    if (!current() || age < 0 || age > WAIT_MS) return 'drop';
+    return !personal || proven(session.owner) ? 'show' : 'prove';
+  };
+  let rounds = 0;
+  const prove = () => void confirm(session.owner).then(() => {
+    const now = verdict();
+    if (now === 'show') display(request);
+    else if (now === 'prove') waiting.set(key, () => { rounds = 0; prove(); });
   }).catch(() => undefined);
-  attempt();
+  // A prova pode vencer de novo na fila: renova poucas vezes e depois espera a rede ou a página voltar.
+  const request: Request = { title, body, tag, epoch: admitted, current, verdict, prove: () => { if (++rounds < 3) prove(); else waiting.set(key, () => { rounds = 0; prove(); }); } };
+  if (verdict() === 'show') return display(request);
+  prove();
   return true;
 }
 
