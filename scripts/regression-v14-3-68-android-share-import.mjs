@@ -81,7 +81,7 @@ const chain = read('scripts/v14365/apply.mjs');
 
 expect(home.includes("window.addEventListener('crewcheck:native-pdf'"), 'Home não escuta o PDF compartilhado pelo Android.');
 expect(home.includes('await handleFile({ target: { files: [file] } }'), 'PDF compartilhado não reutiliza o fluxo canônico handleFile.');
-expect(home.includes('if (!taken || owner !== taken.owner || !session.isCurrent()) return;') && home.includes("if (imported) native.confirmSharedPdf(shareId, receipt, payload.document, taken?.owner || '', commit);"), 'Cliente só pode confirmar o PDF nativo depois de importar.');
+expect(home.includes('if (!taken || owner !== taken.owner || now.token !== session.token || now.owner !== session.owner) return;') && home.includes("if (imported) native.confirmSharedPdf(shareId, receipt, payload.document, taken?.owner || '', commit);"), 'Cliente só pode confirmar o PDF nativo depois de importar.');
 expect(home.includes('else native.declineSharedPdf(shareId, receipt);'), 'Importação cancelada ou com erro precisa ser informada ao Android.');
 const importer = home.slice(home.indexOf('async function handleFile(inputEvent:'), home.indexOf('async function copyCurrentSummarySilently('));
 const saves = importer.search(/(?<!function )saveRoster\(roster, file\.name\)/);
@@ -151,7 +151,7 @@ const effect = home.slice(home.indexOf('    let alive = true;\n    // On window,
 expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
 const code = ts.transpileModule(`function mount(){${effect}return Object.assign(consumeNativePdf,{stop(){alive=false;}});}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 // Synthetic app, server and importer. `person` and `token` are the two values stored on the phone; the server knows whose each token is.
-async function share(run, { old = false, ask: asked = false, size = 0, stops, person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server, repeat, reviewed, generation } = {}) {
+async function share(run, { old = false, ask: asked = false, size = 0, stops, person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server, repeat, reviewed, admitted, generation } = {}) {
   const calls = [], listeners = {}, later = [];
   const content = Buffer.from(size ? 'x'.repeat(size) : '%PDF-synthetic').toString('base64');
   // What the new app announces has no name and no content; the old app sends both.
@@ -185,6 +185,7 @@ async function share(run, { old = false, ask: asked = false, size = 0, stops, pe
     const shared = sharedImports.get(request.target.files[0]);
     if (reviewed) reviewed(auth);
     if (!(await shared.admit())) return;
+    if (admitted) admitted(auth);
     if (stored !== null) shared.stored(stored, 'commit');
     if (after) await after({ auth, listeners });
   };
@@ -252,6 +253,8 @@ await outcome(ends('a'), {}, [took, 'import', 'return share_a receipt'], undefin
 // The review may take long: the server answers again before anything is stored.
 await outcome(() => 'a', { reviewed: (auth) => { auth.revoked = true; } }, [took, 'import', 'return share_a receipt'], undefined, 'revoked, or no connection, after the review');
 await outcome(() => 'a', { reviewed: (auth) => { auth.other = true; } }, [took, 'import', 'decline share_a receipt'], undefined, 'the server names someone else after the review');
+await outcome(() => 'a', { admitted: (auth) => { auth.generation += 1; } }, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'stored, with a notice of the same sign-in just before: done, not offered again');
+await outcome(() => 'a', { admitted: (auth) => { auth.generation += 1; auth.token = 'token-new'; } }, [took, 'import', 'return share_a receipt'], undefined, 'another sign-in just before it was stored');
 await outcome(() => 'a', { generation: () => 'g1' }, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'same generation');
 await outcome(() => 'a', { generation: (auth) => auth.made || 'g1', reviewed: (auth) => { auth.made = 'g2'; } }, [took, 'import', 'decline share_a receipt'], undefined, 'account made again under the same id during the review');
 await outcome(() => 'a', { ask: true, generation: (auth) => auth.made || 'g1', answer: (auth) => { auth.made = 'g2'; return true; } }, [held, ask, 'again'], 'share_a', 'account made again while the question was open');
