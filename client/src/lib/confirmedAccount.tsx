@@ -80,7 +80,7 @@ type Held = { value: string | null; waiting: boolean; at: number };
 type Page = { isCurrent: () => boolean; owner: string; before: string; proven: boolean; missed: boolean; telling: boolean; held: Map<string, Held>; asks: boolean; askedAt: number };
 let page: Page | null = null, pages = 0;
 if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { page = null; });
-if (typeof window !== 'undefined') window.addEventListener('crewcheck:account-confirmed', () => { if (page) page.missed = false; });
+if (typeof window !== 'undefined') window.addEventListener('crewcheck:account-confirmed', () => { if (page) { page.missed = false; currentPage(); } }); // what waited goes to the device now
 
 function currentPage(): Page {
   if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + ++pages : 'demo', before: '', proven: false, missed: false, telling: false, held: new Map(), asks: page === null, askedAt: performance.now() };
@@ -168,14 +168,19 @@ export const personalRecords = {
       const owner = deviceOwner(key, mine.owner);
       if (owner && owner !== mine.owner.toLowerCase()) for (const [old] of before) localStorage.removeItem(old); // never half of each person
       localStorage.setItem(key, value);
-    } catch { putBack(before); return false; }
+    } catch {
+      putBack(before);
+      // Not on the device, so the caller is told; the page still keeps it, with the keys that go together, and tries again.
+      if (!listFor(key)) { mine.held.set(key, { value, waiting: false, at: Date.now() }); for (const other of groupOf(key)) { const entry = mine.held.get(other); if (entry) entry.waiting = true; } }
+      return false;
+    }
     // The page keeps what it wrote itself, so that the screen in use does not lose it when the proof ends without a network.
     if (listFor(key)) mine.held.delete(key); else mine.held.set(key, { value, waiting: false, at: Date.now() });
     return true;
   },
   remove(key: string): void { personalRecords.set(key, ''); },
   /** False while what is saved lives only in this page: the person must be told. */
-  onDevice: () => confirmedAccountId() !== null,
+  onDevice: () => { currentPage(); return confirmedAccountId() !== null; },
 };
 
 /** Name written in those records: the account's id once this session was proven, 'demo' without a token, or a name that
@@ -198,7 +203,9 @@ export async function confirmAccount(): Promise<boolean> {
     const { isCurrent } = captureAuthSession(), mine = asking = { isCurrent, answer: getMe().finally(() => { if (asking === mine) asking = null; }) };
   }
   try { await asking!.answer; } catch { return false; }
-  return confirmedAccountId() !== null;
+  if (confirmedAccountId() === null) return false;
+  currentPage(); // what waited goes to the device now
+  return true;
 }
 
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 240_000];

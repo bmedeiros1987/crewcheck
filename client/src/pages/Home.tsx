@@ -3285,7 +3285,7 @@ function CarView({ event }: { event: ZeroLeg }) {
       const next = { ...saved, localOnly: Boolean((synced as any)?.localOnly) };
       const kept = saveCarParkingPosition(next) && personalRecords.onDevice();
       setParking(next);
-      toast.success(next.localOnly && !kept ? 'Carro marcado. Guardado só enquanto o app estiver aberto, até confirmarmos sua conta.' : next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
+      toast.success(next.localOnly && !kept ? 'Carro marcado. Guardado só enquanto o app estiver aberto.' : next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não consegui marcar a posição.');
     } finally {
