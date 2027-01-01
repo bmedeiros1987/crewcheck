@@ -103,7 +103,7 @@ const it: Record<InheritedMessageKey, string> = {
   openAlerts: 'Apri gli avvisi',
   changeProfilePhoto: 'Cambia foto del profilo',
   edit: 'Modifica',
-  welcomeAboard: 'Benvenuti a bordo',
+  welcomeAboard: 'Ti diamo il benvenuto a bordo',
   private: 'privato',
   sync: 'Sync',
   online: 'online',
