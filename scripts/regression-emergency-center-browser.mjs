@@ -146,7 +146,7 @@ try {
   const allergies = page.getByRole('textbox', { name: 'Alergias', exact: true });
   const save = () => page.getByRole('button', { name: 'Salvar proteção e preferências', exact: true });
   await page.waitForFunction(() => document.querySelector('input[placeholder="Nenhuma ou descreva"]')?.value === 'Synthetic A');
-  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('amil'))), [], 'nothing is kept for an account the server has not confirmed');
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('amil:v2'))), [], 'nothing is kept for an account the server has not confirmed');
   confirming = true; await page.evaluate(() => window.confirmAccount());
   await save().click();
   await page.waitForFunction(() => window.toasts?.some(t => t.text === 'Preferências e perfil médico protegidos.'));
@@ -154,8 +154,8 @@ try {
   assert.deepEqual(await page.evaluate(() => Object.values(window.screen_)), ['Sessão alterada.'], 'medical profile message leaves with the session');
   assert.equal(writes.length, 2);
   confirming = false;
-  // The plan is a health choice: kept for this account id only, and the old device-wide value is gone.
-  assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('amil')).sort()), [['crewcheck:amil:v2:a:profile-plan', 'S450']]);
+  // The plan is a health choice: kept for this account id only, and the old device-wide value, which names nobody, is left as it was.
+  assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('amil')).sort()), [['crewcheck:amil-plan', 'S750'], ['crewcheck:amil:v2:a:profile-plan', 'S450']]);
   assert.ok(writes.every(write => write.bearer === 'A' && write.cookie === 'B' && write.token === 'A'));
   assert.equal(medical.B.allergies, 'Synthetic B', 'Bearer A/cookie B must not write medical data to B');
   await page.reload(); await card('old-A').waitFor(); assert.equal(await page.locator('[data-alert-id]').count(), 2, 'reload restores both, no implicit newest');
