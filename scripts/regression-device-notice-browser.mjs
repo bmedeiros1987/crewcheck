@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 // Navegador real, service worker real de avisos e dados fictícios. Nenhum envio externo.
 const require = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import.meta.url);
 const { chromium } = require('playwright');
-const bundle = await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import './client/src/lib/crewcheckPremiumRuntime';import{publishCrewCheckNotice}from'./client/src/components/pulse/pulseRuntime';import{DeviceNotificationReadiness}from'./client/src/components/notifications/DeviceNotificationReadiness';window.publish=publishCrewCheckNotice;createRoot(document.getElementById('root')).render(<DeviceNotificationReadiness/>);`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' }, plugins: [{ name: 'alias', setup(b) { b.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'style' })); b.onLoad({ filter: /.*/, namespace: 'style' }, () => ({ contents: '', loader: 'js' })); b.onResolve({ filter: /^@\// }, ({ path: p }) => ({ path: path.resolve('client/src', p.slice(2) + '.ts') })); } }] });
+const bundle = await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import './client/src/lib/crewcheckPremiumRuntime';import{publishCrewCheckNotice,setCrewCheckDeviceNotificationsEnabled}from'./client/src/components/pulse/pulseRuntime';import{DeviceNotificationReadiness}from'./client/src/components/notifications/DeviceNotificationReadiness';window.publish=publishCrewCheckNotice;window.setDevice=setCrewCheckDeviceNotificationsEnabled;createRoot(document.getElementById('root')).render(<DeviceNotificationReadiness/>);`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' }, plugins: [{ name: 'alias', setup(b) { b.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'style' })); b.onLoad({ filter: /.*/, namespace: 'style' }, () => ({ contents: '', loader: 'js' })); b.onResolve({ filter: /^@\// }, ({ path: p }) => ({ path: path.resolve('client/src', p.slice(2) + '.ts') })); } }] });
 const files = { '/fixture.js': ['text/javascript', bundle.outputFiles[0].text], '/sw.js': ['text/javascript', fs.readFileSync('client/public/crewcheck-push-offline.js', 'utf8') + "\nself.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));"] };
 // Prova da conta: o servidor responde pelo token, nunca pelo usuário salvo no navegador.
 const accounts = { 'synthetic-A': 'owner-aaaa', 'synthetic-B': 'owner-bbbb' };
@@ -257,5 +257,44 @@ try {
   const mailReads = reads; await from(sw, 'só e-mail'); await sw.waitForTimeout(500);
   assert.ok(reads > mailReads); assert.deepEqual(await sw.evaluate(() => window.shows), [], 'só e-mail');
   await off.close();
+  // 19. A API existe mas falha: canal que não abre, canal mudo e trava recusada não servem de coordenação.
+  for (const broken of ['canal não abre', 'canal mudo', 'trava recusada']) {
+    const weak = await browser.newContext(); await weak.addInitScript(seed);
+    await weak.addInitScript(broken => {
+      localStorage.setItem('crewcheck_device_notifications', '1'); window.made = []; window.Notification = class { static permission = 'granted'; constructor(title) { window.made.push(title); } close() {} };
+      if (broken === 'canal não abre') window.BroadcastChannel = class { constructor() { throw new Error('synthetic'); } };
+      if (broken === 'canal mudo') window.BroadcastChannel = class { postMessage() {} close() {} };
+      if (broken === 'trava recusada') navigator.locks.request = async () => { throw new Error('synthetic'); };
+    }, broken);
+    const page = await weak.newPage(); await page.goto(origin); await page.waitForTimeout(100);
+    for (const title of ['um', 'dois']) await page.evaluate(([n, title]) => window.publish({ ...n, title }).notification, [notice, title]);
+    await page.waitForTimeout(400); assert.deepEqual(await page.evaluate(() => window.made), [], broken);
+    await weak.close();
+  }
+  // 20. ON→OFF→ON antes de o service worker ficar pronto, na mesma aba e vindo de outra: o aviso antigo não volta.
+  // 21. Service worker que nunca fica pronto: o pedido termina sozinho no prazo e larga o conteúdo.
+  const stuck = await browser.newContext({ permissions: ['notifications'] }); await stuck.addInitScript(seed);
+  await stuck.addInitScript(() => {
+    if (!localStorage.getItem('crewcheck_device_notifications')) localStorage.setItem('crewcheck_device_notifications', '1'); function Mobile() { throw new TypeError('Illegal constructor'); } Object.defineProperty(Mobile, 'permission', { get: () => 'granted' }); window.Notification = Mobile;
+    window.shows = []; window.refusals = 0; const show = ServiceWorkerRegistration.prototype.showNotification; ServiceWorkerRegistration.prototype.showNotification = function (...args) { window.shows.push(args[0]); return show.apply(this, args); };
+    window.hold = () => { const ready = navigator.serviceWorker.ready, gate = new Promise(r => { window.open_ = r; }); window.asked = 0; Object.defineProperty(navigator.serviceWorker, 'ready', { configurable: true, get: () => { window.asked++; return gate.then(() => ready); } }); };
+  });
+  const wire = async page => { await page.goto(origin); await page.evaluate(async () => { const claimed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await claimed; window.hold(); }); };
+  const main = await stuck.newPage(); await main.clock.install(); await wire(main);
+  const other = await stuck.newPage(); await other.goto(origin);
+  const send = title => main.evaluate(([n, title]) => window.publish({ ...n, title, id: title }, () => window.refusals++).notification, [notice, title]);
+  const flip = (page, on) => page.evaluate(on => window.setDevice(on), on);
+  for (const [index, page] of [main, other].entries()) {
+    assert.equal(await send('antigo ' + index), true); await main.waitForFunction(count => window.asked === count, index + 1);
+    await flip(page, false); await main.waitForFunction(count => window.refusals === count, index + 1); await flip(page, true);
+  }
+  assert.equal(await main.evaluate(n => { const held = { big: 1 }; window.kept = new WeakRef(held); return window.publish({ ...n, title: 'preso', id: 'preso' }, () => { window.refusals++; held.big++; }).notification; }, notice), true);
+  await main.waitForFunction(() => window.asked === 3);
+  await main.clock.fastForward(601_000); await main.waitForFunction(() => window.refusals === 3);
+  const cdp = await stuck.newCDPSession(main); await cdp.send('HeapProfiler.collectGarbage');
+  assert.equal(await main.evaluate(() => window.kept.deref() === undefined), true, 'o pedido vencido larga o que guardava');
+  await main.evaluate(() => window.open_()); await main.waitForTimeout(300);
+  assert.deepEqual(await main.evaluate(() => window.shows), [], 'desligado e religado, ou vencido, não aparece');
+  await stuck.close();
   console.log('Device notice PASS: clean install explained, explicit opt-in, local test, service-worker display on mobile, session fence on mobile and desktop (same-account relogin, A→B→A, late and rejected display), two live tabs with concurrent cleanup, server proof before display, no external send.');
 } finally { await browser.close(); server.close(); }

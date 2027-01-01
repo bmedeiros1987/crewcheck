@@ -33,14 +33,15 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
     setTimeout: () => 1, clearTimeout() {},
     setInterval(fn) { const id = intervals.size + 1; intervals.set(id, fn); return id; },
     clearInterval(id) { intervals.delete(id); },
-    BroadcastChannel: class { postMessage() {} },
+    BroadcastChannel: class { constructor(name) { this.name = name; BroadcastChannel_.push(this); } postMessage(data) { for (const other of BroadcastChannel_) if (other !== this && other.name === this.name) other.onmessage?.({ data }); } close() {} },
     ...(native ? { CrewCheckNative: { permissionStatus: () => JSON.stringify({ notifications: permission === 'granted' }), notify: (title, body) => { sent.push({ title, body, channel: 'native' }); return true; } } } : {}),
   };
+  const BroadcastChannel_ = [];
   class Notification { static permission = permission; constructor(title, options) { sent.push({ title, ...options, channel: 'browser' }); } }
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [NOW])); } static now() { return NOW; } }
   let payload = { stations: { GRU: structuredClone(station) } }, response;
   const context = vm.createContext({ window, document: { visibilityState: hidden ? 'hidden' : 'visible' }, localStorage, sessionStorage, Notification, Date: Clock, console,
-    navigator: { locks: { request: async (_name, run) => run() } },
+    navigator: { locks: { request: async (_name, run) => run() } }, setTimeout: () => 1, clearTimeout() {},
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
   });

@@ -1,5 +1,5 @@
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
-import { showBrowserNotice } from '../../lib/browserNotice';
+import { cancelPendingNotices, showBrowserNotice } from '../../lib/browserNotice';
 import { playCrewCheckNoticeSound, stopCrewCheckNotificationSound } from './pulseSound';
 import { createPulseSession, type PulseSessionState } from './pulseSession';
 import { alertAccount, alertDigest, alertIsReviewed, saveAlertReview, ALERT_REVIEW_EVENT, type AlertIdentity } from '../../lib/alertReviewStore';
@@ -279,6 +279,7 @@ export function setCrewCheckPulseEnabled(enabled: boolean): void {
 
 export function setCrewCheckDeviceNotificationsEnabled(enabled: boolean): void {
   safeLocalSet(DEVICE_NOTIFICATIONS_KEY, enabled ? '1' : '0');
+  if (!enabled) cancelPendingNotices();
 }
 
 if (typeof window !== 'undefined' && !window.__crewcheckPulseEventBridgeV2) {
