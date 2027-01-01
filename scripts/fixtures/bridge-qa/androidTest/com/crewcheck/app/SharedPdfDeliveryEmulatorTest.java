@@ -437,8 +437,12 @@ public class SharedPdfDeliveryEmulatorTest {
             second.offer("escala.pdf",file(10),null);
             assertFalse(first.pending());assertEquals("the first page may no longer import it","",first.take(id[0],page[0],offer[0],"Ana",true));assertTrue(second.pending());
             second.abandon();
+            // A screen without room for it does not take it away from the one that has it.
+            offer("escala.pdf",file(10));
+            second.offer("grande.pdf",file(49_999_995),null);assertTrue(second.pending());
+            second.offer("escala.pdf",file(10),null);assertTrue("still here",delivery.pending());second.abandon();
         });
-        settle();assertTrue(said.toString(),said.isEmpty());assertEquals("["+SharedPdfDelivery.LOST+"]",other.toString());
+        settle();assertTrue(said.toString(),said.isEmpty());assertEquals("["+SharedPdfDelivery.LOST+", "+SharedPdfDelivery.FULL+", "+SharedPdfDelivery.LOST+"]",other.toString());
     }
     /** The first screen is importing it: the second says so and starts nothing, and a refusal of the first leaves nothing behind. */
     @Test public void aFileBeingImportedOnAnotherScreenIsNotStartedAgain() throws Exception {

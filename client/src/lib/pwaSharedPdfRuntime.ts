@@ -63,12 +63,14 @@ async function consumePwaSharedPdf() {
 
 /** Outside the newer app the page holds the whole file: signing out or another account drops it here, on any screen. */
 function dropOnAccountChange() {
-  const who = () => String(getStoredUser()?.id || getStoredUser()?.email || '').trim();
+  const who = () => ({ id: String(getStoredUser()?.id || '').trim(), email: String(getStoredUser()?.email || '').trim().toLowerCase() });
   let seen = who();
   const moved = () => {
     const before = seen;
     seen = who();
-    if (before && before !== seen && (window as any).__crewcheckPendingNativePdf?.dataBase64) delete (window as any).__crewcheckPendingNativePdf;
+    // A login from before the ids gets its id later: the same e-mail is then the same person. The server still has the last word.
+    const other = before.id ? before.id !== seen.id : Boolean(before.email) && before.email !== seen.email;
+    if (other && (window as any).__crewcheckPendingNativePdf?.dataBase64) delete (window as any).__crewcheckPendingNativePdf;
   };
   for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage']) window.addEventListener(name, moved);
 }

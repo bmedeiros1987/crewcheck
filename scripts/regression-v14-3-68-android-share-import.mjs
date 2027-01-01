@@ -70,7 +70,7 @@ function nativeContract(delivery) {
   expect(method('void reopen(Intent opened,Bundle saved)').includes('restoredOwner=') && method('void offer(String filename,String base64,Intent source)').includes('if(source!=null&&source==restored){share.hint=restoredOwner;share.ask=true;share.end=restoredEnd;'), 'Tela reaberta precisa manter o dono e o prazo.');
   expect(javaMethodBody(delivery, 'private boolean fromCurrentPage(String document)').includes('String.valueOf(current).equals(document)') && delivery.includes('.put("document",String.valueOf(to))'), 'A entrega precisa dizer a que página pertence.');
   const offerBody = javaMethodBody(delivery, 'void offer(String filename,String base64,Intent source)');
-  expect(offerBody.includes('elsewhere|=screen.handOver(base64)') && offerBody.indexOf('if(elsewhere)') < offerBody.indexOf('waiting.add('), 'PDF em importação em outra tela não pode começar de novo.');
+  expect(offerBody.includes('elsewhere|=screen.handOver(base64,room)') && offerBody.indexOf('boolean room=!full(base64);') > 0 && javaMethodBody(delivery, 'private boolean handOver(String base64,boolean room)').includes('if(!room)return false;') && offerBody.indexOf('if(elsewhere)') < offerBody.indexOf('waiting.add('), 'PDF em importação em outra tela não pode começar de novo.');
 }
 
 const home = read('client/src/pages/Home.tsx');
@@ -135,7 +135,8 @@ for (const [label, before, after] of [
   ['return without the receipt', '!share.receipt.equals(receipt)', 'false'],
   ['any page accepted as current', 'String.valueOf(current).equals(document)', 'true'],
   ['delivery without its page', '.put("document",String.valueOf(to))', ''],
-  ['second import on another screen', 'elsewhere|=screen.handOver(base64)', 'screen.handOver(base64)'],
+  ['second import on another screen', 'elsewhere|=screen.handOver(base64,room)', 'screen.handOver(base64,room)'],
+  ['a copy given up for a screen without room', 'if(!room)return false;', ''],
 ]) {
   expect(delivery.includes(before), `Âncora do teste ausente: ${label}`);
   assert.throws(() => nativeContract(delivery.replace(before, () => after)), undefined, label);
@@ -263,16 +264,18 @@ await outcome(() => 'a', { old: true }, [ask, 'import', 'ack share_a'], undefine
 await outcome(({ listeners }) => { listeners.pagehide(); }, { old: true }, [ask, 'import', 'ack share_a'], undefined, 'no copy of the file stays in a page that was left');
 await outcome(() => undefined, { old: true }, [ask, 'import', 'ack share_a'], undefined, 'old app, cancelled');
 await outcome(() => 'a', { old: true, answer: false }, [ask, 'ack share_a'], undefined, 'old app, not wanted');
+await outcome(() => 'a', { old: true, reviewed: (auth) => { auth.revoked = true; } }, [ask, 'import', 'again'], 'share_a', 'old app, no connection after the review: kept for a retry');
+await outcome(() => 'a', { old: true, reviewed: (auth) => { auth.other = true; } }, [ask, 'import', 'ack share_a'], undefined, 'old app, the server names someone else after the review');
 await outcome(() => 'a', { old: true, token: '' }, [], 'share_a', 'old app, signed out: it waits for the sign-in');
 await outcome(() => 'a', { old: true, token: 'token-b' }, ['again'], 'share_a', 'old app, token of B with A stored');
 await outcome(() => 'a', { old: true, expiresAt: 1 }, [], undefined, 'old app, past its time in the page');
 // The page that holds a whole file lets go of it when the account changes, on any screen.
 const keeper = read('client/src/lib/pwaSharedPdfRuntime.ts');
 const dropCode = ts.transpileModule(`${keeper.slice(keeper.indexOf('function dropOnAccountChange()'), keeper.indexOf("if (typeof window !== 'undefined')"))}dropOnAccountChange();`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-for (const [from, to, file, kept] of [['a', 'b', { dataBase64: 'x' }, false], ['a', '', { dataBase64: 'x' }, false], ['', 'a', { dataBase64: 'x' }, true], ['a', 'a', { dataBase64: 'x' }, true], ['a', 'b', { shareId: 's' }, true]]) {
+for (const [from, to, file, kept] of [['a', 'b', { dataBase64: 'x' }, false], ['a', '', { dataBase64: 'x' }, false], ['', 'a', { dataBase64: 'x' }, true], ['a', 'a', { dataBase64: 'x' }, true], ['a', 'b', { shareId: 's' }, true], ['@a', 'a', { dataBase64: 'x' }, true], ['@a', '@a', { dataBase64: 'x' }, true], ['@a', '@b', { dataBase64: 'x' }, false], ['@a', 'b', { dataBase64: 'x' }, false], ['a', '@a', { dataBase64: 'x' }, false]]) {
   let person = from;
   const works = {}, page = { __crewcheckPendingNativePdf: file, addEventListener: (name, work) => { works[name] = work; } };
-  vm.runInNewContext(dropCode, { window: page, getStoredUser: () => (person ? { id: person } : null) });
+  vm.runInNewContext(dropCode, { window: page, getStoredUser: () => (person ? { ...(person[0] !== '@' && { id: person }), email: `${person.replace('@', '')}@example.com` } : null) });
   assert.deepEqual(Object.keys(works), ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage']);
   person = to; works['crewcheck:auth-changed']();
   assert.equal(Boolean(page.__crewcheckPendingNativePdf), kept, `${from} to ${to}`);

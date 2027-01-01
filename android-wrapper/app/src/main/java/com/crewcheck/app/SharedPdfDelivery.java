@@ -150,13 +150,15 @@ final class SharedPdfDelivery {
         boolean busy=false,queued=false,elsewhere=false;
         // What expired while the phone slept is no longer under way.
         for(SharedPdfDelivery screen:SCREENS)screen.deliver();
-        for(SharedPdfDelivery screen:SCREENS)if(screen!=this)elsewhere|=screen.handOver(base64);
+        // Without room here the other screen keeps what it has.
+        boolean room=!full(base64);
+        for(SharedPdfDelivery screen:SCREENS)if(screen!=this)elsewhere|=screen.handOver(base64,room);
         if(elsewhere){
             // One import is enough. If it fails, that screen says so.
             if(source!=null)source.setAction(Intent.ACTION_MAIN);
             listener.problem(IN_PROGRESS);return;
         }
-        if(full(base64)){
+        if(!room){
             if(source!=null)source.setAction(Intent.ACTION_MAIN);
             listener.problem(FULL);return;
         }
@@ -192,9 +194,10 @@ final class SharedPdfDelivery {
         return !waiting.isEmpty()&&taken>ROOM;
     }
     /** The same file is now with another screen of the app, so this one stops waiting for it, unless its import is under way: then true. */
-    private boolean handOver(String base64){
+    private boolean handOver(String base64,boolean room){
         synchronized(this){
             for(Share share:waiting)if(share.taken&&share.data.equals(base64))return true;
+            if(!room)return false;
             Share first=waiting.peek();
             for(Share share:new ArrayList<>(waiting))if(share.data.equals(base64)){forget(share);waiting.remove(share);}
             if(waiting.peek()==first)return false;

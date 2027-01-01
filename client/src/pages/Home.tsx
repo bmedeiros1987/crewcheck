@@ -6493,7 +6493,7 @@ export default function Home() {
       // A review may stay open for long: for a shared file the server names the account again before anything is stored.
       const shared = sharedImports.get(file);
       if (shared && !(await shared.admit())) return;
-      if (!canCommit() || !plannedImport.canCommit()) return;
+      if (!plannedImport.canCommit()) return;
       const plannedSnapshot = preservePlannedRosterBeforeImport(bundle, roster, plannedImport.session);
       const importComparison = plannedSnapshot && sameRosterPeriod(plannedSnapshot.roster, roster)
         ? compareRosters(plannedSnapshot.roster, roster)
