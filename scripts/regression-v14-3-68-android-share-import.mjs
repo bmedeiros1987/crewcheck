@@ -50,7 +50,7 @@ function nativeContract(delivery) {
   expect(javaMethodBody(delivery, 'private Share offered(').includes('!share.offer.isEmpty()&&share.offer.equals(offer)&&fromCurrentPage(document)'), 'Só a oferta em vigor, na página atual, vale.');
   expect(javaMethodBody(delivery, 'private Share granted(').includes('share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)'), 'O conteúdo só sai com o recibo, na mesma página e na mesma sessão.');
   expect(method('synchronized String describe(').includes('granted(received,receipt,document)') && method('synchronized String read(').includes('granted(received,receipt,document)'), 'Nome e conteúdo só saem depois da permissão.');
-  expect(delivery.split('.born=').length === 2 && delivery.includes('share.born=ready?current:NONE;'), 'Compartilhado antes de haver página pronta, o PDF não tem indício de dono.');
+  expect(delivery.split(/\.born=(?!=)/).length === 2 && delivery.includes('share.born=ready?current:NONE;'), 'Compartilhado antes de haver página pronta, o PDF não tem indício de dono.');
   const hold = method('synchronized boolean hold(String received,String document,String offer)');
   expect(hold.includes('offered(received,document,offer)') && hold.includes('share.taken||now>=share.deadline') && hold.includes('share.cap'), 'Esperar mais só vale para a oferta em vigor, e tem limite.');
   const renew = method('synchronized boolean renew(String document)');
@@ -239,6 +239,7 @@ await outcome(async ({ home, payload, listeners }) => { await home()(payload); l
 await outcome(() => 'a', { server: async ({ window, scope }) => { await scope.mount()(window.__crewcheckPendingNativePdf); } }, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'two Homes, one import');
 // The apps already installed keep their contract.
 await outcome(() => 'a', { old: true }, ['import', 'ack share_a'], undefined, 'old app');
+await outcome(({ listeners }) => { listeners.pagehide(); }, { old: true }, ['import', 'ack share_a'], undefined, 'no copy of the file stays in a page that was left');
 await outcome(() => undefined, { old: true }, ['import', 'ack share_a'], undefined, 'old app, cancelled');
 // The importer's own word on storage: saved and read back by the page's own code, whole, full or for another account.
 const storeCode = ts.transpileModule(home.slice(home.indexOf('function loadRoster()'), home.indexOf('type PlannedRosterSnapshot =')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;

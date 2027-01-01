@@ -223,7 +223,7 @@ final class SharedPdfDelivery {
         main.postDelayed(()->{if(unanswered(id,turn))listener.problem(NOT_CONFIRMED);},patience);
         expireIn(share,Math.min(life,share.end-SystemClock.elapsedRealtime()));
     }
-    private void expireIn(Share share,long time){share.deadline=SystemClock.elapsedRealtime()+time;main.postDelayed(this::deliver,Math.max(0,time));}
+    private void expireIn(Share share,long time){share.deadline=SystemClock.elapsedRealtime()+time;main.postDelayed(this::deliver,Math.max(0,time)+50);} // The timer has another clock and may run a little early.
     private synchronized boolean unanswered(String id,int turn){
         Share share=waiting.peek();
         return share!=null&&share.id.equals(id)&&share.armed==turn&&!share.taken;
