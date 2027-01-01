@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import test from 'node:test';
 import vm from 'node:vm';
 import { notificationStateDeletionStatements } from '../../server/v139/notificationStateDeletion.mjs';
 import { financialLedgerErasureStatements } from '../../server/financial-ledger-erasure.mjs';
 import { rosterArchiveErasureStatements } from '../../server/roster-archive.mjs';
 import { eraseWhatsAppAccountState } from '../../server/whatsapp-lifecycle.mjs';
+import { eraseNativeRegistryInPlatformTransaction,nativeMutationPlan,nativeBindingKey,NATIVE_PROJECT,NATIVE_PACKAGE } from '../../server/native-push/registry.mjs';
 import { matchesSessionProfile } from '../../server/v139/common.mjs';
 
 const source = fs.readFileSync(new URL('../../server/platform.mjs', import.meta.url), 'utf8');
@@ -17,7 +19,7 @@ const revokedEnd=source.indexOf('\n}',revokedStart)+2;
 assert(revokedStart>=0&&revokedEnd>revokedStart);
 const revokedPlatformSession=vm.runInNewContext('('+source.slice(revokedStart,revokedEnd)+')');
 
-for(const state of ['same','missing','replacement']) test('existing account-deletion transaction preserves other account; profile '+state, async () => {
+for(const state of ['same','missing','replacement','foreign-claim','stale-claim','malformed-binding','post-native-failure']) test('existing account-deletion transaction preserves other account; profile '+state, async () => {
   const email = 'synthetic@example.test';
   const other = 'other@example.test';
   const profile={email,public_id:'CC-SYNTH-A'};
@@ -26,16 +28,51 @@ for(const state of ['same','missing','replacement']) test('existing account-dele
   const financialKey = (table, owner) => `${table}:${owner}`;
   const otherFinancial = financialTables.map(table => financialKey(table, other));
   const records = new Set([`link-email:${email}`, `snapshot:${email}`, `profile:${email}`, `weather-consent:${email}`, `weather-consent:${other}`, ...financialTables.map(table => financialKey(table, email)), ...otherFinancial]);
+  const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+  const nativeEntries = (identity,label) => {
+    const installationId='synthetic-install-'+label;
+    const binding=nativeMutationPlan(null,{identity,installationId,mutationId:'synthetic-mutation-'+label,project:NATIVE_PROJECT,package:NATIVE_PACKAGE,
+      action:'register',generation:1,tokenRevision:1,expectedRevision:0,expectedConsentRevision:0,consent:true,token:'SYNTHETIC_NATIVE_TOKEN_'+label},1000).next;
+    binding.sealedToken={format:'native-token-aes256gcm-v1',iv:Buffer.alloc(12,1).toString('base64url'),tag:Buffer.alloc(16,2).toString('base64url'),ciphertext:Buffer.alloc(32,3).toString('base64url')};
+    const key=nativeBindingKey(identity,installationId);
+    return [[key,binding],['crewcheck-native-push:token:'+binding.tokenHash,{schema:1,bindingKey:key,active:true,revision:1}],
+      ['crewcheck-native-push:outbox:'+digest(identity.ownerId)+':'+digest('synthetic-outbox-key'),{schema:1,state:'queued'}]];
+  };
+  const ownNative=nativeEntries({email,ownerId:profile.public_id},'owner-a');
+  const peerNative=nativeEntries({email:other,ownerId:'CC-SYNTH-B'},'owner-b');
+  const nativeRecords=new Map([...ownNative,...peerNative]);
+  if(state==='foreign-claim')nativeRecords.set(ownNative[1][0],{...ownNative[1][1],bindingKey:peerNative[0][0]});
+  if(state==='stale-claim')nativeRecords.set(ownNative[1][0],{...ownNative[1][1],revision:2});
+  if(state==='malformed-binding')nativeRecords.set(ownNative[0][0].replace(/[a-f0-9]{64}$/,'0'.repeat(64)),ownNative[0][1]);
+  const initialRecords=[...records], initialNative=[...nativeRecords];
   const queries = [];
   let reply, lifecycleCalls = 0;
   const client = {
     async query(sql, values = []) {
       queries.push({ sql, values });
+      if(sql==='ROLLBACK') {
+        records.clear();for(const key of initialRecords)records.add(key);
+        nativeRecords.clear();for(const [key,value] of initialNative)nativeRecords.set(key,value);
+        return {rows:[]};
+      }
       if(sql==='SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE') {
         assert.deepEqual([...values],[email]);
         return {rows:state==='missing'?[]:[state==='replacement'?{...profile,public_id:'CC-NEW-A'}:profile]};
       }
+      if(sql==='SELECT public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE') {
+        assert.deepEqual([...values],[email]);assert.equal(queries[0].sql,'BEGIN');
+        return {rows:[profile]};
+      }
+      if(sql==='SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE $1 ORDER BY state_key FOR UPDATE')
+        return {rows:[...nativeRecords].filter(([key])=>key.startsWith(values[0].slice(0,-1))).map(([state_key,payload])=>({state_key,payload}))};
+      if(sql==='SELECT payload FROM crewcheck_telegram_state WHERE state_key=$1 FOR UPDATE')
+        return {rows:nativeRecords.has(values[0])?[{payload:nativeRecords.get(values[0])}]:[]};
+      if(sql==='DELETE FROM crewcheck_telegram_state WHERE state_key=$1'){nativeRecords.delete(values[0]);}
       if (sql.startsWith('DELETE FROM crewcheck_telegram_state')) for (const key of values) records.delete(key);
+      if(sql==='DELETE FROM crewcheck_platform_profiles WHERE email=$1' && state==='post-native-failure') {
+        assert(ownNative.every(([key])=>!nativeRecords.has(key)),'native deletes executed before canonical failure');
+        throw Error('synthetic canonical SQL failure');
+      }
       if (sql.startsWith('DELETE FROM crewcheck_financial_')) {
         const match = /^DELETE FROM (crewcheck_financial_[a-z_]+) WHERE owner_id=\$1$/.exec(sql);
         assert(match, 'financial erasure must use an exact owner-scoped predicate');
@@ -49,7 +86,7 @@ for(const state of ['same','missing','replacement']) test('existing account-dele
   const context = {
     readBody: async () => ({ confirmation: 'EXCLUIR' }),
     requireMain: async () => ({ identity: { email, token }, profile, db: { query: async () => ({ rows: [] }), connect: async () => client } }),
-    matchesSessionProfile, revokedPlatformSession,
+    matchesSessionProfile, revokedPlatformSession,eraseNativeRegistryInPlatformTransaction,
     normalizeText: value => String(value),
     platformTableReady: async () => false,
     accountHealthDeletionStatements: () => [],
@@ -68,14 +105,17 @@ for(const state of ['same','missing','replacement']) test('existing account-dele
   };
   const handler = vm.runInNewContext(`(${source.slice(start, end)})`, context);
   if(state!=='same') {
-    const before=[...records];
-    await assert.rejects(handler({method:'POST'},{setHeader(){}}),{status:401,code:'AUTH_REQUIRED'});
-    assert.deepEqual([...records],before);assert.equal(lifecycleCalls,0);assert.equal(queries.at(-1).sql,'ROLLBACK');assert.equal(reply,undefined);
+    const before=[...records],nativeBefore=[...nativeRecords];
+    const expected=state==='post-native-failure'? /synthetic canonical SQL failure/ : state==='malformed-binding'?{status:503,code:'NATIVE_REGISTRY_STATE_INVALID'}:
+      ['foreign-claim','stale-claim'].includes(state)?{status:409,code:'NATIVE_TOKEN_CLAIM_CHANGED'}:{status:401,code:'AUTH_REQUIRED'};
+    await assert.rejects(handler({method:'POST'},{setHeader(){}}),expected);
+    assert.deepEqual([...records],before);assert.deepEqual([...nativeRecords],nativeBefore);assert.equal(lifecycleCalls,state==='post-native-failure'?1:0);assert.equal(queries.at(-1).sql,'ROLLBACK');assert.equal(reply,undefined);
     return;
   }
   await handler({ method: 'POST' }, { setHeader() {} });
   assert.equal(reply.status, 200); assert.equal(reply.data.deleted, true);
   assert.equal(lifecycleCalls, 1);
+  assert.deepEqual([...nativeRecords],peerNative,'canonical deletion erases only own native generation, claim and outbox');
   assert.deepEqual([...records], [`weather-consent:${other}`, ...otherFinancial]);
   const financialDeletes = queries.filter(query => /^DELETE FROM crewcheck_financial_/.test(query.sql));
   assert.deepEqual(financialDeletes.map(query => query.sql), financialTables.map(table => `DELETE FROM ${table} WHERE owner_id=$1`), 'all four prepared financial tables must be erased exactly once');
@@ -114,8 +154,8 @@ const oldRoster={id:'old-roster',roster_key:'2032-10',owner_email:ownerEmail,act
 const newRoster={...oldRoster,id:'new-roster',roster:{crewName:'REPLACEMENT-SECRET-SYNTHETIC',days:[]}};
 const clone=value=>structuredClone(value);
 
-function generationFixture({barrier=null,providerError=null,rollbackError=false,initialRoster=oldRoster,initialSubscription=oldSubscription,writeError=false}={}) {
-  let state={profile:clone(oldProfile),subscription:clone(initialSubscription),roster:clone(initialRoster)};
+function generationFixture({barrier=null,providerError=null,rollbackError=false,initialRoster=oldRoster,initialSubscription=oldSubscription,writeError=false,ownerProfile=oldProfile,successorProfile=newProfile}={}) {
+  let state={profile:clone(ownerProfile),subscription:clone(initialSubscription),roster:clone(initialRoster)};
   let locked=false, transaction=false, erasing=false, releases=0, discards=0, lifecycleCalls=0;
   const calls=[],providerCalls=[],reached=deferred(),proceed=deferred(),providerReached=deferred(),providerProceed=deferred(),unlocked=deferred();
   const other={id:'untouched-synthetic-other-owner'};
@@ -130,6 +170,14 @@ function generationFixture({barrier=null,providerError=null,rollbackError=false,
       if(sql==='SELECT * FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE') {
         assert(transaction);assert.deepEqual([...params],[ownerEmail]);
         await pause('lock');locked=true;return {rows:state.profile?[clone(state.profile)]:[]};
+      }
+      if(sql==='SELECT public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE') {
+        assert(locked && transaction,'native erasure must join the canonical generation lock');
+        assert.deepEqual([...params],[ownerEmail]);
+        return {rows:state.profile?[{public_id:state.profile.public_id}]:[]};
+      }
+      if(sql==='SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE $1 ORDER BY state_key FOR UPDATE') {
+        assert(locked && transaction);return {rows:[]};
       }
       if(sql.startsWith('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions')) {
         assert(locked,'subscription read requires the same generation lock');
@@ -150,7 +198,7 @@ function generationFixture({barrier=null,providerError=null,rollbackError=false,
       // *current* account. The actual generation-aware SQL must own the join.
       if(sql.includes('crewcheck_platform_rosters') && sql.includes('LEFT JOIN crewcheck_platform_rosters')) {
         assert.match(sql,/WHERE p\.email=\$1 AND p\.public_id=\$2/);
-        assert.deepEqual([...params],[ownerEmail,oldProfile.public_id]);
+        assert.deepEqual([...params],[ownerEmail,ownerProfile.public_id]);
         if(!state.profile || state.profile.public_id!==params[1])return {rows:[]};
         return {rows:[{...clone(state.roster||{id:null}),session_email:state.profile.email,session_public_id:state.profile.public_id}]};
       }
@@ -162,8 +210,8 @@ function generationFixture({barrier=null,providerError=null,rollbackError=false,
     },
   };
   const context={
-    requireMain:async()=>({identity:{email:ownerEmail,token:{email:ownerEmail,sub:oldProfile.public_id,iss:'crewcheck',aud:'crewcheck-web',exp:Math.floor(Date.now()/1000)+3600}},profile:oldProfile,db}),
-    readBody:async()=>({confirmation:'EXCLUIR'}),matchesSessionProfile,
+    requireMain:async()=>({identity:{email:ownerEmail,token:{email:ownerEmail,sub:ownerProfile.public_id,iss:'crewcheck',aud:'crewcheck-web',exp:Math.floor(Date.now()/1000)+3600}},profile:ownerProfile,db}),
+    readBody:async()=>({confirmation:'EXCLUIR'}),matchesSessionProfile,eraseNativeRegistryInPlatformTransaction,
     enforcePlatformMethod:()=>true, financialLedgerRoute:async()=>false,
     RELEASE_JOURNAL_PATH:'/unused-journal',FINANCIAL_FX_PATH:'/unused-fx',FINANCIAL_LEDGER_PATH:'/unused-ledger',FINANCIAL_UPCOMING_PATH:'/unused-upcoming',FINANCIAL_CAPTURE_PATH:'/unused-capture',ROSTER_ARCHIVE_PATH:'/unused-archive',
     AbortSignal,console:{error(){}},env:()=> 'production',platformTableReady:async()=>false,
@@ -188,7 +236,7 @@ function generationFixture({barrier=null,providerError=null,rollbackError=false,
   }
   async function replace({missing=false}={}){
     if(locked)await unlocked.promise;
-    state=missing?{profile:null,subscription:null,roster:null}:{profile:clone(newProfile),subscription:clone(newSubscription),roster:clone(newRoster)};
+    state=missing?{profile:null,subscription:null,roster:null}:{profile:clone(successorProfile),subscription:clone(newSubscription),roster:clone(newRoster)};
   }
   return {run,replace,atBarrier:reached.promise,finishBarrier:proceed.resolve,atProvider:providerReached.promise,finishProvider:providerProceed.resolve,
     inspect:()=>({state:clone(state),other:clone(other),locked,releases,discards,lifecycleCalls,calls:clone(calls),providerCalls:clone(providerCalls)})};
@@ -253,4 +301,50 @@ for(const rollbackError of [false,true])test('provider failure preserves origina
 test('DB mutation failure rolls back local state and discards if rollback fails',async()=>{
   const f=generationFixture({writeError:true,rollbackError:true});const before=f.inspect().state,reply=await f.run(),after=f.inspect();
   assert.equal(reply.status,500);assert.deepEqual(after.state,before);assert.equal(after.discards,1);assert.equal(after.releases,0);assert.equal(reply.cookie,undefined);
+});
+
+
+test('canonical deletion accepts exact schema-valid short legacy public_id without enrolling native',async()=>{
+  const short={...oldProfile,public_id:'SYNTHC'};
+  const f=generationFixture({ownerProfile:short,initialSubscription:{...oldSubscription,status:'canceled'}});
+  const reply=await f.run();
+  assert.equal(reply.status,200);assert.equal(reply.body.deleted,true);assert.equal(f.inspect().state.profile,null);
+  assert.equal(f.inspect().providerCalls.length,0);assert.equal(f.inspect().calls.at(-1).sql,'COMMIT');
+  const reads=f.inspect().calls.filter(c=>c.sql.includes('state_key LIKE $1 ORDER BY state_key FOR UPDATE'));
+  const ownerDigest=crypto.createHash('sha256').update(short.public_id).digest('hex');
+  assert.deepEqual(reads.map(c=>c.params),[['crewcheck-native-push:binding:'+ownerDigest+':%'],['crewcheck-native-push:outbox:'+ownerDigest+':%']]);
+  assert.throws(()=>nativeMutationPlan(null,{identity:{email:ownerEmail,ownerId:short.public_id}},1000),{code:'NATIVE_IDENTITY_REQUIRED'});
+});
+
+for(const [label,successor] of [['same-email replacement','SYNTHC2'],['case-only mismatch','synthc']])test('short canonical owner stale admission rejects '+label,async()=>{
+  const f=generationFixture({barrier:'lock',ownerProfile:{...oldProfile,public_id:'SYNTHC'},successorProfile:{...newProfile,public_id:successor}});
+  const pending=f.run();await reachBeforeReply(f.atBarrier,pending);await f.replace();const before=f.inspect().state;f.finishBarrier();
+  const reply=await pending;assert.equal(reply.status,401);assert.equal(reply.body.code,'AUTH_REQUIRED');
+  assert.deepEqual(f.inspect().state,before);assert.equal(f.inspect().providerCalls.length,0);
+  assert.equal(f.inspect().calls.some(c=>c.sql.includes('crewcheck_telegram_state')),false);
+  assert.equal(f.inspect().calls.at(-1).sql,'ROLLBACK');
+});
+test('short canonical owner rollback retains account if later delete fails',async()=>{
+  const f=generationFixture({ownerProfile:{...oldProfile,public_id:'SYNTHC'},initialSubscription:{...oldSubscription,status:'canceled'},writeError:true});
+  const before=f.inspect().state,reply=await f.run();assert.equal(reply.status,500);assert.deepEqual(f.inspect().state,before);
+  assert.equal(f.inspect().calls.at(-1).sql,'ROLLBACK');assert.equal(f.inspect().providerCalls.length,0);
+});
+test('borrowed canonical native erasure validates bound identity shape, binary exact generation and digest',async()=>{
+  const email='synthetic-c@example.invalid',ownerId='SYNTHC';
+  const identity={email,ownerId};
+  let calls=[];
+  const clientFor=profile=>({query:async(sql,params)=>{calls.push({sql,params});
+    if(sql==='SELECT public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE')return {rows:profile?[{public_id:profile}]:[]};
+    if(sql==='SELECT state_key,payload FROM crewcheck_telegram_state WHERE state_key LIKE $1 ORDER BY state_key FOR UPDATE')return {rows:[]};
+    throw Error('Unexpected write or lock '+sql);
+  }});
+  for (const malformed of ['',null,123,'A'.repeat(25),'  SYNTHC','SYNTHC\n','SYNTHC\u0000','\ud800']) {
+    calls=[];await assert.rejects(eraseNativeRegistryInPlatformTransaction(clientFor(ownerId),{email,ownerId:malformed}),{code:'NATIVE_IDENTITY_REQUIRED'});assert.equal(calls.length,0);
+  }
+  for (const current of [null,'SYNTHC2','synthc']) {
+    calls=[];await assert.rejects(eraseNativeRegistryInPlatformTransaction(clientFor(current),identity),{code:'NATIVE_SESSION_REVOKED'});assert.equal(calls.length,1);
+  }
+  calls=[];assert.equal(await eraseNativeRegistryInPlatformTransaction(clientFor(ownerId),identity),0);
+  const digest=crypto.createHash('sha256').update(ownerId).digest('hex');
+  assert.deepEqual(calls.map(c=>c.params),[[email],['crewcheck-native-push:binding:'+digest+':%'],['crewcheck-native-push:outbox:'+digest+':%']]);
 });

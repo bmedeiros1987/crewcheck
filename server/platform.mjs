@@ -16,6 +16,7 @@ import { mysqlAdapter } from './mysql-platform-adapter.mjs';
 import { amilDocumentaryReferences, AMIL_DOCUMENTARY_NOTICE } from '../shared/amil-documentary-reference.mjs';
 import { amilPlanFamily, amilConfirmedProviders, amilUnknownMessage, AMIL_GUIDE_URL } from '../shared/amil-coverage.mjs';
 import { notificationStateDeletionStatements } from './v139/notificationStateDeletion.mjs';
+import { eraseNativeRegistryInPlatformTransaction } from './native-push/registry.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { diagnoseCirium, diagnoseCiriumFlight } from './cirium-diagnostic.mjs';
@@ -2478,6 +2479,11 @@ async function handleAccountDeletion(req, res) {
         || (context.identity.token && !matchesSessionProfile(context.identity.token, lockedProfile.rows[0]))) {
       throw revokedPlatformSession();
     }
+    // Native push registration and dispatch share this profile-generation lock.
+    // Erase the old generation before external billing cancellation so a
+    // corrupt native claim cannot introduce a new post-provider failure.
+    // All native and canonical SQL deletes commit or roll back together.
+    await eraseNativeRegistryInPlatformTransaction(client, {email:context.identity.email, ownerId:lockedProfile.rows[0].public_id});
     const subscriptionResult = await client.query('SELECT provider,provider_ref,status FROM crewcheck_platform_subscriptions WHERE email=$1', [context.identity.email]);
     subscription = subscriptionResult.rows[0] || null;
     if (subscription?.provider === 'asaas' && subscription.provider_ref) {
