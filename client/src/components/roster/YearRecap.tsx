@@ -16,7 +16,9 @@ import { buildYearRecap, countLabel, hoursLabel, monthName, periodLabel, recapCh
 import { captureAuthSession } from '@/lib/authClient';
 import { admitRecapDelivery, captureRecapSource, isRecapSourceCurrent, RECAP_REMOTE_DELIVERY_AVAILABLE, RECAP_REMOTE_UNAVAILABLE, type RecapSource } from '@/lib/recapDeliveryGuard';
 import { recapGroundTime } from '@/lib/recapExportMetrics';
-import { downloadYearRecap, downloadYearRecapStory, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
+import { buildOperationalPresentation } from '@/lib/recapOperationalPresentation';
+import { RecapOperationalCard } from './RecapOperationalCard';
+import { downloadYearRecap, downloadPrivateYearRecap, downloadYearRecapStory, sendYearRecapByEmail, sendYearRecapToTelegram } from '@/lib/yearRecapDelivery';
 import { RecapMagnitudeCard } from './RecapMagnitudeCard';
 import './year-recap.css';
 
@@ -106,12 +108,12 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   const [busy, setBusy] = useState('');
   const [account, setAccount] = useState(0);
   const track = useRef<HTMLDivElement>(null);
-  const loaded = useRef<{ roster: CrewRoster; session: ReturnType<typeof captureAuthSession>; source: RecapSource | null } | null>(null);
+  const loaded = useRef<{ roster: CrewRoster; session: ReturnType<typeof captureAuthSession>; source: RecapSource | null; historyCrewMatches: boolean } | null>(null);
   const selectedExport = useRef('');
   const [now] = useState(brasiliaNow);
 
   useEffect(() => {
-    const restart = () => { loaded.current = null; setDays(null); setStays([]); setChanges([]); setAccount((value) => value + 1); };
+    const restart = () => { loaded.current = null; setCard(0); setDays(null); setStays([]); setChanges([]); setAccount((value) => value + 1); };
     const storage = (event: StorageEvent) => { if (event.key === null || ['crewcheck_auth_user', 'crewcheck_auth_token'].includes(event.key)) restart(); };
     const events = ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired'];
     events.forEach(name => window.addEventListener(name, restart)); window.addEventListener('storage', storage);
@@ -133,7 +135,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
       const crew = financialRosterCrewIdentity(roster);
       const months = archivedRosterByMonth(archived.filter((item) => !!crew && !!item.roster && financialRosterCrewIdentity(item.roster) === crew));
       setBase(roster.days?.length ? roster.base : months[months.length - 1]?.chosen.roster.base || '');
-      loaded.current = { roster, session, source };
+      loaded.current = { roster, session, source, historyCrewMatches: !!crew && financialRosterCrewIdentity(history) === crew };
       setDays(recapDays(history.days || [], months));
       // Slower reads complete the cards afterwards and never hold the screen.
       void savedStays().then((value) => { if (current()) setStays(value); }, () => undefined);
@@ -142,24 +144,32 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
     return () => { alive = false; loaded.current = null; };
   }, [roster, account, compareMonth]);
 
-  const periods = useMemo(() => recapPeriods(days || [], now), [days, now]);
+  // These new private operational metrics are not available from a name-only,
+  // guest or stale account snapshot. Do not widen delivery/source admission.
+  const loadedSnapshot=loaded.current;
+  const operationsAllowed=!!loadedSnapshot && loadedSnapshot.roster===roster &&
+    loadedSnapshot.historyCrewMatches && loadedSnapshot.session.isCurrent() && isRecapSourceCurrent(loadedSnapshot.source);
+  const periods = useMemo(() => recapPeriods(days || [], now, operationsAllowed), [days, now, operationsAllowed]);
   const opening = useMemo(() => recapOpening(periods, now), [periods, now]);
   const monthly = mode ? mode === 'month' : opening.monthly;
   const options = monthly ? periods.months : periods.years;
   const period = options.includes(chosen) ? chosen : monthly ? opening.month : opening.year;
-  const recap = useMemo(() => (days && period ? buildYearRecap(days, { period, now, base, pointOf, stays, gyms: listGymVisits(), absenceAnswers: parseAbsenceReasons(readFinancialSetting(ABSENCE_REASONS_SETTING)) }) : null), [days, period, now, base, pointOf, stays]);
+  const recap = useMemo(() => (days && period ? buildYearRecap(days, { period, now, base, pointOf, stays, gyms: listGymVisits(), absenceAnswers: parseAbsenceReasons(readFinancialSetting(ABSENCE_REASONS_SETTING)), includeOperations: operationsAllowed }) : null), [days, period, now, base, pointOf, stays, operationsAllowed]);
   const ground = useMemo(() => (recap && days ? recapGroundTime(roster, days, recap, now) : { minutes: null, measured: 0, candidates: 0 }), [roster, days, period, now]);
   selectedExport.current = period || '';
   const changed = useMemo(() => (period ? recapChanges(changes, period) : null), [changes, period]);
 
   if (!days) return <p className="cc-recap-note" role="status">Montando sua retrospectiva…</p>;
-  if (!recap || !recap.totals.flights) return <article className="cz-empty-real"><h2>Ainda não há voos para mostrar</h2><p>Importe a escala ou adicione as escalas antigas.</p><button type="button" onClick={onAddRosters}>Adicionar escalas</button></article>;
+  if (!recap || (!recap.totals.flights && !recap.operations?.coveredDates)) return <article className="cz-empty-real"><h2>Ainda não há registros para mostrar</h2><p>Importe a escala ou adicione escalas antigas.{!operationsAllowed ? ' Para os detalhes operacionais, confirme a matrícula da escala com a conta atual.' : ''}</p><button type="button" onClick={onAddRosters}>Adicionar escalas</button></article>;
 
   const { totals } = recap;
+  const operationalSections=recap.operations?buildOperationalPresentation(recap.operations):[];
+  const privateViewMissingMonths=recap.operations?.missingMonths??recap.missingMonths;
   const cards: Array<{ id: string; body: ReactNode }> = [
     { id: 'total', body: <>
       <h2>{recapTitle(recap)}</h2>
       <p className="cc-recap-hero"><strong>{totals.flights.toLocaleString('pt-BR')}</strong><span>{totals.flights === 1 ? 'voo' : 'voos'}</span></p>
+      {!totals.flights&&<p className="cc-recap-note">Nenhum voo concluído na escala disponível. Veja as atividades operacionais nos próximos cartões.</p>}
       <dl>
         <div><dt>Horas de voo</dt><dd>{hoursLabel(totals.hours)}</dd></div>
         <div><dt>Pernoites</dt><dd>{totals.stays}</dd></div>
@@ -169,8 +179,9 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
         {totals.extras > 0 && <div><dt>Voos como extra</dt><dd>{totals.extras}</dd></div>}
       </dl>
     </> },
-    { id: 'milestones', body: <RecapMagnitudeCard key={period} km={totals.km} hours={totals.hours} active={card === 1}/> },
-    { id: 'map', body: <><h2>Por onde passei</h2>{renderMap(recap.airports, recap.segments)}</> },
+    ...(totals.flights?[{ id: 'milestones', body: <RecapMagnitudeCard key={period} km={totals.km} hours={totals.hours} active={card === 1}/> }]:[]),
+    ...(recap.airports.length?[{ id: 'map', body: <><h2>Por onde passei</h2>{renderMap(recap.airports, recap.segments)}</> }]:[]),
+    ...operationalSections.map(section=>({id:section.id,body:<RecapOperationalCard key={`${period}-${section.id}`} section={section}/>})),
     ...recap.rankings.map((ranking) => ({ id: ranking.id, body: <RankingCard key={`${period}-${ranking.id}`} ranking={ranking}/> })),
     ...(recap.records.length ? [{ id: 'records', body: <><h2>Recordes</h2><dl className="cc-recap-records">{recap.records.map((record) => <div key={record.title}><dt>{record.title}</dt><dd>{record.value}<small>{record.detail}</small></dd></div>)}</dl></> }] : []),
     { id: 'absences', body: <><h2>Licenças e faltas</h2><dl className="cc-recap-records">{recap.absences.map((item) => <div key={item.reason}><dt>{item.label}</dt><dd>{countLabel(item.days, ['dia', 'dias'])}{item.days > 0 && <small>{countLabel(item.times, ['vez', 'vezes'])}</small>}</dd></div>)}</dl><p className="cc-recap-note">Como está na escala. Só você vê.</p></> },
@@ -201,6 +212,7 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
   const email = () => exportAction('email', ticket => sendYearRecapByEmail(recap, ticket));
   const pdf = () => exportAction('pdf', ticket => downloadYearRecap(recap, ground, ticket));
   const story = () => exportAction('story', ticket => downloadYearRecapStory(recap, ground, ticket));
+  const privatePdf = () => exportAction('privatePdf', ticket => downloadPrivateYearRecap(recap, ground, ticket));
 
   return <section className="cc-recap" aria-label={`Retrospectiva de ${recap.title}`}>
     <div className="cc-recap-period">
@@ -218,14 +230,19 @@ export function YearRecap({ roster, pointOf, renderMap, compareMonth, onAddRoste
     <div className="cc-recap-send">
       <button type="button" disabled={Boolean(busy) || !exportReady || !RECAP_REMOTE_DELIVERY_AVAILABLE} onClick={telegram}><Send aria-hidden="true"/>{busy === 'telegram' ? 'Enviando…' : 'Telegram'}</button>
       <button type="button" disabled={Boolean(busy) || !exportReady || !RECAP_REMOTE_DELIVERY_AVAILABLE} onClick={email}><Mail aria-hidden="true"/>{busy === 'email' ? 'Enviando…' : 'E-mail'}</button>
-      <button type="button" disabled={Boolean(busy) || !exportReady} onClick={pdf}><FileDown aria-hidden="true"/>PDF</button>
+      <button type="button" disabled={Boolean(busy) || !exportReady || !totals.flights} onClick={pdf}><FileDown aria-hidden="true"/>PDF</button>
     </div>
     <div className="cc-recap-social">
+      {operationalSections.length>0&&<>
+        <button type="button" disabled={Boolean(busy)||!exportReady||!recap.operations?.coveredDates} onClick={privatePdf}><FileDown aria-hidden="true"/>{busy==='privatePdf'?'Montando PDF…':'PDF operacional privado'}</button>
+        <p className="cc-recap-note">Inclui CAF, reservas, sobreavisos e outros dados pessoais da escala. Arquivo local, para uso próprio. Não use para compartilhar. O PDF comum e a arte Stories não incluem esses detalhes.</p>
+      </>}
+      {!operationsAllowed&&<p className="cc-recap-note">Os detalhes operacionais privados exigem a confirmação da matrícula da escala com a conta atual.</p>}
       {!RECAP_REMOTE_DELIVERY_AVAILABLE && <p className="cc-recap-note" role="status">{RECAP_REMOTE_UNAVAILABLE}</p>}
-      <button type="button" disabled={Boolean(busy) || !exportReady} onClick={story}><ImageDown aria-hidden="true"/>{busy === 'story' ? 'Montando arte…' : 'Baixar arte Stories'}</button>
+      <button type="button" disabled={Boolean(busy) || !exportReady || !totals.flights} onClick={story}><ImageDown aria-hidden="true"/>{busy === 'story' ? 'Montando arte…' : 'Baixar arte Stories'}</button>
       <p className="cc-recap-note">PNG 1080 × 1920, sem nome, trajetos ou detalhes pessoais. Revise antes de compartilhar. Passageiros: indisponível sem configuração e ocupação verificáveis.</p>
       {!exportReady && <p className="cc-recap-note" role="status">Para baixar, confirme que a matrícula da escala corresponde à conta atual.</p>}
     </div>
-    {recap.missingMonths.length > 0 && <p className="cc-recap-note">Sem escala de {recap.missingMonths.map((month) => monthName(month).toLowerCase()).join(', ')}. <button type="button" onClick={onAddRosters}>Adicionar escalas</button></p>}
+    {privateViewMissingMonths.length > 0 && <p className="cc-recap-note">Sem escala de {privateViewMissingMonths.map((month) => monthName(month).toLowerCase()).join(', ')}. <button type="button" onClick={onAddRosters}>Adicionar escalas</button></p>}
   </section>;
 }

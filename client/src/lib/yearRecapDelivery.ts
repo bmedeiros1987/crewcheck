@@ -4,14 +4,16 @@ import { requestBlobDownload } from './blobDownload';
 import { CREWCHECK_BRAND, addCrewCheckPdfLogo, crewCheckLogoDataUrl } from './brand';
 import { countLabel, hoursLabel, recapTitle, sharedRankings, type YearRecap } from './yearRecap';
 import { buildRecapShareModel, type RecapGround } from './recapExportMetrics';
+import { buildOperationalPresentation } from './recapOperationalPresentation';
 
 const fileName = (recap: YearRecap) => `CrewCheck_Retrospectiva_${recap.period}.pdf`;
 /** The standard PDF fonts have no arrows. */
 const plain = (value: string) => value.replace(/\s*[⇄→]\s*/g, ' - ');
 
-async function yearRecapPdf(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery): Promise<Blob> {
+async function yearRecapPdf(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery, privateOperations = false): Promise<Blob> {
   assertRecapDelivery(ticket, recap);
-  const model = buildRecapShareModel(recap, ground);
+  if(privateOperations&&(!recap.operations?.coveredDates||recap.operations.period!==recap.period))throw new Error('Dados operacionais privados indisponíveis.');
+  const model = !privateOperations||recap.totals.flights>0 ? buildRecapShareModel(recap, ground):null;
   const [{ jsPDF }, { default: autoTable }, logo] = await recapDeliveryStep(ticket, recap, () => Promise.all([import('jspdf'), import('jspdf-autotable'), crewCheckLogoDataUrl()]));
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const width = doc.internal.pageSize.getWidth();
@@ -23,6 +25,7 @@ async function yearRecapPdf(recap: YearRecap, ground: RecapGround, ticket: Recap
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
   const { totals } = recap;
   doc.text(`${countLabel(totals.flights, ['voo', 'voos'])} · ${hoursLabel(totals.hours)} de voo · ${countLabel(totals.stays, ['pernoite', 'pernoites'])} · ${countLabel(totals.cities, ['cidade', 'cidades'])}`, 40, 28);
+  if(privateOperations)doc.text('OPERACIONAL PRIVADO - para uso próprio',40,35);
   let y = 48;
   const table = (title: string, rows: string[][]) => {
     autoTable(doc, {
@@ -32,15 +35,22 @@ async function yearRecapPdf(recap: YearRecap, ground: RecapGround, ticket: Recap
     });
     y = (doc as any).lastAutoTable.finalY + 6;
   };
-  table('Resumo e cobertura', [
-    ...model.stats.map(fact => ['', plain(fact.label + ' - ' + fact.note), plain(fact.value)]),
-    ['', 'Cobertura de escalas', plain(model.coverage)],
-    ['', 'Fonte', 'Escalas disponíveis; não é comprovação de voos realizados.'],
-  ]);
-  table('Até onde cheguei - equivalências ilustrativas', [
-    ...model.facts.map(fact => ['', plain(fact.label + ' - ' + fact.note), plain(fact.value)]),
-    ['', 'Passageiros estimados', 'Indisponível sem configuração e ocupação verificáveis.'],
-  ]);
+  if(model){
+    table('Resumo e cobertura', [
+      ...model.stats.map(fact => ['', plain(fact.label + ' - ' + fact.note), plain(fact.value)]),
+      ['', privateOperations?'Cobertura do resumo comum':'Cobertura de escalas', plain(model.coverage)],
+      ['', 'Fonte', 'Escalas disponíveis; não é comprovação de voos realizados.'],
+    ]);
+    table('Até onde cheguei - equivalências ilustrativas', [
+      ...model.facts.map(fact => ['', plain(fact.label + ' - ' + fact.note), plain(fact.value)]),
+      ['', 'Passageiros estimados', 'Indisponível sem configuração e ocupação verificáveis.'],
+    ]);
+  }else table('Resumo',[['','Nenhum voo concluído na escala disponível','Dados operacionais abaixo.']]);
+  if(privateOperations&&recap.operations){
+    for(const section of buildOperationalPresentation(recap.operations)){
+      table(section.title,[...section.facts.map(fact=>['',plain(fact.note?`${fact.label} - ${fact.note}`:fact.label),plain(fact.value)]),['',plain(section.note),'']]);
+    }
+  }
   for (const ranking of sharedRankings(recap)) {
     table(ranking.title, ranking.items.slice(0, 10).map((item, index) => [`${index + 1}.`, plain(item.detail ? `${item.label} (${item.detail})` : item.label), countLabel(item.count, ranking.unit)]));
   }
@@ -53,6 +63,13 @@ export async function downloadYearRecap(recap: YearRecap, ground: RecapGround, t
   const blob = await recapDeliveryStep(ticket, recap, () => yearRecapPdf(recap, ground, ticket));
   assertRecapDelivery(ticket, recap);
   await recapDeliveryStep(ticket, recap, () => requestBlobDownload(blob, fileName(recap), { localOnly: true, isCurrent: ticket.isCurrent }));
+}
+
+/** Separate, explicit private action. The ordinary PDF and Stories stay unchanged. */
+export async function downloadPrivateYearRecap(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery): Promise<void> {
+  const blob=await recapDeliveryStep(ticket,recap,()=>yearRecapPdf(recap,ground,ticket,true));
+  assertRecapDelivery(ticket,recap);
+  await recapDeliveryStep(ticket,recap,()=>requestBlobDownload(blob,`CrewCheck_Retrospectiva_${recap.period}_Operacional_privado.pdf`,{localOnly:true,isCurrent:ticket.isCurrent}));
 }
 
 export async function downloadYearRecapStory(recap: YearRecap, ground: RecapGround, ticket: RecapDelivery): Promise<void> {

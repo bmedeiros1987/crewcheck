@@ -39,6 +39,18 @@ try {
  switchAccount(account()); release('');
  await assert.rejects(pendingPdf,/confirmar/);
  await assert.rejects(delivery.sendYearRecapToTelegram(recap,ticket),/confirmar/);
+ // The private PDF is bound to exactly the admitted recap object and delayed
+ // preparation is subject to the very same generation lease.
+ const privateRecap={...recap,operations:{period:recap.period,coveredDates:1}};
+ ticket=await guard.admitRecapDelivery(open(),privateRecap,()=>true);
+ await assert.rejects(delivery.downloadPrivateYearRecap({...privateRecap},{minutes:null,measured:0,candidates:0},ticket),/confirmar/);
+ globalThis.syntheticRecapLogo=()=>new Promise(resolve=>{release=resolve});
+ const pendingPrivate=delivery.downloadPrivateYearRecap(privateRecap,{minutes:null,measured:0,candidates:0},ticket);
+ switchAccount(account());release('');
+ await assert.rejects(pendingPrivate,/confirmar/);
+ const wrongPeriod={...privateRecap,operations:{...privateRecap.operations,period:'2031'}};
+ ticket=await guard.admitRecapDelivery(open(),wrongPeriod,()=>true);
+ await assert.rejects(delivery.downloadPrivateYearRecap(wrongPeriod,{minutes:null,measured:0,candidates:0},ticket),/indisponíveis/);
  // Native download independently fences its real async arrayBuffer step.
  ticket=await admit(); let saves=0;
  const pendingArrayBuffer=android.deliverOnAndroidApp({saveDownload(){saves++;return '{"ok":true,"uri":"fake"}'}},{arrayBuffer:()=>new Promise(resolve=>{release=resolve}),type:'application/pdf'},'synthetic.pdf',{localOnly:true,isCurrent:ticket.isCurrent});
