@@ -46,15 +46,26 @@ export function useActiveEmergencyAlerts() {
   useEffect(() => {
     void refresh();
     const reset = () => { ++sequence.current; setState({ scope: '', alerts: [], loading: true, error: '' }); setRevision(value => value + 1); };
+    // The change is announced before the credential is replaced: hide now, read again only once it is done.
+    let changing = 0;
+    const announced = () => {
+      ++sequence.current; setState({ scope: '', alerts: [], loading: true, error: '' });
+      window.clearTimeout(changing); changing = window.setTimeout(reset);
+    };
     const storage = (event: StorageEvent) => {
       if (event.key === null || event.key === 'crewcheck_auth_user' || event.key === 'crewcheck_auth_token') reset();
     };
     window.addEventListener('storage', storage);
+    window.addEventListener('crewcheck:auth-will-change', announced);
+    window.addEventListener('crewcheck:auth-changed', reset);
     window.addEventListener('crewcheck:auth-expired', reset);
     window.addEventListener('focus', reset);
     return () => {
       ++sequence.current;
       window.removeEventListener('storage', storage);
+      window.clearTimeout(changing);
+      window.removeEventListener('crewcheck:auth-will-change', announced);
+      window.removeEventListener('crewcheck:auth-changed', reset);
       window.removeEventListener('crewcheck:auth-expired', reset);
       window.removeEventListener('focus', reset);
     };

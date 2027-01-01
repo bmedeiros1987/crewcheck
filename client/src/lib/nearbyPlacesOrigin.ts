@@ -9,6 +9,7 @@ type NearbyPlacesOriginMeta = {
   mode: NearbyPlacesOriginMode;
   location: string;
   selectedAt: string;
+  accountId?: string;
 };
 
 export type NearbyPlacesOrigin = NearbyPlacesOriginMeta & {
@@ -30,6 +31,11 @@ const CURRENT_GEO_META_KEY = 'crewcheck_last_geo_meta';
 export const NEARBY_PLACES_LAYOVER_MAX_AGE_MS = 24 * 60 * 60_000;
 export const NEARBY_PLACES_CURRENT_GEO_MAX_AGE_MS = 30 * 60_000;
 
+/** The hotel or position kept on the device is read only by the account that saved it. The app binds the real owner (confirmedAccount). */
+type NearbyPlacesOwner = { current: () => string; owns: (owner: unknown) => boolean };
+let owner: NearbyPlacesOwner = { current: () => 'demo', owns: name => name === 'demo' };
+export function bindNearbyPlacesOwner(value: NearbyPlacesOwner): void { owner = value; }
+
 function normalizedLocation(value: unknown): string {
   return String(value || '').trim().slice(0, 240);
 }
@@ -43,6 +49,7 @@ function parseMeta(value: string): NearbyPlacesOriginMeta | null {
       mode,
       location: normalizedLocation(parsed?.location),
       selectedAt: String(parsed?.selectedAt || ''),
+      accountId: String(parsed?.accountId ?? ''),
     };
   } catch {
     return null;
@@ -72,6 +79,7 @@ export function loadFreshNearbyCurrentGeo(
       && Number.isFinite(metaLng)
       && Math.abs(metaLat - lat) < 0.000001
       && Math.abs(metaLng - lng) < 0.000001;
+    if (!owner.owns(meta?.accountId)) return null; // of someone else: not shown, and not erased either
     if (!samePoint || !Number.isFinite(capturedAtMs) || ageMs < 0 || ageMs > Math.max(0, maxAgeMs)) return null;
     const accuracy = Number(meta?.accuracy);
     return {
@@ -95,7 +103,7 @@ export function saveNearbyPlacesOrigin(
   const selectedAt = now.toISOString();
   storage.set(MODE_KEY, mode);
   storage.set(LOCATION_KEY, savedLocation);
-  storage.set(META_KEY, JSON.stringify({ mode, location: savedLocation, selectedAt }));
+  storage.set(META_KEY, JSON.stringify({ mode, location: savedLocation, selectedAt, accountId: owner.current() }));
   return { mode, location: savedLocation, selectedAt, migrated: false };
 }
 
@@ -108,18 +116,22 @@ export function loadNearbyPlacesOrigin(
 ): NearbyPlacesOrigin {
   const storedMode = storage.get(MODE_KEY, '');
   const storedLocation = normalizedLocation(storage.get(LOCATION_KEY, ''));
+  const saved = parseMeta(storage.get(META_KEY, ''));
+  // Nothing readable, or the choice of someone else: this screen starts at the current position and writes nothing.
+  if ((!storedMode && !storedLocation && !saved) || (saved?.accountId && !owner.owns(saved.accountId))) return { mode: 'current', location: '', selectedAt: now.toISOString(), migrated: false };
   if (storedMode === 'current') {
     const current = saveNearbyPlacesOrigin(storage, 'current', '', now);
     return { ...current, migrated: storedLocation !== '' };
   }
 
-  const meta = parseMeta(storage.get(META_KEY, ''));
+  const meta = saved;
   const selectedAtMs = Date.parse(String(meta?.selectedAt || ''));
   const ageMs = now.getTime() - selectedAtMs;
   const explicitRecentLayover = storedMode === 'layover'
     && Boolean(storedLocation)
     && meta?.mode === 'layover'
     && meta.location === storedLocation
+    && owner.owns(meta.accountId)
     && Number.isFinite(selectedAtMs)
     && ageMs >= 0
     && ageMs <= Math.max(0, layoverMaxAgeMs);

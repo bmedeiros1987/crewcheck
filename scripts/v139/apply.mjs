@@ -223,6 +223,7 @@ await import('../follow-flight/apply.mjs');
 await import('../ui-symbols/apply.mjs');
 await import('../home-departure/apply.mjs');
 await import('../roster-archive/apply.mjs');
+await import('../personal-records/apply.mjs');
 
 }
 

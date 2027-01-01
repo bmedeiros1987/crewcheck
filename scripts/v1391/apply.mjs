@@ -49,6 +49,13 @@ patch('client/src/pages/Home.tsx', (source) => {
     source = source.replace(routeAnchor, `${routeAnchor}\n    {view === 'emergency' && <EmergencyCenterView/>}`);
   }
 
+  // The address of the screen must bring it back: Back on the SOS confirmation reads the view from the URL.
+  if (!source.includes("value === 'emergency'")) {
+    const viewAnchor = "  if (value === 'bids' || value === 'bid') return 'bids';";
+    requireAnchor(source, viewAnchor, 'endereço da Emergência');
+    source = source.replace(viewAnchor, `${viewAnchor}\n  if (value === 'emergency') return 'emergency';`);
+  }
+
   if (!source.includes("workMode?: 'operating' | 'extra';")) {
     source = source.replace('  presentationSource?: string;\n};', "  presentationSource?: string;\n  workMode?: 'operating' | 'extra';\n  groundBeforeMinutes?: number;\n};");
   }

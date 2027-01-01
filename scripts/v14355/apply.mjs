@@ -100,14 +100,14 @@ const conciergeAskLegacy = conciergeAskAfter.replace(
 const currentLocationRequestBefore = `      setCoordinates(next);
       setLocationMode('current');
       storage.set('crewcheck:places-location', '');
-      const address = await reverseGeocodePosition(position.lat, position.lng);`;
+      const address = await reverseGeocodePosition(position.lat, position.lng, latest);`;
 
 const currentLocationRequestAfter = `      setCoordinates(next);
       setLocationMode('current');
       saveNearbyPlacesOrigin(storage, 'current');
       setPlaces([]);
       setSelected(null);
-      const address = await reverseGeocodePosition(position.lat, position.lng);`;
+      const address = await reverseGeocodePosition(position.lat, position.lng, latest);`;
 
 const canonicalAppLocationBeforeV14354 = "  if (body.location && typeof body.location === 'object') snapshot = await conciergeSaveSnapshotAsync(profile, null, { preferences: { location: body.location } });";
 const canonicalAppLocationBeforeV14355 = "  if (body.location && typeof body.location === 'object') snapshot = await conciergeSaveSnapshotAsync(profile, null, { preferences: { location: { ...body.location, source: String(body.location.source || 'app'), updatedAt: new Date().toISOString() } } });";
@@ -155,10 +155,22 @@ export function patchNearbyPlacesHomeV14355(source) {
   next = replaceRequired(
     next,
     "  const [locationMode, setLocationMode] = useState<'layover' | 'current'>(() => storedMode || ((storedLocation || target) ? 'layover' : 'current'));",
-    "  const [locationMode, setLocationMode] = useState<NearbyPlacesOriginMode>(() => storedMode);",
+    `  const [locationMode, setLocationMode] = useState<NearbyPlacesOriginMode>(() => storedMode);
+  const locationModeRef = useRef(locationMode); locationModeRef.current = locationMode;`,
     'estado inicial da origem da busca',
   );
   next = replaceRequired(next, currentLocationRequestBefore, currentLocationRequestAfter, 'seleção persistente da localização atual');
+  next = replaceRequired(
+    next,
+    `    setManualPlaces(loadManualPlaces());
+  }), []);`,
+    `    setManualPlaces(loadManualPlaces());
+    const savedMode = loadNearbyPlacesOrigin(storage).mode;
+    if (savedMode !== locationModeRef.current) { searchRequest.current++; setLoading(false); setPlaces([]); setSelected(null); setLocationMode(savedMode); }
+    setCoordinates(current => { const saved = current ? null : loadFreshCurrentGeo(); return saved ? { lat: saved.lat, lon: saved.lng } : current; });
+  }), []);`,
+    'origem salva quando a conta é confirmada depois da abertura',
+  );
   next = insertAfterRequired(
     next,
     `  function choosePlan(value: string) {

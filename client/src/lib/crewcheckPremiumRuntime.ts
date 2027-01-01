@@ -1,5 +1,6 @@
 // CrewCheck v14.3.43 — runtime premium para permissões explícitas, notificações locais e radar privado.
 import { captureAuthSession } from './authClient';
+import { personalRecords, recordOwner } from './confirmedAccount';
 
 // Browser timers belong to the session that admitted them. A ticket also fences
 // a callback retained after clearTimeout, including timer-ID reuse.
@@ -38,10 +39,10 @@ function bridge(): any {
   return window.CrewCheckNative || window.AndroidCrewCheckNative || null;
 }
 
-function persistLocation(lat?: number, lng?: number, accuracy?: number) {
+function persistLocation(lat?: number, lng?: number, accuracy?: number, capturedAt = Date.now()) {
   try {
     localStorage.setItem('crewcheck_location_permission', 'granted');
-    if (Number.isFinite(lat) && Number.isFinite(lng)) localStorage.setItem('crewcheck_last_geo', `${lat},${lng}`);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) personalRecords.set('crewcheck_last_geo', `${lat},${lng}`);
     window.dispatchEvent(new CustomEvent('crewcheck:location-updated', { detail: { coordinates: { lat, lng, accuracy } } }));
   } catch {}
 }
@@ -56,8 +57,10 @@ async function requestLocation(): Promise<boolean> {
       return allowed;
     }
     if (!navigator.geolocation) return false;
-    const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }));
-    persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0));
+    const session = captureAuthSession();
+    const position = await new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 15000 }));
+    if (!session.isCurrent()) return true;
+    persistLocation(Number(position.coords.latitude), Number(position.coords.longitude), Number(position.coords.accuracy || 0), Math.min(Number(position.timestamp) || Date.now(), Date.now()));
     return true;
   } catch {
     try { localStorage.setItem('crewcheck_location_permission', 'denied'); } catch {}

@@ -1,4 +1,5 @@
 import { authFetch, captureAuthSession, getStoredUser } from './authClient';
+import { ownsRecord, personalRecords, recordOwner } from './confirmedAccount';
 import { expectedAccountHeader } from './expectedAccount';
 import { rememberGymVisit } from './gymVisits';
 
@@ -70,7 +71,8 @@ export type PlatformParkingPosition = {
 const LOCAL_PROFILE_KEY = 'crewcheck_platform_profile_cache_v2';
 const LOCAL_BILLING_KEY = 'crewcheck_platform_billing_cache_v1';
 const LOCAL_STAYS_KEY = 'crewcheck_platform_stays_cache_v1';
-const LOCAL_GYM_KEY = 'crewcheck_platform_gym_checkins_local_v1';
+// The check-ins of older versions (v1) name nobody: never read, never erased.
+const LOCAL_GYM_KEY = 'crewcheck_platform_gym_checkins_local_v2';
 const LOCAL_PARKING_KEY = 'crewcheck_my_car_parking_position_v1';
 /** Never cache a delayed response: all tabs refresh under the same origin lock. */
 async function refreshProfileCache(session: ReturnType<typeof captureAuthSession>, publicId: string): Promise<void> {
@@ -397,17 +399,22 @@ export async function sendVisitorChat(visitorId: string, message: string) {
   return authFetch<any>(`/api/platform/visitors/${encodeURIComponent(visitorId)}/chat`, { method: 'POST', body: JSON.stringify({ message }) });
 }
 
+const readPersonal = (key: string) => { try { return JSON.parse(personalRecords.get(key, 'null')); } catch { return null; } };
+function localGymEntries(): any[] {
+  const saved = readPersonal(LOCAL_GYM_KEY) as { accountId?: string; entries?: any[] } | null;
+  return ownsRecord(saved?.accountId) && Array.isArray(saved?.entries) ? saved.entries.filter((item) => new Date(item.expiresAt || 0).getTime() > Date.now()) : [];
+}
+
 export async function gymCheckIn(payload: { gymName: string; chainName?: string; location?: string; sharePresence: boolean; durationMinutes?: number }) {
   const checkedInAt = new Date().toISOString();
   rememberGymVisit(payload.gymName);
   const expiresAt = new Date(Date.now() + Math.min(240, Math.max(15, Number(payload.durationMinutes || 90))) * 60_000).toISOString();
   const localEntry = { ...payload, id: 'local-' + Date.now(), checkedInAt, expiresAt };
-  const current = readLocal<any[]>(LOCAL_GYM_KEY, []).filter((item) => new Date(item.expiresAt || 0).getTime() > Date.now());
-  writeLocal(LOCAL_GYM_KEY, [localEntry, ...current.filter((item) => item.gymName !== payload.gymName)].slice(0, 20));
+  personalRecords.set(LOCAL_GYM_KEY, JSON.stringify({ accountId: recordOwner(), entries: [localEntry, ...localGymEntries().filter((item) => item.gymName !== payload.gymName)].slice(0, 20) }));
   try {
     return await authFetch<any>('/api/platform/gyms/checkins', { method: 'POST', body: JSON.stringify(payload) });
   } catch {
-    return { ok: true, localOnly: true, gyms: [{ gymName: payload.gymName, chainName: payload.chainName || '', peopleSharing: 0, crowdLabel: 'Check-in salvo somente neste dispositivo', lastReport: checkedInAt }] };
+    return { ok: true, localOnly: true, gyms: [{ gymName: payload.gymName, chainName: payload.chainName || '', peopleSharing: 0, crowdLabel: personalRecords.onDevice() ? 'Check-in salvo somente neste dispositivo' : 'Check-in guardado só enquanto o app estiver aberto', lastReport: checkedInAt }] };
   }
 }
 
@@ -416,27 +423,32 @@ export async function listGymCrowding(gymKey = '') {
     const suffix = gymKey ? '?gymKey=' + encodeURIComponent(gymKey) : '';
     return await authFetch<any>('/api/platform/gyms/checkins' + suffix);
   } catch {
-    const entries = readLocal<any[]>(LOCAL_GYM_KEY, []).filter((item) => new Date(item.expiresAt || 0).getTime() > Date.now());
+    const entries = localGymEntries();
     return { ok: true, localOnly: true, gyms: entries.map((item) => ({ gymName: item.gymName, chainName: item.chainName || '', peopleSharing: 0, crowdLabel: 'Presença local privada', lastReport: item.checkedInAt })) };
   }
 }
 
-export async function getParkingPosition(): Promise<{ ok: boolean; position: PlatformParkingPosition | null; localOnly?: boolean }> {
-  const local = readLocal<PlatformParkingPosition | null>(LOCAL_PARKING_KEY, null);
+const keepParking = (position: PlatformParkingPosition) => personalRecords.set(LOCAL_PARKING_KEY, JSON.stringify({ ...position, accountId: recordOwner() }));
+
+/** `isLatest`: false once the person marked or deleted the car, or left the account. */
+export async function getParkingPosition(isLatest = () => true): Promise<{ ok: boolean; position: PlatformParkingPosition | null; localOnly?: boolean }> {
+  const saved = readPersonal(LOCAL_PARKING_KEY) as (PlatformParkingPosition & { accountId?: string }) | null;
+  const local = ownsRecord(saved?.accountId) ? saved : null, session = captureAuthSession();
   try {
     const payload = await authFetch<{ ok: boolean; position: PlatformParkingPosition | null }>('/api/platform/parking');
-    if (payload.position) writeLocal(LOCAL_PARKING_KEY, payload.position);
+    if (payload.position && session.isCurrent() && isLatest()) keepParking(payload.position);
     return payload;
   } catch {
     return { ok: true, position: local ? { ...local, localOnly: true } : null, localOnly: true };
   }
 }
 
-export async function saveParkingPosition(position: PlatformParkingPosition): Promise<{ ok: boolean; position: PlatformParkingPosition; localOnly?: boolean }> {
-  writeLocal(LOCAL_PARKING_KEY, { ...position, localOnly: true });
+export async function saveParkingPosition(position: PlatformParkingPosition, isLatest = () => true): Promise<{ ok: boolean; position: PlatformParkingPosition; localOnly?: boolean }> {
+  const session = captureAuthSession();
+  keepParking({ ...position, localOnly: true });
   try {
     const payload = await authFetch<{ ok: boolean; position: PlatformParkingPosition }>('/api/platform/parking', { method: 'POST', body: JSON.stringify(position) });
-    writeLocal(LOCAL_PARKING_KEY, { ...payload.position, localOnly: false });
+    if (session.isCurrent() && isLatest()) keepParking({ ...payload.position, localOnly: false });
     return payload;
   } catch {
     return { ok: true, position: { ...position, localOnly: true }, localOnly: true };
@@ -444,7 +456,7 @@ export async function saveParkingPosition(position: PlatformParkingPosition): Pr
 }
 
 export async function deleteParkingPosition(): Promise<{ ok: boolean; localOnly?: boolean }> {
-  removeLocal(LOCAL_PARKING_KEY);
+  personalRecords.remove(LOCAL_PARKING_KEY);
   try {
     return await authFetch<{ ok: boolean }>('/api/platform/parking', { method: 'DELETE' });
   } catch {
