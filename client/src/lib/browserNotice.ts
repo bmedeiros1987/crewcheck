@@ -30,14 +30,25 @@ function beginEpoch(): Epoch {
 }
 let epoch = beginEpoch();
 
+/**
+ * Aviso com dados da conta só sai onde as abas conseguem se coordenar: a trava impede duas operações ao
+ * mesmo tempo e o canal leva um novo login às outras abas. Sem os dois, o aviso é recusado.
+ */
+const coordinated = () => Boolean(navigator.locks?.request) && typeof window.BroadcastChannel === 'function';
+
 // Sem rede ou com o servidor fora, o aviso espera a prova só na memória e por pouco tempo. Nova tentativa
-// apenas quando a rede ou a página volta.
+// apenas quando a rede ou a página volta; no fim do prazo, o conteúdo sai da memória.
 const WAIT_MS = 600_000;
-const waiting = new Map<string, () => void>();
-function retryWaiting(): void {
-  const attempts = [...waiting.values()];
+type Waiting = { run: () => void; timer: ReturnType<typeof setTimeout> };
+const waiting = new Map<string, Waiting>();
+function takeWaiting(): Waiting[] {
+  const all = [...waiting.values()];
   waiting.clear();
-  for (const attempt of attempts) attempt();
+  for (const { timer } of all) clearTimeout(timer);
+  return all;
+}
+function retryWaiting(): void {
+  for (const { run } of takeWaiting()) run();
 }
 
 let asking: { isCurrent: () => boolean; answer: Promise<unknown> } | null = null;
@@ -58,25 +69,22 @@ async function confirm(owner: string): Promise<boolean> {
   return proven(owner);
 }
 
-let tail: Promise<unknown> = Promise.resolve();
 /**
  * Uma operação por vez, em todas as abas. No Chrome, ler os avisos enquanto outro está sendo exibido
  * apaga o registro dele: ninguém mais o encontra para fechar. A vez só passa quando a operação termina,
- * mesmo lenta; ninguém na tela espera por ela, e fechar a página a libera. Sem travas, vale só nesta página.
+ * mesmo lenta; ninguém na tela espera por ela, e fechar a página a libera.
+ * Sem travas, só chega aqui texto genérico.
  */
 async function inTurn(run: () => Promise<void>): Promise<void> {
-  if (navigator.locks?.request) return navigator.locks.request(`${TAG}fila`, run);
-  const turn = tail.then(run);
-  tail = turn.catch(() => undefined);
-  return turn;
+  return navigator.locks?.request ? navigator.locks.request(`${TAG}fila`, run) : run();
 }
 
 /** `show`: pode exibir agora. `prove`: a prova do servidor venceu. `drop`: a sessão mudou ou o prazo passou. */
 type Verdict = 'show' | 'prove' | 'drop';
-type Request = { title: string; body: string; tag: string; epoch: Epoch; current: () => boolean; verdict: () => Verdict; prove: () => void };
+type Request = { title: string; body: string; tag: string; epoch: Epoch; current: () => boolean; verdict: () => Verdict; prove: () => void; refuse: () => void };
 
 /** Quem chama já tem `show` neste instante. O service worker espera; por isso, consulta de novo ao exibir. */
-function display({ title, body, tag, epoch: admitted, current, verdict, prove }: Request): boolean {
+function display({ title, body, tag, epoch: admitted, current, verdict, prove, refuse }: Request): boolean {
   try {
     const notice = new Notification(title, { body, tag });
     desktop.add(notice);
@@ -98,7 +106,8 @@ function display({ title, body, tag, epoch: admitted, current, verdict, prove }:
       if (!current()) for (const notice of await registration.getNotifications({ tag })) notice.close();
     });
     if (now as Verdict === 'prove') prove();
-  }).catch(() => undefined);
+    else if (now as Verdict === 'drop') refuse();
+  }).catch(refuse);
   return true;
 }
 
@@ -107,10 +116,12 @@ function display({ title, body, tag, epoch: admitted, current, verdict, prove }:
  * quase todo navegador de celular; nesses casos só o service worker consegue exibir.
  * Aviso com dados da conta exige prova atual do servidor; sem ela, espera até 10 minutos e é
  * descartado. `personal: false` é só para texto genérico, que não identifica conta nem escala.
- * `true` quer dizer pedido aceito, nunca entrega confirmada.
+ * `true` quer dizer só que o pedido foi feito, nunca entrega. `refused` avisa quem pediu se, depois disso,
+ * o aviso não saiu: o sistema recusou ou o prazo passou. Não é chamado quando a sessão mudou.
  */
-export function showBrowserNotice(title: string, body: string, { key = `${title}|${body}`, personal = true } = {}): boolean {
+export function showBrowserNotice(title: string, body: string, { key = `${title}|${body}`, personal = true, refused }: { key?: string; personal?: boolean; refused?: () => void } = {}): boolean {
   if (typeof Notification !== 'function' || Notification.permission !== 'granted') return false;
+  if (personal && !coordinated()) return false;
   // No celular só há um caminho; sem ele, recusa antes de perguntar ao servidor.
   try { if (/Android|iPhone|iPad/.test(navigator.userAgent) && !navigator.serviceWorker?.controller) return false; } catch {}
   const session = captureAuthSession();
@@ -122,7 +133,7 @@ export function showBrowserNotice(title: string, body: string, { key = `${title}
     const now = captureAuthSession();
     return admitted === epoch && now.token === session.token && now.owner === session.owner;
   };
-  const tag = tags.get(key) || `${TAG}${opaque()}`;
+  const known = tags.get(key), tag = known || `${TAG}${opaque()}`;
   tags.set(key, tag);
   const asked = Date.now();
   const verdict = (): Verdict => {
@@ -130,14 +141,31 @@ export function showBrowserNotice(title: string, body: string, { key = `${title}
     if (!current() || age < 0 || age > WAIT_MS) return 'drop';
     return !personal || proven(session.owner) ? 'show' : 'prove';
   };
+  const refuse = () => {
+    if (!current()) return;
+    if (!known && tags.get(key) === tag) tags.delete(key);
+    try { refused?.(); } catch {}
+  };
+  const wait = () => {
+    clearTimeout(waiting.get(key)?.timer);
+    const entry: Waiting = {
+      run: () => { rounds = 0; prove(); },
+      timer: setTimeout(() => { if (waiting.get(key) === entry) { waiting.delete(key); refuse(); } }, Math.max(0, asked + WAIT_MS - Date.now())),
+    };
+    waiting.set(key, entry);
+  };
   let rounds = 0;
-  const prove = () => void confirm(session.owner).then(() => {
-    const now = verdict();
-    if (now === 'show') display(request);
-    else if (now === 'prove') waiting.set(key, () => { rounds = 0; prove(); });
-  }).catch(() => undefined);
+  const prove = () => {
+    // Fora do prazo nem pergunta ao servidor.
+    if (verdict() === 'drop') return refuse();
+    void confirm(session.owner).then(() => {
+      const now = verdict();
+      if (now === 'prove') wait();
+      else if (now === 'drop' || !display(request)) refuse();
+    }).catch(refuse);
+  };
   // A prova pode vencer de novo na fila: renova poucas vezes e depois espera a rede ou a página voltar.
-  const request: Request = { title, body, tag, epoch: admitted, current, verdict, prove: () => { if (++rounds < 3) prove(); else waiting.set(key, () => { rounds = 0; prove(); }); } };
+  const request: Request = { title, body, tag, epoch: admitted, current, verdict, refuse, prove: () => { if (++rounds < 3) prove(); else wait(); } };
   if (verdict() === 'show') return display(request);
   prove();
   return true;
@@ -146,10 +174,11 @@ export function showBrowserNotice(title: string, body: string, { key = `${title}
 /**
  * Fecha avisos sem página viva e os das épocas que esta página encerrou. `before` vem só da aba onde a
  * conta mudou: fecha também os de outra aba nascidos até ali, mesmo que ela ainda não tenha reagido.
- * Sem suporte a travas não há como saber quem está vivo, então fecha tudo que não é desta época.
+ * Sem travas não há como saber quem está vivo nem ler com segurança; lá só existe texto genérico.
  */
 async function sweep(before = 0): Promise<void> {
   try {
+    if (!navigator.locks?.request) return;
     const registration = await navigator.serviceWorker?.getRegistration();
     if (registration) await inTurn(async () => {
       const notices = (await registration.getNotifications()).filter(notice => notice.tag.startsWith(TAG));
@@ -168,7 +197,7 @@ function endEpoch(): void {
   epoch.release();
   epoch = beginEpoch();
   tags.clear();
-  waiting.clear();
+  takeWaiting();
   closeDesktop();
 }
 /** Dono salvo em `crewcheck_auth_user`, com a mesma regra do authClient. */
@@ -182,12 +211,18 @@ function closeDesktop(): void {
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   void sweep();
+  // Entrar de novo com token e usuário iguais não gera evento `storage`; o canal avisa as outras abas. Só
+  // leva a hora. Uma época aberta depois do corte já é da sessão nova e continua.
+  let channel: BroadcastChannel | null = null;
+  try { channel = typeof window.BroadcastChannel === 'function' ? new window.BroadcastChannel('crewcheck-local') : null; } catch {}
+  if (channel) channel.onmessage = ({ data }) => { if (epoch.born <= Number(data)) { endEpoch(); void sweep(); } };
+  const tell = (cut: number) => { try { channel?.postMessage(cut); } catch {} };
   let leaving = 0;
-  window.addEventListener('crewcheck:auth-will-change', () => { leaving = Date.now(); endEpoch(); void sweep(leaving); });
+  window.addEventListener('crewcheck:auth-will-change', () => { leaving = Date.now(); endEpoch(); tell(leaving); void sweep(leaving); });
   for (const event of ['crewcheck:auth-changed', 'crewcheck:auth-expired']) window.addEventListener(event, () => {
     // O corte é o início da troca: outra aba pode já ter avisado pela conta nova.
     const since = leaving || Date.now();
-    leaving = 0; endEpoch(); void sweep(since);
+    leaving = 0; endEpoch(); tell(since); void sweep(since);
   });
   window.addEventListener('storage', event => {
     const switched = event.key === null || event.key === 'crewcheck_auth_token'

@@ -93,11 +93,12 @@ function permissionStatus(): { location?: boolean; notifications?: boolean; noti
   };
 }
 
-function notify(title: string, body: string): boolean {
+/** `options` só vale no navegador; a ponte Java recebe sempre dois argumentos. */
+function notify(title: string, body: string, options?: Parameters<typeof showBrowserNotice>[2]): boolean {
   const native = bridge();
   try {
     if (native?.notify) return Boolean(native.notify(title, body));
-    return showBrowserNotice(title, body);
+    return showBrowserNotice(title, body, options);
   } catch {}
   return false;
 }

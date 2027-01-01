@@ -22,7 +22,7 @@ export function readFreeDayAlertHistory(): FreeDayAlertRecord[] {
   } catch { return []; }
 }
 export async function publishFreeDayAlert(alert: FreeDayAlert, expectedSession: string | null,
-  publish: (message: CrewCheckPulseMessage) => { pulse: boolean; notification: boolean }, deviceEnabled: boolean): Promise<FreeDayAlertRecord | null> {
+  publish: (message: CrewCheckPulseMessage, refused?: () => void) => { pulse: boolean; notification: boolean }, deviceEnabled: boolean): Promise<FreeDayAlertRecord | null> {
   const owner = financialRateOwner();
   const valid = () => Boolean(owner && expectedSession) && expectedSession === financialRateSession() && owner === financialRateOwner();
   if (!valid() || !owner) return null;
@@ -46,10 +46,14 @@ export async function publishFreeDayAlert(alert: FreeDayAlert, expectedSession: 
         category: 'compliance', tone: 'atencao', priority: 'alta', title: 'Início da folga postergado',
         detail: freeDayAlertText(alert), pulseCooldownMs: 24 * 60 * 60_000,
         systemNotification: externalAllowed ? 'always' : 'never', notificationTag: `free-day:${owner}:${alert.id}`,
-        action: { label: 'Revisar folga', view: 'alerts' } });
+        action: { label: 'Revisar folga', view: 'alerts' } }, () => {
+        if (!valid()) return;
+        const external = { channel: 'device' as const, state: 'failed' as const, reason: 'O aparelho não exibiu o aviso.', requestedAt: detectedAt, delivered: false as const };
+        try { localStorage.setItem(freeDayAlertHistoryKey(owner), JSON.stringify(readFreeDayAlertHistory().map(item => item.alert.id === alert.id ? { ...item, external } : item))); } catch {}
+      });
       record.appNotice = result.pulse ? 'published' : 'unavailable';
       if (externalAllowed) record.external = { channel: 'device', state: result.notification ? 'accepted_unconfirmed' : 'failed',
-        reason: result.notification ? 'Solicitação aceita pelo dispositivo; não há comprovante de entrega.' : 'O canal não confirmou aceitação; entrega não comprovada.',
+        reason: result.notification ? 'Aviso pedido ao aparelho; não há comprovante de entrega.' : 'O canal não confirmou aceitação; entrega não comprovada.',
         requestedAt: detectedAt, delivered: false };
     } catch { if (externalAllowed) record.external = { channel: 'device', state: 'failed', reason: 'Falha ao solicitar a notificação; entrega não comprovada.', requestedAt: detectedAt, delivered: false }; }
     if (!valid()) return null;

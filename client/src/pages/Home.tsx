@@ -6302,7 +6302,7 @@ export default function Home() {
         review: identity, scope: 'compliance', category: 'compliance', tone: 'atencao', priority: 'alta',
         pulseCooldownMs: 6 * 60 * 60_000, compactTitle: alertText().review, title: cause ? cause.headline : `${alertText().review}${alert.date ? ' · ' + alert.date : ''}`, detail: cause ? cause.fact : alertText().reviewHint,
         systemNotification: phone ? 'always' : 'never', action: { label: alertText().review, view: 'alerts', alert: identity },
-      });
+      }, () => recordPhoneNotice(identity, false));
       if (delivered.notification) recordPhoneNotice(identity);
     }
   }, [compliance, bundle.roster, alertExperienceRevision]);

@@ -33,12 +33,14 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
     setTimeout: () => 1, clearTimeout() {},
     setInterval(fn) { const id = intervals.size + 1; intervals.set(id, fn); return id; },
     clearInterval(id) { intervals.delete(id); },
+    BroadcastChannel: class { postMessage() {} },
     ...(native ? { CrewCheckNative: { permissionStatus: () => JSON.stringify({ notifications: permission === 'granted' }), notify: (title, body) => { sent.push({ title, body, channel: 'native' }); return true; } } } : {}),
   };
   class Notification { static permission = permission; constructor(title, options) { sent.push({ title, ...options, channel: 'browser' }); } }
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [NOW])); } static now() { return NOW; } }
   let payload = { stations: { GRU: structuredClone(station) } }, response;
   const context = vm.createContext({ window, document: { visibilityState: hidden ? 'hidden' : 'visible' }, localStorage, sessionStorage, Notification, Date: Clock, console,
+    navigator: { locks: { request: async (_name, run) => run() } },
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
   });
@@ -66,7 +68,7 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
     storage: { get: (key, fallback) => localStorage.getItem(key) ?? fallback, set: (key, value) => localStorage.setItem(key, value) },
     useRef: value => ({ current: value }),
     useEffect: callback => { cleanups.push(callback()); },
-    navigator: { geolocation: { getCurrentPosition() {} } },
+    navigator: { ...context.navigator, geolocation: { getCurrentPosition() {} } },
     airportIcao: airport => airport === 'GRU' ? 'SBGR' : 'SBFL',
     weatherLooksWorse: () => true, // Existing classifier is not part of this copy change.
     formatWeatherNoticeDetails: formatter, evaluateWeatherObservation, weatherFlightWindow,

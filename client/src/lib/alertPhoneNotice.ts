@@ -25,8 +25,10 @@ export function phoneNoticeDue(alert: { code?: string; severity?: string; classi
   return !sent(owner).includes(token(identity));
 }
 
-export function recordPhoneNotice(identity: AlertIdentity): void {
+/** `shown = false` desfaz o registro quando o aparelho recusou o aviso depois de pedido. */
+export function recordPhoneNotice(identity: AlertIdentity, shown = true): void {
   const owner = alertAccount();
   if (!owner) return;
-  try { localStorage.setItem(storageKey(owner), JSON.stringify([...sent(owner).filter(row => row !== token(identity)), token(identity)].slice(-KEEP))); } catch {}
+  const others = sent(owner).filter(row => row !== token(identity));
+  try { localStorage.setItem(storageKey(owner), JSON.stringify((shown ? [...others, token(identity)] : others).slice(-KEEP))); } catch {}
 }

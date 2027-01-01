@@ -176,7 +176,7 @@ function systemNotificationAllowed(policy: CrewCheckPulseSystemNotification): bo
   return crewCheckNotificationPermission() === 'granted';
 }
 
-function deliverSystemNotification(message: CrewCheckPulseMessage): boolean {
+function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () => void): boolean {
   const policy = message.systemNotification || 'never';
   if (!systemNotificationAllowed(policy)) return false;
 
@@ -189,16 +189,19 @@ function deliverSystemNotification(message: CrewCheckPulseMessage): boolean {
   const title = String(message.title || 'CrewCheck');
   const body = String(message.detail || '');
   const native = bridge();
+  // Recusa posterior do sistema não conta como aviso dado: libera o intervalo e avisa quem pediu.
+  const undo = () => { if (notificationMemory.get(key) === now) notificationMemory.delete(key); refused?.(); };
 
   try {
-    if (native?.notify && Boolean(native.notify(title, body))) {
+    // Só a nossa camada aceita o terceiro argumento; a ponte Java rejeitaria a chamada.
+    if (native?.notify && Boolean(native === window.CrewCheckPremium ? native.notify(title, body, { key, refused: undo }) : native.notify(title, body))) {
       notificationMemory.set(key, now);
       return true;
     }
   } catch {}
 
   try {
-    if (showBrowserNotice(title, body, { key })) {
+    if (showBrowserNotice(title, body, { key, refused: undo })) {
       notificationMemory.set(key, now);
       return true;
     }
@@ -217,11 +220,12 @@ export function publishCrewCheckPulse(message: CrewCheckPulseMessage): boolean {
   return true;
 }
 
-export function publishCrewCheckNotice(message: CrewCheckPulseMessage): { pulse: boolean; notification: boolean } {
+/** `notification: true` é pedido feito, não entrega; `refused` roda depois se o aparelho não o exibiu. */
+export function publishCrewCheckNotice(message: CrewCheckPulseMessage, refused?: () => void): { pulse: boolean; notification: boolean } {
   const normalized = normalizeMessage(message);
   if (normalized.account !== alertAccount() || normalized.review && alertIsReviewed(normalized.review)) return { pulse: false, notification: false };
   const pulse = publishCrewCheckPulse(normalized);
-  const notification = deliverSystemNotification(normalized);
+  const notification = deliverSystemNotification(normalized, refused);
   const soundKey = `${normalized.account || 'ephemeral'}:${normalized.review?.occurrence}:${normalized.review?.version}`;
   if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0))) playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title));
   return { pulse, notification };

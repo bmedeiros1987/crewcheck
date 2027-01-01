@@ -193,5 +193,43 @@ try {
   assert.equal(reads - before, 1, 'uma só consulta para os dois avisos');
   await mix.waitForTimeout(300); assert.equal(reads - before, 1, 'sem consulta periódica');
   await mixed.close();
+  // 12. Sem trava ou sem canal entre abas, aviso com dados da conta é recusado; texto genérico não lê nem fecha nada.
+  for (const missing of ['locks', 'BroadcastChannel']) {
+    const alone = await browser.newContext(); await alone.addInitScript(seed);
+    await alone.addInitScript(missing => { localStorage.setItem('crewcheck_device_notifications', '1'); window.made = []; window.Notification = class { static permission = 'granted'; constructor(title) { window.made.push(title); } close() {} }; if (missing === 'locks') Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }); else delete window.BroadcastChannel; }, missing);
+    const page = await alone.newPage(); await page.goto(origin);
+    assert.equal(await page.evaluate(n => window.publish(n).notification, notice), false, 'sem ' + missing);
+    await page.waitForTimeout(200); assert.deepEqual(await page.evaluate(() => window.made), []);
+    await alone.close();
+  }
+  // 13. Novo login em outra aba com token e usuário iguais: sem evento storage, o aviso antigo fecha mesmo assim.
+  const same = await browser.newContext(); await same.addInitScript(seed);
+  await same.addInitScript(() => { window.stored = 0; window.addEventListener('storage', () => window.stored++); window.made = []; window.Notification = class { static permission = 'granted'; constructor(title) { this.title = title; window.made.push(this); } close() { this.closed = true; } }; });
+  const old = await same.newPage(); await old.goto(origin); const fresh = await same.newPage(); await fresh.goto(origin);
+  const alive = page => page.evaluate(() => window.made.filter(n => !n.closed).map(n => n.title));
+  await from(old, 'antes'); await old.waitForFunction(() => window.made.length === 1); await old.waitForTimeout(20);
+  await login(fresh, 'synthetic-A', 'owner-aaaa'); await old.waitForTimeout(300);
+  assert.deepEqual([await old.evaluate(() => window.stored), await alive(old)], [0, []], 'relogin igual em outra aba');
+  await from(old, 'depois'); await old.waitForFunction(() => window.made.length === 2); await old.waitForTimeout(200); assert.deepEqual(await alive(old), ['depois']);
+  await same.close();
+  // 14. O sistema recusa depois do pedido: quem pediu é avisado e o intervalo não bloqueia nova tentativa.
+  const denied = await browser.newContext({ permissions: ['notifications'] }); await denied.addInitScript(seed);
+  await denied.addInitScript(() => { localStorage.setItem('crewcheck_device_notifications', '1'); function Mobile() { throw new TypeError('Illegal constructor'); } Object.defineProperty(Mobile, 'permission', { get: () => 'granted' }); window.Notification = Mobile; window.tries = 0; window.refusals = 0; ServiceWorkerRegistration.prototype.showNotification = async () => { window.tries++; throw new Error('synthetic'); }; });
+  const no = await denied.newPage(); await no.goto(origin);
+  await no.evaluate(async () => { const claimed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await claimed; });
+  for (const count of [1, 2]) {
+    assert.equal(await no.evaluate(n => window.publish(n, () => window.refusals++).notification, { ...notice, notificationCooldownMs: 600_000 }), true);
+    await no.waitForFunction(count => window.refusals === count && window.tries === count, count);
+  }
+  await denied.close();
+  // 15. O prazo da espera acaba sem nenhum evento: o aviso sai da memória e a volta da rede não consulta o servidor.
+  const late = await browser.newContext(); await late.addInitScript(seed);
+  await late.addInitScript(() => { localStorage.setItem('crewcheck_device_notifications', '1'); window.made = []; window.refusals = 0; window.Notification = class { static permission = 'granted'; constructor(title) { window.made.push(title); } close() {} }; });
+  const end = await late.newPage(); await end.clock.install(); await end.goto(origin); online = false;
+  await end.evaluate(n => window.publish(n, () => window.refusals++), notice); await end.waitForTimeout(300);
+  await end.clock.fastForward(601_000); await end.waitForFunction(() => window.refusals === 1);
+  online = true; const asked = reads; await end.evaluate(() => window.dispatchEvent(new Event('online'))); await end.waitForTimeout(300);
+  assert.deepEqual([reads - asked, await end.evaluate(() => window.made)], [0, []], 'espera vencida');
+  await late.close();
   console.log('Device notice PASS: clean install explained, explicit opt-in, local test, service-worker display on mobile, session fence on mobile and desktop (same-account relogin, A→B→A, late and rejected display), two live tabs with concurrent cleanup, server proof before display, no external send.');
 } finally { await browser.close(); server.close(); }
