@@ -157,6 +157,8 @@
   color: var(--briefing-muted);
   font-size: .72rem;
 }
+.cc-flydeck-facts .cc-flydeck-clock-caption { display:block; font:inherit; color:inherit; overflow-wrap:anywhere; }
+.cc-flydeck-facts .cc-flydeck-clock-note { font:inherit; white-space:normal; overflow-wrap:anywhere; }
 .cc-flydeck-facts strong {
   overflow: hidden;
   color: var(--briefing-ink);
@@ -263,4 +265,11 @@ html[data-crew-theme='light'] .cc-flydeck-official-note strong { color: #1e3a8a;
   .cc-flydeck-briefing,
   .cc-flydeck-empty,
   .cc-flydeck-facts { backdrop-filter: none; background-image: none; }
+}
+
+/* A opção de texto ampliado precisa dar largura inteira a cada horário. */
+@media (max-width: 600px) {
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-flydeck-facts { grid-template-columns: minmax(0,1fr) !important; }
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-flydeck-facts > div { border-right:0 !important; border-bottom:1px solid var(--briefing-line) !important; }
+  html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) .cc-flydeck-facts > div:last-child { border-bottom:0 !important; }
 }
