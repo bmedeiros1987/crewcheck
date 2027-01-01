@@ -86,7 +86,7 @@ if (process.argv.includes('--prepared')) {
     let resolveResponse, applied = 0;
     const deferred = new Promise(resolve => { resolveResponse = resolve; });
     const sequence = { current: 0 }, key = { current: 'fixture-original' };
-    const searchContext = vm.createContext({ category: 'hospital', location: '', locationMode: 'layover', coordinates: null, amilSearchSequence: sequence, amilSelectionRef: key,
+    const searchContext = vm.createContext({ account: { isCurrent: () => true }, searchRequest: { current: 0 }, planPending: { current: false }, category: 'hospital', location: '', locationMode: 'layover', coordinates: null, amilSearchSequence: sequence, amilSelectionRef: key,
       setLoading: () => {}, searchTerm: '', setPlaces: () => {}, setSelected: () => {}, fetchAmilProviders: () => deferred,
       amilPlan: 'S450', amilProduct: 'fixture-QP', amilNetwork: 'fixture-network', amilService: 'PS', amilSpecialty: 'PRONTO SOCORRO ADULTO', amilState: 'DF', amilCity: 'Santa Maria', amilQuery: '', amilCare: 'adult_emergency',
       setAmilProviders: () => { applied++; }, setAmilMessage: () => {}, setAmilTotal: () => {}, setAmilSourcePage: () => {}, toast: { message: () => {} }, categoryMeta: { plural: 'Hospitais' } });
