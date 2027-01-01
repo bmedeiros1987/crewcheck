@@ -1,6 +1,12 @@
 export type CrewLanguage = 'pt' | 'en' | 'es' | 'fr' | 'it' | 'de';
 
-const SUPPORTED: CrewLanguage[] = ['pt', 'en', 'es', 'fr', 'it', 'de'];
+export const CREW_LANGUAGES = ['pt', 'en', 'es', 'fr', 'it', 'de'] as const satisfies readonly CrewLanguage[];
+
+export function crewLanguage(value: unknown): CrewLanguage | undefined {
+  if (typeof value !== 'string') return undefined;
+  const code = value.trim().toLowerCase().split(/[-_]/)[0] as CrewLanguage;
+  return CREW_LANGUAGES.includes(code) ? code : undefined;
+}
 
 const dictionaries = {
   pt: {
@@ -308,11 +314,15 @@ const extendedDictionaries = {
 
 type TranslationKey = keyof typeof dictionaries.pt;
 
+// Keep an explicit choice for this document if the device refuses the write.
+let unsavedLanguage: CrewLanguage | undefined;
+
 export function getSavedLanguage(): CrewLanguage {
+  if (unsavedLanguage) return unsavedLanguage;
   try {
     const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('crewcheck_language') : null;
-    const language = String(saved || '').toLowerCase().split(/[-_]/)[0] as CrewLanguage;
-    if (SUPPORTED.includes(language)) return language;
+    const language = crewLanguage(saved);
+    if (language) return language;
   } catch {
     // mantém idioma do dispositivo
   }
@@ -320,8 +330,11 @@ export function getSavedLanguage(): CrewLanguage {
 }
 
 export function saveCrewLanguage(language: CrewLanguage): CrewLanguage {
-  const next = SUPPORTED.includes(language) ? language : 'pt';
-  try { localStorage.setItem('crewcheck_language', next); } catch { /* noop */ }
+  const next = crewLanguage(language) ?? 'pt';
+  try {
+    localStorage.setItem('crewcheck_language', next);
+    unsavedLanguage = undefined;
+  } catch { unsavedLanguage = next; }
   if (typeof document !== 'undefined') document.documentElement.lang = next === 'pt' ? 'pt-BR' : next;
   try { window.dispatchEvent(new CustomEvent('crewcheck:language-change', { detail: { language: next } })); } catch {}
   return next;
@@ -330,27 +343,29 @@ export function saveCrewLanguage(language: CrewLanguage): CrewLanguage {
 export function getDeviceLanguage(): CrewLanguage {
   const candidates = typeof navigator !== 'undefined' ? [navigator.language, ...(navigator.languages || [])] : [];
   for (const raw of candidates) {
-    const lang = String(raw || '').toLowerCase().split('-')[0] as CrewLanguage;
-    if (SUPPORTED.includes(lang)) return lang;
+    const lang = crewLanguage(raw);
+    if (lang) return lang;
   }
   return 'pt';
 }
 
 type TranslationDictionary = Record<TranslationKey, string>;
-const dictionaryLookup = extendedDictionaries as unknown as Record<CrewLanguage, TranslationDictionary>;
+const dictionaryLookup: Record<CrewLanguage, TranslationDictionary> = extendedDictionaries;
 
 export function getTranslations(language: CrewLanguage = getSavedLanguage()) {
-  return dictionaryLookup[language] || dictionaryLookup.pt;
+  return dictionaryLookup[crewLanguage(language) ?? 'pt'];
 }
 
 export function t(key: TranslationKey, language: CrewLanguage = getSavedLanguage()): string {
+  if (!Object.prototype.hasOwnProperty.call(dictionaries.pt, key)) return key;
   return getTranslations(language)[key] || dictionaries.pt[key] || key;
 }
 
 export function applyDocumentLanguage(): CrewLanguage {
   const language = getSavedLanguage();
   if (typeof document !== 'undefined') {
-    document.documentElement.lang = language === 'pt' ? 'pt-BR' : language;
+    const next = language === 'pt' ? 'pt-BR' : language;
+    if (document.documentElement.lang !== next) document.documentElement.lang = next;
   }
   return language;
 }
@@ -388,14 +403,150 @@ const staticUiTranslations: Partial<Record<CrewLanguage, Record<string, string>>
   },
 };
 
+// New UI should render explicit keys. Keep the legacy text map confined to fixed
+// controls while Home and the generated navigation are migrated separately.
+const staticLabels = [
+  'nav.cz-bottom-nav > button > span',
+  'nav.cc-bottom-nav > button > .cc-bottom-nav-label',
+  'button.cc-menu-destination[data-menu-label] > span > strong',
+  'button.cc-menu-favorite-chip[data-menu-label] > span',
+  '.cz-menu-group > h3',
+  '.cz-database-status > header h2',
+  '.cz-database-status > header p',
+  '.cz-database-status > .cz-routine-strip > span',
+  '.cz-database-status > .cz-tool-actions > button',
+  '.cz-report-grid > article > h2',
+  '.cz-report-grid > article:nth-child(2) > p',
+  '.cz-feature-grid > button > strong',
+  '.cz-feature-grid > button',
+  '.cz-settings > h3',
+  '.cz-settings-actions > button',
+  'button[data-crewcheck-fast-logout="true"] > span',
+  '.cz-toolbox > .cz-form-grid > label > span:first-child',
+  '.cz-compare-tabs > button',
+  '.cz-empty-real > button',
+  '.cz-info-duo > div > span:first-of-type',
+  '.cc-next-gate-facts > small',
+  '.cc-next-gate-details dt',
+  'nav.cc-financial-screen-links > button',
+  '.cc-payment-overview > header.cc-financial-screen-head > h2[data-financial-screen-heading]',
+  '.cc-roster-heading > .cc139-head > h1',
+  '.cc-recap-track > article[data-card="total"] dt',
+  '.cv-public > .cv-section > header > div > h2',
+  '.cc-history-card-v14339 > button.primary',
+].join(', ');
+
+// The same words are also profile names, files, places and flight data. A
+// selector for one piece of copy must not opt its siblings into the whole map.
+const favoriteLabels = [
+  '.cc-home-shortcuts > div > button > span',
+  '#cc-menu-personalization .cc-fixed-order .cc-fixed-label > strong',
+  '#cc-menu-personalization .cc-fixed-catalog > label',
+].join(', ');
+const chief = '.crewcheck-chief-page > div';
+const briefingLeg = '.cc-operational-briefing > div > ul > li';
+const extraLabels = new Map<string, string>([
+  ['E-mail', [
+    '.cz-app[data-view="features"] .cz-feature-grid + section.cz-toolbox > .cz-tool-actions > button',
+    '.cc-month-actions > button > span',
+    '.cc-recap > .cc-recap-send > button',
+    '.cc-sharing-center .cp-form > label > span:first-child',
+    '.cc-partner-list .cc-partner-table-wrap > table > thead > tr > th',
+    chief + ' > section > .flex-col > .flex-wrap > button',
+  ].join(', ')],
+  ['Abrir escala', chief + ' > section:first-of-type > div > .grid > button > b'],
+  ['Configurações', favoriteLabels + ', ' + chief + ' > .grid.grid-cols-2 > button'],
+  ['Histórico', favoriteLabels],
+  ['Irregularidades', favoriteLabels],
+  ['Suporte', favoriteLabels],
+  ['Rotina', [
+    favoriteLabels,
+    '.cc-ops-dashboard .cc-ops-grid > button > span',
+    '.cz-flight-card > .cz-roster-actions > button',
+  ].join(', ')],
+  ['Minha escala', '.cc-ops-dashboard .cc-ops-grid > button > span, main.crewcheck-watch-page > header h1'],
+  ['Escala', '.cc-sharing-center .cp-permissions > label > span > strong'],
+  ['Alertas', '.cz-kpi-row > .cz-kpi > div > small'],
+  ['Portão', '.cc-next-gate-gate > small'],
+  ['Status', [
+    '.cz-flight-card > .cz-flight-pills > span > b',
+    '.cz-smart-card > .cz-smart-content > div > small',
+    '.cz-place-detail-card > .cz-place-facts > span > b',
+  ].join(', ')],
+  ['Academia', '.cc-routine-activities > button > span:first-of-type'],
+  ['Estudo', [
+    '.cc-routine-activities > button > span:first-of-type',
+    '.cc-life-metrics > article > small',
+    '.cc-life-ai-dashboard > article > small',
+    '.cc-life-pattern-grid > article > span > small',
+  ].join(', ')],
+  ['Verificando…', '.cc-admin-health-v1399 > .cz-tool-actions > button'],
+  ['Importar PDF', 'section.cz-roster-actions > button'],
+  ['Saída', '.cz-inline-detail > .cz-tool-actions > button, ' + briefingLeg],
+]);
+const labelSelector = [staticLabels, ...new Set(extraLabels.values())].join(', ');
+
+function isExtraLabel(label: Element, node: Text, source: string): boolean {
+  const selector = extraLabels.get(source);
+  if (!selector || !label.matches(selector)) return false;
+  // On a briefing line only the literal after the break is fixed. Before it
+  // the flight, origin and destination are separate, untrusted text nodes.
+  if (label.matches(briefingLeg)) return node.previousSibling?.nodeName === 'BR';
+  return true;
+}
+
+const protectedCopy = [
+  '[translate="no" i]', '[data-i18n-skip]', '[contenteditable]', '[data-user-content]',
+  '[data-i18n-key]', 'input', 'textarea', 'select', 'script', 'style', 'code', 'pre',
+  '[lang]:not(html)', '[role="textbox"]',
+].join(', ');
+
+// Some API messages may coincide with ordinary labels or user-entered data.
+// Only recognized status sentences are copy in the database message slot.
+const databaseMessages = new Set([
+  'Banco indisponível. Dados deste dispositivo continuam aqui; sincronização pendente.',
+  'Banco indisponível e sem login. Dados deste dispositivo ficam só aqui.',
+  'Banco principal disponível. Faça login para sincronizar esta conta.',
+  'Login expirado. Histórico local ativo; entre novamente para sincronizar.',
+  'Sincronização em nuvem indisponível. O histórico local continua ativo neste dispositivo.',
+  'Sincronização segura disponível para os módulos internos.',
+  'Banco aguardando configuração.',
+]);
+
+// Eligibility is identical for newly discovered copy and previously translated
+// Text nodes, including the source-specific guards for database and briefing
+// slots. A change of ancestor, class or attribute can revoke it.
+function isEligibleStaticCopy(label: Element | null, text: Text, source: string): boolean {
+  if (!label || label.closest(protectedCopy)) return false;
+  const value = source.trim();
+  if (!label.matches(staticLabels) && !isExtraLabel(label, text, value)) return false;
+  if (label.matches('.cz-database-status > header p') && !databaseMessages.has(value)) return false;
+  // The last admin chip may contain the actual database name.
+  if (label.matches('.cz-database-status .cz-routine-strip > span:nth-child(3)') &&
+      !['Banco principal', 'Verifique conexão e migração', 'módulo(s) aguardando migração'].includes(value)) return false;
+  return true;
+}
+
 function translateNodeText(value: string, language: CrewLanguage): string {
-  if (language === 'pt') return value;
-  const table = staticUiTranslations[language] || staticUiTranslations.en || {};
-  const trimmed = value.replace(/\s+/g, ' ').trim();
-  if (!trimmed || trimmed.length > 90) return value;
-  const translated = table[trimmed];
-  if (!translated) return value;
-  return value.replace(trimmed, translated);
+  const table = staticUiTranslations[language];
+  const trimmed = value.trim();
+  if (!table || !trimmed || trimmed.length > 90 || !Object.prototype.hasOwnProperty.call(table, trimmed)) return value;
+  return value.replace(trimmed, () => table[trimmed]);
+}
+
+export function subscribeCrewLanguage(refresh: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  const change = (event: Event) => {
+    if (event.type === 'storage') {
+      const { key } = event as StorageEvent;
+      if (key != null && key !== 'crewcheck_language') return;
+    }
+    if (event.type !== 'crewcheck:language-change') unsavedLanguage = undefined;
+    refresh();
+  };
+  const events = ['crewcheck:language-change', 'crewcheck:locale-change', 'storage'];
+  for (const name of events) window.addEventListener(name, change);
+  return () => { for (const name of events) window.removeEventListener(name, change); };
 }
 
 export function installGlobalStaticTranslations() {
@@ -403,55 +554,94 @@ export function installGlobalStaticTranslations() {
   const win = window as Window & { __crewcheckStaticTranslatorInstalled?: boolean };
   if (win.__crewcheckStaticTranslatorInstalled) return;
   win.__crewcheckStaticTranslatorInstalled = true;
-  let busy = false;
-  // Every node this translator rewrote keeps its Portuguese source. Switching language (back to
-  // Portuguese included) re-renders from the source, so no label stays in the previous language
-  // when React does not re-render it. A text changed by the app itself becomes the new source.
-  const translated = new Map<Text, { source: string; applied: string }>();
-  const sourceOf = (node: Text) => {
-    const record = translated.get(node);
-    if (record && node.nodeValue === record.applied) return record.source;
-    translated.delete(node);
-    return node.nodeValue || '';
-  };
-  const apply = () => {
-    if (busy) return;
-    busy = true;
+  // This finite map contains only nodes whose text we changed. Sweep every coalesced
+  // pass, dropping detached/ineligible nodes so it does not retain old views.
+  const sources = new Map<Text, { source: string; applied: string }>();
+  function acceptExternalChanges(records: MutationRecord[]) {
+    const removed: Node[] = [];
+    for (const record of records) {
+      // CharacterData emits even for a deliberate same-value write. A
+      // subsequent app edit relinquishes our ownership of the text.
+      if (record.type === 'characterData') sources.delete(record.target as Text);
+      if (record.type === 'childList') for (const node of record.removedNodes) removed.push(node);
+    }
+    if (!removed.length) return;
+    // Process ALL external writes first, then release detached ownership
+    // at removal delivery. Detached descendants are no longer observed
+    // after delivery: never carry this record into a later frame or reuse.
+    for (const [text, record] of sources) {
+      if (document.documentElement.contains(text)) continue;
+      sources.delete(text);
+      if (text.data === record.applied &&
+          removed.some(node => node === text || node.contains(text))) {
+        text.data = record.source;
+      }
+    }
+  }
+  let scheduled = false;
+  function apply() {
+    if (scheduled) return;
+    scheduled = true;
     window.requestAnimationFrame(() => {
-      try {
-        const language = getSavedLanguage();
-        document.documentElement.lang = language === 'pt' ? 'pt-BR' : language;
-        for (const node of [...translated.keys()]) if (!node.isConnected) translated.delete(node);
-        if (language === 'pt') {
-          for (const [node, record] of translated) if (node.nodeValue === record.applied) node.nodeValue = record.source;
-          translated.clear();
-        } else {
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-            acceptNode(node) {
-              const parent = node.parentElement;
-              if (!parent) return NodeFilter.FILTER_REJECT;
-              const tag = parent.tagName.toLowerCase();
-              if (['script', 'style', 'textarea', 'input', 'option'].includes(tag)) return NodeFilter.FILTER_REJECT;
-              if (parent.closest('[data-i18n-skip="true"]')) return NodeFilter.FILTER_REJECT;
-              return NodeFilter.FILTER_ACCEPT;
-            },
-          });
-          const nodes: Text[] = [];
-          while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-          nodes.forEach((node) => {
-            const source = sourceOf(node), next = translateNodeText(source, language);
-            if (next !== node.nodeValue) node.nodeValue = next;
-            if (next !== source) translated.set(node, { source, applied: next }); else translated.delete(node);
-          });
+      scheduled = false;
+      // Also consume changes queued since the last observer callback.
+      // Neither an explicit same-value assignment nor a batched edit can
+      // be mistaken for our earlier translation.
+      acceptExternalChanges(observer.takeRecords());
+      const language = applyDocumentLanguage();
+      for (const [text, record] of sources) {
+        if (text.data !== record.applied) {
+          // A subsequent app edit is authoritative, even if protection changed.
+          sources.delete(text);
+          continue;
         }
-      } finally { busy = false; }
+        if (!document.documentElement.contains(text)) {
+          // No matching observed removal: ownership is uncertain. Do not
+          // rewrite a disconnected object (the app can have reused it).
+          sources.delete(text);
+        } else if (!isEligibleStaticCopy(text.parentElement, text, record.source)) {
+          // Still observed and still our value: undo, then release.
+          text.data = record.source;
+          sources.delete(text);
+        }
+      }
+      for (const label of document.querySelectorAll(labelSelector)) {
+        if (label.closest(protectedCopy)) continue;
+        for (const node of label.childNodes) {
+          if (node.nodeType !== Node.TEXT_NODE) continue;
+          const text = node as Text;
+          const record = sources.get(text);
+          const source = record && text.data === record.applied ? record.source : text.data;
+          if (!isEligibleStaticCopy(label, text, source)) continue;
+          const next = translateNodeText(source, language);
+          if (next !== text.data) text.data = next;
+          if (next === source) sources.delete(text);
+          else sources.set(text, { source, applied: next });
+        }
+      }
+      // This pass is synchronous: the only changes after the initial drain
+      // are our own text/lang writes. Consume their records before yielding
+      // so the observer cannot mistake them for an app edit or reschedule an
+      // otherwise idle frame. A later observer/app callback remains external.
+      observer.takeRecords();
     });
-  };
-  const observer = new MutationObserver(() => apply());
-  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  // Both the language menu and the account settings (pt-BR/en-US values) announce a change.
-  window.addEventListener('crewcheck:language-change', apply);
-  window.addEventListener('crewcheck:locale-change', apply);
-  window.addEventListener('storage', apply);
+  }
+  const observer = new MutationObserver(records => {
+    acceptExternalChanges(records);
+    // Only the synchronous restorations above can have queued records
+    // since callback delivery; subsequent app callbacks remain external.
+    observer.takeRecords();
+    apply();
+  });
+  observer.observe(document.documentElement, {
+    childList: true, subtree: true, characterData: true,
+    attributeFilter: [
+      'translate', 'data-i18n-skip', 'contenteditable', 'data-user-content', 'data-i18n-key', 'lang', 'role',
+      // Every attribute used by the static/extra selector set can affect eligibility.
+      'class', 'id', 'data-view', 'data-menu-label', 'data-crewcheck-fast-logout',
+      'data-financial-screen-heading', 'data-card',
+    ],
+  });
+  subscribeCrewLanguage(apply);
   apply();
 }
