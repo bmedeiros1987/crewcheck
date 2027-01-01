@@ -42,24 +42,23 @@ for (const raw of ['{}', 'not json', receipt({ to: '15555550102' }), receipt({ s
   assert.equal(outcome.delivered, null);
 }
 
-// Exercise the actual durable-state dispatcher with the new combined transport.
-// Its SQL fixture simulates CAS, a restart and a second worker on the same row.
+// Exercise actual durable-state dispatcher: a legacy combined job has no
+// generation proof and must be held instead of entering the call transport.
 const now = Date.now();
 let state = 'processing', sends = 0;
 const row = { id: 1, channel: 'telegram+telegram-call', message: 'Synthetic', email: 'fixture@example.invalid', job_key: 'wakeup:fixture', chat_id: 'fixture-chat', telegram_username: 'synthetic_user', scheduled_epoch: now - 1000, created_epoch: now - 20000, locked_at: new Date(now), attempts: 1 };
 const db = { query: async (sql, params) => {
   if (sql.startsWith('SELECT *')) return [state === 'processing' ? [row] : []];
-  if (sql.startsWith('SELECT created_at')) return [[{ created_epoch: now - 30000 }]];
+  if (sql.startsWith('SELECT payload')) return [[]];
+  if (sql.startsWith("UPDATE crewcheck_notification_jobs SET status='held'")){if(state!=='processing')return [{affectedRows:0}];state='held';return [{affectedRows:1}];}
   if (sql.includes("SET status='dispatching'")) { if (state !== 'processing') return [{ affectedRows: 0 }]; state = 'dispatching'; return [{ affectedRows: 1 }]; }
   if (sql.includes('SET status=?')) state = params[0];
   return [{ affectedRows: 1 }];
 } };
 const invoke = () => dispatchClaimedJob(db, row, { now, findLink: async () => ({ chatId: row.chat_id, username: row.telegram_username }), deliver: async () => { sends += 2; return { results: [{ ok: true }, { ok: false, uncertain: true }] }; } });
 await Promise.all([invoke(), invoke()]);
-assert.equal(state, 'partial');
-assert.equal(sends, 2);
-await invoke();
-assert.equal(sends, 2);
+assert.equal(state,'held');assert.equal(sends,0);
+await invoke();assert.equal(sends,0);
 
 // Exercise the real bootstrap wrapper, both raw and source-prepared. The
 // prepared version selects the existing private-audio transport first.
@@ -83,4 +82,4 @@ if (wrapper.includes('privateCall.configured')) {
   await selected('15555550101', 'Synthetic');
   assert.equal(fallbackCalls, 1);
 } else assert.equal(fallbackCalls, 1);
-console.log('PASS wakeup one bounded attempt, provider receipt validation, partial/uncertain CAS and restart; external calls=0.');
+console.log('PASS wakeup one bounded attempt, provider receipt validation, unproven legacy combined queue held; external calls=0.');

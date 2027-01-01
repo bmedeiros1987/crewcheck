@@ -18,7 +18,7 @@ const version=spawnSync(binary,['--no-defaults','--version'],{encoding:'utf8'});
 assert.equal(version.status,0);assert.match(version.stdout,/Ver 8\./);
 const root=mkdtempSync(path.join(tmpdir(),'cc-fin-mysql-')),data=path.join(root,'data'),socket=path.join(root,'db.sock'),log=path.join(root,'server.log'),schema='crewcheck_financial_test_fixture';
 mkdirSync(data,{mode:0o700});
-const basedir=path.dirname(path.dirname(realpathSync(binary)));
+const basedir=process.env.FINANCIAL_TEST_MYSQL_BASEDIR || path.dirname(path.dirname(realpathSync(binary)));
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let child,pool,db;
 async function start(){
@@ -33,8 +33,8 @@ async function stop(){
  if(pool){await pool.end();pool=null;}
  if(child&&child.exitCode===null){const c=await mysql.createConnection({socketPath:socket,user:'root'});await c.query('SHUTDOWN');await c.end();await Promise.race([once(child,'exit'),pause(10000)]);if(child.exitCode===null)throw Error('Disposable MySQL did not stop');}
 }
-function connect(){pool=mysql.createPool({socketPath:socket,user:'root',database:schema,connectionLimit:6});db=mysqlAdapter(pool);return createFinancialSqlStore(db);}
-const A={authenticated:true,role:'owner',ownerId:'synthetic-a@example.invalid'},B={...A,ownerId:'synthetic-b@example.invalid'};
+function connect(){pool=mysql.createPool({socketPath:socket,user:'root',database:schema,connectionLimit:6});db=mysqlAdapter(pool);return {list:owner=>createFinancialSqlStore(db,owner===A.ownerId?A:B).list(owner),append:(write,validate)=>createFinancialSqlStore(db,write.ownerId===A.ownerId?A:B).append(write,validate)};}
+const A={authenticated:true,role:'owner',ownerId:'synthetic-a@example.invalid',publicId:'synthetic-A-gen1'},B={...A,ownerId:'synthetic-b@example.invalid',publicId:'synthetic-B-gen1'};
 const input=(extra={})=>({action:'capture_forecast',expectedRevision:0,idempotencyKey:'synthetic-first',sourceFingerprint:'a'.repeat(64),provenance:{kind:'roster_snapshot',reference:'synthetic-reviewed'},record:{sourceId:'synthetic-logical-meal',category:'allowance',currency:'USD',amountMinor:1234,periodStart:'2032-02-01',periodEnd:'2032-02-01',timezone:'America/Sao_Paulo',aggregationLevel:'item',status:'forecast',ruleVersion:'synthetic-v1'},...extra});
 try{
  // Empty-root authentication exists only in this newly created disposable data
@@ -42,8 +42,8 @@ try{
  const init=spawnSync(binary,['--no-defaults','--basedir='+basedir,'--initialize-insecure','--datadir='+data,'--log-error='+log],{stdio:'ignore'});assert.equal(init.status,0,'disposable initialization');
  await start();const setup=await mysql.createConnection({socketPath:socket,user:'root'});
  await setup.query('CREATE DATABASE '+schema+' CHARACTER SET utf8mb4 COLLATE utf8mb4_bin');await setup.end();
- let store=connect();await pool.query('CREATE TABLE crewcheck_platform_profiles(email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY) ENGINE=InnoDB');
- await pool.query('INSERT INTO crewcheck_platform_profiles(email) VALUES(?),(?)',[A.ownerId,B.ownerId]);
+ let store=connect();await pool.query('CREATE TABLE crewcheck_platform_profiles(email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY, public_id VARCHAR(64) NOT NULL) ENGINE=InnoDB');
+ await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?),(?,?)',[A.ownerId,A.publicId,B.ownerId,B.publicId]);
  await assert.rejects(store.list(A.ownerId),{code:'ER_NO_SUCH_TABLE'});
  const migration=readFileSync(new URL('../migrations/20261017_020_financial_ledger_mysql.sql',import.meta.url),'utf8');
  const channelMigration=readFileSync(new URL('../migrations/20261020_021_financial_channel_preparation_mysql.sql',import.meta.url),'utf8');
@@ -62,7 +62,7 @@ try{
  const latest=await readFinancialLedger({store,identity:A,periodStart:'2032-02-01',periodEnd:'2032-02-01',aggregationLevel:'item'});assert.equal(latest.records.length,2);assert.equal(latest.history.length,3);assert.equal(latest.totals[0].amountMinor,1234+2001+competing.findIndex(r=>r.status==='fulfilled'));
  // Inject an I/O failure after a real transaction creates its locked head.
  const broken={...db,connect:async()=>{const c=await db.connect();return {...c,query:async(sql,p)=>{if(sql.startsWith('INSERT INTO crewcheck_financial_revisions'))throw Error('synthetic I/O failure');return c.query(sql,p);}};}};
- const brokenInput=input({idempotencyKey:'rollback',record:{...input().record,sourceId:'rollback-only'}});await assert.rejects(append(brokenInput,A,createFinancialSqlStore(broken)),/synthetic I\/O failure/);
+ const brokenInput=input({idempotencyKey:'rollback',record:{...input().record,sourceId:'rollback-only'}});await assert.rejects(append(brokenInput,A,createFinancialSqlStore(broken,A)),/synthetic I\/O failure/);
  const [heads]=await pool.query('SELECT COUNT(*) AS n FROM crewcheck_financial_heads WHERE owner_id=?',[A.ownerId]);assert.equal(heads[0].n,2,'real rollback also removes newly inserted head');
  const producerSource={kind:'reviewed_financial_forecast',ownerId:B.ownerId,scopeId:'synthetic-producer',reviewReference:'synthetic-reviewed',ruleVersion:'synthetic-v1',fingerprint:'b'.repeat(64),items:[{key:'meal-1',expectedRevision:0,record:{periodStart:'2032-02-02',periodEnd:'2032-02-02',currency:'JPY',timezone:'Asia/Tokyo',amountMinor:123,category:'allowance',aggregationLevel:'item'}}]};
  const produced=await captureReviewedFinancialForecast({identity:B,source:producerSource,store});assert.equal(produced.receipts[0].revision,1);assert.equal((await captureReviewedFinancialForecast({identity:B,source:producerSource,store})).receipts[0].replayed,true);
@@ -75,7 +75,55 @@ try{
  await eraser.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[A.ownerId]);await eraser.query('COMMIT');eraser.release();assert.equal(await afterErase,'FINANCIAL_OWNER_REQUIRED');
  const [remaining]=await pool.query('SELECT owner_id FROM crewcheck_financial_revisions');assert.deepEqual([...new Set(remaining.map(r=>r.owner_id))],[B.ownerId]);assert.equal((await store.list(B.ownerId))[0].currency,'JPY');
  await assert.rejects(store.list(A.ownerId),{code:'FINANCIAL_OWNER_REQUIRED'});
- console.log(JSON.stringify({result:'PASS',engine:version.stdout.trim(),transport:'private unix socket; TCP and MySQL X disabled',migrationReplay:true,actualServerRestart:true,rosterIndependence:true,concurrentIdenticalWriters:12,competingRevision:true,rollback:true,syntheticProducer:true,ownerIsolation:true,accountErasureRace:true,fixtureDataOnly:true,productionAccess:false}));
+ // An already admitted old identity cannot read or write the new generation.
+ const replacement={...A,publicId:'synthetic-A-gen2'};
+ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+ const ready=deferred(),resume=deferred();let arrived=0;
+ const delayedDb={...db,connect:async()=>{const c=await db.connect();return {...c,query:async(sql,p)=>{
+  if(sql.startsWith('SELECT email,public_id FROM crewcheck_platform_profiles')&&sql.includes('FOR UPDATE')){
+   if(++arrived===2)ready.resolve();await resume.promise;
+  }
+  return c.query(sql,p);
+ }};}};
+ const oldStore=createFinancialSqlStore(delayedDb,A);
+ const staleList=assert.rejects(oldStore.list(A.ownerId),{code:'FINANCIAL_OWNER_REQUIRED'});
+ const staleAppend=assert.rejects(append(input({idempotencyKey:'old-late',record:{...input().record,sourceId:'old-late'}}),A,oldStore),{code:'FINANCIAL_OWNER_REQUIRED'});
+ await Promise.race([ready.promise,pause(5000).then(()=>{if(arrived!==2)throw Error('generation barrier not reached');})]);
+ try {
+ await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[replacement.ownerId,replacement.publicId]);
+ const newStore=createFinancialSqlStore(db,replacement);
+ const sentinel=input({idempotencyKey:'replacement-sentinel',record:{...input().record,sourceId:'replacement-sentinel',amountMinor:3333}});
+ await append(sentinel,replacement,newStore);
+ } finally {resume.resolve();}
+ await Promise.all([staleList,staleAppend]);
+ assert.deepEqual((await createFinancialSqlStore(db,replacement).list(A.ownerId)).map(r=>r.amountMinor),[3333]);
+ // Inject duplicate error with rollback, then replace under the production first lock
+ // before replay. Even an identical key/hash from a new generation must not replay.
+ const third={...A,publicId:'synthetic-A-gen3'};
+ const replayInput=input({idempotencyKey:'duplicate-race',record:{...input().record,sourceId:'duplicate-race',amountMinor:4444}});
+ let changed=false, postRollbackReads=0;
+ const replayDb={...db,connect:async()=>{const c=await db.connect();return {...c,query:async(sql,p)=>{
+  if(sql.startsWith('INSERT INTO crewcheck_financial_revisions'))throw Object.assign(Error('synthetic duplicate'),{code:'ER_DUP_ENTRY'});
+  if(changed&&sql.startsWith('SELECT request_hash'))postRollbackReads++;
+  const result=await c.query(sql,p);
+  if(sql==='ROLLBACK'&&!changed){
+   changed=true;
+   const erase=await db.connect();
+   try {
+    await erase.query('BEGIN');await erase.query('SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE',[A.ownerId]);
+    for(const [statement,params] of financialLedgerErasureStatements(A.ownerId))await erase.query(statement,params);
+    await erase.query('DELETE FROM crewcheck_platform_profiles WHERE email=$1',[A.ownerId]);
+    await erase.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES($1,$2)',[third.ownerId,third.publicId]);
+    await erase.query('COMMIT');
+   }catch(error){await erase.query('ROLLBACK');throw error;}finally{erase.release();}
+   await append(replayInput,third,createFinancialSqlStore(db,third));
+  }
+  return result;
+ }};}};
+ await assert.rejects(append(replayInput,replacement,createFinancialSqlStore(replayDb,replacement)),{code:'FINANCIAL_OWNER_REQUIRED'});
+ assert.equal(postRollbackReads,0);assert.deepEqual((await createFinancialSqlStore(db,third).list(A.ownerId)).map(r=>r.amountMinor),[4444]);
+ assert.equal((await store.list(B.ownerId))[0].currency,'JPY');
+ console.log(JSON.stringify({result:'PASS',engine:version.stdout.trim(),transport:'private unix socket; TCP and MySQL X disabled',migrationReplay:true,actualServerRestart:true,rosterIndependence:true,concurrentIdenticalWriters:12,competingRevision:true,rollback:true,syntheticProducer:true,ownerIsolation:true,accountErasureRace:true,replacementGenerationBarrier:true,postRollbackReplacement:true,fixtureDataOnly:true,productionAccess:false}));
 }finally{
  try{await stop();}finally{if(child&&child.exitCode===null){child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(10000)]);}if(!child||child.exitCode!==null)rmSync(root,{recursive:true,force:true});}
 }

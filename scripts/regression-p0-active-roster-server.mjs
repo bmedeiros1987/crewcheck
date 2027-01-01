@@ -12,7 +12,7 @@ function slice(startNeedle, endNeedle) {
 }
 
 const save = slice('async function saveRosterMysql(', '\nasync function handleRosterSync(');
-const lockAt = save.indexOf("SELECT email FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE");
+const lockAt = save.indexOf("SELECT email,public_id FROM crewcheck_platform_profiles WHERE email=$1 FOR UPDATE");
 const deactivateAt = save.indexOf("UPDATE crewcheck_platform_rosters SET active=FALSE WHERE owner_email=$1");
 const upsertAt = save.indexOf('INSERT INTO crewcheck_platform_rosters');
 const invariantAt = save.indexOf('ACTIVE_ROSTER_INVARIANT');
@@ -20,6 +20,7 @@ const commitAt = save.indexOf("client.query('COMMIT')");
 
 assert.ok(save.includes('// [p0-active-roster-server] serialized canonical activation'), 'sync precisa carregar o marcador de ativação serializada');
 assert.ok(lockAt >= 0, 'sync precisa serializar concorrência da mesma conta com FOR UPDATE');
+assert.ok(save.indexOf('throw revokedPlatformSession()') > lockAt && save.indexOf('throw revokedPlatformSession()') < deactivateAt, 'generation must match before writes');
 assert.ok(deactivateAt > lockAt, 'desativação anterior deve ocorrer depois do lock por conta');
 assert.ok(upsertAt > deactivateAt, 'novo snapshot deve ser salvo depois de desativar o anterior');
 assert.ok(invariantAt > upsertAt, 'invariante deve ser validada depois do upsert');
@@ -30,7 +31,11 @@ assert.match(save, /activeRow\?\.fingerprint !== fingerprint/, 'a escala ativa p
 assert.match(save, /catch \(error\)[\s\S]*?ROLLBACK/, 'falha da invariante deve provocar rollback da transação');
 
 const active = slice('async function handleRosterActive(', '\nasync function handleStays(');
-assert.match(active, /SELECT \* FROM crewcheck_platform_rosters[\s\S]*active=TRUE[\s\S]*LIMIT 1/, 'endpoint platform ativo deve ler o snapshot completo');
+const activeRead = slice('async function activeRosterForSession(', '\nasync function saveRosterMysql(');
+assert.match(activeRead, /SELECT r\.\*,p\.email AS session_email,p\.public_id AS session_public_id FROM crewcheck_platform_profiles p LEFT JOIN crewcheck_platform_rosters r ON r\.owner_email=p\.email AND r\.active=TRUE WHERE p\.email=\$1 AND p\.public_id=\$2 ORDER BY r\.updated_at DESC,r\.created_at DESC,r\.id DESC LIMIT 1/, 'snapshot ativo deve ler perfil e escala completa com a geração da conta');
+assert.match(activeRead, /throw revokedPlatformSession\(\)/, 'perfil ausente/incompatível deve rejeitar a leitura ativa');
+assert.match(active, /await activeRosterForSession\(context\)/, 'endpoint platform ativo deve usar o mesmo fence geracional');
+assert.match(server, /if \(url\.pathname === '\/api\/rosters\/active'\) \{\s*const row = await activeRosterForSession\(context\)/, 'endpoint legado ativo deve usar o mesmo fence geracional');
 assert.match(active, /roster:\s*rosterSummary\(row\)/, 'endpoint platform ativo deve expor a identidade canônica');
 assert.match(active, /data:\s*row \? \{ roster: row\.roster, compliance: row\.compliance, gym: row\.gym \|\| \[\] \}/, 'endpoint platform ativo deve devolver o mesmo snapshot operacional');
 

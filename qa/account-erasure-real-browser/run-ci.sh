@@ -7,21 +7,28 @@ product="$qa_root/prepared"
 venv="$qa_root/venv"
 mkdir "$product"
 git init -q "$product"
-base=43504832191cecdf19151f8f38b1f5c0277dc25f
-base_tree=1ed9292ee1a21e8768b2672abeb32db5d978678c
-candidate=0c8a333eb0d9baacaf395976f8138d07e31a4d23
-expected_tree=b60449aea060b32afbfad3afb062f4bc3206ffef
-git -C "$product" fetch --no-tags --depth=1 https://github.com/bmedeiros1987/crewcheck.git "$base"
-git -C "$product" checkout --quiet --detach "$base"
-test "$(git -C "$product" rev-parse 'HEAD^{tree}')" = "$base_tree"
-git -C "$product" apply --index --binary --unidiff-zero "$qa_dir/candidate-account.patch"
-test "$(git -C "$product" write-tree)" = "$expected_tree"
-test "$(git -C "$product" hash-object -w -t commit --stdin < "$qa_dir/candidate-commit.txt")" = "$candidate"
-test "$(git -C "$product" rev-parse "$candidate^")" = "$base"
+candidate=1d045d26b16c7cee28246cb662fe7535e7178240
+expected_tree=2c4d7bfbbe38b19d9ff0b83a2bc9cb0d2b84d664
+# Only the explicit exact parent permitted by the existing draft workflow.
+test "${CREWCHECK_QA_PRODUCT_SHA:-}" = "$candidate"
+qa_checkout=$(git -C "$qa_dir" rev-parse --show-toplevel)
+test "$(git -C "$qa_checkout" rev-parse "$candidate^{tree}")" = "$expected_tree"
+node --input-type=module - "$qa_dir/source.json" "$candidate" "$expected_tree" <<'JS'
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const [file,sha,tree]=process.argv.slice(2);
+const source=JSON.parse(readFileSync(file,'utf8'));
+assert.deepEqual([source.sourceSha,source.baseSha,source.rawTree],[sha,sha,tree]);
+JS
+# The workflow fetched the immutable parent already. Read it from the local
+# QA git object store; never reconstruct or apply the historical product patch.
+git -C "$product" -c protocol.file.allow=always fetch --no-tags --depth=1 "$qa_checkout" "$candidate"
 git -C "$product" checkout --quiet --detach "$candidate"
+test "$(git -C "$product" rev-parse HEAD)" = "$candidate"
 test "$(git -C "$product" rev-parse 'HEAD^{tree}')" = "$expected_tree"
-printf 'Exact release composition %s tree %s, on %s\n' "$candidate" "$expected_tree" "$base"
-cp "$qa_dir"/{browser-client.py,qa-drafts.ts,run-browser-qa.mjs,source.json} "$qa_root/"
+test -z "$(git -C "$product" status --porcelain)"
+printf 'Exact direct product %s tree %s (no historical patch)\n' "$candidate" "$expected_tree"
+cp "$qa_dir"/{browser-client.py,qa-drafts.ts,run-browser-qa.mjs,source.json,prepared-sha256.txt} "$qa_root/"
 
 python3 -m venv "$venv"
 "$venv/bin/python3" -m pip --disable-pip-version-check --no-input install playwright==1.62.0
@@ -72,11 +79,9 @@ printf 'Testing allowance payment rules and isolated browser flows\n'
 env -i PATH="$qa_path" npm install --prefix "$qa_root/allowance-test" --ignore-scripts --no-audit --no-fund playwright@1.55.0
 "${browser_env[@]}" CREWCHECK_QA_ROOT="$product" CREWCHECK_QA_SHA="$candidate" \
   MENU_PLAYWRIGHT_PACKAGE="$qa_root/allowance-test/package.json" PLAYWRIGHT_CHROMIUM_CHANNEL=chrome \
-  TZ=America/Sao_Paulo node "$qa_dir/regression-allowance-cycle-browser.cjs" || failed=1
-printf 'Testing cache with the VM fixture overlay after exact product checks\n'
-fixed_test=scripts/regression-financial-calculation-cache.mjs
-git -C "$product" diff --exit-code "$candidate" -- "$fixed_test"
-git -C "$product" apply --check "$qa_dir/financial-cache-fixture-review.patch"
-git -C "$product" apply "$qa_dir/financial-cache-fixture-review.patch"
-(cd "$product" && env -i PATH="$qa_path" node "$fixed_test") || failed=1
+  TZ=America/Sao_Paulo node "$product/scripts/regression-allowance-cycle-browser.cjs" || failed=1
+printf 'Testing exact product cache regression without historical VM fixture overlay\n'
+(cd "$product" && env -i PATH="$qa_path" node scripts/regression-financial-calculation-cache.mjs) || failed=1
+# Keep the candidate pinned and all prepared file hashes checked before testing.
+test "$(git -C "$product" rev-parse HEAD)" = "$candidate"
 exit "$failed"

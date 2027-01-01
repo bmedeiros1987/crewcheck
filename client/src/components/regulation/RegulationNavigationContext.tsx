@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import {
   clearPendingNavigationContext,
   peekPendingNavigationContext,
@@ -53,7 +54,7 @@ export default function RegulationNavigationContext() {
 
   return <section className="cc-reg-context-return cc-readable-surface" aria-label="Contexto da consulta regulatória">
     <button type="button" onClick={returnToRoster}>
-      <span aria-hidden="true">←</span>
+      <CalendarDays aria-hidden="true"/>
       {context.returnLabel || 'Voltar para Escala'}
     </button>
     <div>

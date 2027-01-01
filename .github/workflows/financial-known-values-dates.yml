@@ -29,9 +29,12 @@ on:
       - 'client/src/lib/financialLocalUpcoming.ts'
       - 'client/src/lib/financialIntervalEvidence.ts'
       - 'client/src/lib/financialAmounts.ts'
+      - 'client/src/lib/financialTaxReferences.ts'
       - 'client/src/lib/ownerPerDiemReview.ts'
       - 'client/src/lib/financialStatementLearning.ts'
       - 'client/src/lib/financialForecastDrafts.ts'
+      - 'client/src/lib/deletedAccountRecords.ts'
+      - 'client/src/lib/expectedAccount.ts'
       - 'scripts/regression-financial-forecast-drafts.cjs'
       - 'scripts/regression-financial-forecast-guided-browser.cjs'
       - 'scripts/regression-forecast-account-deletion-browser.cjs'
@@ -56,6 +59,23 @@ on:
       - 'scripts/regression-financial-history-loading-ui.cjs'
       - 'scripts/regression-financial-persisted-comparison.mjs'
       - 'scripts/regression-cabin-rate-audit.mjs'
+      - 'scripts/regression-salary-quick-estimate.mjs'
+      - 'client/src/lib/salaryQuickEstimate.ts'
+      - 'client/src/lib/actIndexation.ts'
+      - 'client/src/lib/personalFixedPay.ts'
+      - 'scripts/regression-chief-forecast-browser.cjs'
+      - 'client/src/lib/chiefGratification.ts'
+      - 'client/src/components/roster/DutyRoleToggle.tsx'
+      - 'client/src/components/roster/duty-role-toggle.css'
+      - 'scripts/regression-duty-role*'
+      - 'scripts/regression-crew-function*'
+      - 'scripts/regression-roster-crew-evidence.mjs'
+      - 'client/src/lib/crewProfile.ts'
+      - 'client/src/lib/cabinFunction.ts'
+      - 'client/src/components/preferences/CabinFunctionSetting.tsx'
+      - 'client/src/components/preferences/cabin-function-setting.css'
+      - 'client/src/lib/absenceImpact.ts'
+      - 'scripts/regression-absence-impact*'
       - 'scripts/regression-salary-tariff-pending-browser.mjs'
       - 'scripts/regression-financial-known-values*'
       - 'scripts/regression-payroll-net-session-browser.mjs'
@@ -86,6 +106,7 @@ jobs:
           node scripts/regression-payroll-net-storage.mjs
           node scripts/regression-financial-vacation-forecast.mjs
           node scripts/regression-financial-thirteenth-forecast.mjs
+          node scripts/regression-financial-thirteenth-withholding.mjs
           node scripts/regression-financial-review-hardening.mjs
           node scripts/regression-financial-forecast-drafts.cjs
           TZ=UTC node scripts/regression-financial-known-values-dates.mjs
@@ -116,6 +137,7 @@ jobs:
           node scripts/regression-payroll-net-storage.mjs
           node scripts/regression-financial-vacation-forecast.mjs
           node scripts/regression-financial-thirteenth-forecast.mjs
+          node scripts/regression-financial-thirteenth-withholding.mjs
           node scripts/regression-financial-review-hardening.mjs
           node scripts/regression-financial-forecast-drafts.cjs
           node scripts/regression-financial-known-values-dates.mjs
@@ -135,6 +157,7 @@ jobs:
           node scripts/regression-owner-per-diem-review.mjs
           node scripts/regression-owner-per-diem-caller.mjs
           node scripts/regression-cabin-rate-audit.mjs
+          node scripts/regression-salary-quick-estimate.mjs
           node scripts/regression-financial-persisted-comparison.mjs
       # Keep the runner's signed Ubuntu HTTPS fallbacks; avoid degraded Azure APT.
       - name: Prefer Ubuntu archive for browser system dependencies
@@ -167,6 +190,14 @@ jobs:
           node scripts/regression-taxi-pending-row-browser.mjs
           node scripts/regression-roster-daily-allowance-browser.mjs
           node scripts/regression-salary-tariff-pending-browser.mjs
+          node scripts/regression-chief-forecast-browser.cjs
+          node scripts/regression-duty-role-toggle.mjs
+          node scripts/regression-duty-role-browser.cjs
+          node scripts/regression-crew-function-fleet.mjs
+          node scripts/regression-roster-crew-evidence.mjs
+          node scripts/regression-crew-function-browser.cjs
+          node scripts/regression-absence-impact.mjs
+          node scripts/regression-absence-impact-browser.cjs
           node scripts/regression-allowance-closed-duty-browser.cjs
           TZ=UTC node scripts/regression-finance-actionable-browser.mjs
           TZ=America/Sao_Paulo node scripts/regression-finance-actionable-browser.mjs
@@ -197,4 +228,5 @@ jobs:
             artifacts/thirteenth-summary/
             artifacts/forecast-guided/
             artifacts/SYNTHETIC-salary-tariff-pending/
+            artifacts/chief-forecast/
           if-no-files-found: ignore

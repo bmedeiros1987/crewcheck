@@ -1,3 +1,4 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
 import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import ts from 'typescript';
 import {runCiriumFlightAwareSequence,sequentialRadarProjection} from '../server/radar-sequential.mjs';
 import {evaluateCiriumRadar} from '../server/cirium-radar-provider.mjs';
@@ -29,19 +30,20 @@ const provider=vm.createContext({Date:FixedDate,process:{env:{RADAR_FLIGHTAWARE_
 assert.match(source,/!payload\.ok \|\| payload\.radarRouting === 'cirium-flightaware-v1'/,'sequential response returns before canonical/Concierge write path');assert.match(fs.readFileSync('server/cirium-sky-transport.mjs','utf8'),/CIRIUM_SKY_PRODUCTION_ENABLED = false/);
 // Actual authenticated handler: revalidation before fallback and before final read-only return.
 const bridge=await import('./p1-concierge-journey/bridge.mjs'),os=await import('node:os'),path=await import('node:path'),{pathToFileURL}=await import('node:url');const canonicalRoot=fs.mkdtempSync(path.join(os.tmpdir(),'sequential-canonical-'));let buildCanonicalRosterEvents;
-try{fs.cpSync('client/src/lib',path.join(canonicalRoot,'client/src/lib'),{recursive:true});bridge.prepareConciergeCanonicalBridge(canonicalRoot);({buildCanonicalRosterEvents}=await import(pathToFileURL(path.join(canonicalRoot,'server/concierge/generated/canonicalRoster.mjs')).href))}finally{fs.rmSync(canonicalRoot,{recursive:true,force:true})}
+try{fs.cpSync('client/src/lib',path.join(canonicalRoot,'client/src/lib'),{recursive:true});fs.cpSync('shared',path.join(canonicalRoot,'shared'),{recursive:true});bridge.prepareConciergeCanonicalBridge(canonicalRoot);({buildCanonicalRosterEvents}=await import(pathToFileURL(path.join(canonicalRoot,'server/concierge/generated/canonicalRoster.mjs')).href))}finally{fs.rmSync(canonicalRoot,{recursive:true,force:true})}
 const roster={year:2032,month:10,base:'GRU',days:[{date:'20/10/2032',type:'VOO',legs:[{flightNumber:'LA100',origin:'GRU',destination:'REC',departureTime:'09:00',arrivalTime:'12:00'}]}]};
 for(const revokeAt of ['none','primary','fallback','final']){
  let active=true,loads=0,first=0,second=0,writes=0;
  const h=vm.createContext({...gatePolicy,...radarEvidence,Date:FixedDate,URL,process:{env:{}},buildCanonicalRosterEvents,
  gateQueryDay:i=>gateQueryDay(i,at),radarResultDecision:(p,i)=>radarResultDecision(p,i,at),ciriumRadarInjectionEnabled:o=>o?.enabled===true,defaultCiriumRadarOptions:()=>undefined,ciriumRadarIdentity:()=>request,
  telegramRequestUser:()=>({email:'synthetic@example.invalid',authenticated:active}),telegramAppRequestAllowed:u=>u.authenticated,conciergeSafeKey:x=>x,conciergeAccessMatches:()=>true,
- conciergeLoadSnapshot:async()=>{loads++;if(revokeAt==='final'&&loads===6)active=false;return active?{email:'synthetic@example.invalid',roster}:null},loadOwnedPlatformRoster:async()=>null,
+ conciergeLoadSnapshot:async()=>{loads++;if(revokeAt==='final'&&loads===7)active=false;return active?{email:'synthetic@example.invalid',roster}:null},loadOwnedPlatformRoster:async()=>null,
  runCiriumRadarInjection:async()=>{first++;if(revokeAt==='primary')active=false;return {ok:false}},providerFlightAware:async()=>{second++;if(revokeAt==='fallback')active=false;return fallback},
  runCiriumFlightAwareSequence:o=>runCiriumFlightAwareSequence({...o,now:()=>at}),sequentialRadarProjection,ciriumRadarProjection:()=>({}),conciergeApplyRadar:()=>writes++,conciergeSaveSnapshotAsync:async()=>writes++});
+  installSyntheticRadarConciergeFence(h);
  vm.runInContext(['sendJson','firstKnown','normalizeFlightRaw','buildFlightContext','publicRadarPayload','runRadarRace','handleRadar'].map(fn).join('\n'),h);
  let body;await h.handleRadar({}, {writeHead(){},end:value=>body=JSON.parse(value)},new URL('https://fixture.invalid/api/radar-flight?'+new URLSearchParams(identity)),{cirium:{enabled:true,flightAwareFallback:true}});
  assert.equal(first,1);assert.equal(second,revokeAt==='primary'?0:1);assert.equal(writes,0);
- if(revokeAt==='none'){assert.equal(body.ok,true);assert.equal(body.gate,'18');assert.equal(body.exportedToConcierge,false);assert.equal(loads,6)}else{assert.equal(body.ok,false);assert.notEqual(body.gate,'18')}
+ if(revokeAt==='none'){assert.equal(body.ok,true);assert.equal(body.gate,'18');assert.equal(body.exportedToConcierge,false);assert.equal(loads,7)}else{assert.equal(body.ok,false);assert.notEqual(body.gate,'18')}
 }
 console.log('PASS sequential Cirium→FlightAware actual Radar race/projection + exact-row adapter: primary success zero fallback, at most1 sequential fallback for errors/timeouts/missing gate/identity/freshness, arrival gate excluded, missing source freshness explicit, context expiry, no data/ambiguity, production OFF; synthetic only');

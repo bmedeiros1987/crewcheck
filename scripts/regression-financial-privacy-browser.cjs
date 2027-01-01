@@ -81,11 +81,11 @@ async function showFinancial(page,screen){const root=page.locator('.cc-payment-o
   await navigate(page,'perdiem');await page.locator('.cc-per-diem-content').waitFor();await expand(page);await showFinancial(page,'charts');
   if(kind==='domestic')await page.waitForFunction(()=>document.querySelectorAll('.cc-financial-bar-track').length>=2);
   const before=await page.locator('.cc-per-diem-content').textContent();
-  const persistedBefore=await page.evaluate(()=>JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key])=>!key.startsWith('crewcheck:financial-privacy:v2:')))));
+  const persistedBefore=await page.evaluate(()=>JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key])=>!key.startsWith('crewcheck:financial-privacy:v2:')).sort(([a],[b])=>a<b?-1:1))));
   const toggle=page.getByRole('button',{name:'Ocultar valores financeiros'}).first();await toggle.focus();await page.keyboard.press('Enter');
   await page.getByRole('button',{name:'Mostrar valores financeiros'}).first().waitFor();await checkHidden(page);
   assert.equal(await page.getByRole('button',{name:'Mostrar valores financeiros'}).first().getAttribute('aria-pressed'),'true');
-  assert.equal(await page.evaluate(()=>JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key])=>!key.startsWith('crewcheck:financial-privacy:v2:'))))),persistedBefore,'display toggle writes only the account/device privacy preference; financial data/settings unchanged');
+  assert.equal(await page.evaluate(()=>JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([key])=>!key.startsWith('crewcheck:financial-privacy:v2:')).sort(([a],[b])=>a<b?-1:1)))),persistedBefore,'display toggle writes only the account/device privacy preference; financial data/settings unchanged');
   if(kind==='domestic')await page.evaluate(()=>scrollTo(0,0));
   if(kind==='domestic')await page.screenshot({path:path.join(out,'hidden-mobile.png'),fullPage:false});
   await page.getByLabel('Filtro financeiro').selectOption('year');await checkHidden(page);await page.getByLabel('Filtro financeiro').selectOption('month');
@@ -145,6 +145,78 @@ async function showFinancial(page,screen){const root=page.locator('.cc-payment-o
    assert.equal(savedRates.length,1);assert.equal(savedRates[0].key,'salary.base');assert.equal(savedRates[0].value,3000);
    assert.equal(savedRates[0].effectiveFrom,'2032-02-01');assert.equal(savedRates[0].effectiveTo,'2032-02-29');assert.equal(savedRates[0].payrollCompetence,'2032-02');
    assert.equal(savedRates[0].sourceDocument,'synthetic-corrected.pdf');
+
+   // Preserve #1113 browser classification and no-write proofs on the explicit-review UI from #1220.
+   const beforeDeductions=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([key])=>/financial/.test(key))));
+   await importer.locator('input[type=file]').setInputFiles({name:'synthetic-deductions-review.pdf',mimeType:'application/pdf',buffer:documentBytes([...header,'Salario-base mensal 3000,00','DESCONTOS','INSS 100,00','IRRF 50,00','Plano 20,00','TOTAIS 1000,00 170,00','Liquido 830,00'])});
+   const deductionReview=importer.getByRole('region',{name:'Revisão de descontos por competência',exact:true});await deductionReview.waitFor();
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();
+   for(const id of ['row-0','row-1','row-2'])await deductionReview.getByRole('checkbox',{name:'Selecionar desconto '+id,exact:true}).check();
+   for(const bucket of ['INSS','IRRF','Outros descontos'])await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de '+bucket+' e a substituição completa apenas neste mês.',exact:true}).check();
+   await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();
+   assert.match(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);
+   const exact=deductionReview.getByRole('group',{name:'Prévia exata dos campos selecionados',exact:true});
+   for(const [bucket,amount] of [['INSS','100,00'],['IRRF','50,00'],['Outros descontos','20,00']]){const row=exact.locator('article').filter({hasText:bucket});assert.match(await row.innerText(),/Não informado/);assert.ok((await row.innerText()).includes(amount));}
+   assert.equal(await deductionReview.getByRole('button',{name:'Aplicar descontos revisados',exact:true}).isEnabled(),true,'reviewable plan enables explicit application, but review alone must not write');
+   assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([key])=>/financial/.test(key)))),beforeDeductions,'granular review cannot write settings');
+   await deductionReview.screenshot({path:path.join(out,'deductions-review-'+width+'.png')});
+   const apply=deductionReview.getByRole('button',{name:'Aplicar descontos revisados',exact:true});
+   const noDeductionWrites=async label=>assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([key])=>/financial/.test(key)))),beforeDeductions,label);
+   const blocked=async label=>{assert.equal(await apply.isEnabled(),false,label);assert.doesNotMatch(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar/);await noDeductionWrites(label);};
+   const ready=async label=>{assert.equal(await apply.isEnabled(),true,label);assert.match(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar/);await noDeductionWrites(label);};
+   const classificationDoc=async(name,body,totals)=>{
+    await noDeductionWrites('previous document not written: '+name);
+    await importer.locator('input[type=file]').setInputFiles({name:'synthetic-'+name+'.pdf',mimeType:'application/pdf',buffer:documentBytes([...header,'Salario-base mensal 3000,00','DESCONTOS',...body,...totals])});
+    await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).waitFor();
+    assert.equal(await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).isChecked(),false,'replacement resets consent: '+name);
+    assert.equal(await apply.isEnabled(),false,'new document must not be reviewable without consent: '+name);
+   };
+   await classificationDoc('mixed-taxes',['INSS IRRF 100,00'],['TOTAIS 1000,00 100,00','Liquido 900,00']);
+   await deductionReview.getByText('INSS IRRF',{exact:true}).waitFor();assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),false);assert.match(await deductionReview.innerText(),/Grupo pendente/);assert.match(await deductionReview.innerText(),/classificação conflitante/);await blocked('conflicting tax designation');
+   await classificationDoc('omitted-complement',['INSS 100,00','Desconto INSS complementar 20,00'],['TOTAIS 1000,00 120,00','Liquido 880,00']);
+   await deductionReview.getByText('Desconto INSS complementar',{exact:true}).waitFor();
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).check();
+   await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();
+   assert.doesNotMatch(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);assert.match(await deductionReview.innerText(),/rubricas omitidas/);await blocked('omitted complementary debit');
+   await classificationDoc('selected-excess',['Desconto INSS 100,00'],['TOTAIS 1000,00 90,00','Liquido 910,00']);await deductionReview.getByText('Desconto INSS',{exact:true}).waitFor();
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).check();
+   await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();
+   assert.doesNotMatch(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);assert.match(await deductionReview.innerText(),/excede o total impresso/);await blocked('selected amount exceeds printed total');
+
+   await classificationDoc('conflicting-values',['INSS 100,00','INSS 200,00'],[]);await deductionReview.getByText('INSS · Valor pendente',{exact:true}).waitFor();
+   assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),false);
+   await deductionReview.getByText('Conferir candidatos e origens',{exact:true}).click();const conflictText=await deductionReview.innerText();assert.match(conflictText,/100,00/);assert.match(conflictText,/200,00/);assert.match(conflictText,/Página PDF 1, linha 5/);assert.match(conflictText,/Página PDF 1, linha 6/);await blocked('conflicting amounts with physical origins');
+
+   await classificationDoc('tax-base-informational',['INSS base de calculo 1000,00','Desconto INSS 100,00'],['TOTAIS 1000,00 100,00','Liquido 900,00']);await deductionReview.getByText('INSS base de calculo',{exact:true}).waitFor();
+   assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),false);assert.match(await deductionReview.innerText(),/Informativo — não aplicar/);
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-1',exact:true}).check();
+   await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();
+   assert.match(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);const taxAfter=deductionReview.getByRole('group',{name:'Prévia exata dos campos selecionados',exact:true});assert.match(await taxAfter.innerText(),/100,00/);assert.doesNotMatch(await taxAfter.innerText(),/1.000,00/);await ready('informative tax calculation base is excluded from review');
+
+   for(const baseLabel of ['Base de contribuicao INSS','INSS base de contribuicao']){
+   await classificationDoc('tax-contribution-base',[baseLabel+' 1000,00','Desconto INSS 100,00'],['TOTAIS 1000,00 100,00','Liquido 900,00']);await deductionReview.getByText(baseLabel,{exact:true}).waitFor();
+   assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),false);assert.match(await deductionReview.innerText(),/Informativo — não aplicar/);
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-1',exact:true}).check();
+   await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();
+   assert.match(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);const contributionAfter=deductionReview.getByRole('group',{name:'Prévia exata dos campos selecionados',exact:true});assert.match(await contributionAfter.innerText(),/100,00/);assert.doesNotMatch(await contributionAfter.innerText(),/1.000,00/);await ready('informative contribution base is excluded: '+baseLabel);
+
+   }
+
+   await classificationDoc('mixed-tax-and-plan',['INSS e Plano 100,00'],['TOTAIS 1000,00 100,00','Liquido 900,00']);await deductionReview.getByText('INSS e Plano',{exact:true}).waitFor();assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),false);assert.match(await deductionReview.innerText(),/mistura grupos de desconto/);assert.match(await deductionReview.innerText(),/Grupo pendente/);await blocked('tax and plan mixed');
+
+   await classificationDoc('salary-base-charge',['INSS 100,00','Desconto INSS sobre salario-base 20,00'],['TOTAIS 1000,00 120,00','Liquido 880,00']);await deductionReview.getByText('Desconto INSS sobre salario-base',{exact:true}).waitFor();assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-1',exact:true}).isEnabled(),true);
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).check();
+   await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();assert.doesNotMatch(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);await blocked('salary-based complement omitted');
+   await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-1',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();assert.match(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);assert.match(await deductionReview.getByRole('group',{name:'Prévia exata dos campos selecionados',exact:true}).innerText(),/120,00/);await ready('legitimate salary-base debit included once');
+
+   await classificationDoc('mixed-tax-coparticipation',['INSS e Coparticipacao 100,00'],['TOTAIS 1000,00 100,00','Liquido 900,00']);await deductionReview.getByText('INSS e Coparticipacao',{exact:true}).waitFor();assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),false);assert.match(await deductionReview.innerText(),/mistura grupos de desconto/);await blocked('tax and coparticipation mixed');
+   await classificationDoc('legitimate-advance-incidence',['INSS sobre adiantamento 100,00'],['TOTAIS 1000,00 100,00','Liquido 900,00']);await deductionReview.getByText('INSS sobre adiantamento',{exact:true}).waitFor();assert.equal(await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).isEnabled(),true);
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();await ready('legitimate advance incidence reviewed without writing');
+
+   await classificationDoc('whole-document-excess',['INSS 70,00','IRRF 50,00'],['TOTAIS 1000,00 90,00','Liquido 910,00']);await deductionReview.getByText('INSS',{exact:true}).waitFor();
+   await deductionReview.getByRole('checkbox',{name:/^Confirmei que este é o holerite mensal/}).check();await deductionReview.getByRole('checkbox',{name:'Selecionar desconto row-0',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi todas as rubricas de INSS e a substituição completa apenas neste mês.',exact:true}).check();await deductionReview.getByRole('checkbox',{name:'Conferi a titularidade, a competência e o antes/depois de cada grupo selecionado.',exact:true}).check();assert.doesNotMatch(await deductionReview.getByRole('status').innerText(),/Revisão pronta para aplicar nesta competência/);assert.match(await deductionReview.innerText(),/débitos explícitos do documento excede/);await blocked('whole-document excess despite partial selection');
+   assert.deepEqual(await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([key])=>/financial/.test(key)))),beforeDeductions,'classification and total contradictions never write');
+   console.log('PASS #1113 deduction review browser negatives and positive controls at '+width+'px');
 
    await page.getByRole('button',{name:'Ocultar valores financeiros'}).first().click();
    await navigate(page,'perdiem');await page.locator('.cc-per-diem-content').waitFor();await expand(page);

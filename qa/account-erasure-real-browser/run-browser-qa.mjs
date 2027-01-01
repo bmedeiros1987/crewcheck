@@ -22,6 +22,17 @@ const {build} = require('esbuild');
 const distDir = path.join(scratch, 'dist');
 assert(statSync(path.join(distDir,'index.html')).isFile(), 'Build the preserved app first');
 const source = JSON.parse(readFileSync(path.join(scratch, 'source.json'), 'utf8'));
+const git = args => execFileSync('git', ['-C',repo,...args], {encoding:'utf8'}).trim();
+assert.equal(git(['rev-parse','HEAD']),source.sourceSha,'actual pinned product HEAD');
+assert.equal(git(['rev-parse','HEAD^{tree}']),source.rawTree,'actual pinned product raw tree');
+assert.equal(source.sourceSha,source.baseSha,'direct product, not historical patch reconstruction');
+const hashEntries=readFileSync(path.join(scratch,'prepared-sha256.txt'),'utf8').trim().split('\n').map(line=>{
+  const match=/^([a-f0-9]{64})  (server\.mjs|(?:server|client|scripts)\/[A-Za-z0-9_.\/-]+)$/.exec(line);
+  assert(match&&!match[2].split('/').includes('..'),'relative prepared fingerprint');
+  return [match[2],match[1]];
+});
+assert.equal(new Set(hashEntries.map(([file])=>file)).size,hashEntries.length);
+assert.equal(hashEntries.length,20);
 const owners = {A: 'account-a@example.invalid', B: 'account-b@example.invalid'};
 const publicIds = {A:'CC-AAAA-AAAA',B:'CC-BBBB-BBBB'};
 const fixtureHost = 'mysql-session-fixture.invalid';
@@ -36,9 +47,9 @@ const docker = args => execFileSync('docker', args, {
   encoding: 'utf8', maxBuffer: 1024 * 1024, stdio:['ignore','pipe','pipe'],
 });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const hashes = () => Object.fromEntries(['server/platform.mjs', 'server/v139/auth.mjs', 'server/v139/common.mjs', 'server/profile-locks.mjs', 'server/mysql-platform-adapter.mjs']
-    .map(file => [file, createHash('sha256').update(readFileSync(path.join(repo, file))).digest('hex')]));
+const hashes = () => Object.fromEntries(hashEntries.map(([file])=>[file,createHash('sha256').update(readFileSync(path.join(repo,file))).digest('hex')]));
 const preparedHashesBefore = hashes();
+assert.deepEqual(preparedHashesBefore,Object.fromEntries(hashEntries),'prepared product fingerprints exact before fixtures');
 let db, server, started = false, transportCalls = 0, tlsCalls = 0, externalFetches = 0, loopbackOrigin;
 let observations = [], inFlight = Promise.resolve(), httpRequests = 0;
 const report = {sourceSha: source.sourceSha, rawTree: source.rawTree, preparedHashesBefore,
@@ -47,7 +58,7 @@ const report = {sourceSha: source.sourceSha, rawTree: source.rawTree, preparedHa
     entry,
     noTokenExtractionOrReplay: true, accountLabels: ['A', 'B']};
 const api = {
-  '/api/auth/config':'GET', '/api/auth/login':'POST', '/api/auth/me':'GET', '/api/auth/logout':'POST',
+  '/api/auth/config':'GET', '/api/auth/login':'POST', '/api/auth/register':'POST', '/api/auth/me':'GET', '/api/auth/logout':'POST',
   '/api/platform/profile':'GET', '/api/platform/terms/current':'GET', '/api/rosters/active':'GET',
   '/api/platform/account/delete':'POST',
 };
@@ -122,13 +133,17 @@ try {
   const [[identity]] = await db.query('SELECT DATABASE() db,@@skip_networking isolated,VERSION() version');
   assert.equal(identity.db, schema); assert.equal(identity.isolated, 1); assert.match(identity.version, /^8\.4\./);
   report.mysql = {version: identity.version, networkNone: true, skipNetworking: true, publishedPorts: 0};
-  for (const file of ['migrations/20260715_003_aiven_mysql_full_platform.sql', 'migrations/20260715_005_v139_recovery_bids_crewlock.sql']) {
+  for (const file of ['migrations/20260715_003_aiven_mysql_full_platform.sql', 'migrations/20260715_005_v139_recovery_bids_crewlock.sql',
+    'migrations/20260812_015_p1_auth_verification_artifacts.sql','migrations/20261017_020_financial_ledger_mysql.sql',
+    'migrations/20261020_021_financial_channel_preparation_mysql.sql','migrations/20261227_022_roster_archive_mysql.sql']) {
     const migration = readFileSync(path.join(repo, file), 'utf8');
     const statements = migration.match(/CREATE TABLE IF NOT EXISTS \w+\s*\([\s\S]*?ENGINE=InnoDB[^;]*;/g);
     assert(statements?.length, 'canonical disposable DDL');
     for (const statement of statements) await db.query(statement);
   }
   const password = randomBytes(24).toString('base64url');
+  const replacementPassword = randomBytes(24).toString('base64url');
+  assert.notEqual(password,replacementPassword);
   for (const [label, email] of Object.entries(owners)) {
     const salt = randomBytes(16).toString('hex');
     const hash = scryptSync(password, salt, 64).toString('hex');
@@ -141,6 +156,30 @@ try {
     await db.query('INSERT INTO crewcheck_platform_rosters(id,owner_email,roster_key,roster,compliance,gym,fingerprint) VALUES(?,?,?,?,?,?,?)',
       ['synthetic-' + label, email, '2032-02', JSON.stringify(roster), '{}', '[]', createHash('sha256').update(label).digest('hex')]);
   }
+  // Additional canonical-generation data, never a provider operation: both
+  // owners have equally-shaped synthetic rows in actual migration tables.
+  // A's erasure must remove these and preserve B; replacement inherits none.
+  const digest = text=>createHash('sha256').update(text).digest('hex');
+  for (const [label,email] of Object.entries(owners)) {
+    const entryId=digest('entry-'+label);
+    await db.query("INSERT INTO crewcheck_platform_auth_artifacts(id,email,purpose,token_hash,code_hash,expires_at,correlation_id) VALUES(?,?,'password_reset',?,?,DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL 15 MINUTE),?)",
+      ['qa-artifact-'+label,email,digest('token-'+label),digest('code-'+label),'qa-correlation-'+label]);
+    await db.query("INSERT INTO crewcheck_platform_email_identity_state(email,verification_state) VALUES(?,'verified')",[email]);
+    await db.query('INSERT INTO crewcheck_financial_heads(owner_id,entry_id,latest_revision) VALUES(?,?,1)',[email,entryId]);
+    await db.query('INSERT INTO crewcheck_financial_revisions(owner_id,entry_id,revision,idempotency_key,request_hash,snapshot,receipt,created_at) VALUES(?,?,1,?,?,JSON_OBJECT(),JSON_OBJECT(),CURRENT_TIMESTAMP(3))',
+      [email,entryId,'qa-revision-'+label,digest('request-'+label)]);
+    await db.query('INSERT INTO crewcheck_financial_channel_consents(owner_id,conversation_id,revision,consent) VALUES(?,?,1,JSON_OBJECT())',[email,'QA-'+label]);
+    await db.query('INSERT INTO crewcheck_financial_source_observations(owner_id,entry_id,revision,source_fingerprint,source_as_of_ms,recorded_at_ms,evidence_digest) VALUES(?,?,1,?,1,2,?)',
+      [email,entryId,digest('source-'+label),digest('evidence-'+label)]);
+    await db.query('INSERT INTO crewcheck_roster_archive(owner_id,sha256,file_name,size,roster_year,roster_month,archived_at,roster) VALUES(?,?,?,1,2032,1,CURRENT_TIMESTAMP(3),JSON_OBJECT())',
+      [email,digest('archive-'+label),'SYNTHETIC-'+label+'.pdf']);
+  }
+  const extraTables=[
+    ['crewcheck_platform_auth_artifacts','email'],['crewcheck_platform_email_identity_state','email'],
+    ['crewcheck_financial_heads','owner_id'],['crewcheck_financial_revisions','owner_id'],
+    ['crewcheck_financial_channel_consents','owner_id'],['crewcheck_financial_source_observations','owner_id'],
+    ['crewcheck_roster_archive','owner_id'],
+  ];
   assert.equal((await db.query('SELECT COUNT(*) n FROM crewcheck_platform_subscriptions'))[0][0].n, 0);
   traceQuery(db,'pool');
   const getConnection=db.getConnection.bind(db);
@@ -189,14 +228,35 @@ try {
       const [[account]] = await db.query('SELECT COUNT(*) n FROM crewcheck_platform_accounts WHERE email=?', [email]);
       const [profiles] = await db.query('SELECT public_id FROM crewcheck_platform_profiles WHERE email=?', [email]);
       const [[rosters]] = await db.query('SELECT COUNT(*) n FROM crewcheck_platform_rosters WHERE owner_email=?', [email]);
-      out[label] = {accounts: account.n, profiles: profiles.length, rosters: rosters.n, expectedOldPublicId: profiles[0]?.public_id === publicIds[label]};
+      const extras={};
+      for (const [table,column] of extraTables) {
+        const [[row]]=await db.query('SELECT COUNT(*) n FROM '+table+' WHERE '+column+'=?',[email]);
+        extras[table]=row.n;
+      }
+      out[label] = {accounts: account.n, profiles: profiles.length, rosters: rosters.n,
+        publicId: profiles[0]?.public_id??null, expectedOldPublicId: profiles[0]?.public_id === publicIds[label], extras};
     }
     return out;
   };
+  const initialState=await snapshot();
+  report.initialState=initialState;
+  for (const [label,state] of Object.entries(initialState)) {
+    assert.equal(state.accounts,1); assert.equal(state.profiles,1);
+    assert.equal(state.publicId,publicIds[label]); assert.equal(state.rosters,1);
+    assert.equal(Object.keys(state.extras).length,extraTables.length);
+    assert(Object.values(state.extras).every(value=>value===1),'all A/B synthetic witnesses seeded');
+  }
   server = createServer((req, res) => {
     const target = new URL(req.url, loopbackOrigin);
     if (target.origin !== loopbackOrigin || !['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) {
       return sendJson(res,403,{ok:false});
+    }
+    // Inert harness-only localhost page; preserves the browser-managed
+    // credential/storage without app-side refresh, copying or replay.
+    if (target.pathname === '/qa-session-parking' && req.method === 'GET') {
+      res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store',
+        'content-security-policy':"default-src 'none'; frame-ancestors 'none'"});
+      return res.end('<!doctype html><html lang="pt-BR"><title>Synthetic session parking</title><body>QA only</body></html>');
     }
     if (target.pathname === '/qa-drafts.mjs' && req.method === 'GET') {
       res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});
@@ -241,21 +301,49 @@ try {
       if (code !== 0) return reject(Object.assign(Error('Chromium did not complete the interface assertions'), {fixtureExit: code, fixtureError: stderr.slice(-800)}));
       resolve(JSON.parse(stdout));
     });
-    child.stdin.end(JSON.stringify({origin:loopbackOrigin, owners, password, publicIds, entry, commit:source.sourceSha}));
+    child.stdin.end(JSON.stringify({origin:loopbackOrigin, owners, password, replacementPassword, publicIds, entry, commit:source.sourceSha}));
   });
   await inFlight;
   report.clients = clientResult;
   report.observations = observations;
   const deletion = observations.find(o => o.pathname === '/api/platform/account/delete');
+  const registrationIndex = observations.findIndex(o=>o.pathname==='/api/auth/register');
+  const registration = observations[registrationIndex];
+  const beforeReplacement = registrationIndex>0 ? observations[registrationIndex-1].state : null;
   const finalState = observations.at(-1)?.state;
+  const noOriginalA = state=>state?.A.accounts===0 && state.A.profiles===0 && state.A.rosters===0;
+  const extrasExactly = (state,label,count)=>Boolean(state?.[label]?.extras && Object.keys(state[label].extras).length===extraTables.length
+    && Object.values(state[label].extras).every(value=>value===count));
+  const newPublicId = clientResult.replacementPublicId;
+  const hasNewA = state=>Boolean(state?.A.accounts===1&&state.A.profiles===1&&state.A.rosters===0
+    && state.A.publicId===newPublicId&&!state.A.expectedOldPublicId);
+  // Original thirteen conditions retain their names and are evaluated for the
+  // complete pre-recreation phase. Extra checks then extend that proof.
   report.checks = {...clientResult.checks,
     one_confirmed_deletion: observations.filter(o=>o.pathname==='/api/platform/account/delete' && o.status===200 && o.deletionConfirmed).length===1,
-    A_account_profile_roster_removed_in_MySQL: [deletion?.state, finalState].every(state =>
-      state?.A.accounts===0 && state.A.profiles===0 && state.A.rosters===0),
+    A_account_profile_roster_removed_in_MySQL: [deletion?.state, beforeReplacement].every(noOriginalA),
     B_account_profile_roster_preserved: Boolean(finalState?.B.accounts===1 && finalState.B.profiles===1 && finalState.B.expectedOldPublicId && finalState.B.rosters===1),
     no_handler_error: !report.handlerError,
     no_external_fetch: externalFetches===0,
-    exact_prepared_source_unchanged: JSON.stringify(preparedHashesBefore)===JSON.stringify(hashes())};
+    exact_prepared_source_unchanged: JSON.stringify(preparedHashesBefore)===JSON.stringify(hashes()),
+    A_artifacts_financial_archive_removed_before_recreation: [deletion?.state,beforeReplacement].every(state=>extrasExactly(state,'A',0)),
+    B_artifacts_financial_archive_preserved: [deletion?.state,beforeReplacement,finalState].every(state=>extrasExactly(state,'B',1)),
+    replacement_one_real_registration_new_exact_generation: observations.filter(o=>o.pathname==='/api/auth/register').length===1
+      &&registration?.status===200&&typeof newPublicId==='string'&&/^CC-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/.test(newPublicId)&&newPublicId!==publicIds.A&&hasNewA(registration.state)&&hasNewA(finalState),
+    replacement_no_original_archive_financial_or_auth_data: extrasExactly(registration?.state,'A',0)&&extrasExactly(finalState,'A',0)};
+  const expectedChecks=[
+    'native_deletion_action_confirmed','A_initiating_browser_returns_to_login','A_drafts_removed',
+    'B_draft_bytes_preserved','A_existing_browser_session_revoked','B_existing_browser_session_preserved',
+    'B_reopens_both_drafts','one_confirmed_deletion','A_account_profile_roster_removed_in_MySQL',
+    'B_account_profile_roster_preserved','no_handler_error','no_external_fetch','exact_prepared_source_unchanged',
+    'A_replacement_generation_initially_valid','A_replacement_has_no_old_drafts',
+    'A_untouched_old_session_revoked_after_recreation','A_replacement_session_preserved_after_old_probe',
+    'B_session_and_drafts_preserved_after_recreation','A_artifacts_financial_archive_removed_before_recreation',
+    'B_artifacts_financial_archive_preserved','replacement_one_real_registration_new_exact_generation',
+    'replacement_no_original_archive_financial_or_auth_data',
+  ];
+  assert.deepEqual(Object.keys(report.checks).sort(),expectedChecks.sort(),'13 original + 9 new complete checks');
+  assert(Object.values(report.checks).every(value=>typeof value==='boolean'),'all check results explicit booleans');
   report.result = Object.values(report.checks).every(Boolean) ? 'PASS' : 'FAIL';
   report.failedPostconditions = Object.entries(report.checks).filter(([, ok]) => !ok).map(([name]) => name);
   report.transportCalls = transportCalls; report.tlsCalls = tlsCalls;

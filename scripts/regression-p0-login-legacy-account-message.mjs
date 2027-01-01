@@ -41,16 +41,19 @@ const passwordDigestSrc = extract('function passwordDigest(password, salt = cryp
 const passwordMatchesSrc = extract('function passwordMatches(password, salt, expected) {');
 const isCurrentScryptFormatSrc = extract('function isCurrentScryptFormat(salt, hash) {');
 const loginSrc = extract('async function login(req, res, db) {');
+const transactionSrc = extract('async function withCredentialTransaction(db, email, operation) {');
+const resultSrc = extract('function credentialResult(res, result) {');
+const unavailableSrc = extract('function credentialUnavailable(res) {');
 
 // Assertions estáticas: a conta antiga (sem accounts row) precisa ser tratada em um
 // branch separado do "senha incorreta" real, e nunca deve reutilizar a checagem de
 // passwordMatches para decidir se autentica.
 assert.ok(
-  /if \(!account\) \{[\s\S]*SELECT email FROM crewcheck_platform_profiles WHERE email=\? LIMIT 1[\s\S]*if \(profiles\[0\]\) \{[\s\S]*code: 'legacy_credential'[\s\S]*\}\s*\n\s*return sendJson\(res, 401, \{ ok: false, code: 'account_not_found'/.test(loginSrc),
+  /if \(!account\) \{[\s\S]*if \(profile\) \{[\s\S]*code: 'legacy_credential'[\s\S]*\}\s*\n\s*return \{status:401, body:\{ ok: false, code: 'account_not_found'/.test(loginSrc),
   'login deve separar "sem conta" em profile-exists (legacy_credential) vs profile-not-found (account_not_found), sem chamar passwordMatches nesse caminho',
 );
 assert.ok(
-  /if \(!passwordMatches\(password, account\.password_salt, account\.password_hash\)\) \{[\s\S]*if \(account\.must_change_password\) \{[\s\S]*code: 'account_state'[\s\S]*if \(!isCurrentScryptFormat\(account\.password_salt, account\.password_hash\)\) \{[\s\S]*code: 'unknown_hash_state'[\s\S]*return sendJson\(res, 401, \{ ok: false, code: 'password_mismatch'/.test(loginSrc),
+  /if \(!passwordMatches\(password, account\.password_salt, account\.password_hash\)\) \{[\s\S]*if \(account\.must_change_password\) \{[\s\S]*code: 'account_state'[\s\S]*if \(!isCurrentScryptFormat\(account\.password_salt, account\.password_hash\)\) \{[\s\S]*code: 'unknown_hash_state'[\s\S]*return \{status:401, body:\{ ok: false, code: 'password_mismatch'/.test(loginSrc),
   'dentro de "conta existe mas senha não bate", must_change_password e formato de hash não-atual precisam ser classificados antes de cair em password_mismatch',
 );
 // Duplicidade/casing safety: login() só pode selecionar a linha exata que o próprio
@@ -78,8 +81,14 @@ function safeEmail(value) { return String(value || '').trim().toLowerCase(); }
 async function readBody(req) { return req.__body; }
 function sendJson(res, status, payload) { res.__captured = { status, payload }; }
 function loginResponse(res, user, message) { res.__captured = { status: 200, payload: { ok: true, user, message } }; }
-async function enrichCrewFunction(db, email, user) { return { ...user, rank: null }; }
-async function userFromAccount(db, email, mustChange) { return { email, mustChangePassword: Boolean(mustChange) }; }
+async function ensureCrewFunctionTable() {}
+async function readCrewFunction(db, email, user) { return { ...user, rank: null }; }
+async function ensureProfile(db, email) { return { email, public_id: "GEN-ORPHAN" }; }
+function userFromProfile(profile, email, mustChange) { return { id:profile.public_id, email, mustChangePassword: Boolean(mustChange) }; }
+
+${transactionSrc}
+${resultSrc}
+${unavailableSrc}
 
 ${loginSrc}
 
@@ -88,16 +97,21 @@ export { login, passwordDigest };
 
 export function makeDb({ accountRow = null, profileRow = null } = {}) {
   const calls = [];
-  return {
+  const connection = {
     calls,
+    async beginTransaction(){ calls.push({sql:"BEGIN"}); },
+    async commit(){ calls.push({sql:"COMMIT"}); },
+    async rollback(){ calls.push({sql:"ROLLBACK"}); },
+    release(){ calls.push({sql:"RELEASE"}); },
     async query(sql, params) {
       calls.push({ sql, params });
-      if (sql.startsWith('SELECT') && sql.includes('FROM crewcheck_platform_accounts')) return [accountRow ? [accountRow] : []];
+      if (sql.startsWith('SELECT') && sql.includes('FROM crewcheck_platform_accounts')) { if(!calls.some(c=>c.sql.includes('FROM crewcheck_platform_profiles') && c.sql.includes('FOR UPDATE'))) throw Error('lock order'); return [accountRow ? [accountRow] : []]; }
       if (sql.includes('FROM crewcheck_platform_profiles')) return [profileRow ? [profileRow] : []];
       if (sql.startsWith('UPDATE crewcheck_platform_accounts')) return [{ affectedRows: 1 }];
       throw new Error('Unexpected query in test harness: ' + sql);
     },
   };
+  return {calls, async getConnection(){return connection;}};
 }
 `;
   fs.writeFileSync(tempFile, harness, 'utf8');

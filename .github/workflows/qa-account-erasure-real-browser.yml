@@ -3,7 +3,7 @@ name: Account erasure integrated synthetic QA
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [fix/forecast-draft-account-deletion]
+    branches: [dot/account-session-erasure-1376]
     paths:
       - '.github/workflows/qa-account-erasure-real-browser.yml'
       - 'qa/account-erasure-real-browser/**'
@@ -17,7 +17,8 @@ jobs:
       github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.head.ref == 'qa/account-erasure-real-browser' &&
-      github.event.pull_request.base.sha == '624c8b4b1d8e7f948994f1f34b976a0653e8e58f'
+      github.event.pull_request.base.ref == 'dot/account-session-erasure-1376' &&
+      github.event.pull_request.base.sha == '1d045d26b16c7cee28246cb662fe7535e7178240'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -27,18 +28,39 @@ jobs:
           persist-credentials: false
       - name: Confirm the PR contains only QA files
         run: |
-          base=624c8b4b1d8e7f948994f1f34b976a0653e8e58f
+          set -euo pipefail
+          base=1d045d26b16c7cee28246cb662fe7535e7178240
+          tree=2c4d7bfbbe38b19d9ff0b83a2bc9cb0d2b84d664
+          old_qa=c77614136ef1f41f3f3e16a072625a3be69b0099
           git fetch --no-tags --depth=1 https://github.com/bmedeiros1987/crewcheck.git "$base"
-          changed=$(git diff --name-only "$base" HEAD)
-          test -n "$changed"
-          while IFS= read -r file; do
-            case "$file" in
-              .github/workflows/qa-account-erasure-real-browser.yml|qa/account-erasure-real-browser/*) ;;
-              *) printf 'Unexpected file in QA PR: %s\n' "$file" >&2; exit 1 ;;
-            esac
-          done <<< "$changed"
+          test "$(git rev-parse "$base^{tree}")" = "$tree"
+          # The exact composition preserves old QA history as first parent and
+          # the reviewed product as second. No stale product patch is applied.
+          mapfile -t parents < <(git cat-file -p HEAD | sed -n 's/^parent //p')
+          test "${#parents[@]}" -eq 2
+          test "${parents[0]}" = "$old_qa"
+          test "${parents[1]}" = "$base"
+          expected=$(cat <<'QA_PATHS'
+          .github/workflows/qa-account-erasure-real-browser.yml
+          qa/account-erasure-real-browser/README.md
+          qa/account-erasure-real-browser/browser-client.py
+          qa/account-erasure-real-browser/candidate-account.patch
+          qa/account-erasure-real-browser/candidate-commit.txt
+          qa/account-erasure-real-browser/financial-cache-fixture-review.patch
+          qa/account-erasure-real-browser/prepared-sha256.txt
+          qa/account-erasure-real-browser/qa-drafts.ts
+          qa/account-erasure-real-browser/regression-allowance-cycle-browser.cjs
+          qa/account-erasure-real-browser/run-browser-qa.mjs
+          qa/account-erasure-real-browser/run-ci.sh
+          qa/account-erasure-real-browser/source.json
+          QA_PATHS
+          )
+          changed=$(git diff --name-only --no-renames "$base" HEAD | LC_ALL=C sort)
+          test "$changed" = "$expected"
       - uses: actions/setup-node@v6
         with:
           node-version: '24.19.0'
       - name: Browser with sandbox, real handlers, and private disposable MySQL
+        env:
+          CREWCHECK_QA_PRODUCT_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash qa/account-erasure-real-browser/run-ci.sh

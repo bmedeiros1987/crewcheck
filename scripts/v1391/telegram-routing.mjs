@@ -10,7 +10,10 @@ if (!source.includes(marker)) {
   const searchArea = source.slice(functionStart, functionStart + 5000);
   const updateMatch = searchArea.match(/const\s+update\s*=\s*await\s+readJsonBody\([^;]+;/);
   if (!updateMatch) throw new Error('v13.9.1: Telegram update reader not found.');
-  const absoluteEnd = functionStart + Number(updateMatch.index || 0) + updateMatch[0].length;
+  let absoluteEnd = functionStart + Number(updateMatch.index || 0) + updateMatch[0].length;
+  const ownerBindingAnchor = "  if (await telegramTryBindFromWebhook(ownerLinkMessage,String(ownerLinkMessage.text||''))) return sendJson(res,200,{ok:true,handled:true});";
+  const ownerBindingIndex=source.indexOf(ownerBindingAnchor,absoluteEnd);
+  if(ownerBindingIndex>=absoluteEnd && ownerBindingIndex<absoluteEnd+500) absoluteEnd=ownerBindingIndex+ownerBindingAnchor.length;
   const injection = "\n  const v1391TelegramHandled = await handleV139Telegram(update, sendTelegramMessage);\n  if (v1391TelegramHandled) return sendJson(res, 200, { ok: true, handled: true });";
   source = `${source.slice(0, absoluteEnd)}${injection}${source.slice(absoluteEnd)}`;
 }

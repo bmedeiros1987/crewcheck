@@ -77,7 +77,7 @@ function NativePlayOffer() {
   if (!offer) return null;
   return <aside className="cc-play-update-notice" aria-label="Atualização Android disponível">
     <div role="status"><strong>Atualização disponível</strong><p>Há uma atualização do app Android para você na Play Store.</p></div>
-    <div className="cc-play-update-actions"><button type="button" onClick={defer}>Depois</button><button type="button" onClick={openPlay}>Atualizar agora</button></div>
+    <div className="cc-play-update-actions"><button type="button" onClick={defer}>Depois</button><a href="/atualizacoes">O que mudou</a><button type="button" onClick={openPlay}>Atualizar agora</button></div>
   </aside>;
 }
 export default function NativePlayUpdateNotice(){return <><PwaUpdateNotice/><NativePlayOffer/></>;}

@@ -11,13 +11,17 @@ function fixture({ clickFails = false } = {}) {
     assert(events.includes('attached'), 'link must be attached before navigation');
     events.push('clicked'); if (clickFails) throw new Error('SYNTHETIC_DOWNLOAD_REJECTED');
   } };
-  const context = { exports: {}, URL: { createObjectURL() { events.push('created'); return 'blob:synthetic'; }, revokeObjectURL(url) { assert.equal(url, 'blob:synthetic'); events.push('revoked'); } },
+  const notices = [];
+  const toast = { success: (title, options) => notices.push([title, options?.description]), message() {}, error() {} };
+  const context = { exports: {}, require: (id) => id === 'sonner' ? { toast } : { androidAppHost: () => null }, URL: { createObjectURL() { events.push('created'); return 'blob:synthetic'; }, revokeObjectURL(url) { assert.equal(url, 'blob:synthetic'); events.push('revoked'); } },
     document: { createElement(tag) { assert.equal(tag, 'a'); return anchor; }, body: { appendChild() { events.push('attached'); } } },
     window: { setTimeout(fn, ms) { timers.push({ fn, ms }); } } };
   vm.runInNewContext(code, context);
-  return { request: context.exports.requestBlobDownload, events, timers, anchor };
+  return { request: context.exports.requestBlobDownload, events, timers, anchor, notices };
 }
-const f = fixture(); assert.equal(f.request({ size: 12 }, '../SYNTHETIC/report.pdf'), 'blob:synthetic');
+const f = fixture(); assert.equal(await f.request({ size: 12 }, '../SYNTHETIC/report.pdf'), true);
+// A browser click is not a receipt: say it started and where to look, never that it was saved.
+assert.deepEqual(f.notices, [['Download iniciado', '.._SYNTHETIC_report.pdf fica na pasta Downloads do aparelho.']]);
 assert.equal(f.anchor.download, '.._SYNTHETIC_report.pdf');
 const long = fixture(); long.request({ size: 12 }, 'A'.repeat(190)+'.pdf');
 assert.equal(long.anchor.download, 'A'.repeat(176)+'.pdf', 'truncate the basename, preserving the supplied extension');
@@ -32,8 +36,14 @@ assert.deepEqual(failed.events, ['created', 'attached', 'clicked', 'revoked', 'r
 assert.equal(failed.timers.length, 0);
 const empty = fixture(); assert.throws(() => empty.request({ size: 0 }, 'empty.pdf'), /vazio/);
 assert.deepEqual(empty.events, []);
+assert.deepEqual([failed.notices, empty.notices], [[], []]);
+// Page downloads that bypass the shared saver vanish inside the Android app.
+for (const file of fs.readdirSync('client/src', { recursive: true }).map(String)) {
+  if (!/\.tsx?$/.test(file) || file === 'lib/blobDownload.ts') continue;
+  assert.doesNotMatch(fs.readFileSync(`client/src/${file}`, 'utf8'), /\bdoc\.save\(|\.download\s*=/, `${file}: use requestBlobDownload`);
+}
 // All shared export routes use this lifetime policy; account guards stay in the caller.
 for (const file of ['client/src/lib/pdfExport.ts', 'client/src/lib/calendarExport.ts', 'client/src/components/v139/api.ts', 'client/src/components/v1435/CrewLockerView.tsx']) {
-  assert.match(fs.readFileSync(file, 'utf8'), /requestBlobDownload\(blob, fileName\)|requestBlobDownload\(blob, doc\.fileName\)|requestBlobDownload\(new Blob\(\[ical\]/, file);
+  assert.match(fs.readFileSync(file, 'utf8'), /requestBlobDownload\(blob, fileName[,)]|requestBlobDownload\(blob, doc\.fileName\)|requestBlobDownload\(new Blob\(\[ical\]/, file);
 }
 console.log('PASS Blob download: connected link, deferred revocation, cleanup, empty/error paths, shared callers');

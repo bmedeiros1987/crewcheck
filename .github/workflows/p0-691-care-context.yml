@@ -58,6 +58,7 @@ jobs:
         run: |
           node scripts/v14350/apply.mjs
           node scripts/regression-v14-3-50-p0-activity-classification.mjs
+          node scripts/regression-online-training-departure.mjs
       - name: Prepare current canonical source from committed files
         run: |
           git restore --source=HEAD --worktree .

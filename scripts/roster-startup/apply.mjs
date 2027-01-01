@@ -143,10 +143,10 @@ if (!home.includes(marker)) {
 }
 // Repair a prior preparation that carried the startup marker but missed a
 // newly extended live route; a second application is byte-for-byte stable.
-const { repairHomeContinuity, repairHomeDestinations, repairRosterDeparture, repairHistoryReadSession } = await import('./home-continuity.mjs');
+const { repairHomeContinuity, repairHomeDestinations, repairRosterDeparture, repairHistoryReadSession, repairStayWindow } = await import('./home-continuity.mjs');
 const currentHome = fs.readFileSync('client/src/pages/Home.tsx', 'utf8');
 const financialHome = repairOwnedDemoFallback(guardFinancialRoute(guardFinancialRoute(currentHome, 'perdiem', 'allowance', 'PerDiemView'), 'salary', 'salary', 'SalaryReliableView'));
-const continuousHome = repairHomeDestinations(repairHomeContinuity(financialHome));
+const continuousHome = repairStayWindow(repairHomeDestinations(repairHomeContinuity(financialHome)));
 if (continuousHome !== currentHome) fs.writeFileSync('client/src/pages/Home.tsx', continuousHome);
 const rosterPath = 'client/src/components/v1391/RosterLaunchView.tsx';
 const rosterSource = fs.readFileSync(rosterPath, 'utf8');
