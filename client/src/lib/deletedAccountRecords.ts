@@ -66,7 +66,7 @@ const OWNED_VALUES = [
   ['crewcheck_departure_area'],
   ['crewcheck_my_car_parking_position_v1'],
   ['crewcheck_platform_gym_checkins_local_v2'],
-  [MANUAL_ORIGIN_OWNER, 'crewcheck_manual_route_origin'],
+  [MANUAL_ORIGIN_OWNER, 'crewcheck_manual_route_origin', 'crewcheck_manual_route_bond'],
   ['crewcheck_last_geo_meta', 'crewcheck_last_geo'],
   ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode'],
 ];

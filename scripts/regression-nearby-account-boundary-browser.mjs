@@ -119,7 +119,7 @@ try {
   await scenario('places typed, car and location of another person', 'pharmacy', async ({ page, state, open, otherTab, text }) => {
     const add = async name => { await page.getByRole('button', { name: 'Não encontrei', exact: true }).click(); await page.locator('.cz-manual-place-form input').first().fill(name); await page.locator('.cz-manual-place-form button.primary').click(); await page.getByText(name).first().waitFor(); };
     await page.evaluate(() => { localStorage.setItem('crewcheck:manual-places-v1', JSON.stringify([{ id: 'old', name: 'Unowned old place', category: 'pharmacy' }]));
-      localStorage.setItem('crewcheck_last_address', JSON.stringify({ accountId: 'SYNTHETIC-A', address: 'Address of A', shortAddress: 'Address of A', coordinates: { latitude: 1, longitude: 2 } }));
+      localStorage.setItem('crewcheck_last_address', JSON.stringify({ accountId: 'SYNTHETIC-A', address: 'Address of A', shortAddress: 'Address of A', coordinates: { latitude: 1, longitude: 2 }, updatedAt: new Date().toISOString() }));
       localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', savedAt: new Date().toISOString() })); });
     await add('Typed by A');
     const car = async () => { await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'mycar' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' }); await page.waitForTimeout(300); return page.evaluate(() => document.body.innerText + [...document.querySelectorAll('input,textarea')].map(field => field.value).join(' ')); };

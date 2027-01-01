@@ -175,6 +175,7 @@ jobs:
           node scripts/regression-personal-records.mjs
           node scripts/regression-emergency-center-app-browser.mjs
           node scripts/regression-nearby-account-boundary-browser.mjs
+          node scripts/regression-personal-records-tabs-browser.mjs
           node scripts/regression-leave-confirmation-browser.mjs
           node scripts/regression-notification-settings-dom.mjs
           node scripts/regression-notification-readiness-browser.mjs
