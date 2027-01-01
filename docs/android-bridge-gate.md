@@ -50,7 +50,7 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   O que o aparelho diz sobre quem está dentro serve apenas para recusar outra conta, nunca para liberar. Qualquer mudança
   de sessão, mesmo que volte à mesma pessoa e ao mesmo token, encerra a entrega anterior: a seguinte pede outra vez a
   resposta do servidor e a escolha da pessoa. Sair ou entrar com outra conta descarta o PDF. Compartilhado sem ninguém
-  dentro, só entra se a pessoa aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar
+  dentro, ou com o app ainda abrindo, só entra se a pessoa aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar
   a conta, ou com outra importação aberta na tela, o PDF espera por até 30 minutos e depois é descartado com aviso.
   A confirmação exige o recibo, com o mesmo PDF, a mesma página, a mesma conta e a marca da escala relida do armazenamento,
   também quando chega depois do prazo. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.

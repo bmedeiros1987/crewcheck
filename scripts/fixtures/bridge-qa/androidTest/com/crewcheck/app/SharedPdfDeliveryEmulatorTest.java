@@ -224,6 +224,15 @@ public class SharedPdfDeliveryEmulatorTest {
             load(OFFICIAL);settle();assertEquals(1,taken.size());
         }
     }
+    /** The share opened the app: somebody else may have signed in while the page loaded, and nothing tells. */
+    @Test public void aFileSharedBeforeAnyPageWasReadyAsksThePerson() throws Exception {
+        load(OFFICIAL);stored(ANA,"synthetic");load(OTHER);
+        main(()->offer("escala.pdf",file(10)));load(OFFICIAL);waitForTaken(1);
+        assertEquals("true",ask());assertEquals("false",js("begin('Ana',true)"));assertTrue(delivery.pending());
+        load(OFFICIAL);settle();assertEquals("still, on the next page","true",ask());
+        assertEquals("true",js("begin()"));assertEquals("10",js("size()"));
+        stored("'null'",null);
+    }
     /** Files wait in memory, so there is a limit; the same one again is not another. */
     @Test public void tooManyFilesAreRefusedAloud() throws Exception {
         load(OFFICIAL);main(()->{offer("escala.pdf",file(20_000_000));offer("outra.pdf",file(20_000_001));offer("demais.pdf",file(20_000_002));});waitForTaken(1);

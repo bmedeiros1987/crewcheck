@@ -74,7 +74,8 @@ final class SharedPdfDelivery {
         String offer="";
         /** Only the first page to get it may leave the hint. */
         boolean fresh=true;
-        /** The page that was open when it was shared; NONE until the first one is ready. */
+        /** The page that was open when it was shared. NONE when none was ready: nobody can tell who was signed in, as the
+         * session may have changed while the page loaded, so the person is asked. */
         int born=NONE;
         /** Given to the page that took it, for that one import, and the only thing that answers for it. */
         String receipt="";final Map<String,Grant> receipts=new HashMap<>();int epoch;
@@ -208,7 +209,7 @@ final class SharedPdfDelivery {
     }
     /** An official page finished loading. */
     void pageReady(){
-        synchronized(this){ready=true;for(Share share:waiting)if(share.born==NONE)share.born=current;}
+        synchronized(this){ready=true;}
         deliver();
     }
 

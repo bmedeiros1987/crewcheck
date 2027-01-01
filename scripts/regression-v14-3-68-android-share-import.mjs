@@ -50,6 +50,7 @@ function nativeContract(delivery) {
   expect(javaMethodBody(delivery, 'private Share offered(').includes('!share.offer.isEmpty()&&share.offer.equals(offer)&&fromCurrentPage(document)'), 'Só a oferta em vigor, na página atual, vale.');
   expect(javaMethodBody(delivery, 'private Share granted(').includes('share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)'), 'O conteúdo só sai com o recibo, na mesma página e na mesma sessão.');
   expect(method('synchronized String describe(').includes('granted(received,receipt,document)') && method('synchronized String read(').includes('granted(received,receipt,document)'), 'Nome e conteúdo só saem depois da permissão.');
+  expect(delivery.split('.born=').length === 2 && delivery.includes('share.born=ready?current:NONE;'), 'Compartilhado antes de haver página pronta, o PDF não tem indício de dono.');
   const hold = method('synchronized boolean hold(String received,String document,String offer)');
   expect(hold.includes('offered(received,document,offer)') && hold.includes('share.taken||now>=share.deadline') && hold.includes('share.cap'), 'Esperar mais só vale para a oferta em vigor, e tem limite.');
   const renew = method('synchronized boolean renew(String document)');
@@ -105,6 +106,7 @@ for (const [label, before, after] of [
   ['earlier offer still good', 'share.offer.equals(offer)&&', ''],
   ['offer that survives a change of session', 'share.ask=true;share.offer="";', ''],
   ['no question when nobody was signed in', 'if((share.ask||share.bound().isEmpty())&&!agreed)return "";', ''],
+  ['first page to load taken as the one that shared', 'synchronized(this){ready=true;}', 'synchronized(this){ready=true;for(Share share:waiting)if(share.born==NONE)share.born=current;}'],
   ['what the phone says taken as proof', 'each.hint=now;', 'each.owner=now;'],
   ['file taken without an account', 'now.isEmpty()||share.taken||', 'share.taken||'],
   ['file taken by another account', 'if(!share.bound().isEmpty()&&!share.bound().equals(now)){loseAll();return "";}', ''],
