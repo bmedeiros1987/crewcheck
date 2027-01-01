@@ -1,0 +1,30 @@
+name: FR, IT and DE messages
+on:
+  pull_request:
+    paths:
+      - 'client/src/lib/i18n.ts'
+      - 'client/src/lib/inheritedMessages.ts'
+      - 'scripts/regression-inherited-messages.mjs'
+      - '.github/workflows/inherited-messages.yml'
+permissions:
+  contents: read
+concurrency:
+  group: inherited-messages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Every key translated, names kept, bad catalogs rejected
+        run: node scripts/regression-inherited-messages.mjs
+      - name: TypeScript
+        run: npx tsc --noEmit
