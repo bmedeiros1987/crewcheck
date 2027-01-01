@@ -189,6 +189,7 @@ import { allowanceIntervalState, rosterOperationalIso, rosterOperationalDateAt, 
 import { observedAllowancePeriods, rowsInObservedCycle, summarizeForecastRows, summarizeNativeForecastRows, nativeForecastDelta, forecastSummaryValue, aggregateAllowanceEvidence, allowancePendingInRange } from '@/lib/financialForecastPeriods';
 import { classifyBrazilCalendarDate } from '@/lib/brazilNationalHolidays';
 import { financialJourneyGroupKey, rowsForNominalFinancialCompetence, nominalFinancialCompetencePrefix } from '@/lib/financialJourneyGrouping';
+import ShareCalendar from '@/components/platform/ShareCalendar';
 import PlatformCenter from '@/components/platform/PlatformCenter';
 import { getConfirmedPlatformProfile, getPlatformProfile, getPlatformBilling, savePlatformProfile, syncPlatformRoster, listPlatformStays, updatePlatformStay, findHotelCompanions, gymCheckIn, listGymCrowding, getParkingPosition, saveParkingPosition, deleteParkingPosition, deleteCrewCheckAccount, type CrewCheckLocale, type PlatformProfile } from '@/lib/platformClient';
 import {TimezoneChoice} from '@/components/preferences/TimezoneChoice';
@@ -5088,16 +5089,16 @@ function CalendarToolsView({ actions, bundle, gym }: { actions: QuickActions; bu
       setBusy(false);
     }
   }
-  return <><Brand back/><section className="cz-panel-head"><h1>Calendário</h1><p>Escolha o calendário de destino, sincronize a escala e mantenha ICS como fallback.</p></section><section className="cz-toolbox"><h2>Calendário de destino</h2><p>{settings.selectedCalendarName || settings.selectedCalendarId || 'Calendário principal'}</p><div className="cz-tool-actions"><button onClick={loadCalendars} disabled={busy}><CalendarDays/> Carregar calendários</button><button onClick={syncSelected} disabled={busy}><CalendarDays/> Sincronizar selecionado</button><button onClick={actions.pdf}>Baixar PDF</button><button onClick={actions.ics}>Baixar ICS</button></div>{calendars.length > 0 && <select className="cz-calendar-select" value={settings.selectedCalendarId} onChange={(event) => selectCalendar(event.target.value)}>{calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.summary}{calendar.primary ? ' · principal' : ''}</option>)}</select>}</section>{isAdmin() && <section className="cz-diagnostics">{googleCalendarIntegrationDiagnostics().map((d: any) => <p key={d.label}><strong>{d.label}</strong><span>{d.value}</span></p>)}</section>}</>;
+  return <><Brand back/><section className="cz-panel-head"><h1>Calendário</h1><p>Crie uma cópia para compartilhar ou sincronize sua agenda.</p></section><ShareCalendar roster={bundle.roster}/><section className="cz-toolbox"><h2>Calendário de destino</h2><p>{settings.selectedCalendarName || settings.selectedCalendarId || 'Calendário principal'}</p><div className="cz-tool-actions"><button onClick={loadCalendars} disabled={busy}><CalendarDays/> Carregar calendários</button><button onClick={syncSelected} disabled={busy}><CalendarDays/> Sincronizar selecionado</button><button onClick={actions.pdf}>Baixar PDF</button><button onClick={actions.ics}>Baixar ICS</button></div>{calendars.length > 0 && <select className="cz-calendar-select" value={settings.selectedCalendarId} onChange={(event) => selectCalendar(event.target.value)}>{calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.summary}{calendar.primary ? ' · principal' : ''}</option>)}</select>}</section>{isAdmin() && <section className="cz-diagnostics">{googleCalendarIntegrationDiagnostics().map((d: any) => <p key={d.label}><strong>{d.label}</strong><span>{d.value}</span></p>)}</section>}</>;
 }
-function ExportToolsView({ actions }: { actions: QuickActions }) {
+function ExportToolsView({ actions, roster }: { actions: QuickActions; roster: CrewRoster }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const requestPdf = async (run: QuickActions['pdf']) => {
     if (pdfBusy) return;
     setPdfBusy(true);
     try { await run(); } finally { setPdfBusy(false); }
   };
-  return <><Brand back/><section className="cz-panel-head"><h1>Exportar e compartilhar</h1><p>Escolha o formato ou como compartilhar.</p></section><section className="cz-toolbox"><div className="cz-tool-actions" aria-label="Exportar ou compartilhar escala">
+  return <><Brand back/><section className="cz-panel-head"><h1>Exportar e compartilhar</h1><p>Escolha o formato ou como compartilhar.</p></section><ShareCalendar roster={roster}/><section className="cz-toolbox"><div className="cz-tool-actions" aria-label="Exportar ou compartilhar escala">
     <button disabled={pdfBusy} onClick={() => requestPdf(actions.pdf)}><FileText aria-hidden="true"/>PDF regular</button>
     <button disabled={pdfBusy} onClick={() => requestPdf(actions.pdfFridge)}><CalendarDays aria-hidden="true"/>PDF geladeira</button>
     <button onClick={actions.sharePdf} aria-label="Compartilhar PDF regular"><Share2 aria-hidden="true"/>Compartilhar PDF</button>
@@ -6579,7 +6580,7 @@ export default function Home() {
     {view === 'import' && <ImportPanel onUpload={actions.upload} onConcierge={() => setView('concierge')}/>}
     {view === 'features' && <FeatureHub bundle={bundle} events={events} setBundle={setBundle} setView={setView} actions={actions}/>}
     {view === 'plans' && <PlatformCenter mode="plans" onBack={() => setView('cockpit')}/>} 
-    {view === 'community' && <PlatformCenter mode="community" rosterKey={`${Number(bundle.roster.year || 0)}-${String(Number(bundle.roster.month || 0)).padStart(2, '0')}`} onBack={() => setView('cockpit')} onEmailPdf={actions.email}/>} 
+    {view === 'community' && <PlatformCenter mode="community" calendarShare={<ShareCalendar roster={bundle.roster}/>} rosterKey={`${Number(bundle.roster.year || 0)}-${String(Number(bundle.roster.month || 0)).padStart(2, '0')}`} onBack={() => setView('cockpit')} onEmailPdf={actions.email}/>} 
     {view === 'concierge' && <TelegramConciergeView bundle={bundle} setBundle={setBundle} setView={setView}/>}
     {view === 'radar' && (gateNoticeTarget && !gateNoticeEvent ? <><Brand back/><p>O voo deste aviso não está mais disponível na escala.</p></> : <RadarView key={gateNoticeEvent ? 'notice:'+gateNoticeEvent.id : 'radar'} event={gateNoticeEvent || flightEvent} noticeEntry={Boolean(gateNoticeEvent)}/>)}
     {view === 'weather' && <WeatherView event={flightEvent}/>}
@@ -6589,7 +6590,7 @@ export default function Home() {
     {view === 'reports' && <ReportsView bundle={bundle}/>}
     {view === 'load' && <LoadView bundle={bundle}/>}
     {view === 'calendar' && <CalendarToolsView actions={actions} bundle={bundle} gym={gym}/>}
-    {view === 'exports' && <ExportToolsView actions={actions}/>}
+    {view === 'exports' && <ExportToolsView actions={actions} roster={bundle.roster}/>}
     {view === 'routine' && <RoutineView bundle={bundle}/>}
     {view === 'wakeup' && <StayAwareWakeupView event={event} events={events} roster={bundle.roster}/>}
     {view === 'hotels' && <HotelsView events={events}/>}

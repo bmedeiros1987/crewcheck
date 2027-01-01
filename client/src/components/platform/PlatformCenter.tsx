@@ -1,6 +1,6 @@
 import { playPlanReady } from '@shared/play-catalog-readiness.mjs';
 import { consumePendingNavigationContext } from '@/lib/navigationContext';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import ProfileNameEditor from './ProfileNameEditor';
 import { usePrivateChat } from '../../hooks/usePrivateChat';
@@ -45,6 +45,7 @@ import {
 type Props = {
   mode: 'plans' | 'community';
   rosterKey?: string;
+  calendarShare?: ReactNode;
   onBack: () => void;
   onEmailPdf?: () => void;
 };
@@ -380,7 +381,7 @@ function ConnectionsPanel() {
   </div>;
 }
 
-export function CommunityCenter({ rosterKey, onBack, onEmailPdf }: Omit<Props, 'mode'>) {
+export function CommunityCenter({ rosterKey, onBack, onEmailPdf, calendarShare }: Omit<Props, 'mode'>) {
   const [tab, setTab] = useState<'share' | 'visitors' | 'people'>(() => new URLSearchParams(window.location.search).has('connect') ? 'people' : 'share');
   const [returnToRoster, setReturnToRoster] = useState(false);
   useEffect(() => {
@@ -410,7 +411,7 @@ export function CommunityCenter({ rosterKey, onBack, onEmailPdf }: Omit<Props, '
       <ProfileNameEditor onSaved={setProfile}/>
       <QrPreviewModal open={idQrExpanded} image={idQr} value={`${window.location.origin}/app?connect=${encodeURIComponent(profile.publicId)}`} title={`ID CrewCheck ${profile.publicId}`} onClose={() => setIdQrExpanded(false)}/>
       <nav className="cp-tabs"><button className={tab === 'share' ? 'active' : ''} onClick={() => setTab('share')}><QrCode/> Compartilhar</button><button className={tab === 'visitors' ? 'active' : ''} onClick={() => setTab('visitors')}><UserPlus/> Visitantes</button><button className={tab === 'people' ? 'active' : ''} onClick={() => setTab('people')}><Users/> Colegas e chat</button></nav>
-      {tab === 'share' && <SharePanel rosterKey={rosterKey} onEmailPdf={onEmailPdf}/>} {tab === 'visitors' && <VisitorsPanel/>} {tab === 'people' && <ConnectionsPanel/>}
+      {tab === 'share' && <>{calendarShare}<SharePanel rosterKey={rosterKey} onEmailPdf={onEmailPdf}/></>} {tab === 'visitors' && <VisitorsPanel/>} {tab === 'people' && <ConnectionsPanel/>}
       <article className="cp-privacy"><Lock/><div><h2>Privacidade por padrão</h2><p>Quarto, localização, hotel e escala ficam desligados até você autorizar. Links expiram, acessos podem ser revogados e o número do quarto nunca aparece na busca de colegas.</p></div></article>
     </>}
   </section>;
@@ -419,5 +420,5 @@ export function CommunityCenter({ rosterKey, onBack, onEmailPdf }: Omit<Props, '
 export default function PlatformCenter(props: Props) {
   return props.mode === 'plans'
     ? <SubscriptionCenter onBack={props.onBack}/>
-    : <CommunityCenter rosterKey={props.rosterKey} onBack={props.onBack} onEmailPdf={props.onEmailPdf}/>;
+    : <CommunityCenter calendarShare={props.calendarShare} rosterKey={props.rosterKey} onBack={props.onBack} onEmailPdf={props.onEmailPdf}/>;
 }
