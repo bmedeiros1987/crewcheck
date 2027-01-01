@@ -32,6 +32,7 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck:guardian:form:v2:', 'encodedLower', 'end'],
   ['crewcheck:amil:v2:', 'encodedLower', ':'],
   ['crewcheck:manual-places:v2:', 'encodedLower', 'end'],
+  ['crewcheck:personal:v1:', 'encodedLower', ':'],
   ['crewcheck_roster_choice_v1_', 'encodedLower', 'end|_clear_epoch'],
   ['crewcheck:notification-preferences:v1:', 'raw', 'end'],
   ['crewcheck_duty_choices_v1:', 'raw', 'end'],
@@ -56,19 +57,6 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck:gate-notice:v1:', 'gate', 'end'],
   ['crewcheck_profile_rank:', 'email', 'end'],
   ['crewcheck_partner_welcome_seen:cirium-v1:', 'email', 'end'],
-];
-const ownerIn = (value: any) => String(value?.accountId ?? value?.account ?? '');
-/** The typed route address keeps its owner as plain text in this key. */
-const MANUAL_ORIGIN_OWNER = 'crewcheck_manual_route_account';
-/** One record per device whose value names the account that saved it: [record with the owner, keys it goes with]. */
-const OWNED_VALUES = [
-  ['crewcheck_last_address'],
-  ['crewcheck_departure_area'],
-  ['crewcheck_my_car_parking_position_v1'],
-  ['crewcheck_platform_gym_checkins_local_v2'],
-  [MANUAL_ORIGIN_OWNER, 'crewcheck_manual_route_origin', 'crewcheck_manual_route_bond'],
-  ['crewcheck_last_geo_meta', 'crewcheck_last_geo'],
-  ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode'],
 ];
 /** Erased by their own helpers, which also handle writes still in progress. */
 const OWN_HELPERS = [FORECAST_DRAFT_PREFIX, FINANCIAL_CACHE_PREFIX];
@@ -126,14 +114,6 @@ export function eraseDeletedAccountRecords(owner: string | null | undefined, ema
   let cleared = true, unidentified = false;
   try {
     const forms = ownerForms(owner, typeof email === 'string' ? email : '');
-    const name = owner.trim().toLowerCase();
-    for (const [record, ...paired] of OWNED_VALUES) {
-      let saved = '';
-      const raw = storage.getItem(record) || '';
-      try { saved = record === MANUAL_ORIGIN_OWNER ? raw : ownerIn(JSON.parse(raw || 'null')); } catch {}
-      if (saved.trim().toLowerCase() !== name) continue;
-      for (const key of [record, ...paired]) try { storage.removeItem(key); } catch { cleared = false; }
-    }
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i++) { const key = storage.key(i); if (key) keys.push(key); }
     for (const key of keys) {

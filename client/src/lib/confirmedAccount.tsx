@@ -22,6 +22,10 @@ export function confirmedAccountId(): string | null {
  * this page, only for this very session, and reaches the device when the server confirms that same session.
  * The memory ends at any session change, even if an identical token comes back. Nothing derived from the token is stored,
  * and no key outside this list is ever read, moved or rewritten.
+ *
+ * Each account has its own place on the device, and the key itself says whose it is: two tabs signed in as two people never write
+ * the same key, and one reading of one key is the whole answer. The single places that older versions shared between every account
+ * (crewcheck_last_address and the like) prove nothing about whose data they hold, so they are never read, changed or erased.
  */
 type Rename = (key: string, value: string, owner: string) => [key: string, value: string] | null;
 const same: Rename = (key, value) => [key, value];
@@ -47,7 +51,6 @@ const RECORDS: Record<string, Rename> = {
   crewcheck_last_geo_meta: ownerField('accountId'),
   crewcheck_manual_route_origin: same,
   crewcheck_manual_route_account: (key, _value, owner) => [key, owner],
-  crewcheck_manual_route_bond: ownerField('accountId'),
   'crewcheck:places-mode': same,
   'crewcheck:places-location': same,
   'crewcheck:places-origin-meta': ownerField('accountId'),
@@ -74,36 +77,21 @@ const listOf: Record<string, { items: (value: any) => any[]; id: string; most: n
 const listFor = (key: string) => listOf[key.startsWith(PLACES) ? PLACES : key];
 const read = (value: string | null): any => { try { return JSON.parse(value || 'null'); } catch { return null; } };
 
-/** Records written in more than one key, the first of which names the owner: they are of one person or of nobody, never mixed. */
-const ROUTE = 'crewcheck_manual_route_origin', BOND = 'crewcheck_manual_route_bond';
-const GROUPS = [['crewcheck_manual_route_account', BOND, ROUTE], ['crewcheck_last_geo_meta', 'crewcheck_last_geo'], ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode']];
+/** Records written in more than one key, the first of which has the date. All of them are of one account, by their own names on the device. */
+const ROUTE = 'crewcheck_manual_route_origin';
+const GROUPS = [['crewcheck_manual_route_account', ROUTE], ['crewcheck_last_geo_meta', 'crewcheck_last_geo'], ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode']];
 const groupOf = (key: string) => GROUPS.find(group => group.includes(key)) ?? [key];
-/** Two tabs can write the same group at the same time, each for its own account, and the device then keeps a key of each. Besides the
- * owner, one key repeats what the others say: where they disagree the group is of nobody. The typed route address has BOND only for this. */
-const bondOf = (origin: string, accountId: string) => JSON.stringify({ accountId, origin });
-function whole(first: string): boolean {
-  const on = (key: string) => localStorage.getItem(key);
-  if (first === 'crewcheck_manual_route_account') {
-    const bond = on(BOND), origin = on(ROUTE); // no BOND: saved by an older version
-    return bond === null || origin === null || (fits(BOND, bond, on(first) ?? '') && read(bond).origin === origin);
-  }
-  if (first === 'crewcheck_last_geo_meta') {
-    const meta = read(on(first)), pair = on('crewcheck_last_geo')?.split(',').map(Number);
-    return !pair || (Math.abs(pair[0] - Number(meta?.lat)) < 0.000001 && Math.abs(pair[1] - Number(meta?.lng)) < 0.000001);
-  }
-  if (first === 'crewcheck:places-origin-meta') {
-    const meta = read(on(first)), mode = on('crewcheck:places-mode'), location = on('crewcheck:places-location');
-    return (mode === null || mode === meta?.mode) && (location === null || location === meta?.location);
-  }
-  return true;
-}
-/** Who the record on the device names. '' for nobody. A key that carries the owner in its own name only gets here past `admits`. */
-function deviceOwner(key: string, me: string): string {
-  if (!Object.hasOwn(RECORDS, key)) return me.toLowerCase();
-  const first = groupOf(key)[0], raw = localStorage.getItem(first), saved = read(raw);
-  if (raw !== null && fits(first, raw, me) && whole(first)) return me.toLowerCase();
-  const name = String(first === 'crewcheck_manual_route_account' ? raw ?? '' : saved?.accountId ?? saved?.account ?? '').trim().toLowerCase();
-  return name === me.toLowerCase() ? '?' : name; // names this owner without the shape of its record, or beside keys of another: not its own
+/** Where a record of this account is on the device. Lists, flights and travel times already have the owner in their own name. */
+const ACCOUNT_RECORD = 'crewcheck:personal:v1:';
+const placeOf = (key: string, owner: string) => Object.hasOwn(RECORDS, key) ? `${ACCOUNT_RECORD}${encodeURIComponent(owner.toLowerCase())}:${key}` : key;
+/** What a cleared record leaves, with the time: another tab that still holds an older one must not bring it back. */
+const CLEARED = '\u0000cleared ', clearedAt = (value: string | null) => value?.startsWith(CLEARED) ? Number(value.slice(CLEARED.length)) : 0;
+/** One reading of one key. */
+const onDevice = (key: string, owner: string) => { const value = localStorage.getItem(placeOf(key, owner)); return clearedAt(value) ? null : value; };
+function clear(key: string, owner: string): void {
+  const place = placeOf(key, owner);
+  if (place === key) return localStorage.removeItem(key);
+  try { localStorage.setItem(place, CLEARED + Date.now()); } catch { localStorage.removeItem(place); }
 }
 const object = (value: string) => { const record = read(value); return isRecord(record) ? record : null; };
 /** What follows the owner in the key. A flight search: event, origin, destination, presentation, departure, start and area. Travel time: origin and airport. */
@@ -133,10 +121,9 @@ function fits(key: string, value: string, owner: string): boolean {
   if (key === 'crewcheck_manual_route_account') return named(value);
   if (key === 'crewcheck_last_geo') { const pair = value.split(','); return pair.length === 2 && point(pair[0], pair[1]); }
   if (key === 'crewcheck:places-mode') return value === 'current' || value === 'layover';
-  if (key === ROUTE || key === 'crewcheck:places-location') return true; // free text, whose owner is in the key beside it
+  if (key === ROUTE || key === 'crewcheck:places-location') return true; // free text, in the place of its account
   if (!record || !named(record.accountId ?? record.account)) return false;
   switch (key) {
-    case BOND: return typeof record.origin === 'string';
     case 'crewcheck_departure_area': return named(record.account) && text(record.code) && Number.isFinite(record.at);
     case 'crewcheck_platform_gym_checkins_local_v2': return Array.isArray(record.entries) && record.entries.every(isCheckIn);
     case 'crewcheck_last_address': return text(record.address) && text(record.shortAddress) && point(record.coordinates?.latitude, record.coordinates?.longitude) && dated(record.updatedAt) && maybeText(record.city) && maybeText(record.state);
@@ -178,44 +165,27 @@ function currentPage(): Page {
   if (mine.missed && !mine.telling && confirmedAccountId()) { mine.telling = true; setTimeout(() => { mine.telling = false; if (mine.missed && mine.isCurrent() && confirmedAccountId()) window.dispatchEvent(new Event('crewcheck:account-confirmed')); }, 0); }
   return mine;
 }
-/** Undoes what this page wrote. If another tab wrote in between, what is there now is of that tab: only what this page left is taken away. */
-function putBack(before: ReadonlyArray<readonly [string, string | null]>, wrote: ReadonlyMap<string, string>): void {
-  const now = new Map(before.map(([key]) => [key, localStorage.getItem(key)] as const));
-  const other = before.some(([key, value]) => now.get(key) !== null && now.get(key) !== value && now.get(key) !== wrote.get(key));
-  for (const [key, value] of before) if (now.get(key) !== null && (other ? now.get(key) === wrote.get(key) : value === null)) localStorage.removeItem(key);
-  if (!other) for (const [key, value] of before) try { if (value !== null && localStorage.getItem(key) !== value) localStorage.setItem(key, value); } catch {}
-}
-/** BOND leaves first: an address that another tab writes in between is then followed by its own. */
-function clear(key: string): void { if (key === ROUTE) localStorage.removeItem(BOND); localStorage.removeItem(key); }
-/** Takes waiting records to the device, a group as a whole. A full device keeps them waiting, still readable, for the next time. */
+/** Takes waiting records to the device. Each is one write in the place of this account, which either happens whole or changes nothing,
+ * so there is never anything to undo. A full device keeps them waiting, still readable, for the next time. */
 function settle(mine: Page, group: string[]): void {
   const waiting = group.flatMap(key => { const entry = mine.held.get(key); return entry?.waiting ? [[key, entry] as const] : []; });
   if (!group.every(key => admits(key, mine))) return;
-  const done = () => { for (const [key, entry] of waiting) if (entry.value === null || listFor(key)) mine.held.delete(key); else entry.waiting = false; };
-  const before = group.map(key => [key, localStorage.getItem(key)] as const), wrote = new Map<string, string>();
-  const put = (key: string, value: string) => { wrote.set(key, value); localStorage.setItem(key, value); };
   try {
-    const own = deviceOwner(group[0], mine.owner) === mine.owner.toLowerCase(), saved = localStorage.getItem(group[0]);
     // Another page of the same account may have saved a newer one meanwhile.
     const made = Math.max(...waiting.map(([, entry]) => entry.value === null ? entry.at : madeAt(entry.value)));
-    if (own && !listFor(group[0]) && made > 0 && madeAt(saved) > made) { for (const [key] of waiting) mine.held.delete(key); return; }
-    // Only cleared, apart from the owner's name: it clears what is of this account and nothing else.
-    if (waiting.every(([key, entry]) => entry.value === null || (group.length > 1 && key === group[0]))) { if (own) for (const [key, entry] of waiting) if (entry.value === null) clear(key); return done(); }
-    if (!own) for (const key of group) if (!listFor(key)) localStorage.removeItem(key); // the place of one record, now of this account
+    if (!listFor(group[0]) && made > 0 && madeAt(onDevice(group[0], mine.owner)) > made) { for (const [key] of waiting) mine.held.delete(key); return; }
     for (const [key, entry] of waiting) {
-      if (entry.value === null) { clear(key); continue; }
-      const list = listFor(key);
+      const place = placeOf(key, mine.owner), saved = localStorage.getItem(place), list = listFor(key), cleared = clearedAt(saved);
+      if (cleared > entry.at && cleared <= Date.now()) { mine.held.delete(key); continue; } // cleared in another page after this one was typed
+      if (entry.value === null) { clear(key, mine.owner); mine.held.delete(key); continue; }
       if (list) {
         const items = list.items(read(entry.value)), ids = new Set(items.map(item => item?.[list.id]));
-        entry.value = JSON.stringify(list.wrap([...items, ...(own ? list.items(read(saved)) : []).filter(item => !ids.has(item?.[list.id]))].slice(0, list.most), mine.owner));
+        entry.value = JSON.stringify(list.wrap([...items, ...(cleared ? [] : list.items(read(saved))).filter(item => !ids.has(item?.[list.id]))].slice(0, list.most), mine.owner));
       }
-      put(key, entry.value);
-      if (key === ROUTE) put(BOND, bondOf(entry.value, mine.owner));
+      localStorage.setItem(place, entry.value);
+      if (list) mine.held.delete(key); else entry.waiting = false;
     }
-    done();
-  } catch {
-    putBack(before, wrote);
-  }
+  } catch {} // no room: what did not fit is still waiting
 }
 
 const RENEW_MS = 240_000, ASK_MS = 60_000;
@@ -241,12 +211,12 @@ export const personalRecords = {
     renewProof(mine);
     try {
       if (!confirmedAccountId() || held?.waiting) return held?.value ?? fallback;
-      const saved = deviceOwner(key, mine.owner) === mine.owner.toLowerCase() ? localStorage.getItem(key) : null;
+      const saved = onDevice(key, mine.owner);
       if (saved === null || fits(key, saved, mine.owner)) return saved ?? fallback;
       return key.startsWith(PLACES) && Array.isArray(read(saved)) ? JSON.stringify(listOf[PLACES].items(read(saved))) : fallback; // an item that is not a place does not hide the others
     } catch { return fallback; }
   },
-  /** An empty value clears the record, and only if it is of this account. */
+  /** An empty value clears the record of this account. */
   set(key: string, value: string): boolean {
     const mine = currentPage();
     if (!admits(key, mine) || (value && !fits(key, value, mine.owner))) return false;
@@ -256,20 +226,9 @@ export const personalRecords = {
       if (confirmedAccountId()) settle(mine, groupOf(key));
       return true;
     }
-    const before = groupOf(key).map(old => [old, localStorage.getItem(old)] as const), wrote = new Map([[key, value]]);
-    if (key === ROUTE) wrote.set(BOND, bondOf(value, mine.owner));
-    try {
-      const owner = deviceOwner(key, mine.owner);
-      // Never half of each person, nor of nobody: of the record being replaced only what this page itself just wrote stays.
-      const typed = mine.held.get(ROUTE)?.value, mineNow = (old: string) => old === BOND ? typed && bondOf(typed, mine.owner) : mine.held.get(old)?.value;
-      if (owner !== mine.owner.toLowerCase()) for (const [old, saved] of before) if (saved === null || mineNow(old) !== saved) localStorage.removeItem(old);
-      for (const [name, written] of wrote) localStorage.setItem(name, written);
-    } catch {
-      putBack(before, wrote);
-      // What this page wrote beside it would stay on the device naming nobody.
-      if (deviceOwner(key, mine.owner) === '') for (const [other, saved] of before) if (saved !== null && mine.held.get(other)?.value === saved) clear(other);
-      // Not on the device, so the caller is told; the page still keeps it, with the keys that go together, and tries again.
-      if (!listFor(key)) { mine.held.set(key, { value, waiting: false, at: Date.now() }); for (const other of groupOf(key)) { const entry = mine.held.get(other); if (entry) entry.waiting = true; } }
+    try { localStorage.setItem(placeOf(key, mine.owner), value); } catch {
+      // Not on the device, so the caller is told; what was there is still there, and the page keeps the new one and tries again.
+      if (!listFor(key)) mine.held.set(key, { value, waiting: true, at: Date.now() });
       return false;
     }
     // The page keeps what it wrote itself, so that the screen in use does not lose it when the proof ends without a network.

@@ -71,9 +71,8 @@ export type PlatformParkingPosition = {
 const LOCAL_PROFILE_KEY = 'crewcheck_platform_profile_cache_v2';
 const LOCAL_BILLING_KEY = 'crewcheck_platform_billing_cache_v1';
 const LOCAL_STAYS_KEY = 'crewcheck_platform_stays_cache_v1';
-// The check-ins of older versions name nobody and last a few hours: erased, never shown.
+// The check-ins of older versions (v1) name nobody: never read, never erased.
 const LOCAL_GYM_KEY = 'crewcheck_platform_gym_checkins_local_v2';
-try { localStorage.removeItem('crewcheck_platform_gym_checkins_local_v1'); } catch {}
 const LOCAL_PARKING_KEY = 'crewcheck_my_car_parking_position_v1';
 /** Never cache a delayed response: all tabs refresh under the same origin lock. */
 async function refreshProfileCache(session: ReturnType<typeof captureAuthSession>, publicId: string): Promise<void> {

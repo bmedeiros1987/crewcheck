@@ -38,8 +38,8 @@ try {
     await context.addInitScript(({ user, category }) => {
       if (!localStorage.getItem('synthetic-seeded')) { localStorage.setItem('synthetic-seeded', '1');
         localStorage.setItem('crewcheck_auth_token', 'synthetic-A'); localStorage.setItem('crewcheck_auth_user', JSON.stringify(user));
-        localStorage.setItem('crewcheck:places-category', category); localStorage.setItem('crewcheck:places-mode', 'current');
-        localStorage.setItem('crewcheck_last_geo', '1,2'); localStorage.setItem('crewcheck_last_geo_meta', JSON.stringify({ lat: 1, lng: 2, accuracy: 10, accountId: user.id, capturedAt: new Date().toISOString() }));
+        localStorage.setItem('crewcheck:places-category', category); localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck:places-mode', 'current');
+        localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck_last_geo', '1,2'); localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck_last_geo_meta', JSON.stringify({ lat: 1, lng: 2, accuracy: 10, accountId: user.id, capturedAt: new Date().toISOString() }));
       }
       localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
       Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition: resolve => { window.located = () => resolve({ timestamp: Date.now(), coords: { latitude: 3, longitude: 4, accuracy: 10 } }); }, watchPosition: () => 1, clearWatch() {} } });
@@ -90,12 +90,12 @@ try {
   await scenario('location in progress', 'hospital', async ({ page, state, halfway, amil, text, city }) => {
     await page.getByRole('button', { name: 'Usar localização atual' }).click(); await page.waitForFunction(() => window.located); await halfway(); await page.evaluate(() => window.located()); await page.waitForTimeout(400);
     assert.equal(state.geocodes, 0, 'the position of A is not looked up in the session of B'); assert.doesNotMatch(await text(), /Busca ajustada/); assert.equal(await city.inputValue(), '');
-    assert.deepEqual(await amil(), {}); assert.doesNotMatch(await page.evaluate(() => localStorage.getItem('crewcheck_last_geo') || ''), /3/, 'nor kept');
+    assert.deepEqual(await amil(), {}); assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('crewcheck_last_geo')).map(key => localStorage.getItem(key))), ['1,2'], 'nor kept, for A or for B');
   });
   await scenario('address in progress', 'hospital', async ({ page, state, halfway, amil, text, city }) => {
     state.hold = true; await page.getByRole('button', { name: 'Usar localização atual' }).click(); await page.waitForFunction(() => window.located); await page.evaluate(() => window.located());
     await page.waitForTimeout(400); assert.ok(state.held.length); await halfway(); for (const reply of state.held) await reply(); await page.waitForTimeout(400);
-    assert.doesNotMatch(await text(), /Busca ajustada/); assert.equal(await city.inputValue(), ''); assert.deepEqual(await amil(), {}); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_last_address') || ''), '');
+    assert.doesNotMatch(await text(), /Busca ajustada/); assert.equal(await city.inputValue(), ''); assert.deepEqual(await amil(), {}); assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.endsWith('crewcheck_last_address'))), []);
   });
   await scenario('account confirmed only later', 'hospital', async ({ page, state, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); state.offline = true; state.plans = []; await page.goto(origin + '/app'); await open();
@@ -119,15 +119,15 @@ try {
   await scenario('places typed, car and location of another person', 'pharmacy', async ({ page, state, open, otherTab, text }) => {
     const add = async name => { await page.getByRole('button', { name: 'Não encontrei', exact: true }).click(); await page.locator('.cz-manual-place-form input').first().fill(name); await page.locator('.cz-manual-place-form button.primary').click(); await page.getByText(name).first().waitFor(); };
     await page.evaluate(() => { localStorage.setItem('crewcheck:manual-places-v1', JSON.stringify([{ id: 'old', name: 'Unowned old place', category: 'pharmacy' }]));
-      localStorage.setItem('crewcheck_last_address', JSON.stringify({ accountId: 'SYNTHETIC-A', address: 'Address of A', shortAddress: 'Address of A', coordinates: { latitude: 1, longitude: 2 }, updatedAt: new Date().toISOString() }));
-      localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', savedAt: new Date().toISOString() })); });
+      localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck_last_address', JSON.stringify({ accountId: 'SYNTHETIC-A', address: 'Address of A', shortAddress: 'Address of A', coordinates: { latitude: 1, longitude: 2 }, updatedAt: new Date().toISOString() }));
+      localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', savedAt: new Date().toISOString() })); });
     await add('Typed by A');
     const car = async () => { await page.evaluate(() => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: 'mycar' }))); await page.locator('.cz-place-category-tabs').waitFor({ state: 'detached' }); await page.waitForTimeout(300); return page.evaluate(() => document.body.innerText + [...document.querySelectorAll('input,textarea')].map(field => field.value).join(' ')); };
     assert.match(await car(), /Spot of A/, 'A sees the own car');
     await page.goto(origin + '/app'); await open(); assert.match(await text(), /Typed by A/); assert.doesNotMatch(await text(), /Unowned old place/);
     // Expired session, then the demonstration: the user of A is still stored.
     const token = await page.evaluate(() => { localStorage.removeItem('crewcheck_auth_token'); localStorage.setItem('crewcheck_demo_mode_seen', '1'); return JSON.parse(localStorage.getItem('crewcheck_auth_user')).id; }); assert.equal(token, 'SYNTHETIC-A');
-    await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A|Address of A/); assert.doesNotMatch(await car(), /Spot of A/); assert.match(await page.evaluate(() => localStorage.getItem('crewcheck_last_geo_meta') || ''), /SYNTHETIC-A/, 'kept for A'); await open(); assert.doesNotMatch(await text(), /1[.,]0+ *, *2[.,]0/, 'and not shown');
+    await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A|Address of A/); assert.doesNotMatch(await car(), /Spot of A/); assert.match(await page.evaluate(() => localStorage.getItem('crewcheck:personal:v1:synthetic-a:crewcheck_last_geo_meta') || ''), /SYNTHETIC-A/, 'kept for A'); await open(); assert.doesNotMatch(await text(), /1[.,]0+ *, *2[.,]0/, 'and not shown');
     await open(); await add('Typed in demonstration');
     await otherTab(); await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Typed by A|Typed in demonstration/); assert.doesNotMatch(await car(), /Spot of A/);
     // A again: the own list is back. What is typed while the server does not answer joins it afterwards.
@@ -137,8 +137,8 @@ try {
     await page.goto(origin + '/app'); await open(); assert.match(await text(), /Typed by A/); assert.match(await text(), /Typed while waiting/);
     assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('unproven')).length), 0, 'the waiting list left the device'); assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('crewcheck:manual-places:v2:synthetic-a')).length), 2, 'joined once');
     // Without the server nothing of the account opens, not even for the same session: the car and the hotel arrive with its answer.
-    await page.evaluate(() => { localStorage.setItem('crewcheck:places-mode', 'layover'); localStorage.setItem('crewcheck:places-location', 'Hotel of A'); localStorage.setItem('crewcheck:places-origin-meta', JSON.stringify({ mode: 'layover', location: 'Hotel of A', selectedAt: new Date().toISOString(), accountId: 'SYNTHETIC-A' }));
-      localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', notes: 'Notes of A', savedAt: new Date().toISOString() })); });
+    await page.evaluate(() => { localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck:places-mode', 'layover'); localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck:places-location', 'Hotel of A'); localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck:places-origin-meta', JSON.stringify({ mode: 'layover', location: 'Hotel of A', selectedAt: new Date().toISOString(), accountId: 'SYNTHETIC-A' }));
+      localStorage.setItem('crewcheck:personal:v1:synthetic-a:crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'SYNTHETIC-A', lat: 1, lng: 2, spot: 'Spot of A', notes: 'Notes of A', savedAt: new Date().toISOString() })); });
     state.offline = true; await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await text(), /Hotel of A|Typed by A/);
     state.offline = false; await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.getByText('Hotel of A').first().waitFor();
     state.offline = true; await page.goto(origin + '/app'); await open(); assert.doesNotMatch(await car(), /Spot of A/);
@@ -150,7 +150,7 @@ try {
     await page.evaluate(() => { window.located = null; }); await page.getByRole('button', { name: 'Atualizar marcação' }).click(); await page.waitForFunction(() => window.located); await page.evaluate(() => window.located());
     for (let i = 0; i < 50 && !save; i++) await page.waitForTimeout(100); await page.getByRole('button', { name: 'Apagar marcação' }).click(); await page.waitForTimeout(200);
     const seen = calls.length; await save.fulfill({ json: { ok: true, position: JSON.parse(save.request().postData()) } }); await page.waitForTimeout(400);
-    assert.deepEqual(calls.slice(seen), ['DELETE']); assert.equal(await page.evaluate(() => localStorage.getItem('crewcheck_my_car_parking_position_v1')), null);
+    assert.deepEqual(calls.slice(seen), ['DELETE']); assert.match(await page.evaluate(() => localStorage.getItem('crewcheck:personal:v1:synthetic-a:crewcheck_my_car_parking_position_v1')), /^\0cleared \d+$/, 'only the time of the deletion is left');
   });
   await scenario('proof ended with the screen open', 'hospital', async ({ page, state, amil, open, city }) => {
     await city.fill('City of A'); await city.blur(); const kept = await amil(); assert.equal(kept['crewcheck:amil:v2:synthetic-a:city'], 'City of A');

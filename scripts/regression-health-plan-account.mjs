@@ -111,16 +111,20 @@ storeToken('token-Q'); storeUser('Q', 'q@fixture.invalid'); window.dispatchEvent
 await signIn('token-new', 'P-recreated', 'p@fixture.invalid'); assert.equal(plan.confirmedAccountId(), 'p-recreated'); assert.equal(read('plan'), 'none', 'same e-mail, new account'); storeUser(null, 'p@fixture.invalid'); nobody('only the e-mail'); await settled();
 storeToken('token-new'); storeUser('P', 'p@fixture.invalid'); window.dispatchEvent(new Event('crewcheck:auth-changed')); nobody('token of the new account, user of the old one'); await settled(); await confirm(); assert.equal(read('plan'), 'none'); untouched('the old account is not reached by its e-mail');
 
-// The location records name their owner too: they go with the deleted account and only with it.
-const place = owner => { localStorage.setItem('crewcheck_last_address', JSON.stringify({ accountId: owner })); localStorage.setItem('crewcheck_last_geo', '1,2'); localStorage.setItem('crewcheck_last_geo_meta', JSON.stringify({ accountId: owner })); };
-const places = () => ['crewcheck_last_address', 'crewcheck_last_geo', 'crewcheck_last_geo_meta'].filter(key => localStorage.getItem(key) !== null).length;
-place('B'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 3);
-place('a:1'); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(places(), 0);
-localStorage.setItem('crewcheck_departure_area', JSON.stringify({ account: 'A:1', code: 'BSB' })); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(localStorage.getItem('crewcheck_departure_area'), null);
-localStorage.setItem('crewcheck:manual-places:v2:a%3A1', '[]'); localStorage.setItem('crewcheck:manual-places:v2:b', '[]'); localStorage.setItem('crewcheck_my_car_parking_position_v1', JSON.stringify({ accountId: 'A:1' })); localStorage.setItem('crewcheck_platform_gym_checkins_local_v2', JSON.stringify({ accountId: 'B', entries: [] }));
-plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.deepEqual(['crewcheck:manual-places:v2:a%3A1', 'crewcheck:manual-places:v2:b', 'crewcheck_my_car_parking_position_v1', 'crewcheck_platform_gym_checkins_local_v2'].map(key => localStorage.getItem(key) !== null), [false, true, false, true]);
-const typed = owner => { localStorage.setItem('crewcheck_manual_route_origin', 'Fictional street 1'); localStorage.setItem('crewcheck_manual_route_account', owner); plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); return localStorage.getItem('crewcheck_manual_route_origin'); };
-assert.equal(typed('B'), 'Fictional street 1'); assert.equal(typed(''), 'Fictional street 1'); assert.equal(typed('A:1'), null);
+// The location records of an account are in its own place: they go with the deleted account and only with it.
+const records = ['crewcheck_last_address', 'crewcheck_last_geo', 'crewcheck_last_geo_meta', 'crewcheck_departure_area', 'crewcheck_my_car_parking_position_v1', 'crewcheck_platform_gym_checkins_local_v2', 'crewcheck_manual_route_origin', 'crewcheck_manual_route_account', 'crewcheck:places-mode', 'crewcheck:places-location', 'crewcheck:places-origin-meta'];
+const own = (owner, text = owner) => records.map(key => [`crewcheck:personal:v1:${encodeURIComponent(owner.toLowerCase())}:${key}`, `${key} of ${text}`]), fill = entries => { for (const [key, value] of entries) localStorage.setItem(key, value); }, found = entries => entries.map(([key]) => localStorage.getItem(key)).filter(value => value !== null);
+const places = owner => [['crewcheck:manual-places:v2:' + encodeURIComponent(owner.toLowerCase()), '[]']], others = ['B', 'A', 'A:1:x', 'A:10'].flatMap(owner => [...own(owner), ...places(owner)]);
+// The single places of older versions, one owner beside the text of another, or nobody: what they hold is never proven, so it stays and the person is told.
+const torn = owner => [['crewcheck_manual_route_account', owner], ['crewcheck_manual_route_origin', 'street of B'], ['crewcheck_last_geo_meta', JSON.stringify({ accountId: owner })], ['crewcheck_last_geo', '3,4'], ['crewcheck:places-origin-meta', JSON.stringify({ accountId: owner })], ['crewcheck:places-location', 'hotel of B'], ['crewcheck:places-mode', 'layover'], ['crewcheck_last_address', JSON.stringify({ accountId: owner, address: 'street of B' })], ['crewcheck_departure_area', JSON.stringify({ account: owner, code: 'BSB' })]];
+for (const owner of ['A:1', 'a:1', 'B', '']) {
+  fill([...own('A:1'), ...places('A:1'), ...others, ...torn(owner)]); const left = plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage);
+  assert.deepEqual(found([...own('A:1'), ...places('A:1')]), []); assert.deepEqual(found(others), others.map(([, value]) => value)); assert.deepEqual(found(torn(owner)), torn(owner).map(([, value]) => value)); assert.deepEqual(left, { cleared: true, unidentified: true });
+}
+// Another tab, signed in as B, saves at every step of the deletion: nothing of it is lost.
+const removeItem = localStorage.removeItem; let steps = 0; fill([...own('A:1'), ...torn('A:1')]);
+localStorage.removeItem = key => { removeItem(key); fill([...own('B', 'B ' + ++steps), ...torn('B')]); }; plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); localStorage.removeItem = removeItem;
+assert.ok(steps >= records.length); assert.deepEqual(found(own('A:1')), []); assert.deepEqual(found(own('B')), own('B', 'B ' + steps).map(([, value]) => value)); assert.deepEqual(found(torn('B')), torn('B').map(([, value]) => value));
 
 // Every reader and writer in the app goes through the account storage.
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))
