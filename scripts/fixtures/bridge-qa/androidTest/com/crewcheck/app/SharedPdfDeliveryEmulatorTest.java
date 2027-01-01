@@ -439,7 +439,7 @@ public class SharedPdfDeliveryEmulatorTest {
             second.abandon();
             // A screen without room for it does not take it away from the one that has it.
             offer("escala.pdf",file(10));
-            second.offer("grande.pdf",file(49_999_995),null);assertTrue(second.pending());
+            for(int i=-2;i<=2;i++)second.offer("grande.pdf",file(10_000_000+i),null);assertTrue(second.pending());other.removeIf(SharedPdfDelivery.QUEUED::equals);
             second.offer("escala.pdf",file(10),null);assertTrue("still here",delivery.pending());second.abandon();
         });
         settle();assertTrue(said.toString(),said.isEmpty());assertEquals("["+SharedPdfDelivery.LOST+", "+SharedPdfDelivery.FULL+", "+SharedPdfDelivery.LOST+"]",other.toString());
