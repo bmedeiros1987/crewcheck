@@ -178,7 +178,104 @@ async function verifyRosterScrollPreparation(browser) {
   results.push('scroll preparation counterproofs: pending27 settles before one request; deadline stops unsettled work; insufficient extent/no-op/post-request1px and strict movement/layout rejection');
 }
 
+// Reuse this compiled-app browser job. Real published-clock proof and period modal
+// layout are exercised with a synthetic overnight flight, not snapshots of a real account.
+async function verifyFlightDeckLayoutBoundaries(browser, origin) {
+  const ts = createRequire(import.meta.url)('typescript');
+  const ast = ts.createSourceFile('fixture.cjs', fs.readFileSync('scripts/regression-financial-payment-preview.cjs', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const seed = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'seed');
+  assert(seed, 'reuse the existing synthetic account/roster seed');
+  const flight = (date, report, departure, arrival, finish, code, origin, destination, isNextDay = false) => ({
+    date, year: 2032, month: Number(date.split('/')[1]), type: 'VOO', base: 'BSB', pairingCode: code,
+    dutyReport: report, dutyDebrief: finish, dutyReportSource: 'published', dutyDebriefSource: 'published', isNextDay,
+    legs: [{ flightNumber: code, origin, destination, departureTime: departure, arrivalTime: arrival, presentationTime: report, workType: 'OP', aircraftType: 'A320', isNextDay }],
+    rawText: 'SYNTHETIC UI QA ONLY',
+  });
+  const kind = { year: 2032, month: 2, base: 'BSB', rank: 'CC', airline: 'LA', crewName: 'SYNTHETIC DESIGN', crewId: 'SYNTHETIC', rawText: 'SYNTHETIC UI QA ONLY', days: [
+    flight('30/01/2032','02:10','02:50','07:30','08:00','QA9100','BSB','GRU'),
+    flight('31/01/2032','02:10','02:50','07:30','08:00','QA9101','GRU','BSB'),
+    flight('01/02/2032','02:10','02:50','07:30','08:00','QA9102','BSB','GRU'),
+    flight('02/02/2032','20:30','22:00','00:30(+1)','01:00(+1)','QA9301','GRU','BSB',true),
+    flight('04/02/2032','08:10','09:30','11:00','11:30','QA9302','BSB','REC'),
+    { date:'05/02/2032', year:2032, month:2, type:'DO', pairingCode:'DO', base:'BSB', legs:[], rawText:'SYNTHETIC' },
+    { date:'06/02/2032', year:2032, month:2, type:'DH', pairingCode:'DH', base:'BSB', legs:[], rawText:'SYNTHETIC' },
+    flight('08/02/2032','09:00','10:00','11:30','12:00','QA9303','BSB','GRU'),
+  ] };
+  const settle = async page => {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      for (const animation of document.getAnimations()) if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) try { animation.finish(); } catch {}
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await page.waitForTimeout(120);
+  };
+  const navigate = async (page, view, selector) => {
+    await page.evaluate(view => window.dispatchEvent(new CustomEvent('crewcheck:set-view', { detail: view })), view);
+    await page.locator(selector).first().waitFor();
+    await page.evaluate(() => scrollTo({ top: 0, left: 0, behavior: 'instant' }));
+    await settle(page);
+  };
+  for (const [width,height,size] of [[390,844,100],[320,640,200]]) for (const theme of ['light','dark']) {
+    const context = await browser.newContext({ viewport: {width,height}, locale:'pt-BR', timezoneId:'America/Sao_Paulo', serviceWorkers:'block', reducedMotion:'reduce' });
+    try {
+      await context.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (url.pathname.startsWith('/api/')) return route.fulfill({status:503,contentType:'application/json',body:'{"ok":false,"items":[],"data":[],"enabled":false}'});
+        return route.request().method()==='GET' ? route.continue() : route.abort();
+      });
+      await context.addInitScript({content:'('+seed.getText(ast)+')('+JSON.stringify({theme,kind,amount:100,history:[],salaryBase:2900,homeMode:'standard',language:'pt'})+');'});
+      await context.addInitScript(() => { window.Notification=class{static permission='denied';constructor(){throw Error('Synthetic fixture forbids notification');}}; });
+      const page=await context.newPage(), errors=[];
+      page.on('pageerror', error=>errors.push(error.message)); await page.goto(origin+'/app');
+      await page.locator('.cz-app').waitFor();
+      if(size!==100){ await navigate(page,'settings','#cc-text-size'); await page.locator('#cc-text-size').selectOption(String(size)); }
+      await navigate(page,'cockpit','.cc-flydeck-facts');
+      assert.equal(await page.locator('.cc-flydeck-program h2').innerText(),'QA9301','hero shows the exact synthetic overnight flight');
+      const facts=page.locator('.cc-flydeck-facts'); await facts.scrollIntoViewIfNeeded(); await settle(page);
+      const clocks=await facts.evaluate(el=>({
+        columns:getComputedStyle(el).gridTemplateColumns.split(' ').length,
+        rows:[...el.children].map(cell=>{
+          const bounds=cell.getBoundingClientRect(), value=cell.querySelector('strong'), range=document.createRange();
+          range.selectNodeContents(value);
+          const marker=[...cell.querySelectorAll('abbr[aria-label="dia seguinte"]')].map(x=>x.textContent);
+          const ink=[...range.getClientRects()].filter(r=>r.width&&r.height);
+          return {value:value.innerText, text:cell.innerText, marker, lines:new Set(ink.map(r=>Math.round(r.top))).size,
+            contained:ink.every(r=>r.left>=bounds.left-1&&r.right<=bounds.right+1&&r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1)};
+        }),
+      }));
+      const contextLabel=JSON.stringify({width,height,size,theme,clocks});
+      assert.equal(clocks.columns,size===200?1:2,contextLabel);
+      assert.deepEqual(clocks.rows.slice(0,3).map(row=>row.value),['20:30','22:00','00:30'],contextLabel);
+      assert.deepEqual(clocks.rows.slice(0,3).map(row=>row.marker),[[],[],['+1']],contextLabel);
+      assert(clocks.rows.slice(0,3).every(row=>row.lines===1&&row.contained),contextLabel);
+      assert.match(clocks.rows[3].text,/Não confirmado/,'unknown gate stays legible and explicit');
+      await navigate(page,'roster','.cc-roster-period-navigation');
+      const trigger=page.locator('.cc-roster-period-label'), original=await trigger.getAttribute('data-roster-period-month');
+      const modal=page.getByRole('dialog',{name:'Mês e ano',exact:true});
+      await trigger.click();await modal.waitFor();await settle(page);
+      const geometry=await modal.evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,viewportWidth:innerWidth,viewportHeight:innerHeight,centerX:Math.abs((innerWidth-r.width)/2-r.x),centerY:Math.abs((innerHeight-r.height)/2-r.y),overflow:el.scrollWidth-el.clientWidth,focus:document.activeElement?.tagName};});
+      assert(geometry.centerX<=1&&geometry.centerY<=1&&geometry.overflow<=1&&geometry.x>=0&&geometry.y>=0&&geometry.x+geometry.width<=width+1&&geometry.y+geometry.height<=height+1&&geometry.focus==='SELECT',JSON.stringify({width,height,size,theme,geometry}));
+      const month=modal.getByRole('combobox',{name:'Mês',exact:true});
+      const options=await month.locator('option').evaluateAll(items=>items.map(item=>item.value));
+      const different=options.find(value=>value!==original);assert(different,'fixture actually offers a different month');
+      await month.selectOption(different);assert.equal(await trigger.getAttribute('data-roster-period-month'),original,'draft selection is not applied');
+      await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('data-roster-period-month'),original);assert(await trigger.evaluate(el=>el===document.activeElement),'cancel restores focus');
+      await trigger.click();await modal.waitFor();await modal.getByRole('combobox',{name:'Mês',exact:true}).selectOption(different);
+      await modal.getByRole('button',{name:'Ver escala',exact:true}).click();await modal.waitFor({state:'hidden'});assert.equal(await trigger.getAttribute('data-roster-period-month'),different);assert(await trigger.evaluate(el=>el===document.activeElement),'confirmation restores focus');
+      await page.getByRole('button',{name:'Hoje',exact:true}).click();await settle(page);
+      assert.equal(await trigger.getAttribute('data-roster-period-month'),'2032-02','Hoje returns to the controlled current month');
+      await page.evaluate(()=>scrollTo({top:360,left:0,behavior:'instant'}));await settle(page);
+      const scroll=await page.evaluate(()=>({y:scrollY,headerBottom:document.querySelector('.cz-global-header').getBoundingClientRect().bottom,footerBottom:document.querySelector('body > nav.cz-bottom-nav').getBoundingClientRect().bottom,viewport:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth}));
+      assert(scroll.y>100&&scroll.headerBottom<0&&scroll.footerBottom<=scroll.viewport+1&&scroll.overflow<=0,JSON.stringify({width,height,size,theme,scroll}));
+      assert.deepEqual(errors,[]);
+      results.push(`FlightDeck published +1 / whole clocks + centered period dialog / actual month / Hoje / focus / scroll: ${width}x${height}, ${theme}, ${size}%`);
+    } finally { await context.close(); }
+  }
+}
+
 try {
+  await verifyFlightDeckLayoutBoundaries(browser, origin);
   await verifyRosterScrollPreparation(browser);
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'pt-BR' });
   let maintenanceRequests = 0;

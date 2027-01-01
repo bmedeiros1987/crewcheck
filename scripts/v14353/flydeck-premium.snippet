@@ -128,8 +128,8 @@ function Cockpit({ events, compliance, setView, onUpload, openMenu }: { events: 
       </div>
       <section className="cc-flydeck-facts" aria-label="Dados essenciais da próxima programação">
         <div><Clock aria-hidden="true"/><span>Apresentação<strong>{flyDeckClockV14353(event.presentation)}</strong></span></div>
-        <div><Plane aria-hidden="true"/><span>{isFlight ? 'Partida' : 'Início'}<strong>{flyDeckClockV14353(event.departure)}</strong></span></div>
-        <div><CalendarDays aria-hidden="true"/><span>{isFlight ? 'Chegada' : 'Fim'}<strong>{flyDeckClockV14353(event.arrival)}</strong></span></div>
+        <div><Plane aria-hidden="true"/><FlightDeckClockBoundary event={event} side="start" label={isFlight ? 'Partida' : 'Início'} fallback={flyDeckClockV14353(event.departure)}/></div>
+        <div><CalendarDays aria-hidden="true"/><FlightDeckClockBoundary event={event} side="end" label={isFlight ? 'Chegada' : 'Fim'} fallback={flyDeckClockV14353(event.arrival)}/></div>
         <div><Radar aria-hidden="true"/><span>{isFlight ? 'Portão' : 'Status'}<strong>{isFlight ? gateLine : status}</strong></span></div>
       </section>
       <footer className="cc-flydeck-actions">

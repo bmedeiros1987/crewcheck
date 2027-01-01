@@ -689,7 +689,7 @@ html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-
 html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-today { grid-column:1 / -1; }
 .cc-roster-period-dialog { box-sizing:border-box; width:min(420px,calc(100% - 24px)); max-height:calc(100dvh - 32px); overflow:auto; overscroll-behavior:contain; border:1px solid var(--ccr-line,#64748b); border-radius:16px; padding:14px; background:var(--ccr-panel,#172537); color:var(--ccr-text,#edf4fb); }
 .cc-roster-period-dialog:not([open]) { display:none !important; }
-.cc-roster-period-dialog[open] { display:grid !important; gap:10px; }
+.cc-roster-period-dialog[open] { display:grid !important; gap:10px; margin:auto !important; inset:0; }
 .cc-roster-period-dialog::backdrop { background:rgba(0,0,0,.55); }
 .cc-roster-period-dialog h2 { margin:0; font-size:1.1em; }
 html[data-crew-theme="light"] .cc-roster-period-dialog { color:#18334a; background:#f5f8fb; border-color:#a8bed0; }
