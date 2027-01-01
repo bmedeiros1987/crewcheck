@@ -183,7 +183,7 @@ async function share(run, { old = false, ask: asked = false, size = 0, stops, pe
       const at = auth.generation, id = { 'token-a': 'a', 'token-b': 'b', 'token-new-a': 'new-a' }[session.token];
       if (server) await server({ auth, window, scope, nativePdfBusy });
       if (at !== auth.generation) return { status: 'changed' };
-      if (!id) return { status: 'unavailable' };
+      if (!id || auth.revoked) return { status: 'unavailable' };
       return id === auth.person ? { status: 'confirmed', owner: id, email: 'same@example.com' } : { status: 'mismatch' };
     },
   });
@@ -221,6 +221,7 @@ await outcome(() => 'a', { busy: true, expiresAt: 1 }, [held, 'again'], 'share_a
 await outcome(() => 'a', { token: 'token-b', expiresAt: 1 }, [], undefined, 'nothing is kept in the page past its time');
 // Shared with nobody signed in: asked, by the account's name only.
 await outcome(() => 'a', { ask: true }, [ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted');
+await outcome(() => 'a', { ask: true, answer: (auth) => { auth.revoked = true; return true; } }, [ask, held, 'again'], 'share_a', 'login revoked by the server while the question was open');
 await outcome(() => 'a', { ask: true, repeat() {} }, [ask, agreed, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted once while another screen imports');
 await outcome(() => 'a', { ask: true, repeat: (auth) => { auth.generation += 1; } }, [ask, agreed, ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'another sign-in is asked again');
 await outcome(() => 'a', { ask: true, answer: false }, [ask, 'decline share_a o'], undefined, 'not wanted');

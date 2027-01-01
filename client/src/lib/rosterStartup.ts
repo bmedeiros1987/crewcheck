@@ -57,7 +57,10 @@ let choiceEpoch = 0;
 let pendingChoiceEpoch: number | null = null;
 export function invalidateRosterChoices(): void { choiceEpoch += 1; pendingChoiceEpoch = null; }
 /** Someone is importing or opening a roster in this page: another choice now would cancel it. */
-export function rosterChoicePending(): boolean { return pendingChoiceEpoch !== null; }
+export function rosterChoicePending(): boolean {
+  // A review stays on screen after another window's choice has ended it, and no other can open meanwhile.
+  return pendingChoiceEpoch !== null || Boolean(document.querySelector('[data-crewcheck-import-confirm="true"]'));
+}
 export type RosterChoiceGuard = (() => boolean) & { finish(): void };
 export function beginRosterChoice(): RosterChoiceGuard {
   const epoch = ++choiceEpoch;
