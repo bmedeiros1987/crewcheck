@@ -311,8 +311,8 @@ public class SharedPdfDeliveryEmulatorTest {
         });
         for(int i=0;i<100&&other.isEmpty();i++)SystemClock.sleep(200);
         String id=other.get(0);
-        for(int i=0;i<4;i++){assertEquals(SharedPdfDelivery.WAIT,second[0].take(id,"0",given[0],"Ana",true));SystemClock.sleep(1500);}
-        assertTrue("its time does not run meanwhile",second[0].pending());assertEquals("["+id+", "+SharedPdfDelivery.ELSEWHERE+"]",other.toString());
+        for(int i=0;i<8;i++){assertEquals(SharedPdfDelivery.WAIT,second[0].take(id,"0",given[0],"Ana",true));SystemClock.sleep(1500);}
+        assertTrue("nor does its limit",second[0].hold(id,"0",given[0]));SystemClock.sleep(1000);assertTrue("its time does not run meanwhile",second[0].pending());assertEquals("["+id+", "+SharedPdfDelivery.ELSEWHERE+"]",other.toString());
         assertEquals("true",js("confirmLast()"));settle();
         assertEquals("[confirmed]",said.toString());
         String receipt=second[0].take(id,"0",given[0],"Ana",true);assertTrue(receipt,receipt.length()>10);

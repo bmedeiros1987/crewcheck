@@ -296,6 +296,7 @@ final class SharedPdfDelivery {
         if((share.ask||share.bound().isEmpty())&&!agreed)return "";
         if(!IMPORTING.compareAndSet(null,this)){
             // Its time does not run while it cannot begin, and the other notice, to sign in, would mislead.
+            share.cap=Math.max(share.cap,SystemClock.elapsedRealtime()+2*life);
             share.armed++;expireIn(share,Math.min(life,share.end-SystemClock.elapsedRealtime()));
             if(!share.blocked)main.post(()->listener.problem(ELSEWHERE));
             share.blocked=true;return WAIT;
@@ -309,7 +310,7 @@ final class SharedPdfDelivery {
      * starts again, up to the limit of an import, and the notice to sign in would mislead. Nothing is allowed by this. */
     synchronized boolean hold(String received,String document,String offer){
         Share share=offered(received,document,offer);long now=SystemClock.elapsedRealtime();
-        if(share==null||share.taken||now>=share.deadline)return false;
+        if(share==null||share.taken||now>=share.deadline||now>=share.cap)return false;
         share.armed++;expireIn(share,Math.min(life,Math.min(share.cap,share.end)-now));
         return true;
     }

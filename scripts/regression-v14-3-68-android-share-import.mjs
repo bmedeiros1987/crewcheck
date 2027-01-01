@@ -52,7 +52,7 @@ function nativeContract(delivery) {
   expect(method('synchronized String describe(').includes('granted(received,receipt,document)') && method('synchronized String read(').includes('granted(received,receipt,document)'), 'Nome e conteúdo só saem depois da permissão.');
   expect(delivery.split(/\.born=(?!=)/).length === 2 && delivery.includes('share.born=ready?current:NONE;'), 'Compartilhado antes de haver página pronta, o PDF não tem indício de dono.');
   const hold = method('synchronized boolean hold(String received,String document,String offer)');
-  expect(hold.includes('offered(received,document,offer)') && hold.includes('share.taken||now>=share.deadline') && hold.includes('share.cap'), 'Esperar mais só vale para a oferta em vigor, e tem limite.');
+  expect(hold.includes('offered(received,document,offer)') && hold.includes('share.taken||now>=share.deadline||now>=share.cap') && hold.includes('Math.min(share.cap,share.end)'), 'Esperar mais só vale para a oferta em vigor, e tem limite.');
   const renew = method('synchronized boolean renew(String document)');
   expect(renew.includes('epoch++;') && renew.includes('share.ask=true;share.offer="";') && renew.includes('!fromCurrentPage(document)'), 'Mudar a sessão encerra a oferta anterior.');
   expect(take.includes('if(!share.bound().isEmpty()&&!share.bound().equals(now)){loseAll();return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this)){') && take.includes('share.receipts.put(share.receipt=UUID.randomUUID().toString(),new Grant(share.id,document,now))'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
