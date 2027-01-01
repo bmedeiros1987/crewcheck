@@ -59,6 +59,8 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
   }
   const review = module('alertReviewStore', 'client/src/lib/alertReviewStore.ts');
   module('pulseSession', 'client/src/components/pulse/pulseSession.ts');
+  modules.authClient = { captureAuthSession: () => ({ token: 'synthetic-only', owner: 'synthetic-owner', isCurrent: () => true }) };
+  module('browserNotice', 'client/src/lib/browserNotice.ts');
   const runtime = module('pulseRuntime', 'client/src/components/pulse/pulseRuntime.ts');
   Object.assign(context, {
     storage: { get: (key, fallback) => localStorage.getItem(key) ?? fallback, set: (key, value) => localStorage.setItem(key, value) },
