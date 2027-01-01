@@ -9,21 +9,9 @@ import { confirmedAccountId, whenAccountConfirmed } from './confirmedAccount';
 const FIELD_PREFIX = 'crewcheck:amil-';
 const ACCOUNT_PREFIX = 'crewcheck:amil:v2:';
 const PROFILE_PLAN = 'crewcheck:amil-profile-plan';
-/** Older versions kept one value for the whole device. It names no owner, so no account ever reads it. It is set aside, not erased:
- * out of the keys that a page still on an older version would read, in one that nothing in the app opens. */
-const UNOWNED_KEYS = ['crewcheck:amil-plan', 'crewcheck:amil-care', 'crewcheck:amil-state', 'crewcheck:amil-city'];
-const SET_ASIDE = 'crewcheck:health-plan-unowned:v1';
-try {
-  const old = UNOWNED_KEYS.flatMap(key => { const value = localStorage.getItem(key); return value === null ? [] : [[key, value]]; });
-  if (old.length) {
-    let kept: unknown = null;
-    const saved = localStorage.getItem(SET_ASIDE);
-    try { kept = JSON.parse(saved || '[]'); } catch {}
-    const entries = Array.isArray(kept) ? kept : [saved], entry = JSON.stringify(old); // what cannot be read stays too
-    if (!entries.includes(entry)) localStorage.setItem(SET_ASIDE, JSON.stringify([...entries, entry]));
-    for (const [key, value] of old) if (localStorage.getItem(key) === value) localStorage.removeItem(key); // only what is already safe there
-  }
-} catch {} // no room: they stay where they were, unread
+/* Older versions kept one value for the whole device, in crewcheck:amil-plan, -care, -state and -city. It names no owner, so nothing here
+ * opens, moves or erases it: a page still on an older version writes those keys too, and with two tabs any copy followed by a removal
+ * can lose the value written in between. It stays where it is, byte by byte, like the other records without an owner. */
 
 /** Choices made while the account is not proven. They wait in memory for this exact session, are never read as anyone's, and end with it. */
 let waiting: { isCurrent: () => boolean; changes: Array<() => void> } | null = null;

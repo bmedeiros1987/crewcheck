@@ -4,12 +4,12 @@ import { build } from 'esbuild';
 
 // The health plan chosen on a shared device belongs to one account id. Fictional accounts, in-memory storage, no network.
 class MemoryStorage {
-  #data = new Map();
-  get length() { return this.#data.size; }
-  key(index) { return [...this.#data.keys()][index] ?? null; }
-  getItem(key) { return this.#data.get(key) ?? null; }
-  setItem(key, value) { this.#data.set(key, String(value)); }
-  removeItem(key) { this.#data.delete(key); }
+  data = new Map();
+  get length() { return this.data.size; }
+  key(index) { return [...this.data.keys()][index] ?? null; }
+  getItem(key) { return this.data.get(key) ?? null; }
+  setItem(key, value) { this.data.set(key, String(value)); }
+  removeItem(key) { this.data.delete(key); }
 }
 globalThis.localStorage = new MemoryStorage(); globalThis.sessionStorage = new MemoryStorage();
 globalThis.window = Object.assign(new EventTarget(), { location: { origin: 'https://fixture.invalid' }, setTimeout: (run, ms) => setTimeout(run, ms).unref(), clearTimeout }); globalThis.document = new EventTarget();
@@ -18,9 +18,10 @@ const accounts = new Map(); let online = true, hold = null, lease = 3_600_000;
 const answer = token => { const user = accounts.get(token), now = Date.now(); return !online ? Response.json({ ok: false }, { status: 503 }) : user
   ? Response.json({ ok: true, authenticated: true, user, stayAlarmLease: { serverNow: now, sessionExpiresAt: now + lease } }) : Response.json({ ok: false, code: 'AUTH_REQUIRED' }, { status: 401 }); };
 globalThis.fetch = async (url, init) => { assert.equal(url, '/api/auth/me'); const token = init.headers.authorization.slice(7); if (hold) await hold; return answer(token); };
-// The value of older versions names nobody: set aside when the app opens, never shown and never lost.
-const fields = ['plan', 'care', 'state', 'city'];
-for (const field of fields) localStorage.setItem('crewcheck:amil-' + field, 'old ' + field);
+// The value of older versions names nobody: never shown, never moved and never lost. Every access to its keys is counted.
+const fields = ['plan', 'care', 'state', 'city'], legacy = fields.map(field => 'crewcheck:amil-' + field), touched = [];
+for (const key of legacy) localStorage.setItem(key, 'old ' + key);
+for (const name of ['getItem', 'setItem', 'removeItem']) { const real = localStorage[name].bind(localStorage); localStorage[name] = (key, ...rest) => { if (legacy.includes(key) || /unowned/.test(key)) touched.push(name + ' ' + key); return real(key, ...rest); }; }
 const bundled = await build({ stdin: { contents: `export * from './client/src/lib/healthPlanPreference'; export * from './client/src/lib/authClient'; export { confirmAccount, confirmedAccountId } from './client/src/lib/confirmedAccount'; export { eraseDeletedAccountRecords } from './client/src/lib/deletedAccountRecords';`, resolveDir: process.cwd(), loader: 'ts' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' },
   bundle: true, write: false, format: 'esm', platform: 'browser' });
 const plan = await import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64'));
@@ -31,14 +32,12 @@ const signOut = () => localStorage.removeItem('crewcheck_auth_token');
 const read = field => plan.readHealthPlanSetting('crewcheck:amil-' + field, 'none');
 const write = (field, value) => plan.writeHealthPlanSetting('crewcheck:amil-' + field, value);
 
-for (const field of fields) assert.equal(localStorage.getItem('crewcheck:amil-' + field), null, 'a page on an older version finds nothing to read');
-const ASIDE = 'crewcheck:health-plan-unowned:v1', aside = () => JSON.parse(localStorage.getItem(ASIDE)).map(entry => JSON.parse(entry)), firstAside = fields.map(field => ['crewcheck:amil-' + field, 'old ' + field]);
-assert.deepEqual(aside(), [firstAside]);
-// An older version writes again: the new value joins the first, the same one only once, and a full device loses nothing.
+// Two tabs open while a page on an older version saves another plan between the two: whatever the order, each value stays. Since nothing
+// reads, moves or removes those keys, no order of the three can lose one, with or without room on the device.
 const reopen = () => import('data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text + '\n//' + Math.random()).toString('base64'));
-for (let time = 0; time < 2; time++) { localStorage.setItem('crewcheck:amil-plan', 'S450'); await reopen(); assert.equal(localStorage.getItem('crewcheck:amil-plan'), null); assert.deepEqual(aside(), [firstAside, [['crewcheck:amil-plan', 'S450']]]); }
-const setItem = localStorage.setItem; localStorage.setItem('crewcheck:amil-plan', 'S750'); localStorage.setItem = () => { throw new Error('QuotaExceededError'); }; await reopen(); assert.equal(localStorage.getItem('crewcheck:amil-plan'), 'S750'); localStorage.setItem = setItem; localStorage.removeItem('crewcheck:amil-plan');
-const asideBytes = localStorage.getItem(ASIDE);
+const raw = () => legacy.map(key => localStorage.data.get(key)), olderVersion = value => localStorage.data.set('crewcheck:amil-plan', value);
+olderVersion('S450'); const firstTab = reopen(); olderVersion('S750'); await Promise.all([firstTab, reopen()]); assert.deepEqual(raw(), ['S750', ...legacy.slice(1).map(key => 'old ' + key)]);
+olderVersion('S450'); await reopen(); const legacyBytes = raw(); assert.equal(legacyBytes[0], 'S450'); assert.deepEqual(touched, [], 'opening the app does not touch them');
 await signIn('token-A', 'A:1', 'a@fixture.invalid');
 for (const field of fields) assert.equal(read(field), 'none');
 
@@ -62,7 +61,7 @@ plan.rememberProfilePlan({ healthPlanProvider: 'Outro', healthPlanCode: 'X' }); 
 
 // Deleting the account removes its choices and leaves the others.
 await signIn('token-B', 'A', 'b@fixture.invalid'); write('plan', 'S750');
-plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.equal(localStorage.getItem(ASIDE), asideBytes, 'what names nobody is not of the deleted account');
+plan.eraseDeletedAccountRecords('A:1', 'a@fixture.invalid', localStorage); assert.deepEqual(raw(), legacyBytes, 'what names nobody is not of the deleted account');
 assert.equal(read('plan'), 'S750'); await signIn('token-A', 'A:1', 'a@fixture.invalid'); assert.equal(read('plan'), 'none');
 
 // Token and user are two writes. Halfway through another tab's sign-in, the pair on the device names nobody.
@@ -115,5 +114,5 @@ storeToken('token-new'); storeUser('P', 'p@fixture.invalid'); window.dispatchEve
 // Every reader and writer in the app goes through the account storage.
 for (const file of fs.readdirSync('client/src', { recursive: true, encoding: 'utf8' }).filter(name => /\.tsx?$/.test(name)))
   assert.doesNotMatch(fs.readFileSync('client/src/' + file, 'utf8'), /(?:localStorage|storage)\.\w+\(\s*['"`]crewcheck:amil/, file);
-assert.equal(localStorage.getItem(ASIDE), asideBytes, 'no account read, changed or erased what was set aside');
-console.log('PASS: health plan choices are separate per account id, the unowned value is set aside and account deletion removes them');
+assert.deepEqual(raw(), legacyBytes, 'no account changed or erased what names nobody'); assert.deepEqual(touched, [], 'nor read it');
+console.log('PASS: health plan choices are separate per account id, the unowned value is never touched and account deletion removes them');
