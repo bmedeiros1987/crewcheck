@@ -149,8 +149,152 @@ for (const [language, labels] of [
   assert.deepEqual(labelsIn('[data-keep]'), untouched, language + ' protected data and other controls');
   assert.equal(region.querySelector('input').value, 'E-mail');
 }
+// A translated label can stop being copy without a language switch. Revert
+// only our own applied value, release its record, and never overwrite a new
+// application value. These cases use the same Text object throughout.
+const changing = region.querySelector('[data-copy]');
+const originalNode = changing.firstChild;
+const parent = region.querySelector('main');
+const toolbox = changing.closest('section.cz-toolbox');
+const protectedRegion = w.document.createElement('div');
+protectedRegion.setAttribute('data-user-content', '');
+region.append(protectedRegion);
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Email');
+changing.setAttribute('translate', 'NO'); await settle();
+assert.equal(originalNode.data, 'E-mail', 'new protection restores source without language change');
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'E-mail', 'protected label remains original in PT');
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'E-mail', 'protected label is not translated again');
+changing.removeAttribute('translate'); await settle();
+assert.equal(originalNode.data, 'Email', 'removing protection restores eligibility');
+protectedRegion.append(originalNode); await settle();
+assert.equal(originalNode.data, 'E-mail', 'moving translated Text into protected content restores only its source');
+assert.equal(protectedRegion.firstChild, originalNode, 'same node, not recreated');
+changing.append(originalNode); await settle();
+assert.equal(originalNode.data, 'Email');
+parent.dataset.view = 'settings'; await settle();
+assert.equal(originalNode.data, 'E-mail', 'view change restores a label that no longer matches');
+parent.dataset.view = 'features'; await settle();
+assert.equal(originalNode.data, 'Email', 'view change alone restores eligibility');
+toolbox.classList.remove('cz-toolbox'); await settle();
+assert.equal(originalNode.data, 'E-mail', 'class change restores ineligible source');
+toolbox.classList.add('cz-toolbox'); await settle();
+assert.equal(originalNode.data, 'Email');
+originalNode.remove(); await settle();
+assert.equal(originalNode.data, 'E-mail', 'detached translated node is restored and forgotten');
+changing.append(originalNode); await settle();
+assert.equal(originalNode.data, 'Email', 'reinserted node has a fresh eligible source');
+originalNode.data = 'Dado livre novo';
+changing.setAttribute('data-user-content', ''); await settle();
+assert.equal(originalNode.data, 'Dado livre novo', 'application edit wins over former translation record');
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'Dado livre novo', 'language switch cannot overwrite protected app edit');
+changing.removeAttribute('data-user-content'); await settle();
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Dado livre novo', 'unrecognized app edit is never translated');
+originalNode.data = 'E-mail'; await settle();
+assert.equal(originalNode.data, 'Email', 'a fresh literal can be translated again');
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'E-mail');
+
+// Even reassigning the exact currently translated value is an app edit.
+// When protection/movement and the write are batched, no stale source can
+// be restored, irrespective of the ordering or a language change.
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Email');
+let writes = 0;
+const writeCount = new w.MutationObserver(records => { writes += records.length; });
+writeCount.observe(originalNode, { characterData: true });
+originalNode.data = 'Email';
+changing.setAttribute('translate', 'no');
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'Email', 'external same-value write before protection is authoritative');
+assert.equal(writes, 1, 'only the explicit app write occurred');
+changing.removeAttribute('translate');
+originalNode.data = 'E-mail'; await settle();
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Email');
+changing.setAttribute('data-user-content', '');
+originalNode.data = 'Email';
+w.__setLanguage('es'); await settle();
+assert.equal(originalNode.data, 'Email', 'external same-value write after protection is authoritative');
+changing.removeAttribute('data-user-content');
+originalNode.data = 'E-mail'; await settle();
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Email');
+protectedRegion.append(originalNode);
+originalNode.data = 'Email';
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'Email', 'external same-value write after a move is authoritative');
+changing.append(originalNode);
+originalNode.data = 'E-mail'; await settle();
+// A normal translator-owned write still restores its source on losing
+// eligibility; it must not be confused with an external write.
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Email');
+changing.setAttribute('translate', 'no'); await settle();
+assert.equal(originalNode.data, 'E-mail', 'translator-owned value still restores');
+const settledWrites = writes;
+await settle(); await settle();
+assert.equal(writes, settledWrites, 'own mutations do not cause repeated writes');
+writeCount.disconnect();
+changing.removeAttribute('translate');
+w.__setLanguage('pt'); await settle();
+
+// The document observer observes detached descendants only until delivery
+// of their removal. Reuse after that microtask is a genuine app value, even
+// if it equals our former translation. No stale ownership may cross it.
+w.__setLanguage('en'); await settle();
+assert.equal(originalNode.data, 'Email');
+originalNode.remove();
+await Promise.resolve(); await Promise.resolve();
+originalNode.data = 'Email';
+protectedRegion.append(originalNode);
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'Email', 'same-value write after delivered removal is authoritative');
+changing.append(originalNode);
+originalNode.data = 'E-mail'; await settle();
+w.__setLanguage('en'); await settle();
+originalNode.remove();
+await Promise.resolve(); await Promise.resolve();
+assert.equal(originalNode.data, 'E-mail', 'unmodified detached Text is released at removal delivery');
+changing.append(originalNode);
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'E-mail', 'untouched reinsert cannot retain an old language');
+w.__setLanguage('en'); await settle();
+const controls = changing.parentElement;
+changing.remove();
+await Promise.resolve(); await Promise.resolve();
+originalNode.data = 'Email';
+protectedRegion.append(changing);
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'Email', 'same-value write after ancestor removal is authoritative');
+controls.prepend(changing);
+originalNode.data = 'E-mail'; await settle();
+w.__setLanguage('en'); await settle();
+changing.remove();
+await Promise.resolve(); await Promise.resolve();
+assert.equal(originalNode.data, 'E-mail', 'unmodified detached ancestor has source restored at delivery');
+controls.prepend(changing);
+w.__setLanguage('pt'); await settle();
+assert.equal(originalNode.data, 'E-mail');
+
+const briefing = region.querySelector('.cc-operational-briefing li');
+const afterBreak = briefing.lastChild;
+const br = briefing.querySelector('br');
+w.__setLanguage('en'); await settle();
+assert.equal(afterBreak.data, 'Depart ');
+br.remove(); await settle();
+assert.equal(afterBreak.data, 'Saída ', 'briefing text loses eligibility if no longer after a break');
+assert.equal(briefing.firstChild.data, 'Saída', 'operational text is unchanged');
+briefing.insertBefore(br, afterBreak); await settle();
+assert.equal(afterBreak.data, 'Depart ');
+w.__setLanguage('pt'); await settle();
+assert.equal(afterBreak.data, 'Saída ');
 region.remove();
-console.log('PASS fixed controls PT -> EN -> ES -> PT with identical operational, personal and protected strings');
+console.log('PASS fixed controls PT -> EN -> ES -> PT, eligibility/protection, moved/detached text, app edits and exact source restoration');
 
 // Saved choice wins over the device; device language is the fallback; unsupported falls back to pt.
 w = open({ crewcheck_language: 'es' }, 'en-US'); await settle();

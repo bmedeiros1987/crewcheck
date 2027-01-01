@@ -513,6 +513,20 @@ const databaseMessages = new Set([
   'Banco aguardando configuração.',
 ]);
 
+// Eligibility is identical for newly discovered copy and previously translated
+// Text nodes, including the source-specific guards for database and briefing
+// slots. A change of ancestor, class or attribute can revoke it.
+function isEligibleStaticCopy(label: Element | null, text: Text, source: string): boolean {
+  if (!label || label.closest(protectedCopy)) return false;
+  const value = source.trim();
+  if (!label.matches(staticLabels) && !isExtraLabel(label, text, value)) return false;
+  if (label.matches('.cz-database-status > header p') && !databaseMessages.has(value)) return false;
+  // The last admin chip may contain the actual database name.
+  if (label.matches('.cz-database-status .cz-routine-strip > span:nth-child(3)') &&
+      !['Banco principal', 'Verifique conexão e migração', 'módulo(s) aguardando migração'].includes(value)) return false;
+  return true;
+}
+
 function translateNodeText(value: string, language: CrewLanguage): string {
   const table = staticUiTranslations[language];
   const trimmed = value.trim();
@@ -540,38 +554,93 @@ export function installGlobalStaticTranslations() {
   const win = window as Window & { __crewcheckStaticTranslatorInstalled?: boolean };
   if (win.__crewcheckStaticTranslatorInstalled) return;
   win.__crewcheckStaticTranslatorInstalled = true;
-  const sources = new WeakMap<Text, { source: string; applied: string }>();
+  // This finite map contains only nodes whose text we changed. Sweep every coalesced
+  // pass, dropping detached/ineligible nodes so it does not retain old views.
+  const sources = new Map<Text, { source: string; applied: string }>();
+  function acceptExternalChanges(records: MutationRecord[]) {
+    const removed: Node[] = [];
+    for (const record of records) {
+      // CharacterData emits even for a deliberate same-value write. A
+      // subsequent app edit relinquishes our ownership of the text.
+      if (record.type === 'characterData') sources.delete(record.target as Text);
+      if (record.type === 'childList') for (const node of record.removedNodes) removed.push(node);
+    }
+    if (!removed.length) return;
+    // Process ALL external writes first, then release detached ownership
+    // at removal delivery. Detached descendants are no longer observed
+    // after delivery: never carry this record into a later frame or reuse.
+    for (const [text, record] of sources) {
+      if (document.documentElement.contains(text)) continue;
+      sources.delete(text);
+      if (text.data === record.applied &&
+          removed.some(node => node === text || node.contains(text))) {
+        text.data = record.source;
+      }
+    }
+  }
   let scheduled = false;
   function apply() {
     if (scheduled) return;
     scheduled = true;
     window.requestAnimationFrame(() => {
       scheduled = false;
+      // Also consume changes queued since the last observer callback.
+      // Neither an explicit same-value assignment nor a batched edit can
+      // be mistaken for our earlier translation.
+      acceptExternalChanges(observer.takeRecords());
       const language = applyDocumentLanguage();
+      for (const [text, record] of sources) {
+        if (text.data !== record.applied) {
+          // A subsequent app edit is authoritative, even if protection changed.
+          sources.delete(text);
+          continue;
+        }
+        if (!document.documentElement.contains(text)) {
+          // No matching observed removal: ownership is uncertain. Do not
+          // rewrite a disconnected object (the app can have reused it).
+          sources.delete(text);
+        } else if (!isEligibleStaticCopy(text.parentElement, text, record.source)) {
+          // Still observed and still our value: undo, then release.
+          text.data = record.source;
+          sources.delete(text);
+        }
+      }
       for (const label of document.querySelectorAll(labelSelector)) {
         if (label.closest(protectedCopy)) continue;
-        const fixed = label.matches(staticLabels);
         for (const node of label.childNodes) {
           if (node.nodeType !== Node.TEXT_NODE) continue;
           const text = node as Text;
           const record = sources.get(text);
           const source = record && text.data === record.applied ? record.source : text.data;
-          if (!fixed && !isExtraLabel(label, text, source.trim())) continue;
-          if (label.matches('.cz-database-status > header p') && !databaseMessages.has(source.trim())) continue;
-          // The last admin chip may contain the actual database name.
-          if (label.matches('.cz-database-status .cz-routine-strip > span:nth-child(3)') &&
-              !['Banco principal', 'Verifique conexão e migração', 'módulo(s) aguardando migração'].includes(source.trim())) continue;
+          if (!isEligibleStaticCopy(label, text, source)) continue;
           const next = translateNodeText(source, language);
           if (next !== text.data) text.data = next;
           if (next === source) sources.delete(text);
           else sources.set(text, { source, applied: next });
         }
       }
+      // This pass is synchronous: the only changes after the initial drain
+      // are our own text/lang writes. Consume their records before yielding
+      // so the observer cannot mistake them for an app edit or reschedule an
+      // otherwise idle frame. A later observer/app callback remains external.
+      observer.takeRecords();
     });
   }
-  new MutationObserver(apply).observe(document.documentElement, {
+  const observer = new MutationObserver(records => {
+    acceptExternalChanges(records);
+    // Only the synchronous restorations above can have queued records
+    // since callback delivery; subsequent app callbacks remain external.
+    observer.takeRecords();
+    apply();
+  });
+  observer.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true,
-    attributeFilter: ['translate', 'data-i18n-skip', 'contenteditable', 'data-user-content', 'data-i18n-key', 'lang', 'role'],
+    attributeFilter: [
+      'translate', 'data-i18n-skip', 'contenteditable', 'data-user-content', 'data-i18n-key', 'lang', 'role',
+      // Every attribute used by the static/extra selector set can affect eligibility.
+      'class', 'id', 'data-view', 'data-menu-label', 'data-crewcheck-fast-logout',
+      'data-financial-screen-heading', 'data-card',
+    ],
   });
   subscribeCrewLanguage(apply);
   apply();

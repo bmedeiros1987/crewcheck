@@ -152,8 +152,77 @@ export async function testRosterLanguage(browser) {
         await page.locator('#move').evaluate(el => el.parentElement.setAttribute('translate', 'NO'));
       }
       await verify(language);
-      if (index > 0) assert.equal(await page.locator('#move').textContent(), 'Départ', 'protected after translation');
+      if (index > 0) assert.equal(await page.locator('#move').textContent(), 'Saída', 'a formerly translated control restores its source when protected');
     }
+    // A same-value reassignment by the app is not translator-owned. Keep
+    // it even if protection and a language event happen in the same batch.
+    await selector.selectOption('en');
+    await page.locator('#move').evaluate(el => el.parentElement.removeAttribute('translate'));
+    await settle();
+    assert.equal(await page.locator('#move').textContent(), 'Depart');
+    await page.locator('#move').evaluate(el => {
+      el.firstChild.data = 'Depart';
+      el.parentElement.setAttribute('translate', 'NO');
+      localStorage.setItem('crewcheck_language', 'pt');
+      window.dispatchEvent(new CustomEvent('crewcheck:language-change', {detail:{language:'pt'}}));
+    });
+    await verify('pt');
+    assert.equal(await page.locator('#move').textContent(), 'Depart', 'app same-value write survives protection and language change');
+
+    // Synthetic, non-React probe: preserve actual Text node identity across
+    // removals, including the period after the removal observer has run.
+    await selector.selectOption('en');
+    await page.evaluate(() => {
+      const host = document.createElement('section');
+      host.id = 'detach-probe';
+      host.innerHTML = '<nav class="cz-bottom-nav"><button><span id="detach-copy">Saída</span></button></nav><div data-user-content id="detach-protected">Escala</div>';
+      document.body.append(host);
+    });
+    await settle();
+    assert.equal(await page.locator('#detach-copy').textContent(), 'Depart');
+    await page.evaluate(() => {
+      const node = document.querySelector('#detach-copy').firstChild;
+      node.remove();
+      node.data = 'Depart'; // transient registration still observes this edit
+      document.querySelector('#detach-protected').append(node);
+    });
+    await selector.selectOption('pt'); await settle();
+    assert.equal(await page.locator('#detach-protected').textContent(), 'EscalaDepart');
+    await page.evaluate(() => {
+      const node = document.querySelector('#detach-protected').lastChild;
+      document.querySelector('#detach-copy').append(node);
+      node.data = 'Saída';
+    });
+    await selector.selectOption('en'); await settle();
+    assert.equal(await page.locator('#detach-copy').textContent(), 'Depart');
+    const detachedSource = await page.evaluate(async () => {
+      const node = document.querySelector('#detach-copy').firstChild;
+      node.remove();
+      await Promise.resolve(); await Promise.resolve();
+      const source = node.data;
+      node.data = 'Depart'; // no transient registration remains
+      document.querySelector('#detach-protected').append(node);
+      return source;
+    });
+    assert.equal(detachedSource, 'Saída');
+    await selector.selectOption('pt'); await settle();
+    assert.equal(await page.locator('#detach-protected').textContent(), 'EscalaDepart');
+    await page.evaluate(() => {
+      const node = document.querySelector('#detach-protected').lastChild;
+      document.querySelector('#detach-copy').append(node);
+      node.data = 'Saída';
+    });
+    await selector.selectOption('en'); await settle();
+    await page.evaluate(async () => {
+      const parent = document.querySelector('#detach-copy');
+      const node = parent.firstChild;
+      node.remove(); await Promise.resolve(); await Promise.resolve();
+      parent.append(node); // untouched reuse has the original source
+    });
+    await selector.selectOption('pt'); await settle();
+    assert.equal(await page.locator('#detach-copy').textContent(), 'Saída');
+    await page.locator('#detach-probe').evaluate(el => el.remove());
+    await verify('pt');
     await invalid('Saída.pdf');
     assert((await page.getByRole('alert').textContent()).includes('Saída.pdf'));
     await invalid(filename);
