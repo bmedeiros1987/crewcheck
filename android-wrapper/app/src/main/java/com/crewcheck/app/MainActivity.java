@@ -1034,6 +1034,26 @@ public class MainActivity extends Activity {
 
     public class CrewCheckNativeBridge {
         @JavascriptInterface
+        public String nativePushStatus() { return NativePushRuntime.snapshot(MainActivity.this); }
+
+        @JavascriptInterface
+        public boolean setNativePushSession(String ownerHint) { return NativePushRuntime.scope(MainActivity.this, ownerHint); }
+
+        @JavascriptInterface
+        public boolean requestNativePushToken() {
+            return NativePushRuntime.requestToken(MainActivity.this, () -> runOnUiThread(() -> {
+                if (webView != null && isCrewCheckWebUrl(webView.getUrl())) {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('crewcheck:native-push-token-ready'));", null);
+                }
+            }));
+        }
+
+        @JavascriptInterface
+        public boolean acknowledgeNativePushRetirement(String installationId, String ownerId, String generation, String tokenRevision) {
+            return NativePushRuntime.acknowledgeRetirement(MainActivity.this, installationId, ownerId, generation, tokenRevision);
+        }
+
+        @JavascriptInterface
         public boolean openExternal(final String url) {
             runOnUiThread(() -> openExternalUrl(url));
             return true;

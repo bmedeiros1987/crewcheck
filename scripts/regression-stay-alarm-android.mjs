@@ -111,7 +111,7 @@ test('renewal between inspect and write must not send a replace or cancel',async
 });
 test('prepared host is hard OFF and manifest requests no additional permission',()=>{
  const root='android-wrapper/app/src/main/',manifest=fs.readFileSync(root+'AndroidManifest.xml','utf8');
- const permissions=[...manifest.matchAll(/<uses-permission android:name="([^"]+)"/g)].map(x=>x[1]).sort();
+ const permissions=[...manifest.matchAll(/<uses-permission\b[^>]*>/g)].filter(x=>! /tools:node="remove"/.test(x[0])).map(x=>x[0].match(/android:name="([^"]+)"/)[1]).sort();
  assert.deepEqual(permissions,['INTERNET','ACCESS_FINE_LOCATION','ACCESS_COARSE_LOCATION','POST_NOTIFICATIONS','READ_EXTERNAL_STORAGE','WAKE_LOCK','SCHEDULE_EXACT_ALARM','REQUEST_IGNORE_BATTERY_OPTIMIZATIONS','RECEIVE_BOOT_COMPLETED'].map(x=>'android.permission.'+x).sort());
  assert.doesNotMatch(fs.readFileSync(root+'java/com/crewcheck/app/MainActivity.java','utf8'),/new StayAlarmBridge|AndroidCrewCheckStayAlarm/);
  assert.match(fs.readFileSync('client/src/components/v1391/PresentationStayManagerView.tsx','utf8'),/useRef\(createStayAlarmController\(nativeHost.current\)\)/);
