@@ -77,12 +77,13 @@ function madeAt(value: string | null): number {
 
 /** `waiting`: not on the device yet. A null value is a record the person cleared, at that time. */
 type Held = { value: string | null; waiting: boolean; at: number };
-type Page = { isCurrent: () => boolean; owner: string; before: string; proven: boolean; missed: boolean; held: Map<string, Held>; asks: boolean; askedAt: number };
+type Page = { isCurrent: () => boolean; owner: string; before: string; proven: boolean; missed: boolean; telling: boolean; held: Map<string, Held>; asks: boolean; askedAt: number };
 let page: Page | null = null, pages = 0;
 if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { page = null; });
+if (typeof window !== 'undefined') window.addEventListener('crewcheck:account-confirmed', () => { if (page) page.missed = false; });
 
 function currentPage(): Page {
-  if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + ++pages : 'demo', before: '', proven: false, missed: false, held: new Map(), asks: page === null, askedAt: performance.now() };
+  if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + ++pages : 'demo', before: '', proven: false, missed: false, telling: false, held: new Map(), asks: page === null, askedAt: performance.now() };
   const mine = page;
   if (!mine.proven && confirmedAccountId()) {
     // First proof of this very session: what it holds takes the name of the account.
@@ -94,7 +95,13 @@ function currentPage(): Page {
     } catch {}
   }
   if (mine.proven && confirmedAccountId()) for (const key of [...mine.held.keys()]) if (mine.held.get(key)?.waiting) settle(mine, groupOf(key));
+  // Whoever read nothing while the proof was missing reads again. After the reading in progress, which may be drawing a screen.
+  if (mine.missed && !mine.telling && confirmedAccountId()) { mine.telling = true; setTimeout(() => { mine.telling = false; if (mine.missed && mine.isCurrent() && confirmedAccountId()) window.dispatchEvent(new Event('crewcheck:account-confirmed')); }, 0); }
   return mine;
+}
+function putBack(before: ReadonlyArray<readonly [string, string | null]>): void {
+  for (const [key, value] of before) if (value === null) localStorage.removeItem(key);
+  for (const [key, value] of before) try { if (value !== null && localStorage.getItem(key) !== value) localStorage.setItem(key, value); } catch {}
 }
 /** Takes waiting records to the device, a group as a whole. A full device keeps them waiting, still readable, for the next time. */
 function settle(mine: Page, group: string[]): void {
@@ -120,8 +127,7 @@ function settle(mine: Page, group: string[]): void {
     }
     done();
   } catch {
-    for (const [key, value] of before) try { if (value === null) localStorage.removeItem(key); } catch {}
-    for (const [key, value] of before) try { if (value !== null) localStorage.setItem(key, value); } catch {}
+    putBack(before);
   }
 }
 
@@ -131,22 +137,21 @@ const RENEW_MS = 240_000, ASK_MS = 60_000;
  * Not in a session that replaced another without notice: a reading halfway through a sign-in would finish it here. */
 function renewProof(mine: Page): void {
   const proof = captureConfirmedGetMe();
-  if (!proof) mine.missed = true;
+  if (!proof && getToken()) mine.missed = true;
   if (!getToken() || !(mine.proven || mine.asks) || !canBeConfirmed() || (proof && Date.now() - proof.verifiedAt < RENEW_MS) || performance.now() - mine.askedAt < ASK_MS) return;
   mine.askedAt = performance.now();
   setTimeout(() => {
     if (!mine.isCurrent()) return;
-    mine.missed = !captureConfirmedGetMe();
-    void getMe().then(() => { if (mine.isCurrent() && confirmedAccountId()) { currentPage(); if (mine.missed) window.dispatchEvent(new Event('crewcheck:account-confirmed')); } }).catch(() => {});
+    void getMe().then(() => { if (mine.isCurrent()) currentPage(); }).catch(() => {});
   }, 0);
 }
 
-/** The only way to the records above. Without a valid proof it answers only what this page saved in this session. */
+/** The only way to the records above: it answers those of the proven account and, without a valid proof, only what this page saved in this session. */
 export const personalRecords = {
   get(key: string, fallback = ''): string {
     const mine = currentPage(), held = mine.held.get(key);
     renewProof(mine);
-    try { return (confirmedAccountId() && !held?.waiting ? localStorage.getItem(key) : held?.value) ?? fallback; } catch { return fallback; }
+    try { return (confirmedAccountId() && !held?.waiting ? deviceOwner(key, mine.owner) === mine.owner.toLowerCase() ? localStorage.getItem(key) : null : held?.value) ?? fallback; } catch { return fallback; }
   },
   /** An empty value clears the record, and only if it is of this account. */
   set(key: string, value: string): boolean {
@@ -158,11 +163,12 @@ export const personalRecords = {
       if (confirmedAccountId()) settle(mine, groupOf(key));
       return true;
     }
+    const before = groupOf(key).map(old => [old, localStorage.getItem(old)] as const);
     try {
       const owner = deviceOwner(key, mine.owner);
-      if (owner && owner !== mine.owner.toLowerCase()) for (const old of groupOf(key)) localStorage.removeItem(old); // never half of each person
+      if (owner && owner !== mine.owner.toLowerCase()) for (const [old] of before) localStorage.removeItem(old); // never half of each person
       localStorage.setItem(key, value);
-    } catch { return false; }
+    } catch { putBack(before); return false; }
     // The page keeps what it wrote itself, so that the screen in use does not lose it when the proof ends without a network.
     if (listFor(key)) mine.held.delete(key); else mine.held.set(key, { value, waiting: false, at: Date.now() });
     return true;

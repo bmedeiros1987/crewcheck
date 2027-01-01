@@ -448,8 +448,8 @@ async function reverseGeocodePosition(lat: number, lng: number, isLatest = () =>
     return null;
   }
 }
-function saveCarParkingPosition(position: ParkingPosition): void {
-  personalRecords.set(CAR_PARKING_STORAGE_KEY, JSON.stringify({ ...position, accountId: recordOwner() }));
+function saveCarParkingPosition(position: ParkingPosition): boolean {
+  return personalRecords.set(CAR_PARKING_STORAGE_KEY, JSON.stringify({ ...position, accountId: recordOwner() }));
 }
 function loadCarParkingPosition(): ParkingPosition | null {
   try {
@@ -1662,7 +1662,7 @@ function GoogleMapsRoutePreview({ event, mode = 'driving', margin = 25, onRoute,
       {route?.ok && embedUrl ? <iframe title="Prévia da rota pelo Google Maps" loading="lazy" src={embedUrl} referrerPolicy="strict-origin-when-cross-origin"/> : route?.ok && staticRouteUrl ? <img className="cz-static-map-img" src={staticRouteUrl} alt="Mapa estático da rota" loading="lazy"/> : <div className="cz-map-fallback"><MapIcon/><strong>Mapa estático aguardando configuração.</strong><span>Abra a rota no Google Maps para visualizar caminho e trânsito pelo Maps.</span></div>}
     </div>
     {route?.message && <p className="cz-mini-status">{route.message} O horário de saída se ajusta sozinho enquanto esta tela estiver aberta; com Telegram vinculado, o servidor continua monitorando.</p>}
-    <footer><button onClick={() => window.open(mapsUrl, '_blank', 'noopener,noreferrer')}><MapIcon/> Abrir no Google Maps</button>{mode.includes('uber') && <button onClick={openUber}><Car/> Chamar Uber</button>}<button onClick={() => { const manual = window.prompt('Endereço de origem para a rota') || ''; if (manual.trim()) { storage.set('crewcheck_manual_route_origin', manual.trim()); setOrigin(manual.trim()); setOriginLabel(manual.trim()); onOriginLabel?.(manual.trim()); toast.success('Origem manual aplicada.'); } }}><HomeIcon/> Usar endereço manual</button></footer>
+    <footer><button onClick={() => window.open(mapsUrl, '_blank', 'noopener,noreferrer')}><MapIcon/> Abrir no Google Maps</button>{mode.includes('uber') && <button onClick={openUber}><Car/> Chamar Uber</button>}<button onClick={() => { const manual = window.prompt('Endereço de origem para a rota') || ''; if (manual.trim()) { storage.set('crewcheck_manual_route_origin', manual.trim()); setOrigin(manual.trim()); setOriginLabel(manual.trim()); onOriginLabel?.(manual.trim()); toast.success(personalRecords.onDevice() ? 'Origem manual aplicada.' : 'Origem manual aplicada só enquanto o app estiver aberto, até confirmarmos sua conta.'); } }}><HomeIcon/> Usar endereço manual</button></footer>
   </article>;
 }
 
@@ -3243,22 +3243,25 @@ function CarView({ event }: { event: ZeroLeg }) {
     const session = captureAuthSession();
     let open = true;
     const opened = parkingAction.current, latest = () => parkingAction.current === opened;
-    const restore = async () => { if (latest()) await getParkingPosition(latest).then((payload: any) => {
-      if (!open || !latest() || !session.isCurrent()) return;
-      const cloud = payload?.position;
-      if (!cloud || !Number.isFinite(Number(cloud.lat)) || !Number.isFinite(Number(cloud.lng))) return;
-      const restored: ParkingPosition = { ...cloud, lat: Number(cloud.lat), lng: Number(cloud.lng), savedAt: cloud.savedAt || new Date().toISOString(), localOnly: Boolean(payload.localOnly) };
-      saveCarParkingPosition(restored);
+    const show = (restored: ParkingPosition) => {
       setParking(restored);
       const saved = { level: restored.level || '', spot: restored.spot || '', reference: restored.reference || restored.label || '', notes: restored.notes || '' };
       // Only the fields the person did not edit, counting the ones cleared on purpose.
       const before = shown.current, kept = (field: keyof typeof saved, now: typeof saved) => now[field] === before[field] ? saved[field] : now[field];
       setDetails(now => ({ level: kept('level', now), spot: kept('spot', now), reference: kept('reference', now), notes: kept('notes', now) }));
       shown.current = saved;
+    };
+    const restore = async () => { if (latest()) await getParkingPosition(latest).then((payload: any) => {
+      if (!open || !latest() || !session.isCurrent()) return;
+      const cloud = payload?.position;
+      if (!cloud || !Number.isFinite(Number(cloud.lat)) || !Number.isFinite(Number(cloud.lng))) return;
+      const restored: ParkingPosition = { ...cloud, lat: Number(cloud.lat), lng: Number(cloud.lng), savedAt: cloud.savedAt || new Date().toISOString(), localOnly: Boolean(payload.localOnly) };
+      saveCarParkingPosition(restored);
+      show(restored);
     }).catch(() => undefined); };
     void restore();
     // Opened before the server said whose session it is: the account's own car arrives later.
-    const stop = whenAccountConfirmed(confirmedAccountId() !== null, () => open && session.isCurrent(), () => void restore());
+    const stop = whenAccountConfirmed(confirmedAccountId() !== null, () => open && session.isCurrent(), () => { const own = latest() ? loadCarParkingPosition() : null; if (own) show(own); void restore(); });
     return () => { open = false; stop(); };
   }, []);
 
@@ -3280,9 +3283,9 @@ function CarView({ event }: { event: ZeroLeg }) {
         return;
       }
       const next = { ...saved, localOnly: Boolean((synced as any)?.localOnly) };
-      saveCarParkingPosition(next);
+      const kept = saveCarParkingPosition(next) && personalRecords.onDevice();
       setParking(next);
-      toast.success(next.localOnly && !personalRecords.onDevice() ? 'Carro marcado. Guardado só enquanto o app estiver aberto, até confirmarmos sua conta.' : next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
+      toast.success(next.localOnly && !kept ? 'Carro marcado. Guardado só enquanto o app estiver aberto, até confirmarmos sua conta.' : next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não consegui marcar a posição.');
     } finally {
@@ -3304,7 +3307,7 @@ function CarView({ event }: { event: ZeroLeg }) {
     clearCarParkingPosition();
     setParking(null);
     await deleteParkingPosition().catch(() => undefined);
-    toast.success('Posição do carro resetada. Você pode marcar uma nova.');
+    toast.success(personalRecords.onDevice() ? 'Posição do carro resetada. Você pode marcar uma nova.' : 'Marcação apagada desta tela. Ela sai do aparelho quando confirmarmos sua conta, com o app aberto.');
   }
   function parkingShareText() {
     if (!parking) return '';

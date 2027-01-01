@@ -108,13 +108,18 @@ app.personalRecords.set(CAR, JSON.stringify({ accountId: 'B', spot: 'of B' })); 
 const ROUTE = 'crewcheck_manual_route_origin', WHO = 'crewcheck_manual_route_account', route = (text, page = app) => { page.personalRecords.set(ROUTE, text); if (text) page.personalRecords.set(WHO, page.recordOwner()); };
 const routeOnDevice = () => [localStorage.getItem(ROUTE), localStorage.getItem(WHO)], ofA = () => { localStorage.setItem(ROUTE, 'street of A'); localStorage.setItem(WHO, 'A:1'); };
 ofA(); online = false; app = await restart(); route('typed'); const early = app.recordOwner(); route(''); online = true; await app.getMe(); app.personalRecords.get(ROUTE); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1']); assert.equal(app.ownsRecord(early), true, 'a request made before the proof of this same session'); assert.equal(app.ownsRecord('unproven:999'), false);
-route(''); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1'], 'nor with a proof');
+route(''); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1'], 'nor with a proof'); assert.equal(app.personalRecords.get(ROUTE, 'none'), 'none', 'not even the text alone is answered to B');
 // A device that refuses the owner's name never leaves the text of B under the name of A.
 const write = localStorage.setItem; localStorage.setItem = function (key, value) { if (key === WHO && value === 'B') throw new Error('QuotaExceededError'); return write.call(this, key, value); };
-route('street of B'); assert.notEqual(localStorage.getItem(WHO), 'A:1'); ofA(); online = false; app = await restart(); route('waiting of B'); online = true; await app.getMe(); assert.equal(app.personalRecords.get(ROUTE), 'waiting of B'); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1'], 'both or neither');
+route('street of B'); assert.notEqual(localStorage.getItem(WHO), 'A:1');
+const carOfA = JSON.stringify({ accountId: 'A:1', spot: 'kept' }); localStorage.setItem = function (key, value) { if (value.includes('long note')) throw new Error('QuotaExceededError'); return write.call(this, key, value); }; localStorage.setItem(CAR, carOfA);
+assert.equal(app.personalRecords.set(CAR, JSON.stringify({ accountId: 'B', note: 'long note' })), false); assert.equal(localStorage.getItem(CAR), carOfA, 'a save that failed loses nothing of another person');
+localStorage.setItem = function (key, value) { if (key === WHO && value === 'B') throw new Error('QuotaExceededError'); return write.call(this, key, value); }; ofA(); online = false; app = await restart(); route('waiting of B'); online = true; await app.getMe(); assert.equal(app.personalRecords.get(ROUTE), 'waiting of B'); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1'], 'both or neither');
 localStorage.setItem = write; assert.equal(app.personalRecords.get(ROUTE), 'waiting of B'); assert.deepEqual(routeOnDevice(), ['waiting of B', 'B']);
 // Cleared without a proof, it does not come back with the proof.
 online = false; app = await restart(); route(''); online = true; await app.getMe(); assert.equal(app.personalRecords.get(ROUTE, 'none'), 'none'); assert.equal(localStorage.getItem(ROUTE), null);
+// A reading that found nothing while there was no proof is told when one comes back, whoever asked for it, and only once.
+await tick(); app = await restart(); app.personalRecords.get(CAR); await app.getMe(); await tick(); told = 0; app.personalRecords.get(CAR); await tick(); app.personalRecords.get(CAR); await tick(); assert.equal(told, 1);
 // Two pages of B: the record that waited does not replace the newer one, and a future date proves nothing.
 const mark = (page, spot, savedAt) => page.personalRecords.set(CAR, JSON.stringify({ accountId: page.recordOwner(), spot, savedAt }));
 for (const [there, kept] of [['2021-01-01T00:00:00Z', 'there'], ['2019-01-01T00:00:00Z', 'waiting'], ['2999-01-01T00:00:00Z', 'waiting']]) { online = false; app = await restart(); mark(app, 'waiting', '2020-01-01T00:00:00Z'); localStorage.setItem(CAR, JSON.stringify({ accountId: 'B', spot: 'there', savedAt: there })); online = true; await app.getMe(); app.recordOwner(); assert.equal(device(CAR).spot, kept); }
