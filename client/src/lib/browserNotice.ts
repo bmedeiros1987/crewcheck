@@ -178,7 +178,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     if (switched) { endEpoch(); void sweep(); }
   });
   window.addEventListener('online', retryWaiting);
-  document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'visible') retryWaiting(); });
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'visible') retryWaiting(); });
   // Depois que a página sai, ninguém mais fecha os do computador; a trava sai junto.
   window.addEventListener('pagehide', endEpoch);
 }
