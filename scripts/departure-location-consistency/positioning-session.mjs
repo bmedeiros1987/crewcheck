@@ -48,5 +48,42 @@ function positioningSearchKey(event: ZeroLeg, contextId = positioningContext(eve
   block = block.replace("message: 'Radar temporariamente indisponível. Mantido o planejamento seguro no dia anterior.',\n    });", "message: 'Radar temporariamente indisponível. Mantido o planejamento seguro no dia anterior.',\n    }, contextId);");
   source = source.slice(0, a) + block + source.slice(b);
   edit("discoverSameDayPositioningFlight(event, plan.originAirport.code, String(event.origin || ''))", "discoverSameDayPositioningFlight(event, plan.originAirport.code, String(event.origin || ''), () => alive)");
+  // One search at a time, and it belongs to its context, not to one observation of the route: the route is read again every minute and
+  // whenever the account is confirmed. Cancelling on each reading left the screen on "Consultando voo" with no search running.
+  const from = source.indexOf('  useEffect(() => {\n    let alive = true;\n    if (event.placeholder) return () => { alive = false; };\n    const plan = departurePositioningPlan(event, route);');
+  const last = '  }, [event.id, event.origin, event.presentation, event.departure, route?.distanceMeters, route?.durationSeconds]);\n', until = source.indexOf(last, from);
+  if (from < 0 || until < 0 || !source.slice(from, until).includes('discoverSameDayPositioningFlight(event, plan.originAirport.code')) throw Error('Positioning search effect missing');
+  source = source.slice(0, from) + `  const positioningSearchRef = useRef<{ context: string; release: () => void } | null>(null);
+  useEffect(() => () => { positioningSearchRef.current?.release(); positioningSearchRef.current = null; }, []);
+  const positioningRouteKnown = departurePositioningPlan(event, route).requiresFlight;
+  useEffect(() => {
+    if (event.placeholder) return;
+    const plan = departurePositioningPlan(event, route);
+    if (!plan.requiresFlight || plan.sameDayConfirmed || !plan.originAirport || plan.originAirport.code === String(event.origin || '').toUpperCase()) return;
+    const context = positioningContext(event);
+    if (positioningSearchRef.current?.context === context) return;
+    positioningSearchRef.current?.release();
+    positioningSearchRef.current = null;
+    if (readPositioningSearch(event)) { setPositioningBusy(false); return; }
+    const mine = { context, release: () => releasePositioningSearch(event, context) };
+    positioningSearchRef.current = mine;
+    setPositioningBusy(true);
+    void discoverSameDayPositioningFlight(event, plan.originAirport.code, String(event.origin || ''), () => positioningSearchRef.current === mine)
+      .finally(() => {
+        if (positioningSearchRef.current !== mine) return;
+        positioningSearchRef.current = null;
+        setPositioningBusy(false);
+        setPositioningRevision((value) => value + 1);
+      });
+  }, [event.id, event.origin, event.presentation, event.departure, route?.distanceMeters, route?.durationSeconds, positioningRouteKnown]);
+` + source.slice(until + last.length);
+  // A search left halfway gives its place back at once; otherwise the next one finds it still "checking" and does not start.
+  edit('async function discoverSameDayPositioningFlight(', `function releasePositioningSearch(event: ZeroLeg, contextId: string): void {
+  try {
+    const key = positioningSearchKey(event, contextId);
+    if (JSON.parse(personalRecords.get(key, 'null'))?.status === 'checking') personalRecords.set(key, '');
+  } catch {}
+}
+async function discoverSameDayPositioningFlight(`);
   fs.writeFileSync(path, source);
 }

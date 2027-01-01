@@ -69,6 +69,9 @@ try {
   await waitLabel(departureLabel(), 'Consultando voo', 'departure');
   assert.equal(await page.getByText('planeje o deslocamento aéreo no dia anterior.', { exact: false }).count(), 0);
   await capture('Departure: active lookup');
+  // The server confirming the account again halfway observes the route again. The search goes on, once, and its answer still reaches the screen.
+  for (let time = 0; time < 2; time++) await page.evaluate(() => { window.dispatchEvent(new Event('crewcheck:account-confirmed')); return new Promise(resolve => setTimeout(resolve, 150)); });
+  assert.equal(boardCalls, 1, 'observing the route again neither drops nor repeats the search in progress');
   // Date was frozen before lookup started, including its original timestamps.
   const terminalClock = await page.evaluate(() => Date.now());
   boardMode = 'error';
