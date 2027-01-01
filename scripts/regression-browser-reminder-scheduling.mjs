@@ -19,9 +19,10 @@ function sourceFunction(path, name) {
 const runtimePath = 'client/src/lib/crewcheckPremiumRuntime.ts';
 // Stable authenticated fixture for boundary/feedback contracts. The owner suite
 // executes the complete runtime and actual auth-generation implementation.
+const browserNotice = ts.transpileModule(fs.readFileSync('client/src/lib/browserNotice.ts', 'utf8').replace(/^import .*$/m, '').replace('export function', 'function'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const runtime = `const pendingBrowserNotificationTimers = new Map();
 const captureAuthSession = () => ({ token: 'synthetic-runtime-token', owner: 'synthetic-runtime-owner', isCurrent: () => true });\n`
-  + sourceFunction('client/src/lib/browserNotice.ts', 'showBrowserNotice').replace('export ', '') + '\n'
+  + browserNotice + '\n'
   + ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
 const feedback = sourceFunction('client/src/components/v14313/LifeConciergePanel.tsx', 'scheduleReminders');
 let cases = 0;
