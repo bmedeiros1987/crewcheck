@@ -61,7 +61,7 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
   }
   const review = module('alertReviewStore', 'client/src/lib/alertReviewStore.ts');
   module('pulseSession', 'client/src/components/pulse/pulseSession.ts');
-  modules.authClient = { captureAuthSession: () => ({ token: 'synthetic-only', owner: 'synthetic-owner', isCurrent: () => true }), captureConfirmedGetMe: () => ({ owner: 'synthetic-owner' }), getMe: async () => ({}) };
+  modules.authClient = { captureAuthSession: () => ({ token: 'synthetic-only', owner: 'synthetic-owner', isCurrent: () => true }), captureConfirmedGetMe: () => ({ owner: 'synthetic-owner' }), getMe: async () => ({}), getStoredUser: () => ({ id: 'synthetic-owner' }) };
   module('browserNotice', 'client/src/lib/browserNotice.ts');
   const runtime = module('pulseRuntime', 'client/src/components/pulse/pulseRuntime.ts');
   Object.assign(context, {

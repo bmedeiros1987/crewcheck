@@ -1,4 +1,4 @@
-import { captureAuthSession, captureConfirmedGetMe, getMe } from './authClient';
+import { captureAuthSession, captureConfirmedGetMe, getMe, getStoredUser } from './authClient';
 
 const TAG = 'crewcheck-local:';
 const opaque = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -53,7 +53,9 @@ function retryWaiting(): void {
 
 let asking: { isCurrent: () => boolean; answer: Promise<unknown> } | null = null;
 /** Token e usuário salvos são duas gravações e não provam a conta; só a resposta atual do servidor prova. */
-const proven = (owner: string) => captureConfirmedGetMe()?.owner === owner;
+/** Conta salva só com e-mail não serve: o e-mail muda de dono, o id não. */
+const proven = (owner: string) => captureConfirmedGetMe()?.owner === owner
+  && String(getStoredUser()?.id || '').trim().toLowerCase() === owner;
 /** Pergunta uma vez ao servidor quando há aviso e a prova venceu. Não há consulta periódica. */
 async function confirm(owner: string): Promise<boolean> {
   // Outra leitura do app pode anular a nossa no meio; por isso, no máximo uma segunda.
@@ -117,9 +119,10 @@ function display({ title, body, tag, epoch: admitted, current, verdict, prove, r
  * Aviso com dados da conta exige prova atual do servidor; sem ela, espera até 10 minutos e é
  * descartado. `personal: false` é só para texto genérico, que não identifica conta nem escala.
  * `true` quer dizer só que o pedido foi feito, nunca entrega. `refused` avisa quem pediu se, depois disso,
- * o aviso não saiu: o sistema recusou ou o prazo passou. Não é chamado quando a sessão mudou.
+ * o aviso não saiu: o sistema recusou, o prazo passou ou `allowed` deixou de valer. Não é chamado quando a
+ * sessão mudou. `allowed` é consultado de novo no instante de exibir.
  */
-export function showBrowserNotice(title: string, body: string, { key = `${title}|${body}`, personal = true, refused }: { key?: string; personal?: boolean; refused?: () => void } = {}): boolean {
+export function showBrowserNotice(title: string, body: string, { key = `${title}|${body}`, personal = true, allowed, refused }: { key?: string; personal?: boolean; allowed?: () => boolean; refused?: () => void } = {}): boolean {
   if (typeof Notification !== 'function' || Notification.permission !== 'granted') return false;
   if (personal && !coordinated()) return false;
   // No celular só há um caminho; sem ele, recusa antes de perguntar ao servidor.
@@ -138,7 +141,7 @@ export function showBrowserNotice(title: string, body: string, { key = `${title}
   const asked = Date.now();
   const verdict = (): Verdict => {
     const age = Date.now() - asked;
-    if (!current() || age < 0 || age > WAIT_MS) return 'drop';
+    if (!current() || age < 0 || age > WAIT_MS || allowed?.() === false) return 'drop';
     return !personal || proven(session.owner) ? 'show' : 'prove';
   };
   const refuse = () => {

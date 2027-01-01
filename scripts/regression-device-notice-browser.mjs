@@ -18,6 +18,7 @@ const server = http.createServer((req, res) => {
     const id = accounts[(req.headers.authorization || '').replace('Bearer ', '')];
     res.setHeader('content-type', 'application/json');
     if (!online) { res.statusCode = 503; return res.end('{"ok":false}'); }
+    if (id === '') return res.end(JSON.stringify({ ok: true, authenticated: true, user: { email: 'mail@example.invalid' }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 600_000 } }));
     if (!id) { res.statusCode = 401; return res.end('{"ok":false}'); }
     return res.end(JSON.stringify({ ok: true, authenticated: true, user: { id, email: id + '@example.invalid' }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 600_000 } }));
   }
@@ -231,5 +232,30 @@ try {
   online = true; const asked = reads; await end.evaluate(() => window.dispatchEvent(new Event('online'))); await end.waitForTimeout(300);
   assert.deepEqual([reads - asked, await end.evaluate(() => window.made)], [0, []], 'espera vencida');
   await late.close();
+  // 16. ON→OFF com o service worker ainda preparando: o aviso não sai, e religar não o ressuscita.
+  const off = await browser.newContext({ permissions: ['notifications'] }); await off.addInitScript(seed);
+  await off.addInitScript(() => {
+    localStorage.setItem('crewcheck_device_notifications', '1'); function Mobile() { throw new TypeError('Illegal constructor'); } Object.defineProperty(Mobile, 'permission', { get: () => 'granted' }); window.Notification = Mobile;
+    window.shows = []; window.refusals = 0; const show = ServiceWorkerRegistration.prototype.showNotification; ServiceWorkerRegistration.prototype.showNotification = function (...args) { window.shows.push(args[0]); return show.apply(this, args); };
+    window.hold = () => { const ready = navigator.serviceWorker.ready, gate = new Promise(r => { window.open_ = r; }); window.asked = 0; Object.defineProperty(navigator.serviceWorker, 'ready', { configurable: true, get: () => { window.asked++; return gate.then(() => ready); } }); };
+  });
+  const sw = await off.newPage(); await sw.goto(origin);
+  await sw.evaluate(async () => { const claimed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await claimed; window.hold(); });
+  const put = title => sw.evaluate(([n, title]) => window.publish({ ...n, title, notificationCooldownMs: 600_000 }, () => window.refusals++).notification, [notice, title]);
+  const toggle = value => sw.evaluate(value => localStorage.setItem('crewcheck_device_notifications', value), value);
+  assert.equal(await put('desligado'), true); await sw.waitForFunction(() => window.asked === 1); await toggle('0');
+  await sw.evaluate(() => window.open_()); await sw.waitForFunction(() => window.refusals === 1); await toggle('1');
+  await sw.evaluate(() => window.dispatchEvent(new Event('online'))); await sw.waitForTimeout(300);
+  assert.deepEqual(await sw.evaluate(() => window.shows), [], 'desligado antes de exibir');
+  // 17. O intervalo é por conta: A avisou, e B recebe o próprio aviso da mesma ocorrência. Repetição em B fica calada.
+  assert.equal(await put('ligado'), true); await sw.waitForFunction(() => window.shows.length === 1);
+  await login(sw, 'synthetic-B', 'owner-bbbb'); assert.equal(await put('ligado'), true, 'B não é calada por A');
+  await sw.waitForFunction(() => window.shows.length === 2); assert.equal(await put('ligado'), false, 'repetição de B');
+  // 18. Conta que o servidor identifica só por e-mail não prova dono estável.
+  accounts['synthetic-mail'] = '';
+  await sw.evaluate(() => { window.shows.length = 0; localStorage.setItem('crewcheck_auth_token', 'synthetic-mail'); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ email: 'mail@example.invalid' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); });
+  const mailReads = reads; await from(sw, 'só e-mail'); await sw.waitForTimeout(500);
+  assert.ok(reads > mailReads); assert.deepEqual(await sw.evaluate(() => window.shows), [], 'só e-mail');
+  await off.close();
   console.log('Device notice PASS: clean install explained, explicit opt-in, local test, service-worker display on mobile, session fence on mobile and desktop (same-account relogin, A→B→A, late and rejected display), two live tabs with concurrent cleanup, server proof before display, no external send.');
 } finally { await browser.close(); server.close(); }

@@ -181,28 +181,32 @@ function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () 
   if (!systemNotificationAllowed(policy)) return false;
 
   const key = String(message.notificationTag || message.dedupeKey || message.id || `${message.title}|${message.detail || ''}`);
+  // O intervalo é de cada conta: o aviso de uma não cala o da outra.
+  const memoryKey = `${message.account || ''}:${key}`;
   const cooldownMs = Math.max(0, Number(message.notificationCooldownMs ?? 5 * 60_000));
   const now = Date.now();
-  const previous = notificationMemory.get(key) || 0;
+  const previous = notificationMemory.get(memoryKey) || 0;
   if (previous && now - previous < cooldownMs) return false;
 
   const title = String(message.title || 'CrewCheck');
   const body = String(message.detail || '');
   const native = bridge();
   // Recusa posterior do sistema não conta como aviso dado: libera o intervalo e avisa quem pediu.
-  const undo = () => { if (notificationMemory.get(key) === now) notificationMemory.delete(key); refused?.(); };
+  // A prova da conta pode demorar: desligar os avisos ou revisar o alerta nesse meio tempo cancela o pedido.
+  const allowed = () => systemNotificationAllowed(policy) && !(message.review && alertIsReviewed(message.review));
+  const undo = () => { if (notificationMemory.get(memoryKey) === now) notificationMemory.delete(memoryKey); refused?.(); };
 
   try {
     // Só a nossa camada aceita o terceiro argumento; a ponte Java rejeitaria a chamada.
-    if (native?.notify && Boolean(native === window.CrewCheckPremium ? native.notify(title, body, { key, refused: undo }) : native.notify(title, body))) {
-      notificationMemory.set(key, now);
+    if (native?.notify && Boolean(native === window.CrewCheckPremium ? native.notify(title, body, { key, allowed, refused: undo }) : native.notify(title, body))) {
+      notificationMemory.set(memoryKey, now);
       return true;
     }
   } catch {}
 
   try {
-    if (showBrowserNotice(title, body, { key, refused: undo })) {
-      notificationMemory.set(key, now);
+    if (showBrowserNotice(title, body, { key, allowed, refused: undo })) {
+      notificationMemory.set(memoryKey, now);
       return true;
     }
   } catch {}
