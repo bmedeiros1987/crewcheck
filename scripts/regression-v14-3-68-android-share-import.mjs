@@ -32,7 +32,7 @@ const notifies = (name) => auth.slice(auth.indexOf(`export function ${name}(`)).
 function nativeContract(delivery) {
   expect(delivery.includes('.put("shareId",share.id)'), 'Payload nativo não envia shareId.');
   const dispatchBody = javaMethodBody(delivery, 'private void send(WebView web,Share share,int to,long left,String offer)');
-  expect(/USER_KEY = 'crewcheck_auth_user'/.test(auth) && notifies('clearSession') && !notifies('expireSession') && delivery.includes("'crewcheck:auth-changed'"), 'Sair ou trocar de conta precisa descartar o PDF que ninguém importou.');
+  expect(/USER_KEY = 'crewcheck_auth_user'/.test(auth) && notifies('clearSession') && !notifies('expireSession') && javaMethodBody(delivery, 'private void watch(int to)').includes("'crewcheck:auth-changed'"), 'Sair ou trocar de conta precisa descartar o PDF que ninguém importou.');
   expect(dispatchBody, 'Não foi possível isolar a entrega.');
   expect(!dispatchBody.includes('confirmed'), 'Android ainda declara sucesso logo após disparar o evento.');
   expect(!dispatchBody.includes('release('), 'Avisar a página não pode soltar o PDF.');
@@ -50,19 +50,24 @@ function nativeContract(delivery) {
   expect(javaMethodBody(delivery, 'private Share offered(').includes('!share.offer.isEmpty()&&share.offer.equals(offer)&&fromCurrentPage(document)'), 'Só a oferta em vigor, na página atual, vale.');
   expect(javaMethodBody(delivery, 'private Share granted(').includes('share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)'), 'O conteúdo só sai com o recibo, na mesma página e na mesma sessão.');
   expect(method('synchronized String describe(').includes('granted(received,receipt,document)') && method('synchronized String read(').includes('granted(received,receipt,document)'), 'Nome e conteúdo só saem depois da permissão.');
-  expect(delivery.split(/\.born=(?!=)/).length === 2 && delivery.includes('share.born=ready?current:NONE;'), 'Compartilhado antes de haver página pronta, o PDF não tem indício de dono.');
+  expect(javaMethodBody(delivery, 'private Share granted(').includes('SystemClock.elapsedRealtime()<share.deadline'), 'Passado o prazo, nada mais é lido.');
+  expect(delivery.split(/\.hint=(?!=)/).length === 3 && delivery.includes('if(share.bound().isEmpty())share.hint=here;') && delivery.includes('share.ask=here.isEmpty()||!here.equals(share.bound());'), 'O indício de dono é a sessão conhecida antes do compartilhamento.');
+  expect(delivery.split(/\bhere=(?!=)/).length === 6 && javaMethodBody(delivery, 'synchronized void pageStarted()').includes('here="";') && method('synchronized boolean session(String document,String account)').includes('if(!fromCurrentPage(document))return false;'), 'Página nova: sessão desconhecida até ela dizer.');
   const hold = method('synchronized boolean hold(String received,String document,String offer)');
   expect(hold.includes('offered(received,document,offer)') && hold.includes('share.taken||now>=share.deadline||now>=share.cap') && hold.includes('Math.min(share.cap,share.end)'), 'Esperar mais só vale para a oferta em vigor, e tem limite.');
   const renew = method('synchronized boolean renew(String document)');
-  expect(renew.includes('epoch++;') && renew.includes('share.ask=true;share.offer="";') && renew.includes('!fromCurrentPage(document)'), 'Mudar a sessão encerra a oferta anterior.');
+  expect(renew.includes('epoch++;here="";') && renew.includes('share.ask=true;share.offer="";') && renew.includes('!fromCurrentPage(document)'), 'Mudar a sessão encerra a oferta anterior.');
   expect(take.includes('if(!share.bound().isEmpty()&&!share.bound().equals(now)){loseAll();return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this)){') && take.includes('share.receipts.put(share.receipt=UUID.randomUUID().toString(),new Grant(share.id,document,now))'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
-  const own = method('synchronized String own(String received,String document,String offer,String account,boolean signedIn)');
-  expect(own.includes('if(each.fresh&&each.born==current&&signedIn&&each.bound().isEmpty())each.hint=now;') && !/owner=/.test(own) && own.includes('each.fresh=false;') && own.includes('loseAll();return REFUSED;'), 'Só a primeira página, com sessão, deixa o indício de quem compartilhou; outra conta não o recebe.');
+  const own = method('synchronized String own(String received,String document,String offer,String account)');
+  expect(own.includes('if(share.bound().isEmpty()){share.ask=true;return ASK;}') && !/(owner|hint)=/.test(own) && own.includes('loseAll();return REFUSED;'), 'Quem está no aparelho na entrega nunca vira dono; outra conta não recebe.');
   expect(method('synchronized boolean decline(String received,String proof)').includes('!proof.equals(share.taken?share.receipt:share.offer)'), 'Página anterior não pode recusar o PDF da atual.');
   expect(method('synchronized boolean giveBack(String received,String receipt)').includes('!share.taken||!share.receipt.equals(receipt)'), 'Só quem está importando devolve o PDF.');
-  expect(method('synchronized boolean discard(String document)').includes('!fromCurrentPage(document)'), 'Página anterior não pode descartar o PDF da atual.');
-  expect(!dispatchBody.includes('email') && dispatchBody.includes('who()!==seen') && dispatchBody.includes('AndroidCrewCheckNative.renewSharedPdfs(d)') && dispatchBody.includes("'crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired','storage'") && dispatchBody.indexOf("if(state==='") < dispatchBody.indexOf('window.__crewcheckPendingNativePdf=payload'), 'A página só recebe o PDF depois de conferida a conta, pelo id e nunca pelo e-mail.');
-  expect(method('void reopen(Intent opened,Bundle saved)').includes('restoredOwner=') && method('void offer(String filename,String base64,Intent source)').includes('if(!share.fresh){share.hint=restoredOwner;share.ask=true;share.end=restoredEnd;'), 'Tela reaberta precisa manter o dono e o prazo.');
+  const discard = method('synchronized boolean discard(String document)');
+  expect(discard.includes('!fromCurrentPage(document)'), 'Página anterior não pode descartar o PDF da atual.');
+  expect(discard.includes('epoch++;here="";late.clear();') && discard.includes('loseAll();') && !discard.includes('post('), 'O descarte vale na hora, não depois.');
+  const watching = method('private void watch(int to)');
+  expect(!/email/.test(dispatchBody + watching) && watching.includes('who()!==seen') && watching.includes('AndroidCrewCheckNative.renewSharedPdfs(d)') && watching.includes("signed()?seen:''") && watching.includes("'crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired','storage'") && dispatchBody.indexOf("if(state==='") < dispatchBody.indexOf('window.__crewcheckPendingNativePdf=payload'), 'A página só recebe o PDF depois de conferida a conta, pelo id e nunca pelo e-mail.');
+  expect(method('void reopen(Intent opened,Bundle saved)').includes('restoredOwner=') && method('void offer(String filename,String base64,Intent source)').includes('if(source!=null&&source==restored){share.hint=restoredOwner;share.ask=true;share.end=restoredEnd;'), 'Tela reaberta precisa manter o dono e o prazo.');
   expect(javaMethodBody(delivery, 'private boolean fromCurrentPage(String document)').includes('String.valueOf(current).equals(document)') && delivery.includes('.put("document",String.valueOf(to))'), 'A entrega precisa dizer a que página pertence.');
   const offerBody = javaMethodBody(delivery, 'void offer(String filename,String base64,Intent source)');
   expect(offerBody.includes('elsewhere|=screen.handOver(base64)') && offerBody.indexOf('if(elsewhere)') < offerBody.indexOf('waiting.add('), 'PDF em importação em outra tela não pode começar de novo.');
@@ -76,11 +81,13 @@ const chain = read('scripts/v14365/apply.mjs');
 
 expect(home.includes("window.addEventListener('crewcheck:native-pdf'"), 'Home não escuta o PDF compartilhado pelo Android.');
 expect(home.includes('await handleFile({ target: { files: [file] } }'), 'PDF compartilhado não reutiliza o fluxo canônico handleFile.');
-expect(home.includes('if (taken && owner !== taken.owner) return;') && home.includes("if (imported) native.confirmSharedPdf(shareId, receipt, payload.document, taken?.owner || '', commit);"), 'Cliente só pode confirmar o PDF nativo depois de importar.');
+expect(home.includes('if (!taken || owner !== taken.owner || !session.isCurrent()) return;') && home.includes("if (imported) native.confirmSharedPdf(shareId, receipt, payload.document, taken?.owner || '', commit);"), 'Cliente só pode confirmar o PDF nativo depois de importar.');
 expect(home.includes('else native.declineSharedPdf(shareId, receipt);'), 'Importação cancelada ou com erro precisa ser informada ao Android.');
 const importer = home.slice(home.indexOf('async function handleFile(inputEvent:'), home.indexOf('async function copyCurrentSummarySilently('));
 const saves = importer.search(/(?<!function )saveRoster\(roster, file\.name\)/);
-const marks = importer.indexOf('importWatch.set(roster, sharedImports.get(file));');
+const marks = importer.indexOf('importWatch.set(roster, shared?.stored);');
+const admitted = importer.indexOf('if (shared && !(await shared.admit())) return;');
+expect(admitted > importer.indexOf('!decision.ok') && admitted < importer.indexOf('preservePlannedRosterBeforeImport(bundle'), 'O servidor confirma a conta de novo depois da revisão, antes de guardar.');
 expect(marks > importer.indexOf('!decision.ok') && marks < saves && saves > 0, 'A importação só conta depois de aceita na revisão, e a partir da gravação.');
 expect(home.includes('syncRosterWithTelegramConcierge(roster, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com o Concierge/Telegram.');
 expect(home.includes('syncPlatformRoster(roster, newCompliance, file.name)'), 'Fluxo canônico deixou de sincronizar a escala com a plataforma.');
@@ -106,16 +113,19 @@ for (const [label, before, after] of [
   ['earlier offer still good', 'share.offer.equals(offer)&&', ''],
   ['offer that survives a change of session', 'share.ask=true;share.offer="";', ''],
   ['no question when nobody was signed in', 'if((share.ask||share.bound().isEmpty())&&!agreed)return "";', ''],
-  ['first page to load taken as the one that shared', 'synchronized(this){ready=true;}', 'synchronized(this){ready=true;for(Share share:waiting)if(share.born==NONE)share.born=current;}'],
-  ['what the phone says taken as proof', 'each.hint=now;', 'each.owner=now;'],
+  ['whoever is here when it is delivered taken as the one that shared', 'if(share.bound().isEmpty()){share.ask=true;return ASK;}', 'if(share.bound().isEmpty())share.hint=account;'],
+  ['what the phone says taken as proof', 'share.hint=here;', 'share.owner=here;'],
+  ['session of the page before', 'current++;ready=false;here="";', 'current++;ready=false;'],
+  ['no question when the session was not known', 'share.ask=here.isEmpty()||!here.equals(share.bound());', 'share.ask=false;'],
+  ['content after its time', '\n            &&SystemClock.elapsedRealtime()<share.deadline?share:null', '?share:null'],
+  ['discard that takes effect later', 'if(!waiting.isEmpty())loseAll();', 'main.post(this::abandon);'],
+  ['receipts alive after the account changed', 'epoch++;here="";late.clear();', 'here="";late.clear();'],
   ['file taken without an account', 'now.isEmpty()||share.taken||', 'share.taken||'],
   ['file taken by another account', 'if(!share.bound().isEmpty()&&!share.bound().equals(now)){loseAll();return "";}', ''],
   ['two imports at once on two screens', 'if(!IMPORTING.compareAndSet(null,this)){', 'if(false){'],
   ['file taken twice', '||share.taken||', '||'],
   ['file taken after its time', '||SystemClock.elapsedRealtime()>=share.deadline)return "";', ')return "";'],
-  ['owner without a session', 'each.born==current&&signedIn&&', 'each.born==current&&'],
-  ['owner given by a page that came later', 'each.fresh&&each.born==current&&', 'each.fresh&&'],
-  ['owner changed by a later page', 'each.fresh=false;', ''],
+  ['owner without a session', "signed()?seen:''", 'seen'],
   ['delivery to another account', 'loseAll();return REFUSED;', 'return KNOWN;'],
   ['reopened file without its owner', 'share.hint=restoredOwner;', ''],
   ['success right after sending', 'if(!"true".equals(ran))notDelivered(share,to);', 'listener.confirmed();'],
@@ -140,11 +150,11 @@ const effect = home.slice(home.indexOf('    let alive = true;\n    // On window,
 expect(effect.includes('consumeNativePdf'), 'Não foi possível isolar o consumo do PDF.');
 const code = ts.transpileModule(`function mount(){${effect}return Object.assign(consumeNativePdf,{stop(){alive=false;}});}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 // Synthetic app, server and importer. `person` and `token` are the two values stored on the phone; the server knows whose each token is.
-async function share(run, { old = false, ask: asked = false, size = 0, stops, person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server, repeat } = {}) {
+async function share(run, { old = false, ask: asked = false, size = 0, stops, person = 'a', token = 'token-a', receipt = 'receipt', busy = false, after, expiresAt, answer = true, waiting, server, repeat, reviewed, generation } = {}) {
   const calls = [], listeners = {}, later = [];
   const content = Buffer.from(size ? 'x'.repeat(size) : '%PDF-synthetic').toString('base64');
   // What the new app announces has no name and no content; the old app sends both.
-  const payload = old ? { shareId: 'share_a', filename: 'a.pdf', dataBase64: content } : { shareId: 'share_a', document: '4', offer: 'o', ask: asked, expiresAt };
+  const payload = old ? { shareId: 'share_a', filename: 'a.pdf', dataBase64: content, ...(expiresAt && { expiresAt }) } : { shareId: 'share_a', document: '4', offer: 'o', ask: asked, expiresAt };
   let allowed = false;
   const auth = { person, token, generation: 0 };
   const log = (name, result) => (...given) => { calls.push([name, ...given].join(' ')); return result; };
@@ -171,7 +181,10 @@ async function share(run, { old = false, ask: asked = false, size = 0, stops, pe
     assert.equal(Buffer.from(await request.target.files[0].arrayBuffer()).toString('base64'), content, 'the same file, whole');
     const stored = await run({ auth, listeners, window, payload, scope, home: () => scope.mount() });
     if (stored === undefined) return;
-    if (stored !== null) sharedImports.get(request.target.files[0])(stored, 'commit');
+    const shared = sharedImports.get(request.target.files[0]);
+    if (reviewed) reviewed(auth);
+    if (!(await shared.admit())) return;
+    if (stored !== null) shared.stored(stored, 'commit');
     if (after) await after({ auth, listeners });
   };
   const nativePdfBusy = { current: busy };
@@ -183,8 +196,9 @@ async function share(run, { old = false, ask: asked = false, size = 0, stops, pe
       const at = auth.generation, id = { 'token-a': 'a', 'token-b': 'b', 'token-new-a': 'new-a' }[session.token];
       if (server) await server({ auth, window, scope, nativePdfBusy });
       if (at !== auth.generation) return { status: 'changed' };
+      if (auth.other) return { status: 'mismatch' };
       if (!id || auth.revoked) return { status: 'unavailable' };
-      return id === auth.person ? { status: 'confirmed', owner: id, email: 'same@example.com' } : { status: 'mismatch' };
+      return id === auth.person ? { status: 'confirmed', owner: id, email: 'same@example.com', ...(generation && { generation: generation(auth) }) } : { status: 'mismatch' };
     },
   });
   vm.runInContext(code, scope);
@@ -220,12 +234,12 @@ await outcome(() => 'a', { server: ({ nativePdfBusy }) => { nativePdfBusy.curren
 await outcome(() => 'a', { busy: true, expiresAt: 1 }, [held, 'again'], 'share_a', 'kept while the app keeps it');
 await outcome(() => 'a', { token: 'token-b', expiresAt: 1 }, [], undefined, 'nothing is kept in the page past its time');
 // Shared with nobody signed in: asked, by the account's name only.
-await outcome(() => 'a', { ask: true }, [ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted');
-await outcome(() => 'a', { ask: true, answer: (auth) => { auth.revoked = true; return true; } }, [ask, held, 'again'], 'share_a', 'login revoked by the server while the question was open');
-await outcome(() => 'a', { ask: true, repeat() {} }, [ask, agreed, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted once while another screen imports');
-await outcome(() => 'a', { ask: true, repeat: (auth) => { auth.generation += 1; } }, [ask, agreed, ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'another sign-in is asked again');
-await outcome(() => 'a', { ask: true, answer: false }, [ask, 'decline share_a o'], undefined, 'not wanted');
-await outcome(() => 'a', { ask: true, answer: (auth) => { auth.token = 'token-b'; return true; } }, [ask, 'again'], 'share_a', 'account changed on another screen while asking');
+await outcome(() => 'a', { ask: true }, [held, ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted');
+await outcome(() => 'a', { ask: true, answer: (auth) => { auth.revoked = true; return true; } }, [held, ask, held, 'again'], 'share_a', 'login revoked by the server while the question was open');
+await outcome(() => 'a', { ask: true, repeat() {} }, [held, ask, agreed, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted once while another screen imports');
+await outcome(() => 'a', { ask: true, repeat: (auth) => { auth.generation += 1; } }, [held, ask, agreed, held, ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'another sign-in is asked again');
+await outcome(() => 'a', { ask: true, answer: false }, [held, ask, 'decline share_a o'], undefined, 'not wanted');
+await outcome(() => 'a', { ask: true, answer: (auth) => { auth.token = 'token-b'; return true; } }, [held, ask, 'again'], 'share_a', 'account changed on another screen while asking');
 await outcome(() => 'a', { size: 5000 }, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'in pieces');
 await outcome(() => 'a', { size: 5000, stops() {} }, [took, 'decline share_a receipt'], undefined, 'half a file is not a file');
 await outcome(() => 'a', { size: 5000, stops: (auth) => { auth.generation += 1; } }, [took, 'return share_a receipt'], undefined, 'session changed halfway through the content');
@@ -233,15 +247,36 @@ await outcome(() => 'a', { person: 'b', token: 'token-b', receipt: '' }, ['take 
 // The session ends during the import.
 const ends = (stored) => ({ auth }) => { auth.generation += 1; auth.token = ''; return stored; };
 await outcome(ends(undefined), {}, [took, 'import', 'return share_a receipt'], undefined, 'given back for the same person');
-await outcome(ends('a'), {}, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'stored before it ended: done');
+await outcome(ends('a'), {}, [took, 'import', 'return share_a receipt'], undefined, 'ended before it was stored: not stored');
+// The review may take long: the server answers again before anything is stored.
+await outcome(() => 'a', { reviewed: (auth) => { auth.revoked = true; } }, [took, 'import', 'return share_a receipt'], undefined, 'revoked, or no connection, after the review');
+await outcome(() => 'a', { reviewed: (auth) => { auth.other = true; } }, [took, 'import', 'decline share_a receipt'], undefined, 'the server names someone else after the review');
+await outcome(() => 'a', { generation: () => 'g1' }, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'same generation');
+await outcome(() => 'a', { generation: (auth) => auth.made || 'g1', reviewed: (auth) => { auth.made = 'g2'; } }, [took, 'import', 'decline share_a receipt'], undefined, 'account made again under the same id during the review');
+await outcome(() => 'a', { ask: true, generation: (auth) => auth.made || 'g1', answer: (auth) => { auth.made = 'g2'; return true; } }, [held, ask, 'again'], 'share_a', 'account made again while the question was open');
 await outcome(({ auth }) => { Object.assign(auth, { person: 'b', token: 'token-b' }); return 'b'; }, {}, [took, 'import', 'return share_a receipt'], undefined, 'another account: no success');
 await outcome(({ listeners }) => { listeners.pagehide(); }, {}, [took, 'import'], 'share_a', 'page closed during the review');
 await outcome(async ({ home, payload, listeners }) => { await home()(payload); listeners.pagehide(); }, {}, [took, 'import', 'again'], 'share_a', 'Home mounted again, then the page closed');
 await outcome(() => 'a', { server: async ({ window, scope }) => { await scope.mount()(window.__crewcheckPendingNativePdf); } }, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'two Homes, one import');
 // The apps already installed keep their contract.
-await outcome(() => 'a', { old: true }, ['import', 'ack share_a'], undefined, 'old app');
-await outcome(({ listeners }) => { listeners.pagehide(); }, { old: true }, ['import', 'ack share_a'], undefined, 'no copy of the file stays in a page that was left');
-await outcome(() => undefined, { old: true }, ['import', 'ack share_a'], undefined, 'old app, cancelled');
+await outcome(() => 'a', { old: true }, [ask, 'import', 'ack share_a'], undefined, 'old app: asked, and for the account the server names');
+await outcome(({ listeners }) => { listeners.pagehide(); }, { old: true }, [ask, 'import', 'ack share_a'], undefined, 'no copy of the file stays in a page that was left');
+await outcome(() => undefined, { old: true }, [ask, 'import', 'ack share_a'], undefined, 'old app, cancelled');
+await outcome(() => 'a', { old: true, answer: false }, [ask, 'ack share_a'], undefined, 'old app, not wanted');
+await outcome(() => 'a', { old: true, token: '' }, [], 'share_a', 'old app, signed out: it waits for the sign-in');
+await outcome(() => 'a', { old: true, token: 'token-b' }, ['again'], 'share_a', 'old app, token of B with A stored');
+await outcome(() => 'a', { old: true, expiresAt: 1 }, [], undefined, 'old app, past its time in the page');
+// The page that holds a whole file lets go of it when the account changes, on any screen.
+const keeper = read('client/src/lib/pwaSharedPdfRuntime.ts');
+const dropCode = ts.transpileModule(`${keeper.slice(keeper.indexOf('function dropOnAccountChange()'), keeper.indexOf("if (typeof window !== 'undefined')"))}dropOnAccountChange();`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+for (const [from, to, file, kept] of [['a', 'b', { dataBase64: 'x' }, false], ['a', '', { dataBase64: 'x' }, false], ['', 'a', { dataBase64: 'x' }, true], ['a', 'a', { dataBase64: 'x' }, true], ['a', 'b', { shareId: 's' }, true]]) {
+  let person = from;
+  const works = {}, page = { __crewcheckPendingNativePdf: file, addEventListener: (name, work) => { works[name] = work; } };
+  vm.runInNewContext(dropCode, { window: page, getStoredUser: () => (person ? { id: person } : null) });
+  assert.deepEqual(Object.keys(works), ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage']);
+  person = to; works['crewcheck:auth-changed']();
+  assert.equal(Boolean(page.__crewcheckPendingNativePdf), kept, `${from} to ${to}`);
+}
 // The importer's own word on storage: saved and read back by the page's own code, whole, full or for another account.
 const storeCode = ts.transpileModule(home.slice(home.indexOf('function loadRoster()'), home.indexOf('type PlannedRosterSnapshot =')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 function kept({ full = false, other = false } = {}) {

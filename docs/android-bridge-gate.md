@@ -47,9 +47,11 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   nem o conteúdo, que ficam no app. O PDF pertence à conta, pelo identificador e nunca pelo e-mail: antes de importar, a
   página pergunta ao servidor de quem é o token em uso. Só com essa resposta, para a entrega em vigor e na página atual, o
   app dá um recibo, e só com o recibo entrega o nome e o conteúdo, em partes, conferindo tudo de novo a cada parte.
-  O que o aparelho diz sobre quem está dentro serve apenas para recusar outra conta, nunca para liberar. Qualquer mudança
+  O que o aparelho diz sobre quem está dentro serve apenas para recusar outra conta, nunca para liberar. Vale a sessão que
+  a página já tinha informado antes do compartilhamento: quem estiver dentro só na hora da entrega nunca é tomado como dono, e então o app pergunta. Qualquer mudança
   de sessão, mesmo que volte à mesma pessoa e ao mesmo token, encerra a entrega anterior: a seguinte pede outra vez a
-  resposta do servidor e a escolha da pessoa. Sair ou entrar com outra conta descarta o PDF. Compartilhado sem ninguém
+  resposta do servidor e a escolha da pessoa. Sair ou entrar com outra conta descarta o PDF na hora, com todos os recibos,
+  e passado o prazo nada mais é lido. Depois da revisão da escala, o servidor confirma a conta mais uma vez antes de guardar. Compartilhado sem ninguém
   dentro, ou com o app ainda abrindo, só entra se a pessoa aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar
   a conta, ou com outra importação aberta na tela, o PDF espera por até 30 minutos e depois é descartado com aviso.
   A confirmação exige o recibo, com o mesmo PDF, a mesma página, a mesma conta e a marca da escala relida do armazenamento,
@@ -61,9 +63,12 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   cair com um PDF à espera, a próxima abertura avisa que ele se perdeu.
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os
-  aplicativos já instalados seguem o contrato antigo, e uma cópia antiga do site em cache não recebe o arquivo, e o app avisa
-  que ele não foi importado; e o site instalado pelo navegador (PWA) segue como estava, ainda sem
-  conferir a conta de um PDF compartilhado com ele.
+  aplicativos já instalados seguem o contrato antigo e mandam o arquivo inteiro para a página: o site novo só o importa depois de
+  o servidor confirmar a conta e a pessoa aceitar, e o apaga ao sair ou trocar de conta, mas isso só se resolve por completo com o
+  aplicativo novo. Uma cópia antiga do site em cache não recebe o arquivo, e o app avisa
+  que ele não foi importado; e o site instalado pelo navegador (PWA) faz a mesma
+  conferência e a mesma pergunta, mas o arquivo também chega inteiro à página. A marca da escala é uma releitura do armazenamento do
+  aparelho, não uma transação no servidor.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.

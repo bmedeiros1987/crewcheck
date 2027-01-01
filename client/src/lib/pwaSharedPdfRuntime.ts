@@ -1,3 +1,5 @@
+import { getStoredUser } from './authClient';
+
 const SHARED_PDF_QUERY = 'crewcheckSharedPdf';
 const SHARED_PDF_ROUTE = '/__crewcheck_shared_pdf/';
 
@@ -59,6 +61,19 @@ async function consumePwaSharedPdf() {
   }
 }
 
+/** Outside the newer app the page holds the whole file: signing out or another account drops it here, on any screen. */
+function dropOnAccountChange() {
+  const who = () => String(getStoredUser()?.id || getStoredUser()?.email || '').trim();
+  let seen = who();
+  const moved = () => {
+    const before = seen;
+    seen = who();
+    if (before && before !== seen && (window as any).__crewcheckPendingNativePdf?.dataBase64) delete (window as any).__crewcheckPendingNativePdf;
+  };
+  for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'storage']) window.addEventListener(name, moved);
+}
+
 if (typeof window !== 'undefined') {
+  dropOnAccountChange();
   window.setTimeout(() => { void consumePwaSharedPdf(); }, 0);
 }

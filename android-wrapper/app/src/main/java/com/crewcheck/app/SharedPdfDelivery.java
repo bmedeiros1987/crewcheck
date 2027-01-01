@@ -66,17 +66,12 @@ final class SharedPdfDelivery {
         boolean taken;
         /** The account it belongs to, by the id that the server confirmed; empty until somebody took it. */
         String owner="";
-        /** Who the phone says was signed in when it was shared. Not a proof: it only refuses others and never lets anyone in. */
+        /** Who the page had told was signed in before it was shared. Not a proof: it only refuses others and never lets anyone in. */
         String hint="";
         /** The person must say that it goes to their account: nobody was signed in, or the session has changed since. */
         boolean ask;
         /** One delivery to one page in one session; empty when there is none under way. */
         String offer="";
-        /** Only the first page to get it may leave the hint. */
-        boolean fresh=true;
-        /** The page that was open when it was shared. NONE when none was ready: nobody can tell who was signed in, as the
-         * session may have changed while the page loaded, so the person is asked. */
-        int born=NONE;
         /** Given to the page that took it, for that one import, and the only thing that answers for it. */
         String receipt="";final Map<String,Grant> receipts=new HashMap<>();int epoch;
         long deadline,end=Long.MAX_VALUE,cap;int armed;boolean blocked;
@@ -101,6 +96,8 @@ final class SharedPdfDelivery {
     private static final AtomicReference<SharedPdfDelivery> IMPORTING=new AtomicReference<>();
     /** Grows with every change of session that the page tells. */
     private int epoch;
+    /** Who is signed in, told by the page on screen; empty for nobody or not told. */
+    private String here="";
     private int current,sentTo=NONE;
     private boolean ready;
 
@@ -174,9 +171,13 @@ final class SharedPdfDelivery {
                 share.source=source;busy=share.taken;
             }
             // Shared now by whoever is here, unless Android is only opening the screen again.
-            share.fresh=source==null||source!=restored;
-            share.end=Long.MAX_VALUE;share.born=ready?current:NONE;
-            if(!share.fresh){share.hint=restoredOwner;share.ask=true;share.end=restoredEnd;restored=null;}
+            share.end=Long.MAX_VALUE;
+            if(source!=null&&source==restored){share.hint=restoredOwner;share.ask=true;share.end=restoredEnd;restored=null;}
+            else if(!share.taken){
+                if(share.bound().isEmpty())share.hint=here;
+                // Not known who was here: the page was still loading, or nobody was signed in.
+                share.ask=here.isEmpty()||!here.equals(share.bound());
+            }
             settle(share,false);
             if(waiting.peek()==share&&!busy)arm();
         }
@@ -203,14 +204,42 @@ final class SharedPdfDelivery {
         return false;
     }
     synchronized void pageStarted(){
-        current++;ready=false;
+        current++;ready=false;here="";
         for(Share share:waiting)share.offer="";
         if(!waiting.isEmpty()&&waiting.peek().taken)arm();
     }
     /** An official page finished loading. */
     void pageReady(){
-        synchronized(this){ready=true;}
-        deliver();
+        int to;synchronized(this){ready=true;to=current;}
+        watch(to);deliver();
+    }
+    private static final String WHO="function id(raw){try{return String((JSON.parse(raw)||{}).id||'').trim();}catch(e){return '';}}"
+        +"function who(){try{return id(localStorage.getItem('crewcheck_auth_user'));}catch(e){return '';}}";
+    /** From now on the page tells its session, before any file comes: a file is tied to the session already known when it was
+     * shared, never to the one found when it is delivered. Signing out or another account drops what waits, also when it
+     * happened on another screen of the app, which this one only learns from storage. Any other change, even back to the
+     * same person and token, ends the offer: the next one asks the server and the person again. */
+    private void watch(int to){
+        WebView web=page.get();if(web==null)return;
+        String script=CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var d='"+to+"';"+WHO
+                +"function signed(){try{return !!localStorage.getItem('crewcheck_auth_token');}catch(e){return false;}}"
+                +"var seen=who(),events=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired','storage'];"
+                +"function tell(){seen=who();try{AndroidCrewCheckNative.sessionSharedPdfs(d,signed()?seen:'');}catch(x){}}"
+                +"function moved(e){var stored=e.type==='storage';if(stored&&e.key!==null&&e.key!=='crewcheck_auth_user'&&e.key!=='crewcheck_auth_token')return;"
+                +"var other=!!seen&&(who()!==seen||(stored&&e.key==='crewcheck_auth_user'&&id(e.newValue)!==seen));"
+                +"delete window.__crewcheckPendingNativePdf;"
+                +"try{if(other)AndroidCrewCheckNative.discardSharedPdfs(d);else AndroidCrewCheckNative.renewSharedPdfs(d);}catch(x){}tell();}"
+                +"if(window.__crewcheckNativePdfWatch)window.__crewcheckNativePdfWatch();"
+                +"events.forEach(function(name){window.addEventListener(name,moved);});"
+                +"window.__crewcheckNativePdfWatch=function(){events.forEach(function(name){window.removeEventListener(name,moved);});};"
+                +"tell();return true;})();"+CrewCheckGuardedWebView.END;
+        // Without an answer the session stays unknown, and then the person is asked.
+        web.evaluateJavascript(script,null);
+    }
+    /** From the page, when it loads and after each change: who is signed in, empty for nobody. */
+    synchronized boolean session(String document,String account){
+        if(!fromCurrentPage(document))return false;
+        here=account==null?"":account.trim();return true;
     }
 
     /** The first file starts waiting for an answer, from now. */
@@ -250,40 +279,22 @@ final class SharedPdfDelivery {
             // Nothing about the file itself: whoever is on the page has proved nothing yet.
             String about=new JSONObject().put("ok",true).put("shareId",share.id).put("document",String.valueOf(to)).put("offer",offer).toString();
             String script=CrewCheckGuardedWebView.onlyHere(web.getContext())+"(function(){var payload="+about+";payload.expiresAt=Date.now()+"+left+";"
-                    +"function id(raw){try{return String((JSON.parse(raw)||{}).id||'').trim();}catch(e){return '';}}"
-                    +"function who(){try{return id(localStorage.getItem('crewcheck_auth_user'));}catch(e){return '';}}"
-                    +"function signed(){try{return !!localStorage.getItem('crewcheck_auth_token');}catch(e){return false;}}"
-                    +"var seen=who(),state=AndroidCrewCheckNative.ownSharedPdf(payload.shareId,payload.document,payload.offer,seen,signed());"
+                    +WHO+"var state=AndroidCrewCheckNative.ownSharedPdf(payload.shareId,payload.document,payload.offer,who());"
                     +"if(state==='"+REFUSED+"')return true;payload.ask=state!=='"+KNOWN+"';"
-                    +"if(window.__crewcheckNativePdfWatch)window.__crewcheckNativePdfWatch();window.__crewcheckPendingNativePdf=payload;"
-                    +"var share=payload.shareId,d=payload.document,until=payload.expiresAt;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===share)delete window.__crewcheckPendingNativePdf;}"
+                    +"window.__crewcheckPendingNativePdf=payload;"
+                    +"var share=payload.shareId,until=payload.expiresAt;function drop(){var p=window.__crewcheckPendingNativePdf;if(p&&p.shareId===share)delete window.__crewcheckPendingNativePdf;}"
                     +"setTimeout(function(){var p=window.__crewcheckPendingNativePdf;if(p&&p.expiresAt===until)drop();},"+left+");"
-                    // Signing out or another account drops the file, also when it happened on another screen of the app, which
-                    // this one only learns from storage. Any other change, even back to the same person and token, ends this
-                    // offer: the next one asks the server and the person again.
-                    +"var events=['crewcheck:auth-will-change','crewcheck:auth-changed','crewcheck:auth-expired','storage'];"
-                    +"function stop(){events.forEach(function(name){window.removeEventListener(name,moved);});if(window.__crewcheckNativePdfWatch===stop)delete window.__crewcheckNativePdfWatch;}"
-                    +"function moved(e){var stored=e.type==='storage';if(stored&&e.key!==null&&e.key!=='crewcheck_auth_user'&&e.key!=='crewcheck_auth_token')return;"
-                    +"var other=!!seen&&(who()!==seen||(stored&&e.key==='crewcheck_auth_user'&&id(e.newValue)!==seen));drop();"
-                    +"if(other)stop();try{if(other)AndroidCrewCheckNative.discardSharedPdfs(d);else AndroidCrewCheckNative.renewSharedPdfs(d);}catch(x){}}"
-                    +"events.forEach(function(name){window.addEventListener(name,moved);});window.__crewcheckNativePdfWatch=stop;"
                     +"window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));return true;})();"+CrewCheckGuardedWebView.END;
             web.evaluateJavascript(script,ran->{if(!"true".equals(ran))notDelivered(share,to);});
         }catch(JSONException|RuntimeException failed){notDelivered(share,to);}
     }
     /** From the script that announces it: may this page be told? REFUSED when the phone says that another account is here.
      * What the phone says is never a reason to let someone in: only take, with the server's answer, does. */
-    synchronized String own(String received,String document,String offer,String account,boolean signedIn){
+    synchronized String own(String received,String document,String offer,String account){
         Share share=offered(received,document,offer);
         if(share==null)return REFUSED;
-        String now=account==null?"":account.trim();
-        // Also those behind it: their turn may come on a later page, with someone else.
-        for(Share each:waiting){
-            if(each.fresh&&each.born==current&&signedIn&&each.bound().isEmpty())each.hint=now;
-            each.fresh=false;
-        }
         if(share.bound().isEmpty()){share.ask=true;return ASK;}
-        if(share.bound().equals(now))return share.ask?ASK:KNOWN;
+        if(share.bound().equals(account==null?"":account.trim()))return share.ask?ASK:KNOWN;
         loseAll();return REFUSED;
     }
     /** From the page, on the bridge thread, right before it imports, with the account the server has just confirmed and
@@ -329,7 +340,8 @@ final class SharedPdfDelivery {
     }
     private Share granted(String received,String receipt,String document){
         Share share=held(received);
-        return share!=null&&share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)?share:null;
+        return share!=null&&share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)
+            &&SystemClock.elapsedRealtime()<share.deadline?share:null;
     }
     private Share offered(String received,String document,String offer){
         Share share=held(received);
@@ -350,7 +362,7 @@ final class SharedPdfDelivery {
     /** From the page: the session changed, though not to another account. What was offered or allowed before is over. */
     synchronized boolean renew(String document){
         if(!fromCurrentPage(document))return false;
-        epoch++;
+        epoch++;here="";
         for(Share share:waiting){share.ask=true;share.offer="";}
         // An import under way answers for itself, with its receipt: stored, or given back.
         if(!waiting.isEmpty()&&!waiting.peek().taken)sentTo=NONE;
@@ -376,7 +388,10 @@ final class SharedPdfDelivery {
     /** From the page, on sign-out or another account. The page after it answers for itself, in own. */
     synchronized boolean discard(String document){
         if(!fromCurrentPage(document))return false;
-        main.post(this::abandon);return true;
+        // At once: no receipt or offer of the earlier account may answer after this.
+        epoch++;here="";late.clear();
+        if(!waiting.isEmpty())loseAll();
+        return true;
     }
     private Share held(String received){
         Share share=waiting.peek();

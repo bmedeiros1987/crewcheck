@@ -21,8 +21,8 @@ const line = activity.split('\n').filter((text) => text.includes('"(function(){v
 assert.equal(line.length, 1);
 assert.ok(line[0].includes('String js = CrewCheckGuardedWebView.onlyHere(this) + "') && line[0].endsWith(' + CrewCheckGuardedWebView.END;'), 'an iFlight result carries its own origin check');
 const shared = read('SharedPdfDelivery.java');
-assert.equal(shared.match(/evaluateJavascript\(/g).length, 1);
-assert.match(shared, /String script=CrewCheckGuardedWebView\.onlyHere\(web\.getContext\(\)\)\+[\s\S]*?\+CrewCheckGuardedWebView\.END;\n\s+web\.evaluateJavascript\(script,/, 'a shared PDF carries its own origin check');
+assert.equal(shared.match(/evaluateJavascript\(/g).length, 2);
+assert.equal(shared.match(/String script=CrewCheckGuardedWebView\.onlyHere\(web\.getContext\(\)\)\+(?:(?!String script=)[\s\S])*?\+CrewCheckGuardedWebView\.END;\n(?:\s+\/\/[^\n]*\n)?\s+web\.evaluateJavascript\(script,/g)?.length, 2, 'a shared PDF and its session watcher carry their own origin check');
 const evaluate = guard.split('@Override public void evaluateJavascript(')[1].split('\n    }\n')[0];
 assert.ok(!evaluate.includes('->'), 'no delivery waits for a separate answer');
 assert.equal(guard.match(/super\.addJavascriptInterface\(/g).length, 1, 'only the gate itself reaches the platform');

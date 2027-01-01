@@ -47,7 +47,8 @@ public class SharedPdfDeliveryEmulatorTest {
     public final class Bridge {
         @JavascriptInterface public void took(String id,String offer){taken.add(id);}
         @JavascriptInterface public boolean confirmSharedPdf(String id,String receipt,String page,String account,String commit){return delivery.acknowledge(id,receipt,page,account,commit);}
-        @JavascriptInterface public String ownSharedPdf(String id,String page,String offer,String account,boolean signedIn){return delivery.own(id,page,offer,account,signedIn);}
+        @JavascriptInterface public String ownSharedPdf(String id,String page,String offer,String account){return delivery.own(id,page,offer,account);}
+        @JavascriptInterface public boolean sessionSharedPdfs(String page,String account){return delivery.session(page,account);}
         @JavascriptInterface public String takeSharedPdf(String id,String page,String offer,String account,boolean agreed){return delivery.take(id,page,offer,account,agreed);}
         @JavascriptInterface public boolean holdSharedPdf(String id,String page,String offer){return delivery.hold(id,page,offer);}
         @JavascriptInterface public String describeSharedPdf(String id,String receipt,String page){return delivery.describe(id,receipt,page);}
@@ -226,7 +227,7 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** The share opened the app: somebody else may have signed in while the page loaded, and nothing tells. */
     @Test public void aFileSharedBeforeAnyPageWasReadyAsksThePerson() throws Exception {
-        load(OFFICIAL);stored(ANA,"synthetic");load(OTHER);
+        enter(ANA);load(OTHER);
         main(()->offer("escala.pdf",file(10)));load(OFFICIAL);waitForTaken(1);
         assertEquals("true",ask());assertEquals("false",js("begin('Ana',true)"));assertTrue(delivery.pending());
         load(OFFICIAL);settle();assertEquals("still, on the next page","true",ask());
@@ -244,11 +245,11 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** The account changed while the page was reloading: the file behind is not offered to the new person as theirs. */
     @Test public void whatWaitsBehindDoesNotPassToAnotherAccount() throws Exception {
-        load(OFFICIAL);stored(ANA,"synthetic");main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);said.clear();
+        enter(ANA);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);said.clear();
         stored("'{\"id\":\"other\"}'","synthetic");load(OFFICIAL);settle();
         assertEquals(1,taken.size());assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
         // The first was answered, and only then the account changed: the second was Ana's too.
-        said.clear();stored(ANA,"synthetic");load(OFFICIAL);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(2);
+        said.clear();enter(ANA);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(2);
         String id=taken.get(1).split(":")[0],page=js("at").replace("\"",""),offer=js("offer").replace("\"","");stored("'{\"id\":\"other\"}'","synthetic");
         finished=new CountDownLatch(1);
         main(()->{String receipt=delivery.take(id,page,offer,"Ana",false);web.loadUrl(OFFICIAL);delivery.pageStarted();assertTrue(delivery.acknowledge(id,receipt,page,"Ana","stored"));});
@@ -299,7 +300,7 @@ public class SharedPdfDeliveryEmulatorTest {
             });
             web2[0].addJavascriptInterface(new Object(){
                 @JavascriptInterface public void took(String id,String offer){other.add(id);given[0]=offer;}
-                @JavascriptInterface public String ownSharedPdf(String id,String at,String offer,String account,boolean signedIn){return second[0].own(id,at,offer,account,signedIn);}
+                @JavascriptInterface public String ownSharedPdf(String id,String at,String offer,String account){return second[0].own(id,at,offer,account);}
             },"AndroidCrewCheckNative");
             web2[0].setWebViewClient(new WebViewClient(){
                 @Override public void onPageFinished(WebView v,String at){second[0].pageReady();}
@@ -324,12 +325,58 @@ public class SharedPdfDeliveryEmulatorTest {
     private void stored(String user,String token) throws Exception {
         js("(localStorage.setItem('crewcheck_auth_user',"+user+"),"+(token==null?"localStorage.removeItem('crewcheck_auth_token')":"localStorage.setItem('crewcheck_auth_token','"+token+"')")+")");
     }
+    /** Signed in, on a page that has already told the app so. */
+    private void enter(String user) throws Exception {load(OFFICIAL);stored(user,"synthetic");load(OFFICIAL);js("1");}
+    /** Somebody else signed in between the share and the first script of the page: whoever is there by then is not taken for
+     * the one who shared it. */
+    @Test public void theAccountFoundAtDeliveryIsNeverTheOwner() throws Exception {
+        String other="'{\"id\":\"other\"}'";
+        // The page was not ready at the time of the share.
+        enter(ANA);main(()->{delivery.pageStarted();offer("escala.pdf",file(10));});
+        SystemClock.sleep(1500);stored(other,"synthetic");main(()->delivery.pageReady());waitForTaken(1);
+        assertEquals("true",ask());assertEquals("false",js("begin('other',true)"));assertEquals("0",js("size()"));assertTrue(delivery.pending());
+        load(OFFICIAL);waitForTaken(2);assertEquals("nor on the next page","true",ask());
+        assertEquals("true",js("AndroidCrewCheckNative.declineSharedPdf(taken[0],offer)"));settle();
+        // Known to be Ana's, and the other one is here before the first script runs.
+        said.clear();taken.clear();enter(ANA);
+        main(()->{web.evaluateJavascript("localStorage.setItem('crewcheck_auth_user',"+other+")",null);offer("escala.pdf",file(10));});settle();
+        assertTrue(taken.toString(),taken.isEmpty());assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
+        // The page has not told its session yet.
+        said.clear();enter(ANA);main(()->{delivery.pageStarted();delivery.pageReady();offer("escala.pdf",file(10));});waitForTaken(1);
+        assertEquals("true",ask());stored("'null'",null);
+    }
+    /** Nothing waits for its turn: when the page is told that it was let go, no receipt and no offer answers any more. */
+    @Test public void leavingEndsReceiptsAtOnce() throws Exception {
+        for(boolean begun:new boolean[]{true,false}){
+            said.clear();taken.clear();enter(ANA);main(()->{offer("escala.pdf",file(10));offer("outra.pdf",file(20));});waitForTaken(1);
+            if(begun){assertEquals("true",js("begin('Ana',true)"));assertEquals("10",js("size()"));}
+            String id=taken.get(0),page=js("at").replace("\"",""),offer=js("offer").replace("\"",""),receipt=js("receipt").replace("\"","");
+            main(()->{
+                assertTrue(delivery.discard(page));assertFalse(delivery.pending());
+                assertEquals("","",delivery.read(id,receipt,page,"0")+delivery.describe(id,receipt,page)+delivery.take(id,page,offer,"Ana",true));
+                assertFalse(delivery.acknowledge(id,receipt,page,"Ana","stored"));
+            });settle();
+            assertTrue(said.toString(),said.contains(SharedPdfDelivery.LOST)&&!said.contains("confirmed"));
+            load(OFFICIAL);settle();assertEquals(1,taken.size());
+        }
+        stored("'null'",null);
+    }
+    /** The timer has not run yet, and the time is over. */
+    @Test public void nothingIsReadAfterTheTimeEvenIfTheTimerIsLate() throws Exception {
+        main(()->web.destroy());start(600_000,2500);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);String page=js("at").replace("\"",""),offer=js("offer").replace("\"",""),id=taken.get(0);
+        main(()->{
+            String receipt=delivery.take(id,page,offer,"Ana",true);assertEquals("aaaaaaaaaa",delivery.read(id,receipt,page,"0"));
+            SystemClock.sleep(7700);assertTrue("the timer waits for this",delivery.pending());
+            assertEquals("",delivery.read(id,receipt,page,"0")+delivery.describe(id,receipt,page));
+        });
+    }
     /** Whether the page must ask the person; whose the file is, it is not told. */
     private String ask() throws Exception {return js("__crewcheckPendingNativePdf.ask");}
     /** Shared by a signed-in person: theirs on every later page, by id. A person made again with the same e-mail is another one. */
     @Test public void aFileStaysWithTheAccountThatGotIt() throws Exception {
         for(String next:new String[]{"'{\"id\":\"other\"}'","'{\"id\":\"new\",\"email\":\"ana@example.com\"}'","'null'"}){
-            said.clear();taken.clear();load(OFFICIAL);stored(ANA,"synthetic");
+            said.clear();taken.clear();enter(ANA);
             main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("false",ask());
             stored(ANA,null);load(OFFICIAL);waitForTaken(2);assertEquals("an expired session keeps it","false",ask());
             stored(next,"synthetic");load(OFFICIAL);settle();
@@ -341,7 +388,7 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** The stored person and the token are two values: the server's answer is the one that counts when taking it. */
     @Test public void onlyTheAccountConfirmedForItMayTakeAFile() throws Exception {
-        load(OFFICIAL);stored(ANA,"synthetic");main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        enter(ANA);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
         assertEquals("false",js("begin(' ')"));assertTrue(delivery.pending());
         assertEquals("false",js("begin('other')"));settle();
         assertFalse(delivery.pending());assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());
@@ -359,7 +406,7 @@ public class SharedPdfDeliveryEmulatorTest {
     /** Android closed the app and another person opened it: the file is still of the first, with the time it had. */
     @Test public void aReopenedFileKeepsItsOwnerAndItsTime() throws Exception {
         for(boolean owned:new boolean[]{true,false}){
-            said.clear();taken.clear();load(OFFICIAL);stored(ANA,owned?"synthetic":null);
+            said.clear();taken.clear();if(owned)enter(ANA);else{load(OFFICIAL);stored(ANA,null);load(OFFICIAL);}
             main(()->offer("escala.pdf",file(10)));waitForTaken(1);
             Bundle saved=new Bundle(),later=new Bundle();main(()->{delivery.save(saved);delivery.pause();});
             SystemClock.sleep(1500);stored("'{\"id\":\"other\"}'","synthetic");
@@ -504,7 +551,7 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** Before the account is confirmed the page can find nothing about the file, in what it was sent or by asking. */
     @Test public void thePageLearnsNothingAboutTheFileBeforeItIsAllowed() throws Exception {
-        load(OFFICIAL);stored("'{\"id\":\"other\"}'","synthetic");main(()->offer("segredo-escala.pdf",file(1000)));waitForTaken(1);
+        enter("'{\"id\":\"other\"}'");main(()->offer("segredo-escala.pdf",file(1000)));waitForTaken(1);
         assertEquals("\"ask,document,expiresAt,offer,ok,shareId\"",js("Object.keys(__crewcheckPendingNativePdf).sort().join()"));
         assertEquals("false",js("(seen.join()+JSON.stringify(Object.keys(window).filter(function(k){return k.indexOf('__crewcheck')===0;}).map(function(k){return String(window[k]);}))).indexOf('segredo')>=0||seen.join().indexOf('aaaa')>=0"));
         for(String receipt:new String[]{"''","null","offer","'other'"})for(String page:new String[]{"at","'99'"}){
@@ -518,7 +565,7 @@ public class SharedPdfDeliveryEmulatorTest {
     }
     /** Any change of session ends the offer, although the person and the token are the same again in the end. */
     @Test public void aChangeOfSessionEndsTheOfferEvenWithTheSamePerson() throws Exception {
-        load(OFFICIAL);stored(ANA,"synthetic");main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("false",ask());
+        enter(ANA);main(()->offer("escala.pdf",file(10)));waitForTaken(1);assertEquals("false",ask());
         for(String event:new String[]{"new Event('crewcheck:auth-will-change')","new CustomEvent('crewcheck:auth-changed')","new CustomEvent('crewcheck:auth-expired')",
             "new StorageEvent('storage',{key:'crewcheck_auth_token'})","new StorageEvent('storage',{key:'crewcheck_auth_user',newValue:"+ANA+"})","new StorageEvent('storage')"}){
             assertEquals("gone at once: "+event,"\"undefined\"",js("(window.old=offer,dispatchEvent("+event+"),typeof __crewcheckPendingNativePdf)"));settle();

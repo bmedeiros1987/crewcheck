@@ -1094,8 +1094,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String ownSharedPdf(final String shareId, final String document, final String offer, final String account, final boolean signedIn) {
-            return sharedPdf.own(shareId, document, offer, account, signedIn);
+        public String ownSharedPdf(final String shareId, final String document, final String offer, final String account) {
+            return sharedPdf.own(shareId, document, offer, account);
+        }
+
+        @JavascriptInterface
+        public boolean sessionSharedPdfs(final String document, final String account) {
+            return sharedPdf.session(document, account);
         }
 
         @JavascriptInterface

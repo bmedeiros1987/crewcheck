@@ -1139,7 +1139,7 @@ function saveRoster(roster: CrewRoster, source: string): ComplianceResult {
 }
 /** A shared file is settled as soon as its roster is stored, and for whom, however the import ends after that. */
 type StoredImport = (owner: string, commit: string) => void;
-const sharedImports = new WeakMap<File, StoredImport>();
+const sharedImports = new WeakMap<File, { admit(): Promise<boolean>; stored: StoredImport }>();
 const importWatch = new WeakMap<CrewRoster, StoredImport | undefined>();
 const storedImports = new WeakSet<CrewRoster>();
 /** A mark of what is stored, or empty when it is not this roster. */
@@ -6490,12 +6490,16 @@ export default function Home() {
         return;
       }
       if (!plannedImport.canCommit()) return;
+      // A review may stay open for long: for a shared file the server names the account again before anything is stored.
+      const shared = sharedImports.get(file);
+      if (shared && !(await shared.admit())) return;
+      if (!canCommit() || !plannedImport.canCommit()) return;
       const plannedSnapshot = preservePlannedRosterBeforeImport(bundle, roster, plannedImport.session);
       const importComparison = plannedSnapshot && sameRosterPeriod(plannedSnapshot.roster, roster)
         ? compareRosters(plannedSnapshot.roster, roster)
         : null;
       const opensComparison = Boolean(importComparison && !importComparison.summary.unchanged);
-      importWatch.set(roster, sharedImports.get(file));
+      importWatch.set(roster, shared?.stored);
       const newCompliance = saveRoster(roster, file.name);
       storage.set('crewcheck_last_import_guardian_summary', decision.summaryText);
       storage.set('crewcheck_last_import_guardian_period', decision.periodLabel);
