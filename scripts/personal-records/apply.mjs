@@ -4,7 +4,7 @@ import fs from 'node:fs';
 const path = 'client/src/pages/Home.tsx';
 let source = fs.readFileSync(path, 'utf8');
 const keys = ["'crewcheck_last_geo'", "'crewcheck_manual_route_origin'", "'crewcheck_manual_route_account'", "'crewcheck_last_geo_meta'", "'crewcheck:places-mode'", "'crewcheck:places-location'", "'crewcheck:places-origin-meta'",
-  'CURRENT_GEO_META_KEY', 'LAST_ADDRESS_STORAGE_KEY', 'CAR_PARKING_STORAGE_KEY', 'DEPARTURE_AREA_KEY', 'positioningEventKey(', 'positioningSearchKey('];
+  'CURRENT_GEO_META_KEY', 'LAST_ADDRESS_STORAGE_KEY', 'CAR_PARKING_STORAGE_KEY', 'DEPARTURE_AREA_KEY', 'positioningEventKey(', 'positioningSearchKey(', 'departureTravelCacheKey('];
 for (const key of keys) for (const method of ['get', 'set']) source = source.replaceAll(new RegExp(`\\bstorage\\.${method}\\((?=${key.replace(/[()]/g, '\\$&')})`, 'g'), `personalRecords.${method}(`);
 const edit = (before, after) => {
   if (source.includes(after)) return;

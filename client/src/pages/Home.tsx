@@ -3282,7 +3282,7 @@ function CarView({ event }: { event: ZeroLeg }) {
       const next = { ...saved, localOnly: Boolean((synced as any)?.localOnly) };
       saveCarParkingPosition(next);
       setParking(next);
-      toast.success(next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
+      toast.success(next.localOnly && !personalRecords.onDevice() ? 'Carro marcado. Guardado só enquanto o app estiver aberto, até confirmarmos sua conta.' : next.localOnly ? 'Carro marcado neste dispositivo. A nuvem sincronizará quando voltar.' : 'Carro marcado e sincronizado.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Não consegui marcar a posição.');
     } finally {
@@ -5613,7 +5613,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     setManualDraft({ name: '', address: '', openingHours: '' });
     setManualOpen(false);
     setSelected(item);
-    toast.success(`${categoryMeta.label} adicionado por você.`);
+    toast.success(`${categoryMeta.label} adicionado por você.${personalRecords.onDevice() ? '' : ' Guardado só enquanto o app estiver aberto, até confirmarmos sua conta.'}`);
   }
 
   async function removeManualPlace(place: NearbyPlace) {
@@ -5687,7 +5687,7 @@ function GymsView({ events }: { events: ZeroLeg[] }) {
     if (!account.isCurrent()) return;
     setCrowding(payload.gyms || []);
     if (payload.localOnly) {
-      toast.success('Check-in salvo neste dispositivo; a presença ainda não foi compartilhada.');
+      toast.success(personalRecords.onDevice() ? 'Check-in salvo neste dispositivo; a presença ainda não foi compartilhada.' : 'Check-in feito. Guardado só enquanto o app estiver aberto, até confirmarmos sua conta.');
     } else {
       toast.success(sharePresence ? 'Check-in compartilhado por até 90 minutos.' : 'Check-in privado registrado por até 90 minutos.');
     }

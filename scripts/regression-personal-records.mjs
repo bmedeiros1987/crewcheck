@@ -71,17 +71,19 @@ later(300_001); assert.equal(app.confirmedAccountId(), null); assert.equal(app.p
 before = rest(); save('offline'); assert.equal(rest(), before); await tick(); later(0); online = true; await app.getMe(); assert.equal(shown(), 'offline'); assert.equal(device(ADDRESS).text, 'offline');
 lease = 1000; app = await restart(); await app.getMe(); assert.match(app.personalRecords.get(CAR), /kept/); online = false; later(1500); assert.equal(app.personalRecords.get(CAR, 'none'), 'none', 'the deadline of the server'); await tick(); lease = 3_600_000; later(0);
 // Close to its end the proof is asked for again, at most once a minute, by whoever reads.
-online = true; app = await restart(); await app.getMe(); asked = 0; app.personalRecords.get(CAR); assert.equal(asked, 0); later(241_000); app.personalRecords.get(CAR); app.personalRecords.get(CAR); assert.equal(asked, 1); await tick(); later(480_000); assert.match(app.personalRecords.get(CAR), /kept/, 'renewed'); await tick(); later(0); await app.getMe();
+online = true; app = await restart(); await app.getMe(); asked = 0; app.personalRecords.get(CAR); assert.equal(asked, 0);
+let told = 0; window.addEventListener('crewcheck:account-confirmed', () => told++);
+later(241_000); assert.match(app.personalRecords.get(CAR), /kept/, 'the reading that renews it still answers'); app.personalRecords.get(CAR); await tick(); assert.deepEqual([asked, told], [1, 0]); later(480_000); assert.match(app.personalRecords.get(CAR), /kept/, 'renewed'); await new Promise(resolve => setTimeout(resolve, 0)); app.personalRecords.get(CAR); await tick(); later(0); await app.getMe();
 
 // A reading halfway through another sign-in asks nothing: the answer would finish that sign-in here.
 asked = 0; pair('token-other', 'A:1'); app.personalRecords.get(CAR); later(120_000); app.personalRecords.get(CAR); assert.equal(asked, 0); later(0); pair('token-A', 'A:1');
 // Opened long before the first reading: the proof the app had is over, and the reading asks for another.
-app = await restart(); app.personalRecords.get(CAR); assert.equal(asked, 0, 'the first question is of the app'); later(120_000); app.personalRecords.get(CAR); assert.equal(asked, 1); await tick(); assert.match(app.personalRecords.get(CAR), /kept/); later(0);
+app = await restart(); app.personalRecords.get(CAR); assert.equal(asked, 0, 'the first question is of the app'); later(120_000); app.personalRecords.get(CAR); await tick(); assert.equal(asked, 1); assert.match(app.personalRecords.get(CAR), /kept/); later(0);
 
 // Any end of the session drops what was typed, even when an identical token comes back (two sign-ins in the same second).
 const drops = async (message, change) => {
   online = false; app = await restart(); pair('token-A', 'A:1'); before = rest(); save('typed before'); typedPlaces([place('typed before')]); const name = app.recordOwner();
-  await change(); pair('token-A', 'A:1'); assert.equal(shown(), null, message); assert.notEqual(app.recordOwner(), name, message); assert.equal(app.ownsRecord(name), false, message);
+  assert.equal(app.ownsRecord(name), true); await change(); pair('token-A', 'A:1'); assert.equal(shown(), null, message); assert.notEqual(app.recordOwner(), name, message); assert.equal(app.ownsRecord(name), false, message);
   online = true; await app.getMe(); assert.equal(shown(), 'offline', message); assert.equal(rest(), before, message);
 };
 await drops('auth-will-change', () => event('auth-will-change')); await drops('expired', () => event('auth-expired'));
@@ -101,6 +103,22 @@ app.personalRecords.remove(CAR); assert.equal(device(CAR).spot, 'kept', 'the car
 app.personalRecords.set(CAR, JSON.stringify({ accountId: 'B', spot: 'of B' })); app.personalRecords.remove(CAR); assert.equal(localStorage.getItem(CAR), null);
 // Deleted without a proof: it leaves when the account is confirmed.
 app.personalRecords.set(CAR, JSON.stringify({ accountId: 'B', spot: 'of B' })); online = false; app = await restart(); app.personalRecords.remove(CAR); assert.equal(device(CAR).spot, 'of B'); online = true; await app.getMe(); assert.equal(app.personalRecords.get(CAR, 'none'), 'none'); assert.equal(localStorage.getItem(CAR), null);
+
+// Keys that go together are of one person. B clears an address typed without a proof: the one of A is neither taken over nor erased.
+const ROUTE = 'crewcheck_manual_route_origin', WHO = 'crewcheck_manual_route_account', route = (text, page = app) => { page.personalRecords.set(ROUTE, text); if (text) page.personalRecords.set(WHO, page.recordOwner()); };
+const routeOnDevice = () => [localStorage.getItem(ROUTE), localStorage.getItem(WHO)], ofA = () => { localStorage.setItem(ROUTE, 'street of A'); localStorage.setItem(WHO, 'A:1'); };
+ofA(); online = false; app = await restart(); route('typed'); const early = app.recordOwner(); route(''); online = true; await app.getMe(); app.personalRecords.get(ROUTE); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1']); assert.equal(app.ownsRecord(early), true, 'a request made before the proof of this same session'); assert.equal(app.ownsRecord('unproven:999'), false);
+route(''); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1'], 'nor with a proof');
+// A device that refuses the owner's name never leaves the text of B under the name of A.
+const write = localStorage.setItem; localStorage.setItem = function (key, value) { if (key === WHO && value === 'B') throw new Error('QuotaExceededError'); return write.call(this, key, value); };
+route('street of B'); assert.notEqual(localStorage.getItem(WHO), 'A:1'); ofA(); online = false; app = await restart(); route('waiting of B'); online = true; await app.getMe(); assert.equal(app.personalRecords.get(ROUTE), 'waiting of B'); assert.deepEqual(routeOnDevice(), ['street of A', 'A:1'], 'both or neither');
+localStorage.setItem = write; assert.equal(app.personalRecords.get(ROUTE), 'waiting of B'); assert.deepEqual(routeOnDevice(), ['waiting of B', 'B']);
+// Cleared without a proof, it does not come back with the proof.
+online = false; app = await restart(); route(''); online = true; await app.getMe(); assert.equal(app.personalRecords.get(ROUTE, 'none'), 'none'); assert.equal(localStorage.getItem(ROUTE), null);
+// Two pages of B: the record that waited does not replace the newer one, and a future date proves nothing.
+const mark = (page, spot, savedAt) => page.personalRecords.set(CAR, JSON.stringify({ accountId: page.recordOwner(), spot, savedAt }));
+for (const [there, kept] of [['2021-01-01T00:00:00Z', 'there'], ['2019-01-01T00:00:00Z', 'waiting'], ['2999-01-01T00:00:00Z', 'waiting']]) { online = false; app = await restart(); mark(app, 'waiting', '2020-01-01T00:00:00Z'); localStorage.setItem(CAR, JSON.stringify({ accountId: 'B', spot: 'there', savedAt: there })); online = true; await app.getMe(); app.recordOwner(); assert.equal(device(CAR).spot, kept); }
+assert.equal(app.personalRecords.onDevice(), true); app.personalRecords.set('crewcheck_departure_travel_v2:["B","street","BSB"]', '30'); assert.equal(localStorage.getItem('crewcheck_departure_travel_v2:["B","street","BSB"]'), '30');
 
 // A device without room: what was typed stays readable and reaches the device later.
 online = false; app = await restart(); save('no room'); typedPlaces([place('no room')]); full = true; online = true; await app.getMe();

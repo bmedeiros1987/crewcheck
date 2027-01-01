@@ -415,7 +415,7 @@ export async function gymCheckIn(payload: { gymName: string; chainName?: string;
   try {
     return await authFetch<any>('/api/platform/gyms/checkins', { method: 'POST', body: JSON.stringify(payload) });
   } catch {
-    return { ok: true, localOnly: true, gyms: [{ gymName: payload.gymName, chainName: payload.chainName || '', peopleSharing: 0, crowdLabel: 'Check-in salvo somente neste dispositivo', lastReport: checkedInAt }] };
+    return { ok: true, localOnly: true, gyms: [{ gymName: payload.gymName, chainName: payload.chainName || '', peopleSharing: 0, crowdLabel: personalRecords.onDevice() ? 'Check-in salvo somente neste dispositivo' : 'Check-in guardado só enquanto o app estiver aberto', lastReport: checkedInAt }] };
   }
 }
 

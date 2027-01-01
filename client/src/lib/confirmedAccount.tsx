@@ -31,7 +31,7 @@ const searched = (prefix: string): Rename => (key, value, owner) => {
   const record = JSON.parse(value), contextId = JSON.stringify([owner, ...JSON.parse(key.slice(prefix.length)).slice(1)]);
   return record.status === 'checking' ? null : [prefix + contextId, JSON.stringify({ ...record, contextId })]; // a search in progress must not block the next one
 };
-const PLACES = 'crewcheck:manual-places:v2:', FLIGHT = 'crewcheck_positioning_flight:', SEARCH = 'crewcheck_positioning_search:';
+const TRAVEL = 'crewcheck_departure_travel_v2:', PLACES = 'crewcheck:manual-places:v2:', FLIGHT = 'crewcheck_positioning_flight:', SEARCH = 'crewcheck_positioning_search:';
 const RECORDS: Record<string, Rename> = {
   crewcheck_last_address: ownerField('accountId'),
   crewcheck_my_car_parking_position_v1: ownerField('accountId'),
@@ -47,6 +47,7 @@ const RECORDS: Record<string, Rename> = {
 };
 const SCOPED: Array<[prefix: string, rename: Rename]> = [
   [PLACES, (_key, value, owner) => [PLACES + encodeURIComponent(owner.toLowerCase()), value]], [FLIGHT, searched(FLIGHT)], [SEARCH, searched(SEARCH)],
+  [TRAVEL, (key, value, owner) => [TRAVEL + JSON.stringify([owner, ...JSON.parse(key.slice(TRAVEL.length)).slice(1)]), value]],
 ];
 const renameFor = (key: string) => Object.hasOwn(RECORDS, key) ? RECORDS[key] : SCOPED.find(([prefix]) => key.startsWith(prefix))?.[1];
 
@@ -57,54 +58,87 @@ const listOf: Record<string, { items: (value: any) => any[]; id: string; most: n
 };
 const listFor = (key: string) => listOf[key.startsWith(PLACES) ? PLACES : key];
 const read = (value: string | null): any => { try { return JSON.parse(value || 'null'); } catch { return null; } };
-const isOf = (saved: string | null, owner: string) => String(read(saved)?.accountId ?? '').trim().toLowerCase() === owner.toLowerCase();
 
-/** `waiting`: not on the device yet. A null value is a record the person deleted. */
-type Held = { value: string | null; waiting: boolean };
-type Page = { isCurrent: () => boolean; owner: string; proven: boolean; held: Map<string, Held>; asks: boolean; askedAt: number };
+/** Records written in more than one key, the first of which names the owner: they are of one person or of nobody, never mixed. */
+const GROUPS = [['crewcheck_manual_route_account', 'crewcheck_manual_route_origin'], ['crewcheck_last_geo_meta', 'crewcheck_last_geo'], ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode']];
+const groupOf = (key: string) => GROUPS.find(group => group.includes(key)) ?? [key];
+/** Who the record on the device names. '' for nobody. A key that carries the owner in its own name is only reached by that owner. */
+function deviceOwner(key: string, me: string): string {
+  if (!Object.hasOwn(RECORDS, key)) return me.toLowerCase();
+  const first = groupOf(key)[0], raw = localStorage.getItem(first), saved = read(raw);
+  return String(first === 'crewcheck_manual_route_account' ? raw ?? '' : saved?.accountId ?? saved?.account ?? '').trim().toLowerCase();
+}
+/** When a record was made, by its own date; 0 if it does not say, or if it says the future (a wrong clock). */
+function madeAt(value: string | null): number {
+  const record = read(value), date = record?.savedAt ?? record?.capturedAt ?? record?.checkedAt ?? record?.updatedAt ?? record?.selectedAt ?? record?.at;
+  const at = typeof date === 'number' ? date : Date.parse(date);
+  return at > 0 && at <= Date.now() ? at : 0;
+}
+
+/** `waiting`: not on the device yet. A null value is a record the person cleared, at that time. */
+type Held = { value: string | null; waiting: boolean; at: number };
+type Page = { isCurrent: () => boolean; owner: string; before: string; proven: boolean; missed: boolean; held: Map<string, Held>; asks: boolean; askedAt: number };
 let page: Page | null = null, pages = 0;
 if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { page = null; });
 
 function currentPage(): Page {
-  if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + ++pages : 'demo', proven: false, held: new Map(), asks: page === null, askedAt: performance.now() };
+  if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + ++pages : 'demo', before: '', proven: false, missed: false, held: new Map(), asks: page === null, askedAt: performance.now() };
   const mine = page;
   if (!mine.proven && confirmedAccountId()) {
     // First proof of this very session: what it holds takes the name of the account.
     const owner = String(getStoredUser()!.id).trim(), held = [...mine.held];
-    mine.owner = owner; mine.proven = true; mine.held.clear();
+    mine.before = mine.owner; mine.owner = owner; mine.proven = true; mine.held.clear();
     for (const [key, entry] of held) try {
       const named = entry.value === null ? [key, null] as const : renameFor(key)!(key, entry.value, owner);
       if (named) mine.held.set(named[0], { ...entry, value: named[1] });
     } catch {}
   }
-  if (mine.proven && confirmedAccountId()) for (const key of [...mine.held.keys()]) settle(mine, key);
+  if (mine.proven && confirmedAccountId()) for (const key of [...mine.held.keys()]) if (mine.held.get(key)?.waiting) settle(mine, groupOf(key));
   return mine;
 }
-/** Takes one waiting record to the device. A full device keeps it waiting, still readable, for the next time. */
-function settle(mine: Page, key: string): void {
-  const entry = mine.held.get(key);
-  if (!entry?.waiting) return;
+/** Takes waiting records to the device, a group as a whole. A full device keeps them waiting, still readable, for the next time. */
+function settle(mine: Page, group: string[]): void {
+  const waiting = group.flatMap(key => { const entry = mine.held.get(key); return entry?.waiting ? [[key, entry] as const] : []; });
+  const done = () => { for (const [key, entry] of waiting) if (entry.value === null || listFor(key)) mine.held.delete(key); else entry.waiting = false; };
+  const before = group.map(key => [key, localStorage.getItem(key)] as const);
   try {
-    const saved = localStorage.getItem(key), list = listFor(key);
-    if (entry.value === null) { if (isOf(saved, mine.owner)) localStorage.removeItem(key); mine.held.delete(key); return; }
-    if (list) {
-      const own = list.items(read(entry.value)), ids = new Set(own.map(item => item?.[list.id]));
-      const before = key.startsWith(PLACES) || isOf(saved, mine.owner) ? list.items(read(saved)) : [];
-      entry.value = JSON.stringify(list.wrap([...own, ...before.filter(item => !ids.has(item?.[list.id]))].slice(0, list.most), mine.owner));
+    const own = deviceOwner(group[0], mine.owner) === mine.owner.toLowerCase(), saved = localStorage.getItem(group[0]);
+    // Another page of the same account may have saved a newer one meanwhile.
+    const made = Math.max(...waiting.map(([, entry]) => entry.value === null ? entry.at : madeAt(entry.value)));
+    if (own && !listFor(group[0]) && made > 0 && madeAt(saved) > made) { for (const [key] of waiting) mine.held.delete(key); return; }
+    // Only cleared, apart from the owner's name: it clears what is of this account and nothing else.
+    if (waiting.every(([key, entry]) => entry.value === null || (group.length > 1 && key === group[0]))) { if (own) for (const [key, entry] of waiting) if (entry.value === null) localStorage.removeItem(key); return done(); }
+    if (!own) for (const key of group) if (!listFor(key)) localStorage.removeItem(key); // the place of one record, now of this account
+    for (const [key, entry] of waiting) {
+      if (entry.value === null) { localStorage.removeItem(key); continue; }
+      const list = listFor(key);
+      if (list) {
+        const items = list.items(read(entry.value)), ids = new Set(items.map(item => item?.[list.id]));
+        entry.value = JSON.stringify(list.wrap([...items, ...(own ? list.items(read(saved)) : []).filter(item => !ids.has(item?.[list.id]))].slice(0, list.most), mine.owner));
+      }
+      localStorage.setItem(key, entry.value);
     }
-    localStorage.setItem(key, entry.value);
-    if (list) mine.held.delete(key); else entry.waiting = false;
-  } catch {}
+    done();
+  } catch {
+    for (const [key, value] of before) try { if (value === null) localStorage.removeItem(key); } catch {}
+    for (const [key, value] of before) try { if (value !== null) localStorage.setItem(key, value); } catch {}
+  }
 }
 
 const RENEW_MS = 240_000, ASK_MS = 60_000;
-/** A proof lasts at most five minutes: it is asked for again a little before, by whoever still uses these records.
+/** A proof lasts at most five minutes: it is asked for again a little before, by whoever still uses these records, and after the reading
+ * in progress, because the question itself ends the proof. Whoever read in between is told when the answer comes.
  * Not in a session that replaced another without notice: a reading halfway through a sign-in would finish it here. */
 function renewProof(mine: Page): void {
   const proof = captureConfirmedGetMe();
+  if (!proof) mine.missed = true;
   if (!getToken() || !(mine.proven || mine.asks) || !canBeConfirmed() || (proof && Date.now() - proof.verifiedAt < RENEW_MS) || performance.now() - mine.askedAt < ASK_MS) return;
   mine.askedAt = performance.now();
-  void getMe().then(() => { if (!proof && confirmedAccountId()) { currentPage(); window.dispatchEvent(new Event('crewcheck:account-confirmed')); } }).catch(() => {});
+  setTimeout(() => {
+    if (!mine.isCurrent()) return;
+    mine.missed = !captureConfirmedGetMe();
+    void getMe().then(() => { if (mine.isCurrent() && confirmedAccountId()) { currentPage(); if (mine.missed) window.dispatchEvent(new Event('crewcheck:account-confirmed')); } }).catch(() => {});
+  }, 0);
 }
 
 /** The only way to the records above. Without a valid proof it answers only what this page saved in this session. */
@@ -114,18 +148,28 @@ export const personalRecords = {
     renewProof(mine);
     try { return (confirmedAccountId() && !held?.waiting ? localStorage.getItem(key) : held?.value) ?? fallback; } catch { return fallback; }
   },
+  /** An empty value clears the record, and only if it is of this account. */
   set(key: string, value: string): boolean {
     if (!renameFor(key)) return false;
     const mine = currentPage();
     renewProof(mine);
-    if (!confirmedAccountId()) { if (value) mine.held.set(key, { value, waiting: true }); else mine.held.delete(key); return true; }
-    try { localStorage.setItem(key, value); } catch { return false; }
+    if (!value || !confirmedAccountId()) {
+      mine.held.set(key, { value: value || null, waiting: true, at: Date.now() });
+      if (confirmedAccountId()) settle(mine, groupOf(key));
+      return true;
+    }
+    try {
+      const owner = deviceOwner(key, mine.owner);
+      if (owner && owner !== mine.owner.toLowerCase()) for (const old of groupOf(key)) localStorage.removeItem(old); // never half of each person
+      localStorage.setItem(key, value);
+    } catch { return false; }
     // The page keeps what it wrote itself, so that the screen in use does not lose it when the proof ends without a network.
-    if (value && !listFor(key)) mine.held.set(key, { value, waiting: false }); else mine.held.delete(key);
+    if (listFor(key)) mine.held.delete(key); else mine.held.set(key, { value, waiting: false, at: Date.now() });
     return true;
   },
-  /** Deletes a record that names its owner, and only if it is of this account. */
-  remove(key: string): void { const mine = currentPage(); mine.held.set(key, { value: null, waiting: true }); if (confirmedAccountId()) settle(mine, key); },
+  remove(key: string): void { personalRecords.set(key, ''); },
+  /** False while what is saved lives only in this page: the person must be told. */
+  onDevice: () => confirmedAccountId() !== null,
 };
 
 /** Name written in those records: the account's id once this session was proven, 'demo' without a token, or a name that
@@ -134,7 +178,7 @@ export const recordOwner = (): string => currentPage().owner;
 /** Whether a record that personalRecords answered is of whoever is using the app now. */
 export function ownsRecord(owner: unknown): boolean {
   const name = String(owner ?? '').trim().toLowerCase();
-  return Boolean(name) && name === recordOwner().toLowerCase();
+  return Boolean(name) && (name === recordOwner().toLowerCase() || name === page?.before); // the page's own name, from before the proof of this same session
 }
 /** getMe never proves a visitor for local data, so nothing waits for it. */
 export const canBeConfirmed = () => !['visitor', 'guest'].includes(getStoredUser()?.role || '');

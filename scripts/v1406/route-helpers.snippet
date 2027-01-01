@@ -33,7 +33,7 @@ function routeDurationMinutes(route: RoutePreviewInfo | null): number {
 function departureTravelCacheKey(event: ZeroLeg): string {
   const origin = eventRouteOrigin(event).trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 48);
   const airport = String(event.origin || event.destination || 'airport').trim().toUpperCase();
-  return `crewcheck_departure_travel_v1406:${origin}:${airport}`;
+  return 'crewcheck_departure_travel_v2:' + JSON.stringify([recordOwner(), origin, airport]);
 }
 
 function readDepartureTravelMinutes(event: ZeroLeg): number {
@@ -44,7 +44,6 @@ function readDepartureTravelMinutes(event: ZeroLeg): number {
 function saveDepartureTravelMinutes(event: ZeroLeg, minutes: number): void {
   if (!Number.isFinite(minutes) || minutes < 5 || minutes > 300) return;
   storage.set(departureTravelCacheKey(event), String(Math.round(minutes)));
-  storage.set(`${departureTravelCacheKey(event)}:updatedAt`, new Date().toISOString());
 }
 
 function defaultDepartureTravelMinutes(): number {

@@ -41,6 +41,7 @@ const SCOPED_KEYS: readonly ScopedKey[] = [
   ['crewcheck:alert-phone-notice:v1:', 'digest', 'end'],
   ['crewcheck:ground-alert-dispositions:v2:', 'digest', 'end'],
   ['crewcheck_positioning_flight:', 'json', ','],
+  ['crewcheck_departure_travel_v2:', 'json', ','],
   ['crewcheck_positioning_search:', 'json', ','],
   ['crewcheck_local_history_v11_', 'slug', 'end'],
   ['crewcheck_offline_queue_v11_', 'slug', 'end'],
