@@ -21,6 +21,7 @@ const runtimePath = 'client/src/lib/crewcheckPremiumRuntime.ts';
 // executes the complete runtime and actual auth-generation implementation.
 const runtime = `const pendingBrowserNotificationTimers = new Map();
 const captureAuthSession = () => ({ token: 'synthetic-runtime-token', owner: 'synthetic-runtime-owner', isCurrent: () => true });\n`
+  + sourceFunction('client/src/lib/browserNotice.ts', 'showBrowserNotice').replace('export ', '') + '\n'
   + ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
 const feedback = sourceFunction('client/src/components/v14313/LifeConciergePanel.tsx', 'scheduleReminders');
 let cases = 0;

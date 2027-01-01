@@ -3356,7 +3356,7 @@ function ToggleSetting({ icon: Icon, label, storageKey, defaultOn = true, detail
 function NotificationPermissionSetting() {
   const [enabled, setEnabled] = useState(() => storage.get('crewcheck_device_notifications', '0') === '1');
   const [permission, setPermission] = useState(() => crewCheckNotificationPermission());
-  const refresh = () => setPermission(crewCheckNotificationPermission());
+  const refresh = () => { setPermission(crewCheckNotificationPermission()); setEnabled(storage.get('crewcheck_device_notifications', '0') === '1'); };
 
   useEffect(() => {
     const onPermission = () => refresh();

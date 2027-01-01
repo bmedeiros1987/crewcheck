@@ -1,5 +1,6 @@
 // CrewCheck v14.3.43 — runtime premium para permissões explícitas, notificações locais e radar privado.
 import { captureAuthSession } from './authClient';
+import { showBrowserNotice } from './browserNotice';
 
 // Browser timers belong to the session that admitted them. A ticket also fences
 // a callback retained after clearTimeout, including timer-ID reuse.
@@ -96,10 +97,7 @@ function notify(title: string, body: string): boolean {
   const native = bridge();
   try {
     if (native?.notify) return Boolean(native.notify(title, body));
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body });
-      return true;
-    }
+    return showBrowserNotice(title, body);
   } catch {}
   return false;
 }
@@ -125,7 +123,7 @@ function scheduleNotification(title: string, body: string, epochMillis: number):
       try {
         if (!session.isCurrent() || typeof Notification !== 'function' || Notification.permission !== 'granted') return;
         // A browser admission must never be rerouted into a later native bridge.
-        new Notification(title, { body });
+        showBrowserNotice(title, body);
       } catch {}
     }, delay);
     pendingBrowserNotificationTimers.set(ticket, timer);

@@ -1,4 +1,5 @@
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
+import { showBrowserNotice } from '../../lib/browserNotice';
 import { playCrewCheckNoticeSound, stopCrewCheckNotificationSound } from './pulseSound';
 import { createPulseSession, type PulseSessionState } from './pulseSession';
 import { alertAccount, alertDigest, alertIsReviewed, saveAlertReview, ALERT_REVIEW_EVENT, type AlertIdentity } from '../../lib/alertReviewStore';
@@ -197,8 +198,7 @@ function deliverSystemNotification(message: CrewCheckPulseMessage): boolean {
   } catch {}
 
   try {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      new Notification(title, { body, tag: key });
+    if (showBrowserNotice(title, body, key)) {
       notificationMemory.set(key, now);
       return true;
     }
