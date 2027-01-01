@@ -55,11 +55,13 @@ function positioningSearchKey(event: ZeroLeg, contextId = positioningContext(eve
   if (from < 0 || until < 0 || !source.slice(from, until).includes('discoverSameDayPositioningFlight(event, plan.originAirport.code')) throw Error('Positioning search effect missing');
   source = source.slice(0, from) + `  const positioningSearchRef = useRef<{ context: string; release: () => void } | null>(null);
   useEffect(() => () => { positioningSearchRef.current?.release(); positioningSearchRef.current = null; }, []);
-  const positioningRouteKnown = departurePositioningPlan(event, route).requiresFlight;
+  const positioningRouteKnown = departurePositioningPlan(event, route).requiresFlight, positioningOrigin = eventRouteOrigin(event);
   useEffect(() => {
     if (event.placeholder) return;
     const plan = departurePositioningPlan(event, route);
     if (!plan.requiresFlight || plan.sameDayConfirmed || !plan.originAirport || plan.originAirport.code === String(event.origin || '').toUpperCase()) return;
+    // The origin of the route on screen may be unknown now (the proof of the account ended) or already another: that is nothing to search for.
+    if ((route?.clientOrigin ?? positioningOrigin) !== positioningOrigin) return;
     const context = positioningContext(event);
     if (positioningSearchRef.current?.context === context) return;
     positioningSearchRef.current?.release();
@@ -75,7 +77,7 @@ function positioningSearchKey(event: ZeroLeg, contextId = positioningContext(eve
         setPositioningBusy(false);
         setPositioningRevision((value) => value + 1);
       });
-  }, [event.id, event.origin, event.presentation, event.departure, route?.distanceMeters, route?.durationSeconds, positioningRouteKnown]);
+  }, [event.id, event.origin, event.presentation, event.departure, route?.distanceMeters, route?.durationSeconds, positioningRouteKnown, positioningOrigin]);
 ` + source.slice(until + last.length);
   // A search left halfway gives its place back at once; otherwise the next one finds it still "checking" and does not start.
   edit('async function discoverSameDayPositioningFlight(', `function releasePositioningSearch(event: ZeroLeg, contextId: string): void {

@@ -6,14 +6,16 @@ const origin = process.env.DEPARTURE_TEST_ORIGIN || 'http://127.0.0.1:4197';
 const browser = await chromium.launch({ ...(process.env.DEPARTURE_CHROMIUM_EXECUTABLE ? { executablePath: process.env.DEPARTURE_CHROMIUM_EXECUTABLE } : {}) });
 const results = [];
 const context = await browser.newContext({ serviceWorkers: 'block', timezoneId: 'America/Sao_Paulo' });
-let routeError = false, meters = 500000, boardMode = 'pending', boardCalls = 0;
+let routeError = false, meters = 500000, boardMode = 'pending', boardCalls = 0, holdAccount = null, holdRoute = null, waitingRoute = 0, waitingAccount = 0;
 const pendingBoards = [];
 await context.route('**/*', async request => {
   const url = new URL(request.request().url());
   if (url.origin !== origin) return request.abort();
   if (!url.pathname.startsWith('/api/')) return request.continue();
   const reply = payload => request.fulfill({ contentType: 'application/json', body: JSON.stringify(payload) });
+  if (url.pathname === '/api/maps/route-preview' && holdRoute) { waitingRoute++; await holdRoute; }
   if (url.pathname === '/api/maps/route-preview') return reply(routeError ? { ok: false, message: 'Falha sintética de rota' } : { ok: true, provider: 'Fixture offline', distanceMeters: meters, distanceText: `${meters / 1000} km`, durationSeconds: meters > 250000 ? 18000 : 1200, durationText: meters > 250000 ? '5 h' : '20 min', updatedAt: new Date().toISOString(), incidents: [] });
+  if (url.pathname === '/api/auth/me' && holdAccount) { waitingAccount++; await holdAccount; }
   if (url.pathname === '/api/auth/me') return reply({ ok: true, authenticated: true, user: { id: 'qa-positioning-composition', role: 'user', name: 'Conta fictícia QA' }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 3600000 } });
   if (url.pathname === '/api/airport-board') {
     boardCalls++;
@@ -96,7 +98,15 @@ try {
   routeError = false;
   const callsAfterError = boardCalls;
   const remaining = await page.evaluate(expires => Date.parse(expires) - Date.now(), search.expiresAt);
-  await page.clock.fastForward(remaining - 60000);
+  // The route arrives while the server is being asked again whose account this is: the origin and the search already made are unknown at that
+  // moment, and nothing is searched under an unknown origin. When the answer comes, the search already made counts.
+  let answerRoute, answerAccount; holdRoute = new Promise(resolve => { answerRoute = resolve; });
+  await go('departure'); for (let i = 0; i < 100 && !waitingRoute; i++) await page.waitForTimeout(50); assert.ok(waitingRoute, 'route asked');
+  holdAccount = new Promise(resolve => { answerAccount = resolve; }); await page.clock.fastForward(241000);
+  await page.evaluate(() => window.dispatchEvent(new Event('crewcheck:account-confirmed'))); for (let i = 0; i < 100 && !waitingAccount; i++) await page.waitForTimeout(50); assert.ok(waitingAccount, 'account asked again');
+  answerRoute(); holdRoute = null; await page.waitForTimeout(700); assert.equal(boardCalls, callsAfterError, 'no search while the origin is unknown');
+  answerAccount(); holdAccount = null; await waitLabel(departureLabel(), 'Confirmar posicionamento', 'departure'); assert.equal(boardCalls, callsAfterError, 'nor another one afterwards');
+  await page.clock.fastForward(remaining - 301000);
   await go('departure');
   await waitLabel(departureLabel(), 'Confirmar posicionamento', 'departure');
   assert.equal(boardCalls, callsAfterError, '30-minute error cache must prevent repeat lookup');
