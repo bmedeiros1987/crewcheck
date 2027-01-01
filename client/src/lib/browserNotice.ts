@@ -30,6 +30,16 @@ function beginEpoch(): Epoch {
 }
 let epoch = beginEpoch();
 
+// Sem rede ou com o servidor fora, o aviso espera a prova só na memória e por pouco tempo. Nova tentativa
+// apenas quando a rede ou a página volta.
+const WAIT_MS = 600_000;
+const waiting = new Map<string, () => void>();
+function retryWaiting(): void {
+  const attempts = [...waiting.values()];
+  waiting.clear();
+  for (const attempt of attempts) attempt();
+}
+
 let asking: { isCurrent: () => boolean; answer: Promise<unknown> } | null = null;
 /** Token e usuário salvos são duas gravações e não provam a conta; só a resposta atual do servidor prova. */
 const proven = (owner: string) => captureConfirmedGetMe()?.owner === owner;
@@ -87,7 +97,7 @@ function display(title: string, body: string, tag: string, admitted: Epoch, curr
 /**
  * Mostra um aviso com a página aberta. `new Notification` lança TypeError no Chrome do Android e em
  * quase todo navegador de celular; nesses casos só o service worker consegue exibir.
- * Aviso com dados da conta exige prova atual do servidor; sem ela, não aparece. `personal: false` é só
+ * Aviso com dados da conta exige prova atual do servidor; sem ela, espera até 10 minutos e é descartado. `personal: false` é só
  * para texto genérico, que não identifica conta nem escala.
  * `true` quer dizer pedido aceito, nunca entrega confirmada.
  */
@@ -107,7 +117,12 @@ export function showBrowserNotice(title: string, body: string, { key = `${title}
   const tag = tags.get(key) || `${TAG}${opaque()}`;
   tags.set(key, tag);
   if (!personal || proven(session.owner)) return display(title, body, tag, admitted, current);
-  void confirm(session.owner).then(ok => { if (ok && current()) display(title, body, tag, admitted, current); }).catch(() => undefined);
+  const asked = Date.now();
+  const attempt = () => void confirm(session.owner).then(ok => {
+    if (!current() || Date.now() - asked > WAIT_MS) return;
+    if (ok) display(title, body, tag, admitted, current); else waiting.set(key, attempt);
+  }).catch(() => undefined);
+  attempt();
   return true;
 }
 
@@ -136,6 +151,7 @@ function endEpoch(): void {
   epoch.release();
   epoch = beginEpoch();
   tags.clear();
+  waiting.clear();
   closeDesktop();
 }
 /** Dono salvo em `crewcheck_auth_user`, com a mesma regra do authClient. */
@@ -161,6 +177,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
       || event.key === 'crewcheck_auth_user' && ownerOf(event.oldValue) !== ownerOf(event.newValue);
     if (switched) { endEpoch(); void sweep(); }
   });
+  window.addEventListener('online', retryWaiting);
+  document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'visible') retryWaiting(); });
   // Depois que a página sai, ninguém mais fecha os do computador; a trava sai junto.
   window.addEventListener('pagehide', endEpoch);
 }

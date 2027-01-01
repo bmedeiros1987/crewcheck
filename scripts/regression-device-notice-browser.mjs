@@ -145,7 +145,12 @@ try {
   await mix.evaluate(() => { localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-bbbb' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); });
   await from(mix, 'sem prova'); await mix.waitForTimeout(300);
   assert.deepEqual(await mix.evaluate(() => window.made), [], 'servidor fora');
-  online = true; const before = reads;
+  // A rede volta: o aviso que esperava aparece uma vez. Se a conta mudar antes, ele é descartado.
+  online = true; await mix.evaluate(() => window.dispatchEvent(new Event('online'))); await mix.waitForFunction(() => window.made.length === 1);
+  online = false; await login(mix, 'synthetic-A', 'owner-aaaa'); await from(mix, 'espera de A'); await mix.waitForTimeout(300);
+  await login(mix, 'synthetic-B', 'owner-bbbb'); online = true; await mix.evaluate(() => window.dispatchEvent(new Event('online'))); await mix.waitForTimeout(300);
+  assert.deepEqual(await mix.evaluate(() => window.made), ['sem prova'], 'espera não atravessa a troca de conta');
+  await mix.evaluate(() => { window.made.length = 0; }); const before = reads;
   await Promise.all([from(mix, 'com prova'), from(mix, 'com prova 2')]); await mix.waitForFunction(() => window.made.length === 2);
   assert.equal(reads - before, 1, 'uma só consulta para os dois avisos');
   await mix.waitForTimeout(300); assert.equal(reads - before, 1, 'sem consulta periódica');
