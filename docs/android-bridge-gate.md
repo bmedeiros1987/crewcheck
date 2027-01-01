@@ -51,7 +51,7 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   de sessão, mesmo que volte à mesma pessoa e ao mesmo token, encerra a entrega anterior: a seguinte pede outra vez a
   resposta do servidor e a escolha da pessoa. Sair ou entrar com outra conta descarta o PDF. Compartilhado sem ninguém
   dentro, só entra se a pessoa aceitar importar naquela conta; a pergunta não mostra o arquivo. Sem conexão para confirmar
-  a conta, não importa.
+  a conta, ou com outra importação aberta na tela, o PDF espera por até 30 minutos e depois é descartado com aviso.
   A confirmação exige o recibo, com o mesmo PDF, a mesma página, a mesma conta e a marca da escala relida do armazenamento,
   também quando chega depois do prazo. Sem confirmação em 60 segundos, sem memória ou se a tela for perdida, o app avisa e não diz que recebeu.
 
@@ -62,7 +62,8 @@ A compra ainda exige a confirmação da pessoa na tela do Google Play. Não há 
   Limites, que ficam para a #1039 e a #825: o arquivo fica só na memória, então se o Android encerrar o app pode ser preciso
   compartilhar de novo; a conta é conferida pela página, não pelo próprio app; os
   aplicativos já instalados seguem o contrato antigo, e uma cópia antiga do site em cache não recebe o arquivo, e o app avisa
-  que ele não foi importado; e o site instalado pelo navegador (PWA) segue como estava.
+  que ele não foi importado; e o site instalado pelo navegador (PWA) segue como estava, ainda sem
+  conferir a conta de um PDF compartilhado com ele.
 
 - O resumo do app Life, que vem de outro app do aparelho, entra na página só como dado. Antes o texto dele era
   colado no código da página oficial.

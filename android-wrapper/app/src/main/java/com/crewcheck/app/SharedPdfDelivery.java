@@ -73,7 +73,7 @@ final class SharedPdfDelivery {
         int born=NONE;
         /** Given to the page that took it, for that one import, and the only thing that answers for it. */
         String receipt="";final Map<String,Grant> receipts=new HashMap<>();int epoch;
-        long deadline,end=Long.MAX_VALUE;int armed;boolean blocked;
+        long deadline,end=Long.MAX_VALUE,cap;int armed;boolean blocked;
         Share(String name,String data,Intent source){this.name=name;this.data=data;this.source=source;}
         String bound(){return owner.isEmpty()?hint:owner;}
     }
@@ -203,7 +203,7 @@ final class SharedPdfDelivery {
         sentTo=NONE;Share share=waiting.peek();if(share==null)return;
         share.taken=false;share.receipt="";share.offer="";
         // Only the id: the file must not stay in memory after its answer.
-        String id=share.id;int turn=++share.armed;
+        String id=share.id;int turn=++share.armed;share.cap=SystemClock.elapsedRealtime()+3*life;
         main.postDelayed(()->{if(unanswered(id,turn))listener.problem(NOT_CONFIRMED);},patience);
         expireIn(share,Math.min(life,share.end-SystemClock.elapsedRealtime()));
     }
@@ -288,6 +288,14 @@ final class SharedPdfDelivery {
         share.taken=true;share.receipts.put(share.receipt=UUID.randomUUID().toString(),new Grant(share.id,document,now));
         expireIn(share,3*life);
         return share.receipt;
+    }
+    /** From the page: it cannot begin yet, because another import is open there or the server cannot be reached. Its time
+     * starts again, up to the limit of an import, and the notice to sign in would mislead. Nothing is allowed by this. */
+    synchronized boolean hold(String received,String document,String offer){
+        Share share=offered(received,document,offer);long now=SystemClock.elapsedRealtime();
+        if(share==null||share.taken||now>=share.deadline)return false;
+        share.armed++;expireIn(share,Math.min(life,Math.min(share.cap,share.end)-now));
+        return true;
     }
     /** The name and the size, only to the import that was allowed. */
     synchronized String describe(String received,String receipt,String document){

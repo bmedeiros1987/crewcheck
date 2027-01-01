@@ -50,6 +50,8 @@ function nativeContract(delivery) {
   expect(javaMethodBody(delivery, 'private Share offered(').includes('!share.offer.isEmpty()&&share.offer.equals(offer)&&fromCurrentPage(document)'), 'Só a oferta em vigor, na página atual, vale.');
   expect(javaMethodBody(delivery, 'private Share granted(').includes('share.taken&&share.receipt.equals(receipt)&&share.epoch==epoch&&fromCurrentPage(document)'), 'O conteúdo só sai com o recibo, na mesma página e na mesma sessão.');
   expect(method('synchronized String describe(').includes('granted(received,receipt,document)') && method('synchronized String read(').includes('granted(received,receipt,document)'), 'Nome e conteúdo só saem depois da permissão.');
+  const hold = method('synchronized boolean hold(String received,String document,String offer)');
+  expect(hold.includes('offered(received,document,offer)') && hold.includes('share.taken||now>=share.deadline') && hold.includes('share.cap'), 'Esperar mais só vale para a oferta em vigor, e tem limite.');
   const renew = method('synchronized boolean renew(String document)');
   expect(renew.includes('epoch++;') && renew.includes('share.ask=true;share.offer="";') && renew.includes('!fromCurrentPage(document)'), 'Mudar a sessão encerra a oferta anterior.');
   expect(take.includes('if(!share.bound().isEmpty()&&!share.bound().equals(now)){loseAll();return "";}') && take.includes('if(!IMPORTING.compareAndSet(null,this)){') && take.includes('share.receipts.put(share.receipt=UUID.randomUUID().toString(),new Grant(share.id,document,now))'), 'PDF de uma conta não pode ser pego por outra, e cada entrega tem recibo próprio.');
@@ -151,6 +153,7 @@ async function share(run, { old = false, ask: asked = false, size = 0, stops, pe
     __crewcheckPendingNativePdf: waiting || payload,
     AndroidCrewCheckNative: old ? { acknowledgeSharedPdf: log('ack') }
       : { confirmSharedPdf: log('ack', true), declineSharedPdf: log('decline', true), returnSharedPdf: log('return', true), takeSharedPdf: (...given) => { const answer = log('take', repeat && !calls.some((call) => call.startsWith('take')) ? '?' : receipt)(...given); allowed = answer.length > 1; return answer; },
+        holdSharedPdf: log('hold', true),
         describeSharedPdf: (...given) => { assert.deepEqual([allowed, ...given], [true, 'share_a', 'receipt', '4'], 'the name only after the receipt'); return JSON.stringify({ filename: 'a.pdf', size: content.length }); },
         readSharedPdf: (...given) => {
           assert.deepEqual([allowed, ...given.slice(0, 3)], [true, 'share_a', 'receipt', '4'], 'the content only after the receipt');
@@ -191,7 +194,7 @@ async function share(run, { old = false, ask: asked = false, size = 0, stops, pe
   for (const work of later) work();
   return { calls, left: window.__crewcheckPendingNativePdf?.shareId };
 }
-const took = 'take share_a 4 o a false', agreed = 'take share_a 4 o a true', ask = 'ask same@example.com';
+const held = 'hold share_a 4 o', took = 'take share_a 4 o a false', agreed = 'take share_a 4 o a true', ask = 'ask same@example.com';
 const outcome = async (run, options, calls, left, label) => assert.deepEqual(await share(run, options), { calls, left }, label);
 await outcome(() => 'a', {}, [took, 'import', 'ack share_a receipt 4 a commit'], undefined, 'stored for the account of the receipt');
 await outcome(() => undefined, {}, [took, 'import', 'decline share_a receipt'], undefined, 'cancelled');
@@ -206,13 +209,14 @@ await outcome(() => 'a', { waiting: { shareId: 'share_b', dataBase64: 'YQ==' } }
 // Whose it is: the server's word for this token, by id.
 await outcome(() => 'a', { token: '' }, [], 'share_a', 'signed out');
 await outcome(() => 'a', { token: 'token-b' }, ['again'], 'share_a', 'token of B, stored person A');
-await outcome(() => 'a', { token: 'revoked' }, ['again'], 'share_a', 'revoked, or no connection');
+await outcome(() => 'a', { token: 'revoked' }, [held, 'again'], 'share_a', 'revoked, or no connection');
 await outcome(() => 'new-a', { person: 'new-a', token: 'token-new-a', receipt: '' }, ['take share_a 4 o new-a false'], undefined, 'deleted and made again with the same e-mail: the app compares ids');
 await outcome(() => 'a', { server: ({ auth }) => { auth.generation += 1; } }, ['again'], 'share_a', 'away and back to A, with the same token, while the server answered');
 await outcome(() => 'a', { server: ({ window }) => { delete window.__crewcheckPendingNativePdf; } }, [], undefined, 'dropped while the server answered');
-await outcome(() => 'a', { busy: 'review' }, ['again'], 'share_a', 'another import under review is not cancelled');
+await outcome(() => 'a', { busy: 'review' }, [held, 'again'], 'share_a', 'another import under review is not cancelled');
 await outcome(() => 'a', { server: ({ nativePdfBusy }) => { nativePdfBusy.current = true; } }, ['again'], 'share_a', 'another import began while the server answered');
-await outcome(() => 'a', { busy: true, expiresAt: 1 }, [], undefined, 'nothing is kept in the page past its time');
+await outcome(() => 'a', { busy: true, expiresAt: 1 }, [held, 'again'], 'share_a', 'kept while the app keeps it');
+await outcome(() => 'a', { token: 'token-b', expiresAt: 1 }, [], undefined, 'nothing is kept in the page past its time');
 // Shared with nobody signed in: asked, by the account's name only.
 await outcome(() => 'a', { ask: true }, [ask, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted');
 await outcome(() => 'a', { ask: true, repeat() {} }, [ask, agreed, agreed, 'import', 'ack share_a receipt 4 a commit'], undefined, 'accepted once while another screen imports');

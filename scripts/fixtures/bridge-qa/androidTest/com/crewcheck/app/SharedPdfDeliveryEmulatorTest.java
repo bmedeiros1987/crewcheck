@@ -50,6 +50,7 @@ public class SharedPdfDeliveryEmulatorTest {
         @JavascriptInterface public boolean acknowledgeSharedPdf(String id){return delivery.leave(id);}
         @JavascriptInterface public String ownSharedPdf(String id,String page,String offer,String account,boolean signedIn){return delivery.own(id,page,offer,account,signedIn);}
         @JavascriptInterface public String takeSharedPdf(String id,String page,String offer,String account,boolean agreed){return delivery.take(id,page,offer,account,agreed);}
+        @JavascriptInterface public boolean holdSharedPdf(String id,String page,String offer){return delivery.hold(id,page,offer);}
         @JavascriptInterface public String describeSharedPdf(String id,String receipt,String page){return delivery.describe(id,receipt,page);}
         @JavascriptInterface public String readSharedPdf(String id,String receipt,String page,String from){return delivery.read(id,receipt,page,from);}
         @JavascriptInterface public boolean renewSharedPdfs(String page){return delivery.renew(page);}
@@ -187,6 +188,16 @@ public class SharedPdfDeliveryEmulatorTest {
         assertEquals("\"undefined\"",js("typeof __crewcheckPendingNativePdf"));
         assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
         load(OFFICIAL);settle();assertEquals(1,taken.size());
+    }
+    /** Another import is open in the page, or there is no connection: the wait goes on, without the notice to sign in, but not forever. */
+    @Test public void aPageThatCannotBeginYetKeepsTheFileWithinALimit() throws Exception {
+        main(()->web.destroy());start(3000,4000);
+        load(OFFICIAL);main(()->offer("escala.pdf",file(10)));waitForTaken(1);
+        for(String wrong:new String[]{"'other',at,offer","taken[0],'99',offer","taken[0],at,'other'"})assertEquals("false",js("AndroidCrewCheckNative.holdSharedPdf("+wrong+")"));
+        for(int i=0;i<3;i++){assertEquals("true",js("AndroidCrewCheckNative.holdSharedPdf(taken[0],at,offer)"));SystemClock.sleep(2500);}
+        assertTrue(said.toString(),said.isEmpty());assertTrue(delivery.pending());
+        for(int i=0;i<4;i++){js("AndroidCrewCheckNative.holdSharedPdf(taken[0],at,offer)");SystemClock.sleep(2000);}
+        assertEquals("["+SharedPdfDelivery.LOST+"]",said.toString());assertFalse(delivery.pending());
     }
     /** Under review for longer than its life: still waiting for the answer. A reload starts the wait again. */
     @Test public void aFileBeingImportedDoesNotExpire() throws Exception {

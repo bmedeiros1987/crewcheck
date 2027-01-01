@@ -1103,6 +1103,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean holdSharedPdf(final String shareId, final String document, final String offer) {
+            return sharedPdf.hold(shareId, document, offer);
+        }
+
+        @JavascriptInterface
         public String describeSharedPdf(final String shareId, final String receipt, final String document) {
             return sharedPdf.describe(shareId, receipt, document);
         }
