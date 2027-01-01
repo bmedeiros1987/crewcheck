@@ -198,7 +198,7 @@ function deliverSystemNotification(message: CrewCheckPulseMessage): boolean {
   } catch {}
 
   try {
-    if (showBrowserNotice(title, body, key)) {
+    if (showBrowserNotice(title, body, { key })) {
       notificationMemory.set(key, now);
       return true;
     }

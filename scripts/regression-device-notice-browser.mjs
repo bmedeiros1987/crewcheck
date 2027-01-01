@@ -9,12 +9,24 @@ const require = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import.meta
 const { chromium } = require('playwright');
 const bundle = await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import './client/src/lib/crewcheckPremiumRuntime';import{publishCrewCheckNotice}from'./client/src/components/pulse/pulseRuntime';import{DeviceNotificationReadiness}from'./client/src/components/notifications/DeviceNotificationReadiness';window.publish=publishCrewCheckNotice;createRoot(document.getElementById('root')).render(<DeviceNotificationReadiness/>);`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' }, plugins: [{ name: 'alias', setup(b) { b.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'style' })); b.onLoad({ filter: /.*/, namespace: 'style' }, () => ({ contents: '', loader: 'js' })); b.onResolve({ filter: /^@\// }, ({ path: p }) => ({ path: path.resolve('client/src', p.slice(2) + '.ts') })); } }] });
 const files = { '/fixture.js': ['text/javascript', bundle.outputFiles[0].text], '/sw.js': ['text/javascript', fs.readFileSync('client/public/crewcheck-push-offline.js', 'utf8') + "\nself.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));"] };
-const server = http.createServer((req, res) => { const [type, body] = files[req.url] || ['text/html', '<div id="root"></div><script src="/fixture.js"></script>']; res.setHeader('content-type', type); res.end(body); });
+// Prova da conta: o servidor responde pelo token, nunca pelo usuário salvo no navegador.
+const accounts = { 'synthetic-A': 'owner-aaaa', 'synthetic-B': 'owner-bbbb' };
+let online = true, reads = 0;
+const server = http.createServer((req, res) => {
+  if (req.url === '/api/auth/me') {
+    reads++;
+    const id = accounts[(req.headers.authorization || '').replace('Bearer ', '')];
+    res.setHeader('content-type', 'application/json');
+    if (!online) { res.statusCode = 503; return res.end('{"ok":false}'); }
+    if (!id) { res.statusCode = 401; return res.end('{"ok":false}'); }
+    return res.end(JSON.stringify({ ok: true, authenticated: true, user: { id, email: id + '@example.invalid' }, stayAlarmLease: { serverNow: Date.now(), sessionExpiresAt: Date.now() + 600_000 } }));
+  }
+  const [type, body] = files[req.url] || ['text/html', '<div id="root"></div><script src="/fixture.js"></script>']; res.setHeader('content-type', type); res.end(body); });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 // O headless shell não guarda notificações; o Chromium completo guarda.
 const browser = await chromium.launch({ args: ['--no-sandbox'], ...process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : { channel: 'chromium' } });
-const seed = () => { if (!localStorage.getItem('crewcheck_auth_token')) { localStorage.setItem('crewcheck_auth_token', 'synthetic-A'); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-AAAA' })); } };
+const seed = () => { if (!localStorage.getItem('crewcheck_auth_token')) { localStorage.setItem('crewcheck_auth_token', 'synthetic-A'); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-aaaa', email: 'owner-aaaa@example.invalid' })); } };
 const notice = { id: 'n1', title: 'Portão alterado', detail: 'LA0000 · fictício', systemNotification: 'always', notificationCooldownMs: 0 };
 try {
   // 1. Instalação limpa do Android: permissão concedida, chave do CrewCheck ainda desligada.
@@ -32,29 +44,30 @@ try {
   assert.deepEqual(await app.evaluate(() => window.sent), ['CrewCheck · teste', 'Portão alterado']);
   await android.close();
   // 2. Navegador de celular: new Notification lança TypeError, como no Chrome do Android.
-  const mobile = await browser.newContext({ permissions: ['notifications'] });
+  const mobile = await browser.newContext({ permissions: ['notifications'], userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile' });
   await mobile.addInitScript(seed);
   await mobile.addInitScript(() => { localStorage.setItem('crewcheck_device_notifications', '1'); const Real = window.Notification; function Mobile() { throw new TypeError('Illegal constructor'); } Object.defineProperty(Mobile, 'permission', { get: () => 'granted' }); Mobile.requestPermission = Real.requestPermission.bind(Real); window.Notification = Mobile; });
   const pwa = await mobile.newPage(); await pwa.goto(origin);
   assert.equal(await pwa.evaluate(() => window.CrewCheckPremium.notify('sem worker', '')), false, 'sem service worker não pode declarar sucesso');
   await pwa.evaluate(async () => { const claimed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await claimed; });
-  const shown = () => pwa.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => n.title));
+  // A leitura entra na mesma fila do app: no Chrome, ler durante uma exibição apaga o registro do aviso.
+  const shown = () => pwa.evaluate(() => navigator.locks.request('crewcheck-local:fila', async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => n.title)));
   const until = async (check, label) => { for (let i = 0; i < 50; i++) { if (check(await shown())) return; await pwa.waitForTimeout(50); } assert.fail(label + ': ' + JSON.stringify(await shown())); };
   assert.equal(await pwa.evaluate(n => window.publish(n).notification, notice), true);
   await until(list => list.includes('Portão alterado'), 'aviso exibido pelo service worker');
   // Nada do conteúdo ou da conta fica na tag ou nos dados guardados pelo navegador.
   const stored = await pwa.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => JSON.stringify([n.tag, n.data])).join());
   assert.doesNotMatch(stored, /LA0000|Port|owner-|synthetic/);
-  const login = (page, token, id) => page.evaluate(([token, id]) => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); localStorage.setItem('crewcheck_auth_token', token); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id })); window.dispatchEvent(new Event('crewcheck:auth-changed')); }, [token, id]);
+  const login = (page, token, id) => page.evaluate(([token, id]) => { window.dispatchEvent(new Event('crewcheck:auth-will-change')); localStorage.setItem('crewcheck_auth_token', token); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id, email: id + '@example.invalid' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); }, [token, id]);
   const notify = title => pwa.evaluate(title => window.CrewCheckPremium.notify(title, ''), title);
   // 3. Mesma conta, mesmo token, novo login: a sessão anterior não sobra. Outros módulos ficam.
   await pwa.evaluate(async () => (await navigator.serviceWorker.ready).showNotification('de outro módulo', { tag: 'outro' }));
-  await login(pwa, 'synthetic-A', 'owner-AAAA');
+  await login(pwa, 'synthetic-A', 'owner-aaaa');
   await until(list => !list.includes('Portão alterado') && list.includes('de outro módulo'), 'relogin da mesma conta');
   // 4. showNotification lento: A→B termina depois de B avisar. Só o de A fecha.
   await pwa.evaluate(async () => { const reg = await navigator.serviceWorker.ready, real = reg.showNotification.bind(reg); window.realShow = real; reg.showNotification = async (...args) => { if (args[0].startsWith('Lento')) await new Promise(r => { window.release = r; }); if (args[0].startsWith('Recusado')) throw new Error('synthetic'); return real(...args); }; });
   await notify('Lento de A'); await pwa.waitForFunction(() => window.release);
-  await login(pwa, 'synthetic-B', 'owner-BBBB');
+  await login(pwa, 'synthetic-B', 'owner-bbbb');
   await notify('Aviso de B'); await until(list => list.includes('Aviso de B'), 'aviso de B');
   await pwa.evaluate(() => window.release());
   await pwa.waitForTimeout(400);
@@ -64,9 +77,9 @@ try {
   await notify('Recusado de B'); await pwa.waitForTimeout(100);
   assert.deepEqual(errors, []); assert((await shown()).includes('Aviso de B'));
   // 6. A→B→A com o mesmo token enquanto o primeiro A ainda está pendente.
-  await login(pwa, 'synthetic-A', 'owner-AAAA');
+  await login(pwa, 'synthetic-A', 'owner-aaaa');
   await pwa.evaluate(() => { window.release = null; }); await notify('Lento de A1'); await pwa.waitForFunction(() => window.release);
-  await login(pwa, 'synthetic-B', 'owner-BBBB'); await login(pwa, 'synthetic-A', 'owner-AAAA');
+  await login(pwa, 'synthetic-B', 'owner-bbbb'); await login(pwa, 'synthetic-A', 'owner-aaaa');
   await notify('Aviso de A2'); await pwa.evaluate(() => window.release()); await pwa.waitForTimeout(400);
   await until(list => !list.includes('Lento de A1') && !list.includes('Aviso de B') && list.includes('Aviso de A2'), 'A→B→A');
   // 7. Sem prova de sessão na abertura, a sobra fecha mesmo para a mesma conta.
@@ -81,13 +94,61 @@ try {
   await computer.addInitScript(() => { window.made = []; window.Notification = class { static permission = 'granted'; constructor(title, options) { this.title = title; this.tag = options.tag; this.closed = false; window.made.push(this); } close() { this.closed = true; } }; });
   const desk = await computer.newPage(); await desk.goto(origin);
   const open = () => desk.evaluate(() => window.made.filter(n => !n.closed).map(n => n.title));
-  const say = title => desk.evaluate(title => window.CrewCheckPremium.notify(title, 'LA0000'), title);
+  const say = async title => { await desk.evaluate(title => window.CrewCheckPremium.notify(title, 'LA0000'), title); await desk.waitForFunction(title => window.made.some(n => n.title === title), title); };
   await say('A1'); assert.deepEqual(await open(), ['A1']);
   assert.doesNotMatch(await desk.evaluate(() => window.made[0].tag), /A1|LA0000|owner/);
-  await login(desk, 'synthetic-A', 'owner-AAAA'); assert.deepEqual(await open(), [], 'relogin da mesma conta');
-  await say('A2'); await login(desk, 'synthetic-B', 'owner-BBBB'); await say('B1'); assert.deepEqual(await open(), ['B1']);
+  await login(desk, 'synthetic-A', 'owner-aaaa'); assert.deepEqual(await open(), [], 'relogin da mesma conta');
+  await say('A2'); await login(desk, 'synthetic-B', 'owner-bbbb'); await say('B1'); assert.deepEqual(await open(), ['B1']);
   await desk.evaluate(() => window.dispatchEvent(new Event('crewcheck:auth-expired'))); assert.deepEqual(await open(), []);
   await say('B2'); await desk.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'crewcheck_auth_token' }))); assert.deepEqual(await open(), []);
   await computer.close();
-  console.log('Device notice PASS: clean install explained, explicit opt-in, local test, service-worker display on mobile, session fence on mobile and desktop (same-account relogin, A→B→A, late and rejected display), no external send.');
+  // 10. Duas abas da mesma sessão: abrir ou limpar uma não fecha o aviso vivo da outra.
+  const tabs = await browser.newContext({ permissions: ['notifications'] });
+  await tabs.addInitScript(seed);
+  await tabs.addInitScript(() => { function Mobile() { throw new TypeError('Illegal constructor'); } Object.defineProperty(Mobile, 'permission', { get: () => 'granted' }); window.Notification = Mobile; });
+  const one = await tabs.newPage(); await one.goto(origin);
+  await one.evaluate(async () => { const claimed = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); await navigator.serviceWorker.register('/sw.js'); if (!navigator.serviceWorker.controller) await claimed; });
+  const list = () => one.evaluate(() => navigator.locks.request('crewcheck-local:fila', async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => n.title).sort()));
+  const wait = async (expected, label) => { let now; for (let i = 0; i < 60; i++) { now = await list(); if (JSON.stringify(now) === JSON.stringify(expected)) return; await one.waitForTimeout(50); } assert.deepEqual(now, expected, label); };
+  const from = (page, title) => page.evaluate(title => window.CrewCheckPremium.notify(title, ''), title);
+  await from(one, 'aba 1'); await wait(['aba 1'], 'aba 1');
+  const two = await tabs.newPage(); await two.goto(origin); await two.waitForTimeout(300);
+  await wait(['aba 1'], 'abrir a aba 2 preserva o aviso vivo da aba 1');
+  await from(two, 'aba 2'); await wait(['aba 1', 'aba 2'], 'duas abas');
+  await two.reload(); await two.waitForTimeout(300);
+  await wait(['aba 1'], 'recarregar a aba 2 fecha só a sobra dela');
+  // A→B na aba 2, com limpezas simultâneas nas duas: A some das duas e B fica.
+  await from(two, 'aba 2 de A'); await wait(['aba 1', 'aba 2 de A'], 'A nas duas');
+  await one.evaluate(() => { window.told = new Promise(r => window.addEventListener('storage', e => { if (e.key === 'crewcheck_auth_user') r(); })); });
+  await login(two, 'synthetic-B', 'owner-bbbb'); await one.evaluate(() => window.told);
+  await Promise.all([from(one, 'B na aba 1'), from(two, 'B na aba 2')]);
+  await wait(['B na aba 1', 'B na aba 2'], 'limpeza concorrente na troca A→B');
+  await one.waitForTimeout(300); await wait(['B na aba 1', 'B na aba 2'], 'B continua');
+  // Outra aba só atualiza o perfil da mesma conta: nada se perde, nem o aviso exibido nem o que espera a prova.
+  const profile = name => two.evaluate(name => localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-bbbb', email: 'owner-bbbb@example.invalid', name })), name);
+  await profile('perfil 1'); await one.waitForTimeout(100); await Promise.all([from(one, 'B depois do perfil'), profile('perfil 2')]);
+  await wait(['B depois do perfil', 'B na aba 1', 'B na aba 2'], 'perfil atualizado em outra aba');
+  // Aba 1 não recebe o aviso da troca: quem trocou fecha o aviso antigo dela mesmo assim.
+  await from(one, 'B na aba 1');
+  await one.evaluate(() => { const real = navigator.serviceWorker.getRegistration; window.blocked = real; navigator.serviceWorker.getRegistration = () => new Promise(() => {}); });
+  await login(two, 'synthetic-A', 'owner-aaaa');
+  await wait([], 'troca fecha os avisos anteriores sem ajuda da aba 1');
+  await tabs.close();
+  // 11. Token de uma conta com usuário salvo de outra, ou servidor fora: nada aparece.
+  const mixed = await browser.newContext();
+  await mixed.addInitScript(() => { window.made = []; window.Notification = class { static permission = 'granted'; constructor(title) { window.made.push(title); } close() {} }; });
+  const mix = await mixed.newPage(); await mix.goto(origin);
+  await mix.evaluate(() => { localStorage.setItem('crewcheck_auth_token', 'synthetic-B'); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-aaaa', email: 'owner-aaaa@example.invalid' })); });
+  await from(mix, 'dado de A com token de B'); await mix.waitForTimeout(400);
+  assert.deepEqual(await mix.evaluate(() => window.made), [], 'mistura de token e usuário');
+  online = false;
+  await mix.evaluate(() => { localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-bbbb' })); window.dispatchEvent(new Event('crewcheck:auth-changed')); });
+  await from(mix, 'sem prova'); await mix.waitForTimeout(300);
+  assert.deepEqual(await mix.evaluate(() => window.made), [], 'servidor fora');
+  online = true; const before = reads;
+  await Promise.all([from(mix, 'com prova'), from(mix, 'com prova 2')]); await mix.waitForFunction(() => window.made.length === 2);
+  assert.equal(reads - before, 1, 'uma só consulta para os dois avisos');
+  await mix.waitForTimeout(300); assert.equal(reads - before, 1, 'sem consulta periódica');
+  await mixed.close();
+  console.log('Device notice PASS: clean install explained, explicit opt-in, local test, service-worker display on mobile, session fence on mobile and desktop (same-account relogin, A→B→A, late and rejected display), two live tabs with concurrent cleanup, server proof before display, no external send.');
 } finally { await browser.close(); server.close(); }

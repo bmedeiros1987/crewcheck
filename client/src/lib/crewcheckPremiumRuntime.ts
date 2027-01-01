@@ -123,7 +123,8 @@ function scheduleNotification(title: string, body: string, epochMillis: number):
       try {
         if (!session.isCurrent() || typeof Notification !== 'function' || Notification.permission !== 'granted') return;
         // A browser admission must never be rerouted into a later native bridge.
-        showBrowserNotice(title, body);
+        // Lembrete do Life: texto genérico, já preso à sessão deste agendamento.
+        showBrowserNotice(title, body, { personal: false });
       } catch {}
     }, delay);
     pendingBrowserNotificationTimers.set(ticket, timer);
