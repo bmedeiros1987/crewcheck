@@ -3,13 +3,15 @@ import { recapDistanceMilestones, recapFlightTime } from '@/lib/recapMilestones'
 
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const integer = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const percent = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+const percentLabel = (value: number) => `${percent.format(value)}%`;
 const equivalent = (value: number) => value > 0 && value < .01 ? '< 0,01' : decimal.format(Math.floor(value * 100) / 100);
 
 /** A private, lightweight presentation of existing recap totals; no data collection or export. */
 export function RecapMagnitudeCard({ km, hours, active }: { km: number; hours: number; active: boolean }) {
   const distance = recapDistanceMilestones(km);
   const time = recapFlightTime(hours);
-  const lunar = distance && (distance.moonTrips < 1 ? `${decimal.format(Math.floor(distance.moonTrips * 1000) / 10)}%` : `${equivalent(distance.moonTrips)}×`);
+  const lunar = distance && (distance.moonTrips < 1 ? percentLabel(distance.moonPercent) : `${equivalent(distance.moonTrips)}×`);
   const elapsed = time && [time.days > 0 ? `${integer.format(time.days)} ${time.days === 1 ? 'dia' : 'dias'}` : '', time.hours > 0 ? `${time.hours}h` : '', time.minutes > 0 || (time.days === 0 && time.hours === 0) ? `${time.minutes}min` : ''].filter(Boolean).join(' ');
   return <div className="cc-recap-magnitude" data-active={active}>
     <h2>Até onde cheguei</h2>
@@ -25,10 +27,10 @@ export function RecapMagnitudeCard({ km, hours, active }: { km: number; hours: n
       <section className="cc-recap-stage" aria-label="Marcos da distância">
         {distance.last && <p className="cc-recap-achieved"><Flag aria-hidden="true"/> Conquistado · {distance.last.label}</p>}
         {distance.next ? <>
-          <div className="cc-recap-stage-label"><span>Próximo marco</span><strong>{distance.stagePercent}% da etapa</strong></div>
+          <div className="cc-recap-stage-label"><span>Próximo marco</span><strong>{percentLabel(distance.nextProgressPercent!)} da meta</strong></div>
           <p className="cc-recap-next-mark">{distance.next.label}</p>
-          <div className="cc-recap-stage-track" role="progressbar" aria-label="Progresso da etapa até o próximo marco" aria-valuemin={0} aria-valuemax={100} aria-valuenow={distance.stagePercent ?? 0}>
-            <div className="cc-recap-stage-fill" style={{ width: `${distance.stagePercent ?? 0}%` }}/>
+          <div className="cc-recap-stage-track" role="progressbar" aria-label="Progresso acumulado até o próximo marco" aria-valuemin={0} aria-valuemax={100} aria-valuenow={distance.nextProgressPercent!} aria-valuetext={`${percentLabel(distance.nextProgressPercent!)} da meta: ${distance.next.label}`}>
+            <div className="cc-recap-stage-fill" style={{ width: `${distance.nextProgressPercent!}%` }}/>
           </div>
           <p className="cc-recap-stage-rest">Faltam {integer.format(distance.remainingKm!)} km</p>
         </> : <p className="cc-recap-next-mark">Todos os marcos desta lista conquistados!</p>}
