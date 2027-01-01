@@ -12,7 +12,8 @@ const files = { '/fixture.js': ['text/javascript', bundle.outputFiles[0].text], 
 const server = http.createServer((req, res) => { const [type, body] = files[req.url] || ['text/html', '<div id="root"></div><script src="/fixture.js"></script>']; res.setHeader('content-type', type); res.end(body); });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ args: ['--no-sandbox'], ...process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {} });
+// O headless shell não guarda notificações; o Chromium completo guarda.
+const browser = await chromium.launch({ args: ['--no-sandbox'], ...process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : { channel: 'chromium' } });
 const seed = () => { if (!localStorage.getItem('crewcheck_auth_token')) { localStorage.setItem('crewcheck_auth_token', 'synthetic-A'); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'owner-AAAA' })); } };
 const notice = { id: 'n1', title: 'Portão alterado', detail: 'LA0000 · fictício', systemNotification: 'always', notificationCooldownMs: 0 };
 try {
