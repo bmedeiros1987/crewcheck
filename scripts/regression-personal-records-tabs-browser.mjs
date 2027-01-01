@@ -90,7 +90,7 @@ try {
   // The mixed device that such a moment can leave, seen by both accounts in real tabs.
   const context = await browser.newContext(), page = await context.newPage(); await page.goto(origin);
   for (const [name, other] of [['B', 'A'], ['A', 'B']]) {
-    await page.evaluate(({ name, other }) => { localStorage.clear(); localStorage.setItem('crewcheck_manual_route_account', name); localStorage.setItem('crewcheck_manual_route_origin', other + ' street'); 
+    await page.evaluate(({ name, other }) => { localStorage.clear(); localStorage.setItem('crewcheck_manual_route_account', name); localStorage.setItem('crewcheck_manual_route_origin', other + ' street');
       localStorage.setItem('crewcheck_auth_token', 'token-' + name); localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: name, role: 'user' })); }, { name, other });
     await page.goto(origin); await page.evaluate(() => window.app.getMe()); assert.equal((await page.evaluate(read, name)).route, '', `${name} is not answered the address of ${other}`);
   }
