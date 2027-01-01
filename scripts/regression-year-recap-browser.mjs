@@ -123,9 +123,31 @@ try {
   assert.match(milestones, /Próximo marco/);
   assert.match(milestones, /Faltam [\d.]+ km/);
   assert.match(milestones, /tempo de voo equivalente · estimativa pela escala/);
-  const progress = page.getByRole('progressbar', { name: 'Progresso da etapa até o próximo marco' });
-  assert.ok(Number(await progress.getAttribute('aria-valuenow')) >= 0);
-  assert.ok(Number(await progress.getAttribute('aria-valuenow')) < 100);
+  const progress = page.getByRole('progressbar', { name: 'Progresso acumulado até o próximo marco' });
+  const int = (value) => Number(value.replace(/\./g, ''));
+  const pct = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+  const expectedTargets = [[40075, '1 volta na Terra'], [200375, '5 voltas na Terra'], [384400, 'Distância Terra–Lua'], [400750, '10 voltas na Terra'], [768800, 'Lua, ida e volta'], [1000000, '1 milhão de km'], [10000000, '10 milhões de km'], [54600000, 'Referência mínima Terra–Marte']];
+  const verifyCumulative = async () => {
+    const total = await flat('total'), magnitude = await flat('milestones');
+    const km = int(total.match(/Distância em linha reta ([\d.]+) km/)[1]);
+    assert.equal(int(magnitude.match(/Distância calculada ([\d.]+) km/)[1]), km, 'same selected recap total');
+    const [target, label] = expectedTargets.find(([distance]) => distance > km);
+    const expected = Math.min(99.9, Math.floor(km / target * 1000) / 10);
+    assert.equal(await page.locator('.cc-recap-next-mark').innerText(), label);
+    assert.equal(int(magnitude.match(/Faltam ([\d.]+) km/)[1]), target - km);
+    assert.equal(Number(await progress.getAttribute('aria-valuenow')), expected);
+    assert.equal(await progress.getAttribute('aria-valuetext'), `${pct.format(expected)}% da meta: ${label}`);
+    assert.equal(await page.locator('.cc-recap-stage-label strong').innerText(), `${pct.format(expected)}% da meta`);
+    assert.equal(await page.locator('.cc-recap-stage-fill').evaluate(node => Number.parseFloat(node.style.width)), expected);
+    assert.doesNotMatch(magnitude, /% da etapa/);
+    if (target === 384400) assert.equal(await page.locator('.cc-recap-equivalents > div').nth(1).locator('strong').innerText(), `${pct.format(expected)}%`);
+    const [, hours, minutes] = total.match(/Horas de voo ([\d.]+)h(\d{2})/);
+    const elapsed = await page.locator('.cc-recap-flight-equivalent strong').innerText();
+    const asTime = (elapsed.match(/([\d.]+) dias?/) ? int(elapsed.match(/([\d.]+) dias?/)[1]) * 1440 : 0)
+      + Number(elapsed.match(/(\d+)h/)?.[1] || 0) * 60 + Number(elapsed.match(/(\d+)min/)?.[1] || 0);
+    assert.equal(asTime, int(hours) * 60 + Number(minutes), 'same elapsed flight time');
+  };
+  await verifyCumulative();
   assert.equal(await page.locator('.cc-recap-stage-fill').evaluate((node) => getComputedStyle(node).animationName), 'none', 'reduced motion is respected');
   assert.match(await flat('hotels'), /Synthetic Inn Manaus 1 pernoite 2 Synthetic Inn Salvador 1 pernoite/);
   assert.match(await flat('gyms'), /Synthetic Gym 2 treinos/);
@@ -143,6 +165,7 @@ try {
     await page.waitForTimeout(300);
     for (let index = 0; index < cards.length; index += 1) {
       assert.equal(await page.getByLabel(`Cartão ${index + 1} de ${cards.length}`).count(), 1);
+      if (cards[index] === 'milestones') await verifyCumulative();
       if (['total', 'milestones', 'map', 'stays', 'hotels', 'rooms', 'colleagues', 'records', 'absences', 'changes'].includes(cards[index])) await page.screenshot({ path: path.join(out, `SYNTHETIC-${mode}-${pad(index)}-${cards[index]}.png`), fullPage: false });
       const overflow = await page.locator('.cc-recap-track > article').nth(index).evaluate((node) => node.scrollWidth > node.clientWidth + 1);
       assert.equal(overflow, false, `${mode} ${cards[index]}: horizontal overflow`);
@@ -176,12 +199,14 @@ try {
   await page.getByRole('heading', { name: 'Meu dezembro de 2026' }).waitFor();
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '12');
   assert.notEqual(await flat('milestones'), milestones, 'magnitude reflects the chosen month, not the annual total');
+  await verifyCumulative();
   assert.match(await flat('gyms'), /Synthetic Gym 1 treino/);
   assert.equal(await page.locator('[data-card=months]').count(), 0);
   await page.screenshot({ path: path.join(out, 'SYNTHETIC-month.png') });
   await page.getByLabel('Escolher o mês').selectOption('2026-10');
   await page.getByRole('heading', { name: 'Meu outubro de 2026' }).waitFor();
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '18');
+  await verifyCumulative();
   await page.getByRole('button', { name: 'Ano', exact: true }).click();
   await page.getByRole('heading', { name: 'Meu 2026' }).waitFor();
 
