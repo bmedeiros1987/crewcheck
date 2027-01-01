@@ -62,11 +62,40 @@ const read = (value: string | null): any => { try { return JSON.parse(value || '
 /** Records written in more than one key, the first of which names the owner: they are of one person or of nobody, never mixed. */
 const GROUPS = [['crewcheck_manual_route_account', 'crewcheck_manual_route_origin'], ['crewcheck_last_geo_meta', 'crewcheck_last_geo'], ['crewcheck:places-origin-meta', 'crewcheck:places-location', 'crewcheck:places-mode']];
 const groupOf = (key: string) => GROUPS.find(group => group.includes(key)) ?? [key];
-/** Who the record on the device names. '' for nobody. A key that carries the owner in its own name is only reached by that owner. */
+/** Who the record on the device names. '' for nobody. A key that carries the owner in its own name only gets here past `admits`. */
 function deviceOwner(key: string, me: string): string {
   if (!Object.hasOwn(RECORDS, key)) return me.toLowerCase();
   const first = groupOf(key)[0], raw = localStorage.getItem(first), saved = read(raw);
-  return String(first === 'crewcheck_manual_route_account' ? raw ?? '' : saved?.accountId ?? saved?.account ?? '').trim().toLowerCase();
+  if (raw !== null && fits(first, raw, me)) return me.toLowerCase();
+  const name = String(first === 'crewcheck_manual_route_account' ? raw ?? '' : saved?.accountId ?? saved?.account ?? '').trim().toLowerCase();
+  return name === me.toLowerCase() ? '?' : name; // names this owner without the shape of its record: not its own
+}
+const object = (value: string) => { const record = read(value); return record && typeof record === 'object' && !Array.isArray(record) ? record : null; };
+/** The owner written in the key itself, '' when the key is not exactly as this app writes it. */
+function keyOwner(key: string): string {
+  try {
+    if (key.startsWith(PLACES)) { const name = decodeURIComponent(key.slice(PLACES.length)); return key === PLACES + encodeURIComponent(name.toLowerCase()) ? name : ''; }
+    const prefix = [FLIGHT, SEARCH, TRAVEL].find(start => key.startsWith(start)) ?? '', parts = JSON.parse(key.slice(prefix.length));
+    return prefix && Array.isArray(parts) && parts.length > 1 && typeof parts[0] === 'string' && key === prefix + JSON.stringify(parts) ? parts[0] : '';
+  } catch { return ''; }
+}
+/** The one gate of get, set, remove and settle: a key of the list and, when it carries an owner, of this very page's owner. */
+const admits = (key: string, mine: Page) => Object.hasOwn(RECORDS, key) || (Boolean(mine.owner) && keyOwner(key) === (key.startsWith(PLACES) ? mine.owner.toLowerCase() : mine.owner));
+/** Whether a value has the shape of its record and names this owner. Anything else is neither answered nor saved, and stays as it is. */
+function fits(key: string, value: string, owner: string): boolean {
+  const named = (name: unknown) => String(name ?? '').trim().toLowerCase() === owner.toLowerCase(), record = object(value);
+  if (key.startsWith(PLACES)) return Array.isArray(read(value));
+  if (key.startsWith(TRAVEL)) return /^\d{1,3}$/.test(value);
+  if (key.startsWith(FLIGHT) || key.startsWith(SEARCH)) return record?.contextId === key.slice(key.indexOf(':') + 1);
+  switch (key) {
+    case 'crewcheck_last_geo': return /^\s*-?\d+(\.\d+)?(e-?\d+)?\s*,\s*-?\d+(\.\d+)?(e-?\d+)?\s*$/i.test(value);
+    case 'crewcheck:places-mode': return value === 'current' || value === 'layover';
+    case 'crewcheck_manual_route_origin': case 'crewcheck:places-location': return true; // free text, whose owner is in the key beside it
+    case 'crewcheck_manual_route_account': return named(value);
+    case 'crewcheck_departure_area': return named(record?.account);
+    case 'crewcheck_platform_gym_checkins_local_v2': return named(record?.accountId) && Array.isArray(record.entries);
+    default: return named(record?.accountId);
+  }
 }
 /** When a record was made, by its own date; 0 if it does not say, or if it says the future (a wrong clock). */
 function madeAt(value: string | null): number {
@@ -78,12 +107,12 @@ function madeAt(value: string | null): number {
 /** `waiting`: not on the device yet. A null value is a record the person cleared, at that time. */
 type Held = { value: string | null; waiting: boolean; at: number };
 type Page = { isCurrent: () => boolean; owner: string; before: string; proven: boolean; missed: boolean; telling: boolean; held: Map<string, Held>; asks: boolean; askedAt: number };
-let page: Page | null = null, pages = 0;
+let page: Page | null = null;
 if (typeof window !== 'undefined') for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-expired']) window.addEventListener(name, () => { page = null; });
 if (typeof window !== 'undefined') window.addEventListener('crewcheck:account-confirmed', () => { if (page) { page.missed = false; currentPage(); } }); // what waited goes to the device now
 
 function currentPage(): Page {
-  if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + ++pages : 'demo', before: '', proven: false, missed: false, telling: false, held: new Map(), asks: page === null, askedAt: performance.now() };
+  if (!page?.isCurrent()) page = { isCurrent: captureAuthSession().isCurrent, owner: getToken() ? 'unproven:' + Math.random().toString(36).slice(2) : 'demo', before: '', proven: false, missed: false, telling: false, held: new Map(), asks: page === null, askedAt: performance.now() };
   const mine = page;
   if (!mine.proven && confirmedAccountId()) {
     // First proof of this very session: what it holds takes the name of the account.
@@ -106,6 +135,7 @@ function putBack(before: ReadonlyArray<readonly [string, string | null]>): void 
 /** Takes waiting records to the device, a group as a whole. A full device keeps them waiting, still readable, for the next time. */
 function settle(mine: Page, group: string[]): void {
   const waiting = group.flatMap(key => { const entry = mine.held.get(key); return entry?.waiting ? [[key, entry] as const] : []; });
+  if (!group.every(key => admits(key, mine))) return;
   const done = () => { for (const [key, entry] of waiting) if (entry.value === null || listFor(key)) mine.held.delete(key); else entry.waiting = false; };
   const before = group.map(key => [key, localStorage.getItem(key)] as const);
   try {
@@ -150,13 +180,18 @@ function renewProof(mine: Page): void {
 export const personalRecords = {
   get(key: string, fallback = ''): string {
     const mine = currentPage(), held = mine.held.get(key);
+    if (!admits(key, mine)) return fallback;
     renewProof(mine);
-    try { return (confirmedAccountId() && !held?.waiting ? deviceOwner(key, mine.owner) === mine.owner.toLowerCase() ? localStorage.getItem(key) : null : held?.value) ?? fallback; } catch { return fallback; }
+    try {
+      if (!confirmedAccountId() || held?.waiting) return held?.value ?? fallback;
+      const saved = deviceOwner(key, mine.owner) === mine.owner.toLowerCase() ? localStorage.getItem(key) : null;
+      return saved !== null && fits(key, saved, mine.owner) ? saved : fallback;
+    } catch { return fallback; }
   },
   /** An empty value clears the record, and only if it is of this account. */
   set(key: string, value: string): boolean {
-    if (!renameFor(key)) return false;
     const mine = currentPage();
+    if (!admits(key, mine) || (value && !fits(key, value, mine.owner))) return false;
     renewProof(mine);
     if (!value || !confirmedAccountId()) {
       mine.held.set(key, { value: value || null, waiting: true, at: Date.now() });
@@ -166,10 +201,13 @@ export const personalRecords = {
     const before = groupOf(key).map(old => [old, localStorage.getItem(old)] as const);
     try {
       const owner = deviceOwner(key, mine.owner);
-      if (owner && owner !== mine.owner.toLowerCase()) for (const [old] of before) localStorage.removeItem(old); // never half of each person
+      // Never half of each person, nor of nobody: of the record being replaced only what this page itself just wrote stays.
+      if (owner !== mine.owner.toLowerCase()) for (const [old, saved] of before) if (saved === null || mine.held.get(old)?.value !== saved) localStorage.removeItem(old);
       localStorage.setItem(key, value);
     } catch {
       putBack(before);
+      // What this page wrote beside it would stay on the device naming nobody.
+      if (deviceOwner(key, mine.owner) === '') for (const [other, saved] of before) if (saved !== null && mine.held.get(other)?.value === saved) localStorage.removeItem(other);
       // Not on the device, so the caller is told; the page still keeps it, with the keys that go together, and tries again.
       if (!listFor(key)) { mine.held.set(key, { value, waiting: false, at: Date.now() }); for (const other of groupOf(key)) { const entry = mine.held.get(other); if (entry) entry.waiting = true; } }
       return false;
