@@ -13,7 +13,9 @@ env=dict(GITHUB_REPOSITORY='bmedeiros1987/crewcheck',GITHUB_REF='refs/heads/main
 p=prepare(meta,env);assert p['operations']==['probe'] and p['issuedAt']==10000 and p['binding']['plan']['owner']=='mobile:123:1'
 text=comment(p,'789','a'*64)
 code="import fs from 'node:fs';import {parseApprovalComment} from './server/release-journal/github-review.mjs';console.log(JSON.stringify(parseApprovalComment(fs.readFileSync(0,'utf8'))));"
-r=subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,input=text,text=True,capture_output=True,check=True,timeout=30);assert json.loads(r.stdout)['approvalSha256']==snapshot_digest(p)
+# Preserve the canonical LF separator over stdin on Windows as well as POSIX.
+r=subprocess.run(['node','--input-type=module','-e',code],cwd=ROOT,input=text.encode('utf-8'),capture_output=True,check=True,timeout=30)
+assert json.loads(r.stdout)['approvalSha256']==snapshot_digest(p)
 for change in [{'run_attempt':2},{'head_sha':'a'*40},{'head_branch':'topic'},{'run_started_at':'2026-02-30T00:00:00Z'}]:
  try:prepare(dict(meta,**change),env)
  except (AssertionError,ValueError):pass

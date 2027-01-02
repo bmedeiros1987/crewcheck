@@ -6,7 +6,8 @@ import consumed_validation as m
 fixture.policy['knownMaxVersionCode'] = {'com.crewcheck.app': 144199}
 fixture.policy['artifacts']['app'].update(minSdk=26, targetSdk=36, track='qa')
 xml='''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.crewcheck.app" android:versionCode="144200" android:versionName="14.4.11"><uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/><application android:debuggable="false"/></manifest>'''
-tools={k:'/existing/'+k for k in ['java','bundletool','jarsigner','keytool','apkanalyzer','apksigner']}
+# The runner is synthetic. Keep its absolute path valid on Windows and POSIX.
+tools={k:str(Path.cwd() / 'fictional-tools' / k) for k in ['java','bundletool','jarsigner','keytool','apkanalyzer','apksigner']}
 
 def validate(failure=None):
     seen=[]
