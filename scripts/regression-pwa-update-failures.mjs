@@ -155,6 +155,30 @@ for(const retry of ['online','tap']){
  eq(f.api.pwaUpdateSnapshot().phase,'ready','a peer can verify the active controller after publication recovers');
  eq(f.sends(),0,'the observing tab never issues activation');f.stop();
 }
+for(const action of ['tap','pageshow','online']){
+ const f=fixture();await turn();const peer=f.registration.waiting;
+ f.registration.waiting=null;f.sw.controller={...peer};
+ if(action==='tap')eq(await f.api.requestPwaUpdate(),false,'a stale click never activates');
+ else f.window.dispatchEvent(new Event(action));
+ await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'idle','hide the stale offer before controllerchange');
+ f.setServed(false);f.sw.controller=peer;
+ f.sw.dispatchEvent(new Event('controllerchange'));await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'error',action+' preserves the original peer verification');
+ f.setServed(true);f.window.dispatchEvent(new Event('online'));await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'ready','the exact controller can still be verified after '+action);
+ eq(f.sends(),0,'no peer activation after '+action);f.stop();
+}
+{
+ const f=fixture();await turn();f.registration.waiting=null;f.setServed(false);
+ f.sw.dispatchEvent(new Event('controllerchange'));await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'error','the original peer proof failed');
+ f.sw.controller={...f.sw.controller};f.setServed(true);
+ f.sw.dispatchEvent(new Event('controllerchange'));await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'idle','rollback retires the obsolete peer warning without confirming a different controller');
+ eq(await f.api.requestPwaUpdate(),false,'a stale retry cannot target the new controller');
+ eq(f.sends(),0,'rollback never grants consent');f.stop();
+}
 for(const change of ['controller','build']){
  const f=fixture();await turn();f.registration.waiting=null;f.holdInfo();
  f.sw.dispatchEvent(new Event('controllerchange'));
@@ -162,7 +186,7 @@ for(const change of ['controller','build']){
  else f.setBuild('b'.repeat(20));
  f.sw.dispatchEvent(new Event('controllerchange'));
  for(const reply of f.pendingInfo.reverse())reply();await turn();
- eq(f.api.pwaUpdateSnapshot().phase,'error','repeated controllerchange cannot substitute the observed '+change);
+ eq(f.api.pwaUpdateSnapshot().phase,change==='controller'?'idle':'error','repeated controllerchange cannot substitute the observed '+change);
  eq(f.sends(),0,'an interrupted peer check still cannot activate');f.stop();
 }
 {

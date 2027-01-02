@@ -4,7 +4,7 @@ const DAY=86400000,KEY='crewcheck_pwa_update_defer_v1';
 let state:PwaUpdateState={phase:'idle',buildId:'',online:true,deferred:false,offerId:0},registration:ServiceWorkerRegistration|null=null;
 // A script-only replacement can have the same HTML and asset fingerprint.
 let offered:ServiceWorker|null=null,offerId=0;
-let expectedController:ServiceWorker|null=null,attempt=0;
+let verification:{worker:ServiceWorker;peer:boolean}|null=null,attempt=0;
 let shared:{users:number;stop:()=>void;inspect:()=>Promise<void>}|null=null;
 let lifecycle=0,activationTimer:number|undefined;
 const listeners=new Set<()=>void>();
@@ -14,7 +14,7 @@ function publish(phase:UpdatePhase,id=state.buildId){
  if(phase==='idle'||phase==='ready')offered=null;
  // An observer holds the pair even while its obsolete offer is hidden.
  // Superseding offers, a reset and a confirmed takeover retire it.
- if(phase==='available'||phase==='ready'||!id)expectedController=null;
+ if(phase==='available'||phase==='ready'||!id)verification=null;
  if(phase!=='activating'&&activationTimer!==undefined){
    window.clearTimeout(activationTimer);
    activationTimer=undefined;
@@ -33,10 +33,10 @@ async function info(worker:ServiceWorker){const value=await message(worker,{type
 // If takeover succeeded but its publication check failed, there is no
 // waiting worker to activate. A retry must only verify the original controller.
 async function confirmTakeover(){
- const worker=expectedController, buildId=state.buildId, generation=lifecycle;
+ const target=verification,worker=target?.worker, buildId=state.buildId, generation=lifecycle;
  if(!worker||navigator.serviceWorker.controller!==worker||navigator.onLine===false)return false;
  const id=await info(worker).catch(()=>null);
- if(generation!==lifecycle||state.phase!=='error'||worker!==expectedController
+ if(generation!==lifecycle||state.phase!=='error'||target!==verification
    ||worker!==navigator.serviceWorker.controller||buildId!==state.buildId||id!==buildId)return false;
  publish('ready',buildId);
  return true;
@@ -52,7 +52,7 @@ export async function requestPwaUpdate(){
  }
  const id=state.buildId,generation=lifecycle,token=++attempt;
  const current=()=>generation===lifecycle&&token===attempt&&state.phase==='activating';
- expectedController=worker;
+ verification={worker,peer:false};
  publish('activating',id);
  try{
    const result=await message(worker,{type:'CREWCHECK_ACTIVATE_UPDATE',buildId:id});
@@ -76,21 +76,29 @@ export function installPwaUpdateCoordinator(options:{checkIntervalMs?:number;idl
  return()=>{
    if(released)return;
    released=true;
-   if(--owner.users===0){owner.stop();shared=null;expectedController=null;}
+   if(--owner.users===0){owner.stop();shared=null;verification=null;}
  };
 }
 function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
  const generation=++lifecycle;publish('idle','');let initialController=navigator.serviceWorker.controller;
  let stopped=false,sequence=0,controllerSequence=0,activeRegistration:ServiceWorkerRegistration|null=null,installing:ServiceWorker|null=null;
+ // The waiting slot can disappear before controllerchange reaches this tab.
+ // Retain the exact worker and build for INFO only; idle retires the button.
+ const retirePeerOffer=()=>{
+   if(offered)verification={worker:offered,peer:true};
+   publish('idle');
+ };
  const inspect=async()=>{
    const ticket=++sequence, waiting=activeRegistration?.waiting;
    if((state.phase==='available'||state.phase==='error')&&waiting&&waiting!==offered){
      publish('idle','');
    }
    if(!waiting){
-     offered=null;
-     if(state.phase==='available')publish('idle','');
-     else if(state.phase==='error'&&navigator.onLine!==false)await confirmTakeover();
+     if(state.phase==='available')retirePeerOffer();
+     else{
+       offered=null;
+       if(state.phase==='error'&&navigator.onLine!==false)await confirmTakeover();
+     }
      return;
    }
    const id=await info(waiting).catch(()=>null);
@@ -123,8 +131,8 @@ function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
  const controller=async()=>{
    const ticket=++controllerSequence, worker=navigator.serviceWorker.controller;
    const observedOffer=offerId, observedAttempt=attempt;
-   if(!worker)return;
-   if(!initialController&&state.phase==='idle'){initialController=worker;return;}
+   if(!worker){if(verification?.peer)publish('idle','');return;}
+   if(!initialController&&state.phase==='idle'&&!verification){initialController=worker;return;}
    initialController=worker;
    const waiting=activeRegistration?.waiting;
    if(state.phase==='available'&&waiting&&waiting!==worker){
@@ -132,17 +140,16 @@ function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
      if(waiting!==offered)void inspect();
      return;
    }
-   if(state.phase==='available'&&!waiting){
-     // Another tab consumed the offer. Hide the obsolete button immediately
-     // and retain the exact worker/build pair only for publication checks.
-     if(worker!==offered){publish('idle','');return;}
-     expectedController=worker;
-     publish('idle');
+   if(state.phase==='available'&&!waiting)retirePeerOffer();
+   if(verification?.peer&&worker!==verification.worker){
+     // A rollback supersedes the observed takeover, not the user's own request.
+     publish('idle','');
+     return;
    }
    const id=await info(worker).catch(()=>null);
    if(stopped||ticket!==controllerSequence||navigator.serviceWorker.controller!==worker
      ||observedOffer!==offerId||observedAttempt!==attempt)return;
-   if(expectedController&&(worker!==expectedController||id!==state.buildId)){
+   if(verification&&(worker!==verification.worker||id!==state.buildId)){
      publish('error');
      return;
    }
