@@ -15,9 +15,14 @@ const MAX_TEXT = 20_000;
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 
 function field(lines, label) {
-  const values = lines.filter((line) => line.toLowerCase().startsWith(`${label}:`)).map((line) => line.slice(label.length + 1).trim());
-  if (values.length > 1) fail('mycrewcare-text-ambiguous');
-  return values[0] || '';
+  let value;
+  for (const line of lines) {
+    const match = LABEL.exec(line);
+    if (!match || match[1].toLowerCase() !== label) continue;
+    if (value !== undefined) fail('mycrewcare-text-ambiguous');
+    value = line.slice(match[0].length).trim();
+  }
+  return value ?? '';
 }
 
 /** Data e hora impressas no portal. Sem fuso: a página não informa qual usa. */

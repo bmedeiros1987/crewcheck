@@ -33,6 +33,21 @@ test('tolera espaços do celular e transfer ausente, sem inventar valores', () =
   assert.equal(read(copied.replace('Pick-up time: 07:05', 'Pick-up time: TBD')).transportToAirport, null);
 });
 
+test('preserva o cancelamento com espaço inseparável antes dos dois-pontos', () => {
+  const stay = read(copied.replace('Confirmation: Planned', 'Confirmation\u00a0: Cancelled'));
+  assert.deepEqual(stay.status, { raw: 'Cancelled', display: 'Cancelada' });
+});
+
+test('aceita espaços antes dos dois-pontos nos horários e na duração do transfer', () => {
+  const spaced = copied.replace(/(Check-In|Check-Out|Pick-up time|Transit time):/g, '$1 :');
+  assert.deepEqual(read(spaced), read(copied));
+});
+
+test('recusa horários de pickup duplicados mesmo com espaços diferentes no rótulo', () => {
+  const duplicate = copied.replace('Pick-up time: 07:05', 'Pick-up time: 07:05\nPick-up time : 08:05');
+  fails(duplicate, 'mycrewcare-text-ambiguous');
+});
+
 test('recusa outra página, texto parcial, datas inválidas e duas reservas juntas', () => {
   fails('', 'mycrewcare-text-not-reservation');
   fails('My Travel\nSynthetic Harbor Hotel', 'mycrewcare-text-not-reservation');
