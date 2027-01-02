@@ -19,7 +19,7 @@ TRACKS = [{'track':'internal','releases':[{'status':'completed','versionCodes':[
           {'track':'production','releases':[{'status':'completed','versionCodes':['144154']}]}]
 
 
-def exercise(scenario, isolated_qa=False, handoff=None):
+def exercise(scenario, isolated_qa=False, handoff=None, *, reviewed_gap=False):
  with tempfile.TemporaryDirectory() as temp:
   root=Path(temp);original_cwd=Path.cwd();os.chdir(root)
   try:
@@ -27,9 +27,22 @@ def exercise(scenario, isolated_qa=False, handoff=None):
    # the real release policy's moving floor alter fixture filenames or generations.
    fixture_policy=copy.deepcopy(POLICY)
    fixture_policy['knownMaxVersionCode'][m.PACKAGE]=144154
-   policy_path=root/'policy.json';policy_path.write_text(json.dumps(fixture_policy));out=root/'out';out.mkdir()
    initial_tracks=copy.deepcopy(TRACKS)
    next_code=144156 if handoff is None else handoff['record']['history'][-1]['highWaterVersionCode']+1
+   if reviewed_gap:next_code+=2
+   fixture_policy['artifacts']['app']['versionCode']=next_code
+   fixture_policy['artifacts']['wear']['versionCode']=next_code+1
+   if scenario=='wear-collision':fixture_policy['artifacts']['wear']['versionCode']=next_code
+   if scenario=='multiple-completed':
+    initial_tracks[0]['releases'].append(dict(name='Synthetic prior',status='completed',versionCodes=['144149'],
+     releaseNotes=[dict(language='pt-BR',text='QA')]))
+   if scenario=='prior-duplicate':initial_tracks[0]['releases'][0]['versionCodes'].append(144150)
+   if scenario=='zero-policy-floor':fixture_policy['knownMaxVersionCode'][m.PACKAGE]=0
+   if scenario=='version-bound':fixture_policy['artifacts']['app']['versionCode']=2100000000
+   if scenario=='occupied-code':fixture_policy['artifacts']['app']['versionCode']=144155
+   if scenario=='unfinished-internal':initial_tracks[0]['releases'].append(dict(status='draft',versionCodes=[]))
+   if scenario=='ambiguous-internal':initial_tracks.append(dict(track='qa',releases=[]))
+   policy_path=root/'policy.json';policy_path.write_text(json.dumps(fixture_policy));out=root/'out';out.mkdir()
    initial_bundles=[dict(versionCode=144154,sha256='a'*64)]
    if handoff is not None:
     previous=next_code-1;initial_tracks[0]['releases'][0]['versionCodes'].append(str(previous))
@@ -64,7 +77,7 @@ def exercise(scenario, isolated_qa=False, handoff=None):
     return 'original-edit'
    def inventory(r):
     snapshot=dict(package=m.PACKAGE,editId='original-edit',edit=dict(id='original-edit',expiryTimeSeconds='99999999'),tracks=copy.deepcopy(initial_tracks),bundles=copy.deepcopy(initial_bundles),apks=[dict(versionCode=144155)])
-    return dict(snapshot,maxCode=next_code-1,inventorySha256=digest(snapshot),inventoryComplete=True)
+    return dict(snapshot,maxCode=144155 if reviewed_gap else next_code-1,inventorySha256=digest(snapshot),inventoryComplete=True)
    def stage(r,data,payload):
     assert last['record']['state']=='stage_started';state['stages']+=1;state['stagedTracks'][0]=payload
     if scenario=='kill-stage-runner':
@@ -98,6 +111,11 @@ def exercise(scenario, isolated_qa=False, handoff=None):
     except (AssertionError,RuntimeError,TimeoutError) as e:failure=e
    if scenario=='wrong-binding':assert failure is not None and last is None and state['creates']==0;return
    assert last and state['creates']==1
+   if scenario in ('multiple-completed','prior-duplicate','zero-policy-floor','version-bound','occupied-code','wear-collision','unfinished-internal','ambiguous-internal'):
+    assert failure is not None and last['record']['state']=='edit_known' and state['stages']==0 and last['commits']==0,scenario
+    assert json.loads(policy_path.read_text())==fixture_policy
+   if reviewed_gap:
+    assert last['record']['allocation']==dict(inventorySha256=inventory(None)['inventorySha256'],floor=144155,versionCodes={'app':next_code})
    if scenario=='complete-proof':assert failure is None and last['record']['state']=='reconciled' and last['commits']==1
    else:
     assert failure is not None,scenario
@@ -127,7 +145,8 @@ if __name__ == '__main__':
    assert sys.argv[3]=='--handoff';handoff=json.loads(Path(sys.argv[4]).read_text())
   exercise(sys.argv[2], isolated_qa=True, handoff=handoff)
  else:
-  for scenario in ['wrong-binding','signer-drift','manifest-drift','complete-proof','original-gone','wrong-edit','incomplete','local-hash','remote-hash','other-track','review-pending','lost-create','lost-stage','lost-pending-sql','unknown-commit','lost-transport']:exercise(scenario)
+  exercise('complete-proof',reviewed_gap=True)
+  for scenario in ['multiple-completed','prior-duplicate','zero-policy-floor','version-bound','occupied-code','wear-collision','unfinished-internal','ambiguous-internal','wrong-binding','signer-drift','manifest-drift','complete-proof','original-gone','wrong-edit','incomplete','local-hash','remote-hash','other-track','review-pending','lost-create','lost-stage','lost-pending-sql','unknown-commit','lost-transport']:exercise(scenario)
   print('PASS real CLI allocate/validate/publish flags through schema-v2 Python/Node protocol; independent official-shaped reader, APK floor, signer/bytes, retained tracks, uncertain staging/commit/recovery; all fictional; real connection OFF')
 
   # Unconfigured executable entrypoint retains OFF guards before any session/API.
