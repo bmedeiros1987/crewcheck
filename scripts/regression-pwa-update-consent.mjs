@@ -136,5 +136,30 @@ try{
  await context.setOffline(true);const oldAsset=await first.evaluate(async()=>{const response=await fetch('/assets/app-a.js');return{status:response.status,text:await response.text()};});check(oldAsset.status===200&&oldAsset.text.includes('fixtureVersion="a"'),'old tab assets remain available offline');await context.setOffline(false);
  const popupPromise=context.waitForEvent('page');await notice.getByRole('link',{name:'Abrir versão nova'}).click();const fresh=await popupPromise;await fresh.waitForFunction(()=>window.fixtureVersion==='e');check(await first.locator('#draft').inputValue()==='unsaved A','opening new version does not discard old form');check(await fresh.evaluate(()=>window.permissionCalls===0),'no permission request');
  check(await fresh.getByRole('complementary').count()===0,'no controllerchange/update reload loop in new build');
+ // Simulate a lost publication check only in the observer, after a real
+ // two-tab takeover. The successful recovery must come from the real worker.
+ stage='f';await update();
+ await first.waitForFunction(()=>window.snapshot().phase==='available');
+ await second.waitForFunction(()=>window.snapshot().phase==='available');
+ const target=await first.evaluate(()=>window.snapshot().buildId);
+ await second.evaluate(()=>{
+   const post=ServiceWorker.prototype.postMessage;
+   const trace=window.peer={blocked:0,sends:0,fail:true};
+   ServiceWorker.prototype.postMessage=function(value,ports){
+     if(value?.type==='CREWCHECK_ACTIVATE_UPDATE')trace.sends++;
+     if(value?.type==='CREWCHECK_UPDATE_INFO'&&this===navigator.serviceWorker.controller&&trace.fail){
+       trace.blocked++;ports[0].postMessage({ready:false,served:false});return;
+     }
+     return post.call(this,value,ports);
+   };
+ });
+ await notice.getByRole('button',{name:'Atualizar agora'}).click();
+ await first.waitForFunction(id=>window.snapshot().phase==='ready'&&window.snapshot().buildId===id,target);
+ await second.waitForFunction(()=>window.peer.blocked>0&&window.snapshot().phase==='error',null,{timeout:8000});
+ check(await second.evaluate(async()=>!(await navigator.serviceWorker.ready).waiting),'the observer has no waiting worker to activate');
+ await second.evaluate(()=>{window.peer.fail=false;window.dispatchEvent(new Event('online'));});
+ await second.waitForFunction(id=>window.snapshot().phase==='ready'&&window.snapshot().buildId===id,target);
+ check(await second.evaluate(()=>window.peer.sends===0),'the observer only verifies, never reactivates');
+ check(await first.locator('#draft').inputValue()==='unsaved A'&&await second.locator('#draft').inputValue()==='unsaved B','reconnection preserves both unsaved drafts');
  console.log(`PASS ${checks} actual worker/update UI assertions: complete served bundle only, failed/mismatched downloads, consent, defer across tabs, offline, no hidden/idle activation, controllerchange without reload, old form/action/cache preservation and explicit new tab; no real permissions or production requests.`);await context.close();
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

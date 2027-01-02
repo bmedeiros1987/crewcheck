@@ -4,7 +4,7 @@ const DAY=86400000,KEY='crewcheck_pwa_update_defer_v1';
 let state:PwaUpdateState={phase:'idle',buildId:'',online:true,deferred:false,offerId:0},registration:ServiceWorkerRegistration|null=null;
 // A script-only replacement can have the same HTML and asset fingerprint.
 let offered:ServiceWorker|null=null,offerId=0;
-let requested:ServiceWorker|null=null,attempt=0;
+let expectedController:ServiceWorker|null=null,attempt=0;
 let shared:{users:number;stop:()=>void;inspect:()=>Promise<void>}|null=null;
 let lifecycle=0,activationTimer:number|undefined;
 const listeners=new Set<()=>void>();
@@ -30,10 +30,10 @@ async function info(worker:ServiceWorker){const value=await message(worker,{type
 // If takeover succeeded but its publication check failed, there is no
 // waiting worker to activate. A retry must only verify the original controller.
 async function confirmTakeover(){
- const worker=requested, buildId=state.buildId, generation=lifecycle;
+ const worker=expectedController, buildId=state.buildId, generation=lifecycle;
  if(!worker||navigator.serviceWorker.controller!==worker||navigator.onLine===false)return false;
  const id=await info(worker).catch(()=>null);
- if(generation!==lifecycle||state.phase!=='error'||worker!==requested
+ if(generation!==lifecycle||state.phase!=='error'||worker!==expectedController
    ||worker!==navigator.serviceWorker.controller||buildId!==state.buildId||id!==buildId)return false;
  publish('ready',buildId);
  return true;
@@ -49,7 +49,7 @@ export async function requestPwaUpdate(){
  }
  const id=state.buildId,generation=lifecycle,token=++attempt;
  const current=()=>generation===lifecycle&&token===attempt&&state.phase==='activating';
- requested=worker;
+ expectedController=worker;
  publish('activating',id);
  try{
    const result=await message(worker,{type:'CREWCHECK_ACTIVATE_UPDATE',buildId:id});
@@ -73,7 +73,7 @@ export function installPwaUpdateCoordinator(options:{checkIntervalMs?:number;idl
  return()=>{
    if(released)return;
    released=true;
-   if(--owner.users===0){owner.stop();shared=null;requested=null;}
+   if(--owner.users===0){owner.stop();shared=null;expectedController=null;}
  };
 }
 function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
@@ -123,10 +123,25 @@ function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
    if(!worker)return;
    if(!initialController&&state.phase==='idle'){initialController=worker;return;}
    initialController=worker;
+   const waiting=activeRegistration?.waiting;
+   if(state.phase==='available'&&waiting&&waiting!==worker){
+     // A late controller event cannot retire a newer offer, even for the same build.
+     if(waiting!==offered)void inspect();
+     return;
+   }
+   const peerTakeover=state.phase==='available'&&!waiting;
+   if(peerTakeover){
+     // Another tab consumed the offer. Hide the obsolete button immediately
+     // and retain the exact worker/build pair only for publication checks.
+     if(worker!==offered){publish('idle','');return;}
+     expectedController=worker;
+     publish('idle');
+   }
    const id=await info(worker).catch(()=>null);
    if(stopped||ticket!==controllerSequence||navigator.serviceWorker.controller!==worker
      ||observedOffer!==offerId||observedAttempt!==attempt)return;
-   if((state.phase==='activating'||state.phase==='error')&&requested&&(worker!==requested||id!==state.buildId)){
+   if((peerTakeover||state.phase==='activating'||state.phase==='error')&&expectedController
+      &&(worker!==expectedController||id!==state.buildId)){
      publish('error');
      return;
    }
