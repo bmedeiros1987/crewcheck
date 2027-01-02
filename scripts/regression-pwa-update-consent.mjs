@@ -138,6 +138,7 @@ try{
  check(await fresh.getByRole('complementary').count()===0,'no controllerchange/update reload loop in new build');
  // Simulate a lost publication check only in the observer, after a real
  // two-tab takeover. The successful recovery must come from the real worker.
+ const previous=await first.evaluate(()=>window.snapshot().buildId);
  stage='f';await update();
  await first.waitForFunction(()=>window.snapshot().phase==='available');
  await second.waitForFunction(()=>window.snapshot().phase==='available');
@@ -161,5 +162,14 @@ try{
  await second.waitForFunction(id=>window.snapshot().phase==='ready'&&window.snapshot().buildId===id,target);
  check(await second.evaluate(()=>window.peer.sends===0),'the observer only verifies, never reactivates');
  check(await first.locator('#draft').inputValue()==='unsaved A'&&await second.locator('#draft').inputValue()==='unsaved B','reconnection preserves both unsaved drafts');
+ // Serve the actual preceding worker again after F activated. Even a
+ // previously accepted build must wait for a new, explicit click.
+ stage='e';await update();
+ for(const page of [first,second])await page.waitForFunction(id=>window.snapshot().phase==='available'&&window.snapshot().buildId===id,previous);
+ check(previous!==target&&await first.evaluate(async()=>Boolean((await navigator.serviceWorker.ready).waiting)),'rollback waits for fresh consent');
+ await notice.getByRole('button',{name:'Atualizar agora'}).click();
+ for(const page of [first,second])await page.waitForFunction(id=>window.snapshot().phase==='ready'&&window.snapshot().buildId===id,previous);
+ check(await second.evaluate(()=>window.peer.sends===0),'the observer verifies the restored build without sending activation');
+ check(await first.locator('#draft').inputValue()==='unsaved A'&&await second.locator('#draft').inputValue()==='unsaved B','rollback preserves both drafts');
  console.log(`PASS ${checks} actual worker/update UI assertions: complete served bundle only, failed/mismatched downloads, consent, defer across tabs, offline, no hidden/idle activation, controllerchange without reload, old form/action/cache preservation and explicit new tab; no real permissions or production requests.`);await context.close();
 }finally{await browser?.close();await new Promise(r=>server.close(r));}
