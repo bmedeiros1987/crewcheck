@@ -42,6 +42,12 @@ async function fixture(scenario='valid'){
  const provider=createGitHubReviewProvider({policy:f.policy,request:f.request,now:()=>time});
  const verifyToken=createOidcVerifier({now:()=>time,loadJwks:async()=>({keys:[fixtureJwk]})});
  const requests=[];
+ // Fictional reviewed source policy. A gap is intentional; never derive the
+ // approved phone build by incrementing the live inventory.
+ const code=scenario==='reserved-wear'?144167:scenario==='unapproved-gap'?144164:144166;
+ const policy={knownMaxVersionCode:{'com.crewcheck.app':144163},artifacts:{
+  app:{package:'com.crewcheck.app',versionCode:scenario==='reserved-wear'?144167:144166},
+  wear:{package:'com.crewcheck.app',versionCode:144167}}};
  const request=async req=>{
   requests.push(structuredClone(req));
   if(req.method==='POST'){
@@ -53,12 +59,26 @@ async function fixture(scenario='valid'){
   if(commits&&scenario==='postcommit404')return {status:404,body:{}};
   if(req.url.endsWith('/edits/original'))return {status:200,body:{id:'original',expiryTimeSeconds:'99999999'}};
   if(req.url.endsWith('/tracks')){
-   const t=structuredClone(tracks);if(staged)t[0].releases[0].versionCodes.push('144161');
+   const t=structuredClone(tracks);
+   if(!staged&&scenario==='prior-duplicate')t[0].releases[0].versionCodes.push(144158);
+   if(!staged&&scenario==='unnamed-draft')t[0].releases.push({status:'draft',versionCodes:[]});
+   if(!staged&&scenario==='unfinished')t[0].releases[0].status='inProgress';
+   if(scenario==='internal-alias')t.push({track:'qa',releases:[]});
+   if(staged){
+    const codes=t[0].releases[0].versionCodes;
+    codes.push(String(code));
+    if(scenario==='extra-code')codes.push('144155');
+    if(scenario==='duplicate-code')codes.push(String(code));
+    if(scenario==='removed-code')codes.shift();
+    if(scenario==='extra-release')t[0].releases.push({status:'completed',versionCodes:[]});
+   }
    if(staged&&scenario==='non-target-drift')t[1].releases=[];
    return {status:200,body:{kind:'androidpublisher#tracksListResponse',tracks:t}};
   }
-  if(req.url.endsWith('/bundles'))return {status:200,body:{kind:'androidpublisher#bundlesListResponse',bundles:[{versionCode:144158,sha256:'a'.repeat(64)},...(staged?[{versionCode:144161,sha256:'c'.repeat(64)}]:[])],...(scenario==='partial-list'?{nextPageToken:'partial'}:{})}};
-  if(req.url.endsWith('/apks'))return {status:200,body:{kind:'androidpublisher#apksListResponse',apks:[{versionCode:144160}]}};
+  if(req.url.endsWith('/bundles'))return {status:200,body:{kind:'androidpublisher#bundlesListResponse',bundles:[{versionCode:144158,sha256:'a'.repeat(64)},...(staged?[{versionCode:code,sha256:'c'.repeat(64)}]:[]),
+    ...(staged&&scenario==='extra-bundle'?[{versionCode:144168,sha256:'d'.repeat(64)}]:[]),
+    ...(commits&&scenario==='late-drift'?[{versionCode:144169,sha256:'f'.repeat(64)}]:[])],...(scenario==='partial-list'?{nextPageToken:'partial'}:{})}};
+  if(req.url.endsWith('/apks'))return {status:200,body:{kind:'androidpublisher#apksListResponse',apks:[{versionCode:144163},...(staged&&scenario==='extra-apk'?[{versionCode:144168}]:[])]}};
   assert.fail('Unexpected fixture Store request');
  };
  const reader=createPlayStateReader({request,now:()=>1000000});
@@ -66,8 +86,11 @@ async function fixture(scenario='valid'){
  const sealed=new WeakSet();
  const coordinationProvider={
   async verify(record,operation,observed){
+   if(scenario==='changed-policy'&&commits&&operation==='reconcile')policy.artifacts.app.versionCode=144168;
+   if(scenario==='higher-policy')policy.knownMaxVersionCode['com.crewcheck.app']=144164;
    if(scenario==='permission-denied')throw Error('Synthetic executor permission denied');
-   const p={package:record.package,planSha256:record.plan.planSha256,editId:record.editId??null,inventoryComplete:scenario!=='incomplete-inventory',reviewState:scenario==='review-pending'?'pending':'clear',otherEditState:scenario==='other-edit'?'unknown':'none',writers:Object.fromEntries(SHARED_WRITERS.map(w=>[w,scenario==='wear-unfenced'&&w==='crewwatch_internal.py'?'unknown':'fenced'])),observationSha256:observed?.inventorySha256,baseline};
+   const p={versionPolicy:scenario==='missing-policy'||(scenario==='expired-policy'&&operation==='pending')?undefined:policy,
+    sourceSha:scenario==='other-source'?'f'.repeat(40):record.plan.sourceSha,package:record.package,planSha256:record.plan.planSha256,editId:record.editId??null,inventoryComplete:scenario!=='incomplete-inventory',reviewState:scenario==='review-pending'?'pending':'clear',otherEditState:scenario==='other-edit'?'unknown':'none',writers:Object.fromEntries(SHARED_WRITERS.map(w=>[w,scenario==='wear-unfenced'&&w==='crewwatch_internal.py'?'unknown':'fenced'])),observationSha256:observed?.inventorySha256,baseline};
    if(scenario!=='forged-proof')sealed.add(p);if(scenario==='proof-aged-in-admission')armCoord=true;return p;
   },isVerified:p=>sealed.has(p),isFresh:()=>scenario!=='stale-proof'&&coordFresh
  };
@@ -85,9 +108,9 @@ async function fixture(scenario='valid'){
   assert.equal((await call(frame('start','startAllocation',1))).status,200);
   assert.equal((await call(frame('edit','saveEdit',2,{editId:'original'}))).status,200);
   baseline=await reader.inventory({package:f.binding.plan.package,editId:'original'});
-  const allocation={inventorySha256:baseline.inventorySha256,floor:144160,versionCodes:{app:scenario==='low-code'?144160:144161}};
+  const allocation={inventorySha256:baseline.inventorySha256,floor:scenario==='fake-floor'?144165:144163,versionCodes:{app:scenario==='low-code'?144163:code}};
   const allocated=await call(frame('allocate','allocate',3,allocation));if(allocated.status!==200)return allocated;
-  const artifacts=[{module:'app',package:f.binding.plan.package,versionCode:144161,sourceSha:f.binding.plan.sourceSha,controllerSha:f.binding.plan.controllerSha,manifestSha256:'d'.repeat(64),uploadCertificateSha256:'e'.repeat(64),artifactSha256:'c'.repeat(64)}];
+  const artifacts=[{module:'app',package:f.binding.plan.package,versionCode:code,sourceSha:f.binding.plan.sourceSha,controllerSha:f.binding.plan.controllerSha,manifestSha256:'d'.repeat(64),uploadCertificateSha256:'e'.repeat(64),artifactSha256:'c'.repeat(64)}];
   const finalized=await call(frame('final','finalize',4,artifacts));if(finalized.status!==200)return finalized;
   assert.equal((await call(frame('stage','startStage',5))).status,200);staged=true;
   const observed=await reader.inventory({package:f.binding.plan.package,editId:'original'}),target=observed.tracks[0];
@@ -113,6 +136,28 @@ try{
   const x=await fixture();assert.equal((await x.call(x.frame('bad','reserve',0,x.f.binding.plan),'invalid.jwt.token')).status,403);assert.equal(x.poolCalls,0);assert.equal(x.requests.length,0);
  });
  for(const scenario of ['permission-denied','incomplete-inventory','review-pending','other-edit','wear-unfenced','forged-proof','stale-proof','proof-aged-in-admission'])await run(scenario,async()=>{const x=await fixture(scenario);assert.equal((await x.call(x.frame('denied','reserve',0,x.f.binding.plan))).status,409);assert.equal(await x.journal(),null);assert.equal(x.commits,0);assert.equal(x.requests.length,0);});
+ for(const scenario of ['prior-duplicate','unnamed-draft','unfinished','internal-alias','unapproved-gap','reserved-wear','missing-policy','other-source','fake-floor','expired-policy','extra-code','duplicate-code','removed-code','extra-release','extra-apk','extra-bundle'])await run(scenario,async()=>{
+  const x=await fixture(scenario),r=await x.throughStage();
+  assert.equal(r.status,409,scenario);assert.equal(x.commits,0,scenario);
+  const expected=['expired-policy','extra-code','duplicate-code','removed-code','extra-release','extra-apk','extra-bundle'].includes(scenario)?'stage_started':'edit_known';
+  assert.equal((await x.journal()).state,expected,scenario);
+ });
+ await run('each independent floor dominates lower sources',async()=>{
+  const x=await fixture('higher-policy');
+  const record={plan:x.f.binding.plan,package:x.f.binding.plan.package,editId:'original',history:[]};
+  const {inventorySha256}=await x.reader.inventory(record);
+  const verify=floor=>x.caps.proofCapabilities.verifyInventory(record,{inventorySha256,floor,versionCodes:{app:144166}});
+  await assert.rejects(verify(144163));assert.equal(await verify(144164),true);
+  record.history.push({highWaterVersionCode:144165});
+  await assert.rejects(verify(144164));assert.equal(await verify(144165),true);
+  assert.equal(x.commits,0);
+ });
+ for(const reason of ['late-drift','changed-policy'])await run(reason+' leaves acknowledged record fenced',async()=>{
+  const x=await fixture(reason),r=await x.throughStage();
+  assert.equal(r.status,200);assert.equal(x.commits,1);
+  assert.equal((await x.call(x.frame('reconcile','reconcile',8))).status,409);
+  assert.equal((await x.journal()).state,'acknowledged');assert.equal(x.commits,1);
+ });
  for(const scenario of ['partial-list','low-code','invalid-artifact','non-target-drift','lost-pending-sql','expired-after-pending','revoked-after-pending','commit-timeout','deadline-timeout','postcommit404','valid'])await run(scenario,async()=>{
   const x=await fixture(scenario);let r;try{r=await x.throughStage();}catch(e){assert.equal(scenario,'partial-list');assert.equal(x.commits,0);return;}
   if(scenario==='valid'||scenario==='postcommit404'){

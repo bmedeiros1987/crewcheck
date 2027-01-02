@@ -6,6 +6,7 @@ none are loaded from environment, frames, credentials or module paths.
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path
 from journal_transport import PlannedJournalTransport
 from receipt_backend import snapshot_digest as digest
@@ -48,13 +49,31 @@ class PlannedMobileController:
         assert inventory['package'] == p['package'] and inventory['editId'] == edit
         assert inventory['inventoryComplete'] is True
         policy = json.loads(Path(policy_path).read_text())
-        floor = max(inventory['maxCode'], policy['knownMaxVersionCode'][p['package']])
-        assert type(floor) is int and 0 < floor < 2099999999
-        a = dict(inventorySha256=inventory['inventorySha256'], floor=floor, versionCodes={'app': floor + 1})
+        targets = [t for t in inventory['tracks'] if t['track'] in ('internal', 'qa')]
+        assert len(targets) == 1 and targets[0]['track'] == 'internal', 'Resolve phone track first'
+        assert all(r['status'] == 'completed' for r in targets[0]['releases']), 'Unfinished phone release'
+        earlier = [v for r in targets[0]['releases'] for v in r['versionCodes']]
+        assert all(re.fullmatch(r'[1-9][0-9]{0,9}', str(v)) and int(v) < 2100000000 for v in earlier)
+        assert len(set(map(int, earlier))) == len(earlier), 'Duplicate phone version'
+        # The approved code and the inventory floor are different facts. Never
+        # silently renumber a reviewed artifact, fill a gap or consume Wear's slot.
+        app, wear = policy['artifacts']['app'], policy['artifacts']['wear']
+        assert app['package'] == wear['package'] == p['package']
+        code = app['versionCode']
+        history = self.record['history']
+        floors = [inventory['maxCode'], policy['knownMaxVersionCode'][p['package']]]
+        assert type(floors[1]) is int and floors[1] > 0, 'Invalid known floor'
+        if history:
+            floors.append(history[-1]['highWaterVersionCode'])
+        assert all(type(n) is int and 0 <= n < 2100000000 for n in floors)
+        floor = max(floors)
+        assert type(code) is int and 0 < floor < code < 2100000000, 'Review new phone version'
+        assert type(wear['versionCode']) is int and 0 < wear['versionCode'] < 2100000000
+        assert code != wear['versionCode'], 'Shared Wear version collision'
+        a = dict(inventorySha256=inventory['inventorySha256'], floor=floor, versionCodes={'app': code})
         self.step('allocate', a)
         self.inventory = copy.deepcopy(inventory)
         policy['knownMaxVersionCode'][p['package']] = floor
-        policy['artifacts']['app']['versionCode'] = floor + 1
         Path(policy_path).write_text(json.dumps(policy, indent=2) + '\n')
         return copy.deepcopy(self.record)
 

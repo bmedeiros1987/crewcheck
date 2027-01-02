@@ -122,3 +122,31 @@ GitHub proof, probe three-row, lifecycle, Python CLI, SQL crash/recovery and man
 OFF guards remain intact. CI MySQL proof is pending until the exact candidate run
 finishes. Store/signers/coordination providers remain fictional in tests; no physical
 Galaxy Watch4, Crewtopia, real permission, API edit or production DB is exercised.
+
+## Phone batch and version checks while publishing remains disabled
+
+The planned Python controller preserves the exact phone code in the reviewed
+source policy. It stops if the code is occupied, conflicts with the Wear slot
+or does not exceed the highest of the live inventory, the documented floor and
+the previous reconciled generation. The observed floor stays distinct from
+the candidate. A newly available gap does not authorize a different build.
+
+The independent coordination provider must seal sourceSha and versionPolicy
+from the reviewed source in addition to the existing plan, snapshot and writer
+evidence. The provider must obtain the policy independently of the caller.
+There is no live provider in this composition. The source policy must identify
+the app and wear package and versionCode, plus the package's knownMaxVersionCode.
+The journal checks the allocation, then checks the approved version again
+before pending, before commit and when reconciling.
+
+Only one unambiguous internal phone track can participate. An unfinished
+release blocks the batch even when it lists no code. Preserve the previous
+phone codes and add exactly one reviewed phone code. Reject additional
+releases, lost or duplicate codes, changed APKs, other bundle changes and
+changes to non-target tracks. The ordinary recovery path still requires an
+acknowledged commit and complete independent evidence. Uncertainty never
+authorizes an implicit retry or another edit.
+
+Use the existing offline composition and planned CLI suites for synthetic
+coverage. This change grants no access, configures no executor and leaves
+live publication and the production route disabled.

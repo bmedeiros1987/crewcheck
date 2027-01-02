@@ -7,6 +7,62 @@ import { createPlayStateReader, createReviewSafeCommit } from '../../scripts/and
 import { snapshotDigest } from '../../scripts/android-play/reconcile_journal.mjs';
 
 export const SHARED_WRITERS=Object.freeze(['mobile_internal.py','allocate_versions.py','publish.py','crewwatch_internal.py','console']);
+// A reviewed source policy names the *only* permitted phone code. Observing
+// a free number or a gap does not bind that number to the reviewed source.
+function checkedCode(value) {
+ assert(Number.isSafeInteger(value)&&value>0&&value<2100000000,'Invalid version code');
+ return value;
+}
+function phoneCodes(tracks) {
+ const targets=tracks.filter(t=>t.track==='internal'||t.track==='qa');
+ assert.equal(targets.length,1,'Missing or ambiguous phone track');
+ const [target]=targets;
+ assert.equal(target.track,'internal','Unresolved internal alias');
+ const codes=target.releases.flatMap(r=>{
+  assert.equal(r.status,'completed','Unfinished phone release');
+  return r.versionCodes.map(value=>checkedCode(Number(value)));
+ });
+ assert.equal(new Set(codes).size,codes.length,'Duplicate phone version');
+ return codes;
+}
+function checkVersionPolicy(record,proof,input) {
+ assert.equal(proof.sourceSha,record.plan.sourceSha,'Policy source mismatch');
+ const policy=proof.versionPolicy;
+ const {app,wear}=policy.artifacts;
+ assert.equal(app.package,record.package);assert.equal(wear.package,record.package);
+ const floor=checkedCode(policy.knownMaxVersionCode[record.package]);
+ assert.equal(input.versionCodes.app,checkedCode(app.versionCode),'Unreviewed phone version');
+ assert(app.versionCode>input.floor&&app.versionCode!==checkedCode(wear.versionCode),'Used or conflicting phone version');
+ assert(input.floor>=floor,'Below reviewed source floor');
+ return floor;
+}
+function checkAllocation(record,proof,observed,input) {
+ const known=checkVersionPolicy(record,proof,input);
+ const previous=record.history.at(-1)?.highWaterVersionCode??0;
+ assert.equal(input.floor,Math.max(observed.maxCode,known,previous),'Unexpected inventory floor');
+ phoneCodes(observed.tracks);
+}
+function checkPhoneDelta(record,proof,observed,staged) {
+ checkVersionPolicy(record,proof,record.allocation);
+ const before=proof.baseline, [artifact]=record.artifacts;
+ const beforeCodes=phoneCodes(before.tracks);
+ const afterCodes=phoneCodes(observed.tracks);
+ const target=observed.tracks.find(t=>t.track==='internal');
+ assert.equal(target.releases.length,1,'Unexpected release in phone batch');
+ assert.equal(artifact.module,'app');assert.equal(record.artifacts.length,1);
+ assert(!beforeCodes.includes(artifact.versionCode));
+ assert.deepEqual(afterCodes.sort((a,b)=>a-b),[...beforeCodes,artifact.versionCode].sort((a,b)=>a-b),'Unexpected phone version set');
+ const other=Object.fromEntries(before.tracks.filter(t=>t.track!=='internal').map(t=>[t.track,t]));
+ assert.equal(staged.otherTracksBeforeSha256,snapshotDigest(other));
+ // The other tracks are checked against staged by verifyPlannedSnapshot.
+ // Preserve every pre-existing artifact, independent of list order.
+ const fingerprints=items=>items.map(item=>snapshotDigest(item)).sort();
+ assert.deepEqual(fingerprints(observed.apks),fingerprints(before.apks),'Unrelated APK change');
+ const retained=observed.bundles.filter(b=>Number(b.versionCode)!==artifact.versionCode);
+ assert.equal(observed.bundles.length-retained.length,1);
+ assert.deepEqual(fingerprints(retained),fingerprints(before.bundles),'Unrelated bundle change');
+}
+
 export function prepareMobileExecutionCapabilities({storeRequest,coordinationProvider,verifyConsumedArtifacts,readCompleteState,now=()=>Date.now(),timeoutMs=10000}={}) {
  assert.equal(typeof storeRequest,'function');assert.equal(typeof verifyConsumedArtifacts,'function');assert.equal(typeof readCompleteState,'function');
  assert(Number.isSafeInteger(timeoutMs)&&timeoutMs>0&&timeoutMs<=30000);
@@ -40,25 +96,24 @@ export function prepareMobileExecutionCapabilities({storeRequest,coordinationPro
   }
   return retain?()=>coordinationProvider.isVerified(proof)===true&&coordinationProvider.isFresh(proof)===true:structuredClone(proof);
  }
- const verifyReviewProof=async(record,observed)=>{await coordination(record,record.state==='acknowledged'?'reconcile':'commit',observed);return true;};
+ const verifyReviewProof=async(record,observed)=>{
+  const proof=await coordination(record,record.state==='acknowledged'?'reconcile':'commit',observed);
+  checkPhoneDelta(record,proof,observed,record.staged);
+  return true;
+ };
  const commitOnce=createReviewSafeCommit({request,reader,verifyReviewProof});
  const proofCapabilities={
   verifyExecution:context=>coordination(context.current??context.next,context.operation,null,true),
   async verifyInventory(record,input){
-   const observed=await reader.inventory(record);await coordination(record,'allocate',observed);
-   assert.equal(input.inventorySha256,observed.inventorySha256);assert(input.floor>=observed.maxCode);
+   const observed=await reader.inventory(record),proof=await coordination(record,'allocate',observed);
+   assert.equal(input.inventorySha256,observed.inventorySha256);checkAllocation(record,proof,observed,input);
    return true;
   },
   async verifyArtifacts(record,artifacts){await coordination(record,'finalize');return await bounded(signal=>verifyConsumedArtifacts(structuredClone(record),structuredClone(artifacts),{signal}))===true;},
   async verifyStage(record,staged){
    assert.equal(record.state,'stage_started','Durable stage intent required');
    const observed=await reader.stage(record,staged),proof=await coordination(record,'pending',observed);
-   const before=proof.baseline.tracks.find(t=>t.track==='internal');assert(before);
-   const beforeCodes=before.releases.flatMap(r=>r.versionCodes??[]).map(String);
-   const after=observed.tracks.find(t=>t.track==='internal');const afterCodes=after.releases.flatMap(r=>r.versionCodes??[]).map(String);
-   assert(beforeCodes.every(code=>afterCodes.includes(code)),'Retained phone release lost');
-   const other=Object.fromEntries(proof.baseline.tracks.filter(t=>t.track!=='internal').map(t=>[t.track,t]));
-   assert.equal(staged.otherTracksBeforeSha256,snapshotDigest(other));return true;
+   checkPhoneDelta(record,proof,observed,staged);return true;
   },
   commitOnce,
   async verifyReconciliation(record){await coordination(record,'reconcile');return true;},
