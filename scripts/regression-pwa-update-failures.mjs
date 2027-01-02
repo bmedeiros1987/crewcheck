@@ -155,6 +155,16 @@ for(const retry of ['online','tap']){
  eq(f.api.pwaUpdateSnapshot().phase,'ready','a peer can verify the active controller after publication recovers');
  eq(f.sends(),0,'the observing tab never issues activation');f.stop();
 }
+for(const change of ['controller','build']){
+ const f=fixture();await turn();f.registration.waiting=null;f.holdInfo();
+ f.sw.dispatchEvent(new Event('controllerchange'));
+ if(change==='controller')f.sw.controller={...f.sw.controller};
+ else f.setBuild('b'.repeat(20));
+ f.sw.dispatchEvent(new Event('controllerchange'));
+ for(const reply of f.pendingInfo.reverse())reply();await turn();
+ eq(f.api.pwaUpdateSnapshot().phase,'error','repeated controllerchange cannot substitute the observed '+change);
+ eq(f.sends(),0,'an interrupted peer check still cannot activate');f.stop();
+}
 {
  const f=fixture();await turn();const original=f.registration.waiting;
  f.registration.waiting=null;f.holdInfo();

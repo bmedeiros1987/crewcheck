@@ -12,6 +12,9 @@ const notify=()=>listeners.forEach(listener=>listener());
 function deferred(id:string){if(memoryDefer.id===id&&id&&memoryDefer.until>Date.now())return true;try{const saved=JSON.parse(localStorage.getItem(KEY)||'null');return saved?.id===id&&Number.isFinite(saved.until)&&saved.until>Date.now()&&saved.until<=Date.now()+DAY;}catch{return false;}}
 function publish(phase:UpdatePhase,id=state.buildId){
  if(phase==='idle'||phase==='ready')offered=null;
+ // An observer holds the pair even while its obsolete offer is hidden.
+ // Superseding offers, a reset and a confirmed takeover retire it.
+ if(phase==='available'||phase==='ready'||!id)expectedController=null;
  if(phase!=='activating'&&activationTimer!==undefined){
    window.clearTimeout(activationTimer);
    activationTimer=undefined;
@@ -129,8 +132,7 @@ function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
      if(waiting!==offered)void inspect();
      return;
    }
-   const peerTakeover=state.phase==='available'&&!waiting;
-   if(peerTakeover){
+   if(state.phase==='available'&&!waiting){
      // Another tab consumed the offer. Hide the obsolete button immediately
      // and retain the exact worker/build pair only for publication checks.
      if(worker!==offered){publish('idle','');return;}
@@ -140,8 +142,7 @@ function startCoordinator(options:{checkIntervalMs?:number;idleMs?:number}){
    const id=await info(worker).catch(()=>null);
    if(stopped||ticket!==controllerSequence||navigator.serviceWorker.controller!==worker
      ||observedOffer!==offerId||observedAttempt!==attempt)return;
-   if((peerTakeover||state.phase==='activating'||state.phase==='error')&&expectedController
-      &&(worker!==expectedController||id!==state.buildId)){
+   if(expectedController&&(worker!==expectedController||id!==state.buildId)){
      publish('error');
      return;
    }
