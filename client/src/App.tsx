@@ -175,6 +175,16 @@ function isStoredAdmin(): boolean {
 
 function CrewCheckGlobalBottomMenu() { return null; }
 
+// Only a plain, signed-out website visit. Keep app launches, deep links,
+// returning sessions and the existing demo on the protected startup path.
+function isPublicHomepage() {
+  return window.location.pathname === '/' && !window.location.search && !window.location.hash
+    && !window.matchMedia?.('(display-mode: standalone)').matches
+    && window.localStorage.getItem('crewcheck_app_mode') !== '1'
+    && !isAuthenticated() && window.localStorage.getItem('crewcheck_demo_mode_seen') !== '1'
+    && window.sessionStorage.getItem('crewcheck_demo_active') !== '1';
+}
+
 function Router() {
   return <Switch>
     <Route path="/login" component={AuthPage} />
@@ -191,7 +201,7 @@ function Router() {
     <Route path="/voyage/privacy">{() => <VoyagePublicPage kind="privacy" />}</Route>
     <Route path="/voyage/terms">{() => <VoyagePublicPage kind="terms" />}</Route>
     <Route path="/voyage">{() => <VoyagePublicPage kind="home" />}</Route>
-    <Route path="/">{() => <Protected><Home /></Protected>}</Route>
+    <Route path="/">{() => isPublicHomepage() ? <AboutUsPage /> : <Protected><Home /></Protected>}</Route>
     <Route path="/app">{() => <Protected><Home /></Protected>}</Route>
     <Route path="/home">{() => <Protected><Home /></Protected>}</Route>
     <Route path="/results">{() => <Protected><Results /></Protected>}</Route>
@@ -267,7 +277,7 @@ export default function App() {
   const clientAdmin = storedRole.includes('admin') || ['bmedeiros1987@gmail.com', 'bruno@crewcheck.local'].includes(storedEmail);
   const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
   const publicPaths = ['/atualizacoes', '/voyage', '/privacy', '/terms', '/about', '/sobre', '/status', '/system-status', '/oauth-verification', '/google-calendar', '/delete-account', '/guardian', '/visitor', '/share/'];
-  const maintenanceBlocks = Boolean(maintenanceState?.enabled && !clientAdmin && currentPath !== '/login' && !publicPaths.some((path) => currentPath.startsWith(path)));
+  const maintenanceBlocks = Boolean(maintenanceState?.enabled && !clientAdmin && currentPath !== '/login' && !isPublicHomepage() && !publicPaths.some((path) => currentPath.startsWith(path)));
 
   if (!bootSplashDone) return <CrewCheckOpeningSplash label="CrewCheck Premium" />;
   if (maintenanceBlocks) return <ErrorBoundary><Toaster richColors position={appMode ? "top-center" : "top-right"} /><MaintenanceModePage state={maintenanceState || undefined} onAdminAccess={() => setLocation('/login')} /></ErrorBoundary>;

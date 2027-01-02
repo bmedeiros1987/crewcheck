@@ -1,10 +1,19 @@
 # CrewCheck — Google OAuth Verification Kit (2026)
 
+> **Hold for review.** The sections below describe a proposed verification and demo. They do not attest to the live configuration, an approved brand, an audit or an available integration. Do not submit while the Google project issue or the checks below remain open.
+
+## Public entry and disclosure checks
+
+- Open the exact homepage URL in a new signed-out browser. The intended canonical page is `/about`. A plain web visit to `/` should show the same information. Verify the final URL and links to `/privacy`, `/terms`, support, `/google-calendar` and sign-in. Keep dashboard, account, app shortcuts and roster behind their existing controls.
+- Compare the actual consent screen with the [Google homepage requirements](https://support.google.com/cloud/answer/13807376) and [verification requirements](https://support.google.com/cloud/answer/13464321). Confirm domain ownership, the support address and the exact privacy link separately.
+- Review the prepared build. Calendar authorization is separate from signing in. The primary-calendar sync looks around the roster dates, may export crew details and may delete and recreate matching events. Text markers alone do not prove ownership. Validate event ownership (#989), current-account checks (#1546), idempotence and unrelated-event preservation with synthetic fixtures.
+- Reconcile the published policy, static privacy page and in-product notices with renewable authorization stored encrypted on the server, actual event fields, retention, revocation and deletion. Confirm how to remove access in Google Account connections. Do not promise an in-app disconnect control until verified.
+
 Project: `sonic-charmer-399015`  
 Project number: `777637106343`  
 Feature under review: export and synchronize the user's imported crew roster with Google Calendar.
 
-## Final production configuration
+## Intended configuration to verify
 
 | Field | Value |
 |---|---|
@@ -126,7 +135,7 @@ Open `/delete-account` without deleting the reusable reviewer account.
 - [ ] Video visibility is Public or Unlisted.
 - [ ] No real personal or operational data is exposed.
 
-## Suggested reply to Google
+## Historical reply draft — do not send or treat as evidence
 
 Subject: `OAuth verification update — CrewCheck / sonic-charmer-399015 / 777637106343`
 

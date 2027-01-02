@@ -311,7 +311,7 @@ export default function LegalPage({ kind }: { kind: LegalPageKind }) {
           </p>
           <div className="mt-6 flex flex-wrap gap-3 text-sm">
             <a href={privacy ? '/terms' : '/privacy'} className="inline-flex items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 font-bold hover:bg-white/15"><FileText className="h-4 w-4" />{privacy ? 'Ler Termos de Uso' : 'Ler Política de Privacidade'}</a>
-            <a href="/about" className="inline-flex items-center gap-2 rounded-2xl border border-cyan-200/20 bg-cyan-300/10 px-4 py-3 font-bold text-cyan-50 hover:bg-cyan-300/15"><CalendarDays className="h-4 w-4" />Como usamos o Google Calendar</a>
+            <a href="/google-calendar" className="inline-flex items-center gap-2 rounded-2xl border border-cyan-200/20 bg-cyan-300/10 px-4 py-3 font-bold text-cyan-50 hover:bg-cyan-300/15"><CalendarDays className="h-4 w-4" />Como usamos o Google Calendar</a>
           </div>
         </header>
 

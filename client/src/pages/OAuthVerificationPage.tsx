@@ -6,10 +6,9 @@ const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/calendar.events.owned';
 const steps = [
   'Entre no CrewCheck e importe a sua escala.',
   'Abra o menu Calendário e escolha Google Calendar.',
-  'Toque em Conectar Google Calendar. A autorização só é solicitada nesse momento.',
-  'Leia a tela de consentimento do Google e autorize a criação e o gerenciamento dos eventos de escala.',
-  'Toque em Sincronizar. O CrewCheck cria os eventos no calendário principal da conta autorizada.',
-  'Em novas sincronizações, o CrewCheck substitui somente os eventos que ele próprio identificou, evitando duplicidade.',
+  'Confira os dados da escala e quem pode ver sua agenda antes de solicitar a sincronização.',
+  'Se o Google solicitar autorização, confira a conta e a permissão. Você pode recusar e continuar usando o CrewCheck.',
+  'Ao sincronizar, confira o resultado no calendário principal da conta escolhida. Uma nova sincronização pode excluir e recriar eventos.',
 ];
 
 export default function OAuthVerificationPage() {
@@ -41,10 +40,10 @@ export default function OAuthVerificationPage() {
             <ul className="mt-4 space-y-3 text-sm leading-7 text-slate-100/90">
               {[
                 'Cria eventos de voos, atividades, folgas e lembretes escolhidos pelo usuário.',
-                'Consulta somente o período da escala para localizar eventos já criados pelo CrewCheck.',
-                'Atualiza ou remove somente eventos marcados com propriedades privadas CrewCheck ou #CREWCHECK.',
-                'Evita duplicidade quando a escala é sincronizada novamente.',
-                'Permite desconectar e revogar a autorização.',
+                'Consulta o período da escala com uma margem de três dias antes e sete depois para localizar eventos anteriores.',
+                'Pode incluir nos eventos horários, locais, nomes e funções de tripulantes, conforme os dados da escala.',
+                'Usa identificadores e marcas de texto para localizar eventos a substituir. Uma marca de texto sozinha não comprova a origem do evento.',
+                'No fluxo pelo servidor, o CrewCheck guarda a autorização renovável de forma criptografada para conexões futuras.',
               ].map((item) => <li key={item} className="flex gap-3"><CheckCircle2 className="mt-1 h-5 w-5 shrink-0 text-emerald-300" /><span>{item}</span></li>)}
             </ul>
           </article>
@@ -55,7 +54,6 @@ export default function OAuthVerificationPage() {
               {[
                 'Não solicita a senha da Conta Google.',
                 'Não lê e-mails, arquivos do Drive, contatos, fotos ou outros dados do Google Workspace.',
-                'Não altera eventos pessoais que não estejam identificados como eventos CrewCheck.',
                 'Não vende dados e não usa informações do calendário para publicidade ou avaliação de crédito.',
                 'Não usa dados do Google Workspace para treinar modelos gerais de inteligência artificial.',
               ].map((item) => <li key={item} className="flex gap-3"><ShieldCheck className="mt-1 h-5 w-5 shrink-0 text-rose-200" /><span>{item}</span></li>)}
@@ -81,7 +79,7 @@ export default function OAuthVerificationPage() {
           <article className="rounded-3xl border border-white/10 bg-white/[0.06] p-6">
             <Trash2 className="h-7 w-7 text-fuchsia-200" />
             <h2 className="mt-4 text-xl font-black">Revogação e exclusão</h2>
-            <p className="mt-3 text-sm leading-7 text-slate-200/90">O usuário pode desconectar no CrewCheck e remover a conexão na Conta Google. Também pode excluir a conta CrewCheck em <a className="font-bold text-cyan-200 underline" href="/delete-account">Exclusão de conta e dados</a>. Eventos já criados no Google Calendar permanecem sob controle do usuário até serem apagados.</p>
+            <p className="mt-3 text-sm leading-7 text-slate-200/90">Para revogar a autorização, remova o acesso do CrewCheck nas <a className="font-bold text-cyan-200 underline" href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">conexões da Conta Google</a>. Isso não apaga eventos já enviados. Você pode excluí-los no Google Calendar. Para encerrar a conta CrewCheck, consulte <a className="font-bold text-cyan-200 underline" href="/delete-account">Exclusão de conta e dados</a>.</p>
           </article>
           <article className="rounded-3xl border border-white/10 bg-white/[0.06] p-6">
             <ShieldCheck className="h-7 w-7 text-cyan-200" />
@@ -91,7 +89,7 @@ export default function OAuthVerificationPage() {
         </section>
 
         <footer className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.05] p-5 text-sm text-slate-300">
-          <span>Contato: suporte@crewcheck.app</span>
+          <a href="mailto:suporte@crewcheck.com.br" className="underline">suporte@crewcheck.com.br</a>
           <div className="flex flex-wrap gap-2">
             <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-xl border border-white/15 px-3 py-2 font-bold text-white hover:bg-white/10">Gerenciar conexões Google <ExternalLink className="h-4 w-4" /></a>
             <button onClick={() => setLocation('/')} className="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-2 font-black text-[#07111F]"><ArrowLeft className="h-4 w-4" />Voltar</button>
