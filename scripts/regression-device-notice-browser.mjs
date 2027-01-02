@@ -37,12 +37,25 @@ try {
   const app = await android.newPage(); await app.goto(origin);
   assert.equal(await app.evaluate(n => window.publish(n).notification, notice), false, 'permissão do Android sozinha não liga os avisos');
   await app.getByText('os avisos do CrewCheck estão desligados aqui', { exact: false }).waitFor();
+  // A manual test is intentionally subject to the CrewCheck opt-in too.
+  assert.equal(await app.getByRole('button', { name: 'Testar agora' }).count(), 0, 'sem opt-in local não oferecer teste');
+  assert.deepEqual(await app.evaluate(() => window.sent), [], 'sem opt-in local nenhum aviso');
+  await app.getByRole('button', { name: 'Ligar avisos neste aparelho' }).click();
   await app.getByRole('button', { name: 'Testar agora' }).click();
   await app.getByText('Teste pedido ao aparelho.', { exact: false }).waitFor();
-  await app.getByRole('button', { name: 'Ligar avisos neste aparelho' }).click();
   assert.equal(await app.getByRole('button', { name: 'Ligar avisos neste aparelho' }).count(), 0);
   assert.equal(await app.evaluate(n => window.publish(n).notification, notice), true);
   assert.deepEqual(await app.evaluate(() => window.sent), ['CrewCheck · teste', 'Portão alterado']);
+  // A partial native bridge is not a browser, even if a browser Notification
+  // constructor exists. Use a fake sink to prove refusal without real delivery.
+  await app.evaluate(() => {
+    window.browserFallbacks = [];
+    window.Notification = class { static permission = 'granted'; constructor(title) { window.browserFallbacks.push(title); } close() {} };
+    window.CrewCheckNative = { permissionStatus: () => JSON.stringify({ notifications: true, notificationAppEnabled: true, notificationChannelEnabled: true }) };
+  });
+  await app.getByRole('button', { name: 'Testar agora' }).click();
+  await app.getByText('O aparelho não aceitou o teste.', { exact: false }).waitFor();
+  assert.deepEqual(await app.evaluate(() => window.browserFallbacks), [], 'ponte incompleta não cai no navegador');
   await android.close();
   // 2. Navegador de celular: new Notification lança TypeError, como no Chrome do Android.
   const mobile = await browser.newContext({ permissions: ['notifications'], userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile' });
