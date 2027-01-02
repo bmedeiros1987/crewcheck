@@ -1,0 +1,34 @@
+name: Partner gate sandbox
+on:
+  pull_request:
+    paths:
+      - 'server/v1413/**'
+      - 'server/v139/index.mjs'
+      - 'migrations/20261222_022_partner_gate_sandbox.sql'
+      - 'scripts/regression-partner-gate-*.mjs'
+      - '.github/workflows/partner-gate-sandbox.yml'
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: disposable
+          MYSQL_DATABASE: crewcheck_partner_gate_qa
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -pdisposable" --health-interval=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.13.0
+      - run: npm ci --ignore-scripts
+      - run: node scripts/regression-partner-gate-api.mjs
+      - run: node scripts/regression-partner-gate-http.mjs
+      - run: node scripts/regression-partner-gate-sandbox.mjs
+        env:
+          PARTNER_GATE_TEST_DB: mysql://root:disposable@127.0.0.1:3306/crewcheck_partner_gate_qa
