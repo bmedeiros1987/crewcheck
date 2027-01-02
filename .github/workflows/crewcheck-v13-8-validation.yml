@@ -221,6 +221,8 @@ jobs:
           node scripts/regression-bids-alert-policy.mjs
           node scripts/regression-bids-alert-preferences.mjs
           node scripts/regression-bids-auth-boundary.mjs
+          node scripts/regression-v139-pool-retry.mjs
+          node scripts/regression-v139-requireidentity-backend-unavailable.mjs
           node scripts/regression-web-push-offline.mjs
           node scripts/regression-web-push-provider.mjs
           node scripts/regression-web-push-api.mjs
@@ -288,6 +290,8 @@ jobs:
           node scripts/regression-bids-alert-policy.mjs
           node scripts/regression-bids-alert-preferences.mjs
           node scripts/regression-bids-auth-boundary.mjs
+          node scripts/regression-v139-pool-retry.mjs
+          node scripts/regression-v139-requireidentity-backend-unavailable.mjs
           node scripts/regression-web-push-offline.mjs
           node scripts/regression-web-push-provider.mjs
           node scripts/regression-web-push-api.mjs
