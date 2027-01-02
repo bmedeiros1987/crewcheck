@@ -338,6 +338,8 @@ jobs:
         run: node scripts/regression-month-map.mjs
       - name: Validate vacation and day-off names in the calendar
         run: node scripts/regression-calendar-vacation-name.mjs
+      - name: Validate calendar replay and preservation of ambiguous events
+        run: node scripts/regression-calendar-safe-replay.mjs
       - name: Validate SOS after source preparation
         run: node --experimental-vm-modules scripts/regression-emergency-intent.mjs
       - name: Smoke configured Render build and start without credentials or egress
