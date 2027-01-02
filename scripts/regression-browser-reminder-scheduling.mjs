@@ -23,19 +23,19 @@ const browserNotice = ts.transpileModule(fs.readFileSync('client/src/lib/browser
 const runtime = `const pendingBrowserNotificationTimers = new Map();
 const captureAuthSession = () => ({ token: 'synthetic-runtime-token', owner: 'synthetic-runtime-owner', isCurrent: () => true });\n`
   + browserNotice + '\n'
-  + ['bridge', 'notify', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
+  + ['bridge', 'notify', 'browserLifeDeviceChoiceAllows', 'scheduleNotification'].map(name => sourceFunction(runtimePath, name)).join('\n');
 const feedback = sourceFunction('client/src/components/v14313/LifeConciergePanel.tsx', 'scheduleReminders');
 let cases = 0;
 function check(name, run) { run(); cases++; console.log(`PASS ${name}`); }
-function setup({ permission = 'granted', supported = true, throws = false, native, sessionCurrent = true } = {}) {
+function setup({ permission = 'granted', supported = true, throws = false, native, sessionCurrent = true, deviceChoice = null, deviceStorageBlocked = false } = {}) {
   const timers = [], notifications = [], messages = [];
   function Notification(title, options) { notifications.push({ title, ...options }); }
   Notification.permission = permission;
-  const window = { setTimeout(callback, delay) { if (throws) throw new Error('timer unavailable'); timers.push({ callback, delay }); return timers.length; }, ...(native ? { CrewCheckNative: native } : {}) };
+  const window = { localStorage: { getItem(key) { assert.equal(key, 'crewcheck_device_notifications'); if (deviceStorageBlocked) throw Error('Synthetic device storage unavailable'); return deviceChoice; } }, setTimeout(callback, delay) { if (throws) throw new Error('timer unavailable'); timers.push({ callback, delay }); return timers.length; }, ...(native ? { CrewCheckNative: native } : {}) };
   if (supported) window.Notification = Notification;
   const context = vm.createContext({ lifeSession: {isCurrent:()=>sessionCurrent}, window, ...(supported ? { Notification } : {}), Date: { now: () => 1000 }, preferences: { remindersEnabled: true }, scheduleLifeRemindersForToday: () => 1, toast: { info: message => messages.push({ kind: 'info', message }), success: message => messages.push({ kind: 'success', message }) } });
   vm.runInContext(runtime + '\n' + feedback, context);
-  return { context, timers, notifications, messages, schedule: epoch => context.scheduleNotification('Reminder', 'Body', epoch) };
+  return { context, timers, notifications, messages, setDeviceChoice: value => { deviceChoice = value; }, schedule: epoch => context.scheduleNotification('Reminder', 'Body', epoch) };
 }
 for (const epoch of [NaN, Infinity, -Infinity, 1000 + 2147483648]) {
   check(`reject invalid/out-of-range epoch ${epoch}`, () => { const s = setup(); assert.equal(s.schedule(epoch), false); assert.equal(s.timers.length, 0); });
@@ -52,6 +52,12 @@ for (const options of [{ permission: 'denied' }, { permission: 'default' }, { su
 }
 check('notification created only when timer runs', () => { const s = setup(); s.schedule(2000); assert.equal(s.notifications.length, 0); s.timers[0].callback(); assert.equal(s.notifications.length, 1); });
 check('permission revocation prevents notification at delivery', () => { const s = setup(); s.schedule(2000); s.context.Notification.permission = 'denied'; s.timers[0].callback(); assert.equal(s.notifications.length, 0); });
+for (const options of [{deviceChoice:'0'},{deviceChoice:'malformed'},{deviceChoice:''},{deviceStorageBlocked:true}]) {
+  check(`explicit OFF or unverified device choice blocks scheduling ${JSON.stringify(options)}`, () => { const s = setup(options); assert.equal(s.schedule(2000), false); assert.equal(s.timers.length, 0); });
+}
+check('explicit ON allows legacy in-page timer when permission and session are valid', () => { const s = setup({deviceChoice:'1'}); assert.equal(s.schedule(2000), true); assert.equal(s.timers.length, 1); });
+check('OFF after admission is rechecked at callback and never shown', () => { const s = setup(); assert.equal(s.schedule(2000), true); s.setDeviceChoice('0'); s.timers[0].callback(); assert.equal(s.notifications.length, 0); });
+
 for (const result of [true, false]) {
   check(`native result ${result} remains authoritative with no browser timer`, () => {
     let received;

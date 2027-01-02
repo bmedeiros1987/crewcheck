@@ -1,5 +1,6 @@
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
 import { cancelPendingNotices, showBrowserNotice } from '../../lib/browserNotice';
+import { decodeChoice, nativeSystemReady, browserSystemReady, type LocalChoice, type SystemReady } from '../../lib/deviceNoticePreference';
 import { playCrewCheckNoticeSound, stopCrewCheckNotificationSound } from './pulseSound';
 import { createPulseSession, type PulseSessionState } from './pulseSession';
 import { alertAccount, alertDigest, alertIsReviewed, saveAlertReview, ALERT_REVIEW_EVENT, type AlertIdentity } from '../../lib/alertReviewStore';
@@ -87,8 +88,23 @@ function pulseEnabled(): boolean {
   return readAccountNotificationSetting(PULSE_ENABLED_KEY,'0') !== '0';
 }
 
+export const DEVICE_NOTIFICATIONS_CHANGED_EVENT = 'crewcheck:device-notifications-changed';
+export function readDeviceNoticeChoice(): LocalChoice {
+  try { return decodeChoice(localStorage.getItem(DEVICE_NOTIFICATIONS_KEY)); } catch { return 'unknown'; }
+}
+export function readDeviceNoticeSystemReady(): SystemReady {
+  if (typeof window === 'undefined') return 'unknown';
+  const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
+  if (native) {
+    try {
+      const raw = native.permissionStatus?.();
+      return nativeSystemReady(typeof raw === 'string' ? JSON.parse(raw) : raw);
+    } catch { return 'unknown'; }
+  }
+  return browserSystemReady(typeof Notification === 'undefined' ? undefined : Notification.permission);
+}
 function deviceNotificationsEnabled(): boolean {
-  return safeLocalGet(DEVICE_NOTIFICATIONS_KEY, '0') !== '0';
+  return readDeviceNoticeChoice() === 'on';
 }
 
 type SeenMap = Record<string, number>;
@@ -173,7 +189,9 @@ export async function requestCrewCheckNotificationPermission(): Promise<boolean>
 function systemNotificationAllowed(policy: CrewCheckPulseSystemNotification): boolean {
   if (policy === 'never' || !deviceNotificationsEnabled()) return false;
   if (policy === 'background' && typeof document !== 'undefined' && document.visibilityState !== 'hidden') return false;
-  return crewCheckNotificationPermission() === 'granted';
+  // A native permission grant alone does not prove that the app and channel
+  // can present a notification. Unknown legacy bridge status is not acceptance.
+  return readDeviceNoticeSystemReady() === 'granted';
 }
 
 function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () => void): boolean {
@@ -196,16 +214,21 @@ function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () 
   const allowed = () => systemNotificationAllowed(policy) && !(message.review && alertIsReviewed(message.review));
   const undo = () => { if (notificationMemory.get(memoryKey) === now) notificationMemory.delete(memoryKey); refused?.(); };
 
+  // A re-read immediately before dispatch covers changes since initial admission.
+  // A native refusal must not be silently retried through WebView/browser.
+  if (!allowed()) return false;
+  const hasNative = Boolean(window.CrewCheckNative || window.AndroidCrewCheckNative);
   try {
     // Só a nossa camada aceita o terceiro argumento; a ponte Java rejeitaria a chamada.
     if (native?.notify && Boolean(native === window.CrewCheckPremium ? native.notify(title, body, { key, allowed, refused: undo }) : native.notify(title, body))) {
       notificationMemory.set(memoryKey, now);
-      return true;
+      return true; // Pedido aceito; não é confirmação de entrega.
     }
   } catch {}
+  if (hasNative) return false;
 
   try {
-    if (showBrowserNotice(title, body, { key, allowed, refused: undo })) {
+    if (allowed() && showBrowserNotice(title, body, { key, allowed, refused: undo })) {
       notificationMemory.set(memoryKey, now);
       return true;
     }
@@ -277,9 +300,13 @@ export function setCrewCheckPulseEnabled(enabled: boolean): void {
   }
 }
 
-export function setCrewCheckDeviceNotificationsEnabled(enabled: boolean): void {
-  safeLocalSet(DEVICE_NOTIFICATIONS_KEY, enabled ? '1' : '0');
+export function setCrewCheckDeviceNotificationsEnabled(enabled: boolean): boolean {
+  const value = enabled ? '1' : '0';
+  safeLocalSet(DEVICE_NOTIFICATIONS_KEY, value);
   if (!enabled) cancelPendingNotices();
+  const saved = readDeviceNoticeChoice() === (enabled ? 'on' : 'off');
+  if (saved && typeof window !== 'undefined') window.dispatchEvent(new Event(DEVICE_NOTIFICATIONS_CHANGED_EVENT));
+  return saved;
 }
 
 if (typeof window !== 'undefined' && !window.__crewcheckPulseEventBridgeV2) {

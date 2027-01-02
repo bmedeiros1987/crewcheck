@@ -205,7 +205,8 @@ import { applyNextFlightToWatchSnapshot } from '@/lib/nextFlightWatch';
 import { manualGateNoticeIdentity, manualGateNoticeScope, claimManualGateNotice } from '@/lib/manualGateNotices';
 import { ManualGateEditor } from '@/components/nextflight/ManualGateEditor';
 import CrewCheckPulse from '@/components/pulse/CrewCheckPulse';
-import { crewCheckNotificationPermission, publishCrewCheckNotice, publishCrewCheckPulse, requestCrewCheckNotificationPermission, setCrewCheckDeviceNotificationsEnabled } from '@/components/pulse/pulseRuntime';
+import { DEVICE_NOTIFICATIONS_KEY, DEVICE_NOTIFICATIONS_CHANGED_EVENT, readDeviceNoticeChoice, readDeviceNoticeSystemReady, publishCrewCheckNotice, publishCrewCheckPulse, requestCrewCheckNotificationPermission, setCrewCheckDeviceNotificationsEnabled } from '@/components/pulse/pulseRuntime';
+import { choiceAfterSystemGesture, observeDeviceNoticeChoiceChanges } from '@/lib/deviceNoticePreference';
 import ManualRegulationView from '@/components/v1392/ManualRegulationView';
 import { isActionableComplianceAlert, informationalComplianceDiagnostics } from '@/lib/complianceAlertSemantics';
 import { criticalAlertDays } from '@/lib/rosterListAlerts';
@@ -3354,50 +3355,72 @@ function ToggleSetting({ icon: Icon, label, storageKey, defaultOn = true, detail
   return <button className="cz-setting" onClick={toggle}><Icon/><div><strong>{label}</strong><small>{detail || (on ? 'Ativo' : 'Inativo')}</small></div><span className={on ? 'on' : ''}/></button>;
 }
 function NotificationPermissionSetting() {
-  const [enabled, setEnabled] = useState(() => storage.get('crewcheck_device_notifications', '0') === '1');
-  const [permission, setPermission] = useState(() => crewCheckNotificationPermission());
-  const refresh = () => { setPermission(crewCheckNotificationPermission()); setEnabled(storage.get('crewcheck_device_notifications', '0') === '1'); };
+  const [choice, setChoice] = useState(readDeviceNoticeChoice);
+  const [permission, setPermission] = useState(readDeviceNoticeSystemReady);
+  const [requesting, setRequesting] = useState(false);
+  const refresh = () => { setPermission(readDeviceNoticeSystemReady()); setChoice(readDeviceNoticeChoice()); };
 
   useEffect(() => {
-    const onPermission = () => refresh();
-    window.addEventListener('focus', onPermission);
-    window.addEventListener('crewcheck:notification-permission', onPermission);
+    const events = ['focus', 'storage', 'crewcheck:native-ready', 'crewcheck:permissions-updated', 'crewcheck:notification-permission', DEVICE_NOTIFICATIONS_CHANGED_EVENT];
+    events.forEach(event => window.addEventListener(event, refresh));
+    document.addEventListener('visibilitychange', refresh);
     return () => {
-      window.removeEventListener('focus', onPermission);
-      window.removeEventListener('crewcheck:notification-permission', onPermission);
+      events.forEach(event => window.removeEventListener(event, refresh));
+      document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
 
   async function toggle() {
-    if (enabled && permission === 'granted') {
-      setCrewCheckDeviceNotificationsEnabled(false);
-      storage.set('crewcheck_device_notifications', '0');
-      setEnabled(false);
-      toast.success('Notificações do aparelho desativadas no CrewCheck.');
+    const previous = readDeviceNoticeChoice();
+    // The app choice is independent of OS permission. OFF must work even if Android blocked its channel.
+    if (previous === 'on') {
+      const saved = setCrewCheckDeviceNotificationsEnabled(false);
+      refresh();
+      if (saved) toast.success('Notificações do aparelho desativadas no CrewCheck.');
+      else toast.error('Não foi possível salvar a configuração deste aparelho.');
       return;
     }
-
-    setCrewCheckDeviceNotificationsEnabled(true);
-    storage.set('crewcheck_device_notifications', '1');
-    setEnabled(true);
-    const ok = await requestCrewCheckNotificationPermission();
-    refresh();
-    if (ok) toast.success('Notificações do aparelho autorizadas.');
-    else if (crewCheckNotificationPermission() === 'denied') toast.info('Permissão negada pelo sistema. Você pode alterá-la nas configurações do aparelho.');
-    else toast.info('As notificações ficam ativas quando a permissão do sistema for concedida.');
+    if (requesting) return;
+    if (previous === 'unknown') {
+      toast.error('Não foi possível verificar a configuração deste aparelho.');
+      return;
+    }
+    if (readDeviceNoticeSystemReady() === 'granted') {
+      const saved = setCrewCheckDeviceNotificationsEnabled(true);
+      refresh();
+      if (saved) toast.success('Notificações do aparelho ativadas no CrewCheck.');
+      else toast.error('Não foi possível salvar a configuração deste aparelho.');
+      return;
+    }
+    const observer = observeDeviceNoticeChoiceChanges(window, DEVICE_NOTIFICATIONS_CHANGED_EVENT, DEVICE_NOTIFICATIONS_KEY);
+    setRequesting(true);
+    try {
+      await requestCrewCheckNotificationPermission();
+      const current = readDeviceNoticeChoice();
+      const ready = readDeviceNoticeSystemReady();
+      // Match Readiness: a system grant cannot override initial OFF or a
+      // transient preference write observed during the prompt.
+      if (previous === 'unset' && current === 'unset' && choiceAfterSystemGesture(current, ready) === 'on'
+          && readDeviceNoticeChoice() === 'unset' && !observer.hasChanged()) {
+        if (setCrewCheckDeviceNotificationsEnabled(true)) toast.success('Notificações do aparelho autorizadas e ativadas.');
+        else toast.error('Não foi possível salvar a configuração deste aparelho.');
+      } else if (ready === 'granted') {
+        if (current !== 'on') toast.info('Permissão disponível. Toque para ligar os avisos no CrewCheck.');
+      } else {
+        toast.info('Confira as permissões de notificações do aplicativo e do canal neste aparelho.');
+      }
+    } catch {
+      toast.error('Não foi possível consultar as permissões deste aparelho.');
+    } finally { observer.dispose(); setRequesting(false); refresh(); }
   }
 
-  const detail = !enabled
-    ? 'Desativadas no CrewCheck'
-    : permission === 'granted'
-      ? 'Ativas · somente avisos relevantes em segundo plano'
-      : permission === 'denied'
-        ? 'Ativas no CrewCheck · bloqueadas pelo sistema'
-        : permission === 'unsupported'
-          ? 'Não disponíveis neste navegador'
-          : 'Toque para autorizar no aparelho';
+  const enabled = choice === 'on';
+  const detail = choice === 'unknown' ? 'Configuração não verificada'
+    : !enabled ? 'Desativadas no CrewCheck'
+      : permission === 'granted' ? 'Ativas · somente avisos relevantes em segundo plano'
+        : 'Ativas no CrewCheck · permissão do aparelho não disponível';
 
-  return <button className="cz-setting" onClick={() => void toggle()} aria-pressed={enabled && permission === 'granted'}><Bell/><div><strong>Notificações do aparelho</strong><small>{detail}</small></div><span className={enabled && permission === 'granted' ? 'on' : ''}/></button>;
+  return <button className="cz-setting" onClick={() => void toggle()} aria-pressed={enabled} disabled={requesting && !enabled}><Bell/><div><strong>Notificações do aparelho</strong><small>{detail}</small></div><span className={enabled ? 'on' : ''}/></button>;
 }
 function FieldSetting({ icon: Icon, label, storageKey, placeholder }: { icon: any; label: string; storageKey: string; placeholder: string }) {
   const privacy = useFinancialPrivacy();
