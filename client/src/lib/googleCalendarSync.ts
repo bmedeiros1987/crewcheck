@@ -348,7 +348,27 @@ export async function getCalendarFeedInfo(): Promise<CalendarFeedInfo> {
   };
 }
 
+let syncInProgress = false;
+
 export async function syncRosterToGoogleCalendar(roster: CrewRoster, settings = loadGoogleCalendarSettings(), extras: GoogleCalendarSyncExtras = {}): Promise<GoogleSyncResult> {
+  const busy = 'Sincronização da agenda em andamento. Aguarde a conclusão antes de tentar novamente.';
+  if (syncInProgress) throw new Error(busy);
+  syncInProgress = true;
+  try {
+    // Do not queue a stale roster to run after a possible account change.
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      return await navigator.locks.request('crewcheck-calendar-sync', { ifAvailable: true }, async lock => {
+        if (!lock) throw new Error(busy);
+        return syncCalendarOnce(roster, settings, extras);
+      });
+    }
+    return await syncCalendarOnce(roster, settings, extras);
+  } finally {
+    syncInProgress = false;
+  }
+}
+
+async function syncCalendarOnce(roster: CrewRoster, settings: GoogleCalendarSettings, extras: GoogleCalendarSyncExtras): Promise<GoogleSyncResult> {
   const calendarId = settings.selectedCalendarId || 'primary';
   const mode = normalizeExportMode(settings.exportMode || 'flights-rest');
   const ical = generateICalendar(roster, extras.gymRecommendations, {
@@ -364,9 +384,9 @@ export async function syncRosterToGoogleCalendar(roster: CrewRoster, settings = 
   });
   const periodKey = buildPeriodKey(roster, mode);
   const googleEvents = parseIcalEvents(ical, periodKey);
-  const deleted = await deleteExistingCrewCheckEvents(calendarId, periodKey, roster);
+  const missing = await missingCalendarEvents(calendarId, periodKey, roster, googleEvents);
   let created = 0;
-  for (const event of googleEvents) {
+  for (const event of missing) {
     await googleFetch<GoogleCalendarApiEvent>(`/calendars/${encodeURIComponent(calendarId)}/events`, {
       method: 'POST',
       body: JSON.stringify(event),
@@ -386,52 +406,76 @@ export async function syncRosterToGoogleCalendar(roster: CrewRoster, settings = 
   } catch {
     // Google sync não deve falhar se a assinatura iCal não puder ser atualizada.
   }
-  return { created, updated: 0, deleted, total: googleEvents.length, calendarId, feedUrl };
+  return { created, updated: 0, deleted: 0, total: googleEvents.length, calendarId, feedUrl };
 }
 
-async function deleteExistingCrewCheckEvents(calendarId: string, periodKey: string, roster: CrewRoster): Promise<number> {
+// Matching content can suppress a redundant insert. It never authorizes a mutation.
+function calendarContent(event: GoogleCalendarApiEvent, expected: GoogleCalendarApiEvent) {
+  // Google may return an offset instead of the local time sent with TZID.
+  function clock(value: GoogleCalendarApiEvent['start'], zone?: string) {
+    if (!value?.dateTime) return value?.date;
+    if (!zone || !/(Z|[+-]\d\d:\d\d)$/.test(value.dateTime)) return [value.dateTime, value.timeZone];
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(value.dateTime));
+    const p = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return [`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`, zone];
+  }
+  return JSON.stringify([
+    event.summary, event.description || '', event.location || '', event.colorId,
+    clock(event.start, expected.start?.timeZone), clock(event.end, expected.end?.timeZone), event.transparency || 'opaque',
+    event.status || 'confirmed', event.reminders?.useDefault,
+    (event.reminders?.overrides || []).map(r => [r.method, r.minutes]).sort(),
+  ]);
+}
+
+async function missingCalendarEvents(calendarId: string, periodKey: string, roster: CrewRoster, desired: GoogleCalendarApiEvent[]) {
   const { timeMin, timeMax } = rosterPeriodBounds(roster);
   const seen = new Set<string>();
-  let deleted = 0;
+  const pending = new Map<string, GoogleCalendarApiEvent>();
+  const review = () => new Error('Revise os eventos da agenda antes de sincronizar. Nenhum evento foi alterado.');
+  for (const event of desired) {
+    const key = event.extendedProperties?.private?.crewcheckEventKey;
+    if (!key || pending.has(key)) throw review();
+    pending.set(key, event);
+  }
 
-  async function collectAndDelete(query: URLSearchParams) {
+  async function inspect(query: URLSearchParams) {
     let pageToken = '';
     do {
       if (pageToken) query.set('pageToken', pageToken);
       const payload = await googleFetch<{ items?: GoogleCalendarApiEvent[]; nextPageToken?: string }>(`/calendars/${encodeURIComponent(calendarId)}/events?${query.toString()}`);
       for (const event of payload.items || []) {
-        if (!event.id || seen.has(event.id)) continue;
         const privateProps = event.extendedProperties?.private || {};
-        const description = String(event.description || '');
-        const summary = String(event.summary || '');
-        const isCrewCheck = privateProps.crewcheck === 'true'
-          || privateProps.crewcheckPeriodKey === periodKey
-          || description.includes('#CREWCHECK')
-          || summary.startsWith('Check-in escala');
-        if (!isCrewCheck) continue;
+        // The free-text search also covers the margins of adjacent months.
+        const otherMonth = privateProps.crewcheckPeriodKey?.match(/^crewcheck:[^:]+:(\d{4}-\d{2}):[^:]+$/)?.[1];
+        if (query.has('q') && otherMonth && otherMonth !== periodKey.split(':')[2]) continue;
+        if (!event.id) throw review();
+        if (seen.has(event.id)) continue;
+        const key = privateProps.crewcheckEventKey;
+        const expected = pending.get(key);
+        if (privateProps.crewcheck !== 'true' || privateProps.crewcheckPeriodKey !== periodKey
+          || !expected || calendarContent(expected, expected) !== calendarContent(event, expected)) throw review();
         seen.add(event.id);
-        await googleFetch<void>(`/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(event.id)}`, { method: 'DELETE' });
-        deleted += 1;
+        pending.delete(key);
       }
       pageToken = payload.nextPageToken || '';
     } while (pageToken);
   }
 
   // 1) Eventos novos com chave privada do período.
-  await collectAndDelete(new URLSearchParams({
+  await inspect(new URLSearchParams({
     maxResults: '2500', singleEvents: 'true', showDeleted: 'false', timeMin, timeMax,
     privateExtendedProperty: `crewcheckPeriodKey=${periodKey}`,
   }));
 
   // 2) Eventos legados ou importados anteriormente pelo CrewCheck no mesmo intervalo.
-  await collectAndDelete(new URLSearchParams({
+  await inspect(new URLSearchParams({
     maxResults: '2500', singleEvents: 'true', showDeleted: 'false', timeMin, timeMax, q: '#CREWCHECK',
   }));
 
-  // 3) Segurança: não varrer o calendário inteiro para não tocar eventos pessoais.
-  // O CrewCheck remove apenas eventos com propriedade privada própria ou #CREWCHECK.
-
-  return deleted;
+  return [...pending.values()];
 }
 
 function parseIcalEvents(ical: string, periodKey: string): GoogleCalendarApiEvent[] {
