@@ -1,4 +1,6 @@
 import { rememberGymVisit } from './gymVisits';
+import { captureAuthSession } from './authClient';
+import { lifeReminderHost } from './lifeReminderHost';
 import {readLifeAccountJson, writeLifeAccountJson, removeLifeAccountValue, clearLifeAccountStorage} from './lifeAccountStorage';
 export type LifePeriod = 'auto' | 'manha' | 'tarde' | 'noite' | 'qualquer';
 export type LifeFlexibility = 'flexivel' | 'equilibrado' | 'estruturado';
@@ -120,6 +122,7 @@ const KEYS = {
   nativeSummary: 'crewcheck:life:health-summary:v1',
   companionSummary: 'crewcheck:life:companion-summary:v1',
   profile: 'crewcheck:life:profile:v1',
+  nativeReminders: 'crewcheck:life:native-reminders:v1',
 };
 
 const DEFAULT_PREFERENCES: LifeAdaptivePreferences = {
@@ -610,31 +613,164 @@ function periodReminderTime(period: Exclude<LifePeriod, 'auto'>): string {
   return '17:00';
 }
 
-export function scheduleLifeRemindersForToday(): number {
-  if (typeof window === 'undefined') return 0;
+type DailyReminder = { kind: 'hydration' | 'movement' | 'study'; title: string; body: string; time: Date };
+type ReminderRecord = { revision: number; phase: string; at: number };
+
+function localDay(d: Date): string {
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+}
+
+// The planner offers one daily slot per kind. The clock and text are editable
+// payload, never slot identity. Use the target's local day, not UTC or sort order.
+function dailyReminderId(item: DailyReminder): string {
+  return `${item.kind}:${localDay(item.time)}:daily`;
+}
+
+// Schedule and cancel run one at a time, so switching off always sees what was scheduled before it.
+let reminderWork: Promise<unknown> = Promise.resolve();
+function inReminderOrder<T>(work: () => Promise<T>): Promise<T> {
+  const result = reminderWork.then(work, work);
+  reminderWork = result.catch(() => undefined);
+  return result;
+}
+
+async function nativeLifeReminders(session: ReturnType<typeof captureAuthSession>) {
+  const host = lifeReminderHost();
+  if (!host) return null; // Browser or older app: only the generic scheduler exists there.
+  const state = await host('state');
+  // The answer may arrive after an account change; never act for the next account.
+  if (!session.isCurrent()) throw new Error('Life account changed');
+  if (state?.schemaVersion !== 1 || state.module !== 'life' || state.available !== true ||
+      typeof state.context !== 'string' || !state.context || !state.records || typeof state.records !== 'object' ||
+      Array.isArray(state.records)) {
+    throw new Error('Life reminder scope unavailable');
+  }
+  const records: Record<string, ReminderRecord> = state.records;
+  async function update(id: string, item?: DailyReminder): Promise<boolean> {
+    const previous = records[id];
+    if (previous !== undefined && (!Number.isSafeInteger(previous?.revision) || previous.revision < 1 ||
+        !Number.isSafeInteger(previous.at) || !['armed', 'consumed', 'cancelled', 'cancel_pending', 'arm_pending', 'failed'].includes(previous.phase))) return false;
+    // Always a new revision. The ledger cancels the recorded job before arming, so a
+    // repeated tap cannot duplicate it, and Android is asked again: the journal alone
+    // cannot know that a force stop or a revoked permission dropped the alarm.
+    const revision = (previous?.revision ?? 0) + 1;
+    if (!Number.isSafeInteger(revision) || !session.isCurrent()) return false;
+    const payload = item ? { op: 'replace', at: item.time.getTime(), title: item.title, body: item.body } : { op: 'cancel' };
+    const reply = await host!('update', JSON.stringify({ schemaVersion: 1, context: state.context, id, revision, ...payload }));
+    // The reply is lost, unsettled or refused before the old job was removed: an alarm may remain.
+    if (item && !['accepted', 'failed', 'expired'].includes(reply?.status)) throw new Error('Life reminder unconfirmed');
+    return reply?.schemaVersion === 1 && reply.module === 'life' && reply.id === id && reply.revision === revision &&
+      reply.deliveryConfirmed === false && reply.ok === true && reply.status === (item ? 'accepted' : 'cancelled');
+  }
+  return { records, update };
+}
+
+// Per account: may a selective job exist, and since which local day is that bridge in use.
+type NativeReminderMark = { pending: boolean; since: string };
+function nativeReminderMark(): NativeReminderMark | null {
+  return readLifeAccountJson<NativeReminderMark | null>(KEYS.nativeReminders, null);
+}
+
+/** Reminders from the generic Android scheduler cannot be told apart or cancelled. Ask before saving, pausing or erasing. */
+export function olderLifeRemindersPossible(): boolean {
+  if (typeof (window as any).AndroidCrewCheckNative?.scheduleNotification !== 'function' ||
+      !getLifeAdaptivePreferences().remindersEnabled) return false;
+  // They only ever covered their own day, so a later day than the first selective use has none left.
+  const since = nativeReminderMark()?.since;
+  return !since || since === localDay(new Date());
+}
+
+const DAILY_REMINDER_ID = /^(hydration|movement|study):[0-9]{4}-[0-9]{2}-[0-9]{2}:daily$/;
+
+/** False means the cancellation could not be confirmed for the account that asked. */
+export function cancelDailyLifeReminders(): Promise<boolean> {
+  const session = captureAuthSession();
+  return inReminderOrder(async () => {
+    if (!session.isCurrent()) return false;
+    let life: Awaited<ReturnType<typeof nativeLifeReminders>>;
+    try { life = await nativeLifeReminders(session); }
+    // An unreadable native state is only a failure if this account may have a job there.
+    catch { return session.isCurrent() && !nativeReminderMark()?.pending; }
+    if (!life) return true; // No scoped jobs on legacy hosts. Never clear their shared queue.
+    let ok = true;
+    for (const [id, record] of Object.entries(life.records)) {
+      if (!DAILY_REMINDER_ID.test(id) || record.phase === 'cancelled') continue;
+      try { if (!await life.update(id)) ok = false; } catch { ok = false; }
+    }
+    if (!session.isCurrent()) return false;
+    const mark = nativeReminderMark();
+    if (ok && mark?.pending) writeLifeAccountJson(KEYS.nativeReminders, { ...mark, pending: false });
+    return ok;
+  });
+}
+
+/** `confirmed: false` means Android may hold reminders beyond `count`, so never report that none exist. */
+export type LifeReminderPlan = { count: number; confirmed: boolean };
+
+export function scheduleLifeRemindersForToday(): Promise<LifeReminderPlan> {
+  if (typeof window === 'undefined') return Promise.resolve({ count: 0, confirmed: true });
+  const session = captureAuthSession();
+  return inReminderOrder(() => scheduleDailyReminders(session));
+}
+
+async function scheduleDailyReminders(session: ReturnType<typeof captureAuthSession>): Promise<LifeReminderPlan> {
+  const none = { count: 0, confirmed: true };
+  if (!session.isCurrent()) return none;
   const preferences = getLifeAdaptivePreferences();
-  if (!preferences.remindersEnabled) return 0;
+  if (!preferences.remindersEnabled) return none;
   const runtime = (window as any).CrewCheckPremium;
-  if (!runtime?.scheduleNotification) return 0;
+  let life: Awaited<ReturnType<typeof nativeLifeReminders>>;
+  try { life = await nativeLifeReminders(session); }
+  catch { return { count: 0, confirmed: !nativeReminderMark()?.pending }; }
+  if (!life && !runtime?.scheduleNotification) return none;
   const context = getLifeRoutineContext();
   const now = new Date();
-  const planned: Array<{ title: string; body: string; time: Date }> = [];
+  const planned: DailyReminder[] = [];
   const nextHydration = new Date(now.getTime() + 2 * 3_600_000);
-  if (context.hydration.progress < 0.8 && nextHydration.getHours() < 21) {
-    planned.push({ title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: nextHydration });
+  // Too late for a new hydration time today: one already pending keeps its own time.
+  const pendingHydration = life?.records[`hydration:${localDay(now)}:daily`];
+  // About to arrive or slightly late: planning again must not push it away. Longer than that, Android may have
+  // dropped it (force stop, notifications off), so a new time replaces it instead of blocking the slot.
+  const hydrationDue = pendingHydration?.phase === 'armed' && pendingHydration.at <= now.getTime() + 60_000 && pendingHydration.at > now.getTime() - 600_000;
+  const hydrationTime = hydrationDue ? new Date(pendingHydration!.at) : nextHydration.getHours() < 21 ? nextHydration
+    : pendingHydration && ['armed', 'arm_pending'].includes(pendingHydration.phase) ? new Date(pendingHydration.at) : null;
+  if (context.hydration.progress < 0.8 && hydrationTime) {
+    planned.push({ kind: 'hydration', title: 'CrewCheck Life · Hidratação', body: 'Pausa curta: registre um copo e siga sua meta pessoal com tranquilidade.', time: hydrationTime });
   }
   if (!context.exercise.goalReached) {
-    planned.push({ title: 'CrewCheck Life · Movimento', body: 'Existe uma janela possível para atividade. Confira a escala e escolha uma intensidade compatível com sua disposição.', time: timeToday(periodReminderTime(context.exercise.preferredPeriod)) });
+    planned.push({ kind: 'movement', title: 'CrewCheck Life · Movimento', body: 'Existe uma janela possível para atividade. Confira a escala e escolha uma intensidade compatível com sua disposição.', time: timeToday(periodReminderTime(context.exercise.preferredPeriod)) });
   }
   if (context.study.targetSessions > 0 && context.study.sessions7Days < context.study.targetSessions) {
-    planned.push({ title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
+    planned.push({ kind: 'study', title: 'CrewCheck Life · Estudo', body: 'Um bloco curto pode render mais que uma sessão longa. Preserve o descanso antes da próxima programação.', time: timeToday(periodReminderTime(context.study.preferredPeriod)) });
   }
-  let count = 0;
-  planned.sort((a, b) => a.time.getTime() - b.time.getTime()).slice(0, 3).forEach((item) => {
-    if (item.time.getTime() <= now.getTime() + 60_000) return;
-    if (runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
-  });
-  return count;
+  // Pending from an earlier plan, even if overdue: Android may deliver up to an hour late. Whatever this plan does not replace is cancelled below.
+  const outdated = new Set(Object.entries(life?.records ?? {}).filter(([id, record]) => DAILY_REMINDER_ID.test(id) &&
+    ['armed', 'arm_pending', 'cancel_pending'].includes(record.phase)).map(([id]) => id));
+  const pending = [...outdated];
+  // Still planned for the same time but too close to arm again: leave its alarm alone.
+  for (const item of planned) {
+    const at = item.time.getTime(), id = dailyReminderId(item);
+    if (at <= now.getTime() + 60_000 && life?.records[id]?.at === at) outdated.delete(id);
+  }
+  // Those left alone still arrive: count the ones on time, and never call an overdue or unsettled one absent.
+  const kept = pending.filter(id => !outdated.has(id));
+  const onTime = kept.filter(id => life!.records[id].phase === 'armed' && life!.records[id].at > now.getTime());
+  // Remembered before arming, so even an interrupted request is known to need a cancel.
+  // If that cannot be stored, do not arm what could later look cancelled.
+  if (life && planned.length && !writeLifeAccountJson(KEYS.nativeReminders, { pending: true, since: nativeReminderMark()?.since || localDay(now) })) return { count: 0, confirmed: !pending.length };
+  let count = onTime.length, confirmed = kept.length === onTime.length;
+  planned.sort((a, b) => a.time.getTime() - b.time.getTime());
+  for (const item of planned.slice(0, 3)) {
+    if (item.time.getTime() <= now.getTime() + 60_000) continue;
+    outdated.delete(dailyReminderId(item));
+    try {
+      if (life ? await life.update(dailyReminderId(item), item) : runtime.scheduleNotification(item.title, item.body, item.time.getTime())) count += 1;
+    } catch { confirmed = false; /* A failed native write must not also schedule a legacy timer. */ }
+  }
+  for (const id of outdated) {
+    try { if (!await life!.update(id)) confirmed = false; } catch { confirmed = false; }
+  }
+  return { count, confirmed };
 }
 
 export function shareGymCheckInText(gymName = ''): string {
@@ -644,7 +780,10 @@ export function shareGymCheckInText(gymName = ''): string {
 
 export function clearLifeConciergeData(): boolean {
   if (!storageAvailable()) return false;
+  const mark = nativeReminderMark();
   const removed = clearLifeAccountStorage();
+  // Keep the pending mark: the caller cancels next, and Life retries it when opened.
+  if (mark?.pending) writeLifeAccountJson(KEYS.nativeReminders, mark);
   window.dispatchEvent(new CustomEvent('crewcheck:life-adaptive-update', { detail: { cleared: true } }));
   return removed;
 }

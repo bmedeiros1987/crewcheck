@@ -1,6 +1,6 @@
 import LifeConciergePanel from '@/components/v14313/LifeConciergePanel';
 import {companionLink,linkCompanion,unlinkCompanion} from '@/lib/lifeCompanionLink';
-import {clearLifeConciergeData,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,saveLifeGoals} from '@/lib/lifeConcierge';
+import {cancelDailyLifeReminders,clearLifeConciergeData,getLifeAdaptivePreferences,ingestCompanionSummary,ingestHealthSummary,ingestManualSummary,olderLifeRemindersPossible,saveLifeGoals} from '@/lib/lifeConcierge';
 import {readLifeAccountJson,writeLifeAccountJson,removeLifeAccountValue} from '@/lib/lifeAccountStorage';
 import {withLifeAccountBoundary} from '@/components/life/LifeAccountBoundary';
 import {captureAuthSession} from '@/lib/authClient';
@@ -205,6 +205,12 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
       return false;
     }
   }
+
+  // Finish here any reminder cancellation that was interrupted or could not be
+  // confirmed when Life was paused or erased or reminders were switched off.
+  useEffect(() => {
+    if (lifeSession.isCurrent() && (!consent.active || !getLifeAdaptivePreferences().remindersEnabled)) void cancelDailyLifeReminders();
+  }, [consent.active]);
 
   useEffect(() => {
     const onStatus = (event: Event) => lifeSession.isCurrent() && setNativeStatus(parseNativePayload((event as CustomEvent).detail) as NativeHealthStatus);
@@ -519,21 +525,27 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     toast.success('Resumo local removido. A revogação do sistema foi solicitada quando disponível.');
   }
 
-  function pauseLife() {
+  async function pauseLife() {
     if (!lifeSession.isCurrent()) return;
+    const olderMayArrive = olderLifeRemindersPossible();
     const next = { ...consent, active: false };
     setConsent(next);
     writeStored(KEYS.consent, next);
-    toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
+    const cancelled = await cancelDailyLifeReminders();
+    if (!lifeSession.isCurrent()) return;
+    if (cancelled && olderMayArrive) toast.info('CrewCheck Life pausado. Lembretes programados antes ainda podem chegar hoje.');
+    else if (cancelled) toast.success('CrewCheck Life pausado. Seus objetivos foram mantidos.');
+    else toast.warning('CrewCheck Life pausado, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.' + (olderMayArrive ? ' Lembretes programados antes também podem chegar hoje.' : ''));
   }
 
-  function deleteLife() {
+  async function deleteLife() {
     if (!lifeSession.isCurrent()) return;
     if (!window.confirm('Apagar os dados locais do CrewCheck Life desta conta? Registros antigos sem conta ficam preservados.')) return;
     if (!lifeSession.isCurrent()) return;
     postAndroid('revokePermissions');
     if (!lifeSession.isCurrent()) return;
     const removed = Object.values(KEYS).map(key=>removeLifeAccountValue(key)).every(Boolean);
+    const olderMayArrive = olderLifeRemindersPossible();
     const routineRemoved = clearLifeConciergeData();
     unlinkCompanion();
     setCompanionLinkState(companionLink());
@@ -543,7 +555,12 @@ function CrewCheckLifeView({ nextProgram }: { nextProgram?: NextProgram | null }
     setNativeSummary({});
     setNativeStatus({});
     setConsentChecked(false);
-    if (removed && routineRemoved) toast.success('Dados locais desta conta apagados.');
+    // Erasing resets the reminder preference to off, so today's jobs must go too.
+    const cancelled = await cancelDailyLifeReminders();
+    if (!lifeSession.isCurrent()) return;
+    if (removed && routineRemoved && !cancelled) toast.warning('Dados locais desta conta apagados, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Abra o Life de novo para tentar outra vez.' + (olderMayArrive ? ' Lembretes programados antes também podem chegar hoje.' : ''));
+    else if (removed && routineRemoved && olderMayArrive) toast.info('Dados locais desta conta apagados. Lembretes programados antes ainda podem chegar hoje.');
+    else if (removed && routineRemoved) toast.success('Dados locais desta conta apagados.');
     else toast.error('Não foi possível confirmar toda a remoção local. Tente novamente.');
   }
 

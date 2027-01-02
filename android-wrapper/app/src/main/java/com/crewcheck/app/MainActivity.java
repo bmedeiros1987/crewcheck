@@ -172,6 +172,7 @@ public class MainActivity extends Activity {
 
         configureWebView(webView, false);
         stayAlarmHost = StayAlarmHostAndroid.install(this, webView);
+        LifeReminderHostAndroid.install(this, webView);
         webView.addJavascriptInterface(new CrewCheckIFlightBridge(), "AndroidCrewCheckIFlight");
         webView.addJavascriptInterface(new CrewCheckNativeBridge(), "AndroidCrewCheckNative");
         billingBridge = new CrewCheckBillingBridge(this, webView);

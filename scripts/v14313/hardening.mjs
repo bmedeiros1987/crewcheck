@@ -41,7 +41,7 @@ update('client/src/lib/lifeConcierge.ts', (source) => {
 }`);
 
   if (!next.includes('function isLifeQuietTime(')) {
-    const anchor = 'export function scheduleLifeRemindersForToday(): number {';
+    const anchor = 'export function scheduleLifeRemindersForToday(): Promise<LifeReminderPlan> {';
     if (!next.includes(anchor)) throw new Error('[v14313-hardening] Agenda de lembretes não encontrada.');
     const helper = `function minutesOfDay(value: string): number {
   const [hour, minute] = String(value || '').split(':').map(Number);
@@ -60,9 +60,14 @@ function isLifeQuietTime(date: Date, preferences: LifeAdaptivePreferences): bool
   }
 
   next = next.replace(
-    "    if (item.time.getTime() <= now.getTime() + 60_000) return;",
-    "    if (item.time.getTime() <= now.getTime() + 60_000 || isLifeQuietTime(item.time, preferences)) return;",
+    "    if (item.time.getTime() <= now.getTime() + 60_000) continue;",
+    "    if (item.time.getTime() <= now.getTime() + 60_000 || isLifeQuietTime(item.time, preferences)) continue;",
   );
+
+  const keepLate = 'if (at <= now.getTime() + 60_000 && life?.records[id]?.at === at) outdated.delete(id);';
+  const keepLateOutsideQuiet = keepLate.replace('?.at === at)', '?.at === at && !isLifeQuietTime(item.time, preferences))');
+  next = next.replace(keepLate, keepLateOutsideQuiet);
+  if (!next.includes(keepLateOutsideQuiet)) throw new Error('[v14313-hardening] Lembrete atrasado ignora o horário de silêncio.');
 
   const accountReader = next.includes('return readLifeAccountJson(key, fallback);') && fs.readFileSync('client/src/lib/lifeAccountStorage.ts', 'utf8').includes('if(Array.isArray(fallback))');
   if ((!accountReader && !next.includes('if (Array.isArray(fallback))')) || !next.includes('isLifeQuietTime(item.time, preferences)')) {

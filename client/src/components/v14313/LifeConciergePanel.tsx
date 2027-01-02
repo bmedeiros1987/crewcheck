@@ -29,7 +29,9 @@ import { toast } from 'sonner';
 import {
   buildLifeConciergeRecommendation,
   cancelLifeSession,
+  cancelDailyLifeReminders,
   finishLifeSession,
+  olderLifeRemindersPossible,
   getActiveLifeSession,
   getLifeAdaptivePreferences,
   getLifeRoutineContext,
@@ -158,17 +160,35 @@ function LifeConciergePanel({ nextProgram, healthSummary, profile }: { nextProgr
     } catch {}
   }
 
-  function savePreferences() {
+  async function savePreferences() {
     if (!lifeSession.isCurrent()) return;
+    const olderMayArrive = olderLifeRemindersPossible();
     const saved = saveLifeAdaptivePreferences(preferences);
     setPreferences(saved);
     setContext(getLifeRoutineContext());
+    if (!saved.remindersEnabled) {
+      const cancelled = await cancelDailyLifeReminders();
+      if (!lifeSession.isCurrent()) return;
+      if (!cancelled) {
+        toast.warning('Preferências salvas, mas não foi possível confirmar o cancelamento dos lembretes de hoje. Salve de novo para tentar outra vez.' + (olderMayArrive ? ' Lembretes programados antes também podem chegar hoje.' : ''));
+        return;
+      }
+      if (olderMayArrive) {
+        toast.info('Preferências salvas. Lembretes programados antes ainda podem chegar hoje.');
+        return;
+      }
+    }
     toast.success('Preferências salvas. O concierge continuará aprendendo sem deixar a rotina rígida.');
   }
 
-  function scheduleReminders() {
+  async function scheduleReminders() {
     if (!lifeSession.isCurrent()) return;
-    const count = scheduleLifeRemindersForToday();
+    const { count, confirmed } = await scheduleLifeRemindersForToday();
+    if (!lifeSession.isCurrent()) return;
+    if (!confirmed) {
+      toast.warning('O Android não confirmou todos os lembretes de hoje. Alguns podem chegar. Programe de novo ou desative para cancelar.');
+      return;
+    }
     const native = (window as any).CrewCheckNative || (window as any).AndroidCrewCheckNative;
     if (typeof native?.scheduleNotification === 'function') {
       if (count) toast.success(`${count} lembrete${count > 1 ? 's' : ''} discreto${count > 1 ? 's' : ''} programado${count > 1 ? 's' : ''} para hoje.`);
