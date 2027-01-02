@@ -2,6 +2,8 @@ import {verifiedMysqlTls} from '../mysql-verified-tls.mjs';
 import crypto from 'node:crypto';
 
 let poolPromise = null;
+let retryAt = 0;
+let retryDelay = 1000;
 
 export function env(name, fallback = '') {
   const value = String(process.env[name] || '').trim();
@@ -93,16 +95,29 @@ export async function dbPool() {
   const connectionString = env('DATABASE_URL', env('CREWCHECK_DATABASE_URL', env('MYSQL_URL')));
   if (!/^mysql:\/\//i.test(connectionString)) return null;
   if (!poolPromise) {
+    if (performance.now() < retryAt) return null;
     poolPromise = import('mysql2/promise')
       .then((module) => {
         const mysql = module.default || module;
         return mysql.createPool(mysqlOptions(connectionString));
       })
       .then(async (db) => {
-        await db.query('SELECT 1');
+        try {
+          await db.query('SELECT 1');
+        } catch (error) {
+          // Keep concurrent callers on this attempt until cleanup finishes.
+          try {
+            await db.end();
+          } catch {
+            console.error('[crewcheck:v139:database] POOL_END_FAILED');
+          }
+          throw error;
+        }
         return db;
       })
       .catch((error) => {
+        retryAt = performance.now() + retryDelay;
+        retryDelay = Math.min(8000, retryDelay * 2);
         poolPromise = null;
         console.error('[crewcheck:v139:database]', String(error?.code || 'DB_ERROR'));
         return null;
