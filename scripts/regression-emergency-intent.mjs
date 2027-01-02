@@ -1,3 +1,4 @@
+import { createTelegramMenu } from '../server/concierge/telegram-menu.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -174,4 +175,117 @@ response = await route(owner, 'cancel', { alertId: 'one', confirmed: true }); as
 response = await route(owner, 'cancel', { alertId: 'one', confirmed: true }); assert.equal(response.payload.cancelled, false);
 response = await route(owner); assert.deepEqual(Array.from(response.payload.alerts, alert => alert.alertId), ['two']);
 queryFailure = true; response = await route(owner); assert.equal(response.status, 503); assert.doesNotMatch(JSON.stringify(response.payload), /PRIVATE/);
-console.log('PASS: original SOS safety and delivery recovery; closure ACK on every path; stable concurrent retry tokens and TTL; single exact closure; authenticated active context/privacy/failures');
+reset();
+const menuCallback = { id: 'synthetic-menu-callback', data: 'cc_nav:v1:opaque:emergencia', from: { id: 10 }, message: { chat: { id: 10, type: 'private' }, text: 'Escolha uma opção' } };
+assert.equal(await mod.namespace.openEmergencyTelegramMenu(menuCallback, send), true);
+assert.match(messages.at(-1).text, /Escolha a emergência/);
+assert.equal(record.filters.stage, 'menu');
+assert.equal(alerts.size, 0);
+assert.equal(sends.filter(item => item.text?.includes('ALERTA CREWCHECK')).length, 0, 'opening menu cannot notify contacts');
+const opened = messages.length;
+assert.equal(await mod.namespace.openEmergencyTelegramMenu({ ...menuCallback, from: { id: 20 } }, send), false);
+assert.equal(messages.length, opened, 'original sender guard still applies to explicit menu entry');
+// Actual SOS abort producer emits its Menu Concierge button through the same
+// outgoing decorator as production; returning must never notify contacts.
+reset();
+let nav, botId = 500;
+const decorated = [];
+const navSend = async (chatId,text,extra) => {
+  const reply = {chatId,text,extra:await nav.markup(chatId,extra),message_id:++botId};
+  decorated.push(reply);
+  return {ok:true,data:{result:{message_id:reply.message_id,date:1000}}};
+};
+nav = createTelegramMenu({profile:async()=>({channel:'telegram',chatType:'private',linked:true,chatId:'10',email:owner,accessKeyHash:'fixture'}),
+  send:navSend,answer:async()=>{},clear:async()=>({ok:true})});
+await handle(msg('/emergencia'),navSend);
+const sosButton = prefix => decorated.flatMap(item=>item.extra?.reply_markup?.inline_keyboard?.flat()||[]).findLast(x=>x.callback_data?.startsWith(prefix)).callback_data;
+await handle(cb(sosButton('cc_emergency:security:')),navSend);
+await handle(cb(sosButton('cc_emergency_abort:')),navSend);
+const aborted = decorated.at(-1), returnButton = sosButton('cc_nav:v1:');
+assert.match(aborted.text,/Rascunho descartado/);
+assert(!aborted.extra.reply_markup.inline_keyboard.flat().some(x=>x.callback_data==='cc_nav:menu'));
+await nav.callback({callback_query:{id:'sos-return',data:returnButton,from:{id:10},message:{chat:{id:10,type:'private'},message_id:aborted.message_id,text:aborted.text}}});
+assert(decorated.at(-1).extra.reply_markup.inline_keyboard.flat().some(x=>x.text==='📅 Programação'));
+assert.equal(alerts.size,0);
+assert.equal(sends.filter(item=>item.text?.includes('ALERTA CREWCHECK')).length,0,'return from SOS must not send contacts');
+// Closing an SOS only claims the notices Telegram confirmed, in the app and in the chat.
+const originalFetch = context.fetch;
+const closureOutcome = failures => {
+  context.fetch = async (url, opts) => {
+    const payload = JSON.parse(opts.body), failure = /cancelou o alerta|sendo assistido/.test(payload.text || '') ? failures[payload.chat_id] : '';
+    if (!failure) return originalFetch(url, opts);
+    sends.push(payload);
+    if (failure === 'timeout') throw new Error('Mock timeout');
+    return { ok: failure === 'contradictory', json: async () => { if (failure === 'malformed') throw new Error('Mock malformed response'); return { ok: false }; } };
+  };
+};
+const claimsEveryone = /(?:destinatários foram avisados|Destinatários avisados)/i;
+const openSos = async (contacts = 2) => { context.fetch = originalFetch; reset(); contactCount = contacts; await handle(cb(await draft()), send); return [...alerts.keys()][0]; };
+for (const [path, flag] of [['cancel', 'cancelled'], ['assisted', 'assisted']]) {
+  let id = await openSos();
+  response = await route(owner, path, { alertId: id, confirmed: true });
+  assert.equal(response.payload[flag], true); assert.match(response.payload.message, claimsEveryone);
+  const complete = response.payload;
+  for (const failure of ['reject', 'timeout', 'malformed', 'contradictory']) {
+    id = await openSos(); closureOutcome({ 999: failure, 1000: failure });
+    response = await route(owner, path, { alertId: id, confirmed: true });
+    assert.equal(response.payload[flag], true, 'the closure itself is still reported'); assert.equal(alerts.get(id).status, flag);
+    assert.doesNotMatch(response.payload.message, claimsEveryone); assert.match(response.payload.message, /nenhum contato: Mock contact, Second mock contact\./);
+    assert.equal(response.payload.notice.confirmed, false); assert.equal(response.payload.notice.notified, 0);
+  }
+  id = await openSos(); closureOutcome({ 1000: 'reject' });
+  response = await route(owner, path, { alertId: id, confirmed: true });
+  assert.doesNotMatch(response.payload.message, claimsEveryone); assert.match(response.payload.message, /confirmar o aviso a: Second mock contact\./);
+  assert.equal(response.payload.notice.notified, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(complete.notice)), { confirmed: true, notified: 2, pending: [] });
+  // A stored chat that can no longer be read is a missing notice, not a skipped one.
+  id = await openSos(1); const stored = JSON.parse(alerts.get(id).recipients); stored[0].chatIdCipher = 'unreadable'; alerts.get(id).recipients = JSON.stringify(stored);
+  response = await route(owner, path, { alertId: id, confirmed: true });
+  assert.match(response.payload.message, /nenhum contato: Mock contact\./);
+  // Reading the recipients fails after the closure was saved.
+  id = await openSos(1); const query = db.query;
+  db.query = async (sql, args) => { if (sql.includes('SELECT recipients FROM')) throw new Error('PRIVATE DATABASE DETAIL'); return query(sql, args); };
+  response = await route(owner, path, { alertId: id, confirmed: true }); db.query = query;
+  assert.equal(response.payload[flag], true); assert.match(response.payload.message, /nenhum contato\. Fale/); assert.doesNotMatch(JSON.stringify(response.payload), /PRIVATE/);
+}
+for (const [failures, expected] of [[{}, claimsEveryone], [{ 1000: 'reject' }, /confirmar o aviso a: Second mock contact\./], [{ 999: 'timeout', 1000: 'reject' }, /nenhum contato: Mock contact, Second mock contact\./]]) {
+  const id = await openSos(); await handle(closure(starts[1] + id), send); closureOutcome(failures);
+  await handle(closure(button('cc_emergency_finish:')), send);
+  assert.equal(alerts.get(id).status, 'cancelled'); assert.match(messages.at(-1).text, expected);
+  if (Object.keys(failures).length) assert.doesNotMatch(messages.at(-1).text, claimsEveryone);
+}
+// A contact whose SOS timed out may have received it: closing sends nothing new, but names that person.
+for (const [failure, named] of [['timeout', true], ['malformed', true], ['reject', false]]) {
+  context.fetch = originalFetch; reset(); contactCount = 2; confirm = await draft(); outcomes = [undefined, failure];
+  await handle(cb(confirm), send); const id = [...alerts.keys()][0], before = sends.length;
+  response = await route(owner, 'cancel', { alertId: id, confirmed: true });
+  assert.equal(sends.length - before, 1, 'only the confirmed contact is messaged');
+  if (named) assert.match(response.payload.message, /confirmar o aviso a: Second mock contact\./); else assert.match(response.payload.message, claimsEveryone);
+}
+// "Vou ajudar" only says the crew member was told when Telegram confirmed it; the offer is recorded either way.
+const plainQuery = db.query; let helpRecorded = 0;
+db.query = async (sql, args) => {
+  if (sql.includes('SELECT owner_email,status,recipients')) return [[alerts.get(args[0])].filter(Boolean)];
+  if (sql.includes('INSERT INTO crewcheck_platform_emergency_responses')) { helpRecorded += 1; return [{}]; }
+  return plainQuery(sql, args);
+};
+for (const failure of ['', 'reject', 'timeout', 'malformed', 'contradictory']) {
+  const id = await openSos(1); helpRecorded = 0;
+  context.fetch = async (url, opts) => {
+    const payload = JSON.parse(opts.body);
+    if (!failure || !/confirmou que vai ajudar/.test(payload.text || '')) return originalFetch(url, opts);
+    sends.push(payload);
+    if (failure === 'timeout') throw new Error('Mock timeout');
+    return { ok: failure === 'contradictory', json: async () => { if (failure === 'malformed') throw new Error('Mock malformed response'); return { ok: false }; } };
+  };
+  await handle({ callback_query: { id: 'help-tap', data: `cc_emergency_help:${id}`, from: { id: 999, first_name: 'Helper' }, message: { chat: { id: 999, type: 'private' } } } }, send);
+  assert.equal(helpRecorded, 1); assert.equal(sends.filter(payload => payload.chat_id === '10' && /vai ajudar/.test(payload.text)).length, 1, 'no automatic resend');
+  const expected = failure ? /^Registrei sua ajuda, mas não consegui confirmar o aviso/ : /^Sua confirmação foi enviada ao tripulante/;
+  assert.match(messages.at(-1).text, expected); assert.equal(messages.at(-1).chatId, '999');
+  const popup = sends.find(payload => payload.callback_query_id === 'help-tap'); assert.equal(popup.text, messages.at(-1).text, 'popup is not truncated');
+}
+db.query = plainQuery;
+context.fetch = originalFetch;
+console.log('PASS: "Vou ajudar" reports the crew member as told only when Telegram confirmed it');
+console.log('PASS: SOS closure reports only confirmed notices (none, partial, unreadable, database failure) in app and Telegram');
+console.log('PASS: original SOS safety and delivery recovery; closure ACK on every path; stable concurrent retry tokens and TTL; single exact closure; authenticated active context/privacy/failures; explicit menu entry has no contact sends');

@@ -276,12 +276,19 @@ html[data-crew-theme="light"] .cc-calendar-roster { box-shadow: 0 14px 34px rgba
 
 .cc-calendar-roster > header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 18px 20px;
   border-bottom: 1px solid var(--ccr-line);
   background: linear-gradient(135deg, rgba(167, 139, 250, .10), rgba(53, 213, 236, .05));
+}
+/* With large text on narrow screens the count badge moves below the title instead of
+   squeezing it into one letter per line. */
+.cc-calendar-roster > header > div {
+  flex: 1 1 14em;
+  min-width: 0;
 }
 .cc-calendar-roster > header small {
   color: #a78bfa;
@@ -400,9 +407,9 @@ html[data-crew-theme="light"] .cc-calendar-roster { box-shadow: 0 14px 34px rgba
 }
 .cc-calendar-day article {
   padding: 10px;
-  border-left: 3px solid #a78bfa;
+  border-left: 3px solid var(--cc-roster-accent, #94a3b8);
   border-radius: 8px;
-  background: color-mix(in srgb, #a78bfa 7%, var(--ccr-panel-soft));
+  background: color-mix(in srgb, var(--cc-roster-accent, #94a3b8) 7%, var(--ccr-panel-soft));
 }
 .cc-calendar-day article strong,
 .cc-calendar-day article span,
@@ -617,7 +624,7 @@ html:not([data-crew-theme="light"]) .cc-aims-change-badge {
 .cc-roster-premium-v1397 > .cc139-brand { float:left; width:44px; margin-right:10px !important; }
 .cc-roster-premium-v1397 > .cc139-brand > span { display:none; }
 .cc-roster-premium-v1397 > .cc139-brand > button { width:44px; height:44px; }
-.cc-roster-premium-v1397 > .cc139-head { width:auto; min-height:52px; margin-left:54px !important; padding-top:8px !important; }
+.cc-roster-premium-v1397 > .cc139-head { width:auto; min-height:52px; margin-left:4px !important; padding-top:8px !important; }
 .cc-roster-premium-v1397 .cc-roster-compact-picker { clear:both; }
 .cc-roster-premium-v1397 .cc-roster-period-v1399 { grid-template-columns:minmax(0,1fr) auto !important; }
 .cc-roster-premium-v1397 .cc-roster-period-v1399 label { display:flex !important; gap:6px !important; min-width:0; }
@@ -638,3 +645,62 @@ html:not([data-crew-theme="light"]) .cc-aims-change-badge {
 .cc-publication-change dd span { display:block; }
 .cc-publication-change p { white-space:normal; }
 .cc-publication-change { box-sizing:border-box; max-width:min(680px,calc(100vw - 80px)); }
+
+.cc-roster-premium-v1397 .cc-roster-changes-link{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:inherit;text-decoration:none;border-radius:12px}
+.cc-roster-premium-v1397 .cc-roster-changes-link:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+/* National holidays/Sundays: numeral only; existing today and focus treatments survive. */
+.cc-calendar-roster td[data-calendar-special="true"] .cc-calendar-day > header time {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+}
+.cc-calendar-roster td[data-calendar-special="true"][data-today="false"] .cc-calendar-day > header time {
+  color: var(--ccr-cyan);
+}
+.cc-calendar-day > header button[aria-pressed="true"] {
+  border-color: var(--ccr-cyan);
+}
+
+/* Follow the compact FlightDeck period navigation, without a permanent picker. */
+html body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-navigation {
+  display:grid !important; grid-template-columns:44px minmax(0,1fr) 44px auto !important;
+  align-items:center !important; gap:6px !important;
+}
+html body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-navigation > button {
+  min-height:48px !important; min-width:44px !important; width:100% !important; padding-inline:6px !important;
+  height:auto !important; margin:0 !important; line-height:1.3 !important; white-space:normal !important;
+}
+html body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-arrow { padding-inline:0 !important; }
+html body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-arrow > svg { width:20px !important; height:20px !important; }
+html body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-label {
+  min-width:0 !important; padding-inline:2px !important; overflow-wrap:normal !important; word-break:normal !important;
+  text-transform:none !important; background:transparent !important; border-color:transparent !important; box-shadow:none !important;
+  font-weight:700 !important; color:var(--ccr-text,#edf4fb) !important;
+}
+html[data-crew-theme="light"] body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-label { color:#18334a !important; }
+html body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-count { grid-column:1 / -1; }
+html body #root .cz-app[data-version] .cc-roster-period-navigation > button:disabled { opacity:.5 !important; cursor:default; }
+@media (max-width:319px) {
+  html body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-navigation { grid-template-columns:44px minmax(0,1fr) 44px !important; }
+  html body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-today { grid-column:1 / -1; }
+}
+html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-premium-v1397 > .cc-roster-period-navigation { grid-template-columns:44px minmax(0,1fr) 44px !important; }
+html:is([data-crew-text-size="150"],[data-crew-text-size="200"]) body #root .cz-app[data-version] .cc-roster-period-navigation > .cc-roster-period-today { grid-column:1 / -1; }
+.cc-roster-period-dialog { box-sizing:border-box; width:min(420px,calc(100% - 24px)); max-height:calc(100dvh - 32px); overflow:auto; overscroll-behavior:contain; border:1px solid var(--ccr-line,#64748b); border-radius:16px; padding:14px; background:var(--ccr-panel,#172537); color:var(--ccr-text,#edf4fb); }
+.cc-roster-period-dialog:not([open]) { display:none !important; }
+.cc-roster-period-dialog[open] { display:grid !important; gap:10px; margin:auto !important; inset:0; }
+.cc-roster-period-dialog::backdrop { background:rgba(0,0,0,.55); }
+.cc-roster-period-dialog h2 { margin:0; font-size:1.1em; }
+html[data-crew-theme="light"] .cc-roster-period-dialog { color:#18334a; background:#f5f8fb; border-color:#a8bed0; }
+html body #root .cz-app[data-version] .cc-roster-period-dialog > label { display:grid !important; grid-template-columns:minmax(0,1fr) !important; gap:4px !important; width:100% !important; min-width:0 !important; }
+html body #root .cz-app[data-version] .cc-roster-period-dialog > label > select { width:100% !important; min-height:48px !important; height:auto !important; padding:8px 20px 8px 6px !important; }
+html body #root .cz-app[data-version] .cc-roster-period-dialog > button { width:100% !important; min-height:48px !important; height:auto !important; padding:8px !important; }
+html body #root .cz-app[data-version] .cc-roster-period-navigation :focus-visible { outline:3px solid #3399bd !important; outline-offset:2px; }
+/* At 200% the entire long month/year name must fit even at 320px. */
+html[data-crew-text-size="200"] body #root .cz-app[data-version] .cc-roster-period-dialog { width:calc(100% - 16px); max-width:420px; padding:10px; }
+html[data-crew-text-size="200"] body #root .cz-app[data-version] .cc-roster-period-dialog > label > select { min-height:calc(1.6em + 16px) !important; padding-inline:0 !important; }
+html[data-crew-theme="light"] body #root .cz-app[data-version] .cc-roster-period-dialog > label > span { color:#536d80 !important; opacity:1 !important; }
+html[data-crew-theme="dark"] body #root .cz-app[data-version] .cc-roster-period-dialog > label > span { color:#c8d6e3 !important; opacity:1 !important; }
+/* The modal owns its surface; underlying roster text must not bleed through. */
+html[data-crew-theme="dark"] .cc-roster-period-dialog { background:#102236; }

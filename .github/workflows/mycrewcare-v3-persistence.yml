@@ -2,7 +2,14 @@ name: MyCrewCare v3 persistent session
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
+      # Discovery is broad; the auditor retains an exact allowlist.
+      - '**/*[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]*'
+      - '**/*[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]*/**'
+      - 'scripts/ci/mcc-comparison.mjs'
+      - 'scripts/v139/apply.mjs'
+      - 'scripts/regression-mcc-comparison.mjs'
       - 'shared/myCrewCareLogistics*'
       - 'shared/myCrewCarePersistentSession*'
       - 'shared/myCrewCareSyncPolicy*'
@@ -54,6 +61,15 @@ on:
       - 'docs/mycrewcare-v3-persistent-session.md'
       - '.github/workflows/mycrewcare-v3-persistence.yml'
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: 'Immutable comparison base commit (full SHA)'
+        required: true
+        type: string
+      head_sha:
+        description: 'Immutable checked main commit (full SHA)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -66,22 +82,91 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
+      - name: Resolve immutable MCC comparison (fail closed)
+        run: GITHUB_SHA="${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}" node scripts/ci/mcc-comparison.mjs --require-merge-composition
       - run: npm ci
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+      - name: Prepare effective MCC Gradle contract
+        run: |
+          cat > "$RUNNER_TEMP/mcc-effective-contract.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              def app = gradle.rootProject.project(':app')
+              app.tasks.register('assertMccEffectiveContract') {
+                  doLast {
+                      def android = app.extensions.findByName('android')
+                      if (android == null) throw new GradleException('MCC Android extension unavailable')
+                      def suffix = android.buildTypes.getByName('debug').applicationIdSuffix
+                      if (suffix != '.mcctest') {
+                          throw new GradleException("MCC debug applicationIdSuffix effective value is ${suffix}")
+                      }
+                      def cfg = app.configurations.findByName('debugRuntimeClasspath')
+                      if (cfg == null) throw new GradleException('MCC debugRuntimeClasspath unavailable')
+                      def versions = cfg.resolvedConfiguration.resolvedArtifacts
+                          .findAll { artifact ->
+                              artifact.moduleVersion.id.group == 'androidx.webkit'
+                                  && artifact.moduleVersion.id.name == 'webkit'
+                          }
+                          .collect { artifact -> artifact.moduleVersion.id.version }
+                          .unique()
+                          .sort()
+                      if (versions != ['1.17.1']) {
+                          throw new GradleException("MCC WebView effective dependency is ${versions}")
+                      }
+                  }
+              }
+          }
+          GRADLE
+      - name: MCC effective Gradle contract before canonical preparation
+        run: gradle -p android-wrapper --no-daemon --console=plain -I "$RUNNER_TEMP/mcc-effective-contract.gradle" :app:assertMccEffectiveContract
+      - name: Counterprove Gradle-only tampering (always)
+        run: |
+          set -euo pipefail
+          build="android-wrapper/app/build.gradle"
+          original="$RUNNER_TEMP/mcc-build.gradle.original"
+          cp "$build" "$original"
+          restore() { cp "$original" "$build"; }
+          trap restore EXIT
+          run_contract() {
+            gradle -p android-wrapper --no-daemon --console=plain -I "$RUNNER_TEMP/mcc-effective-contract.gradle" :app:assertMccEffectiveContract
+          }
+
+          printf '\nconfigurations.configureEach { resolutionStrategy.force "androidx.webkit:webkit:1.16.0" }\n' >> "$build"
+          if run_contract >"$RUNNER_TEMP/mcc-force-counterproof.log" 2>&1; then
+            echo "resolutionStrategy.force counterproof unexpectedly passed" >&2
+            exit 1
+          fi
+          grep -q "MCC WebView effective dependency" "$RUNNER_TEMP/mcc-force-counterproof.log"
+          restore
+
+          printf '\n// applicationIdSuffix ".mcctest" decoy; effective override follows\nandroid.buildTypes.debug.applicationIdSuffix = ".shared"\n' >> "$build"
+          if run_contract >"$RUNNER_TEMP/mcc-suffix-counterproof.log" 2>&1; then
+            echo "late applicationIdSuffix override counterproof unexpectedly passed" >&2
+            exit 1
+          fi
+          grep -q "MCC debug applicationIdSuffix effective value" "$RUNNER_TEMP/mcc-suffix-counterproof.log"
+          restore
       - name: Isolated synthetic DOM test dependency
         run: |
           npm install --prefix "$RUNNER_TEMP/mycrewcare-dom" --no-package-lock --ignore-scripts jsdom@22.1.0
           echo "WAKEUP_JSDOM_PACKAGE=$RUNNER_TEMP/mycrewcare-dom/package.json" >> "$GITHUB_ENV"
       - name: Focused contracts before canonical preparation
         run: |
-          node scripts/assert-mycrewcare-v3-ownership.mjs
+          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle --canonical-writer-discovery
+          node --test scripts/regression-mcc-comparison.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/regression-mycrewcare-v3.mjs scripts/regression-mycrewcare-controller.mjs
             TZ="$zone" node --test scripts/regression-mycrewcare-consumer-boundary.mjs scripts/regression-mycrewcare-partial-hotel.mjs scripts/regression-mycrewcare-snapshot-monotonic.mjs scripts/regression-mycrewcare-sso-draft.mjs scripts/regression-mycrewcare-ownership-paths.mjs
@@ -89,9 +174,12 @@ jobs:
           done
       - name: Complete canonical preparation
         run: node scripts/v139/apply.mjs
+      - name: MCC effective Gradle contract after canonical preparation
+        run: gradle -p android-wrapper --no-daemon --console=plain -I "$RUNNER_TEMP/mcc-effective-contract.gradle" :app:assertMccEffectiveContract
       - name: Focused contracts after canonical preparation
         run: |
-          node scripts/assert-mycrewcare-v3-ownership.mjs
+          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle --canonical-writer-discovery
+          node --test scripts/regression-mcc-comparison.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/regression-mycrewcare-v3.mjs scripts/regression-mycrewcare-controller.mjs
             TZ="$zone" node --test scripts/regression-mycrewcare-consumer-boundary.mjs scripts/regression-mycrewcare-partial-hotel.mjs scripts/regression-mycrewcare-snapshot-monotonic.mjs scripts/regression-mycrewcare-sso-draft.mjs scripts/regression-mycrewcare-ownership-paths.mjs
@@ -104,12 +192,6 @@ jobs:
         run: npx tsc --noEmit
       - name: Web build
         run: npx vite build
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.13'
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
       - name: Android debug and release compilation only (no user APK)
         run: gradle -p android-wrapper --no-daemon --console=plain :app:compileDebugJavaWithJavac :app:compileReleaseJavaWithJavac :app:processDebugManifest :app:processReleaseManifest
       - name: Verify debug action absent from compiled release

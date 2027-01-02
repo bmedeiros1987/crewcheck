@@ -53,7 +53,8 @@ async function go(view) {
     await page.getByRole('button', { name: 'Personalizar início', exact: true }).click();
     await page.getByRole('radio', { name: /Personalizada/ }).click();
     await page.getByRole('button', { name: 'Salvar', exact: true }).click();
-    await page.locator('.cz-menu-close').click();
+    // Saving the start layout closes the Menu by itself.
+    await page.locator('.cz-menu-overlay').waitFor({ state: 'detached' });
     await smartLabel().waitFor();
   } else await departureLabel().waitFor();
 }
@@ -70,7 +71,7 @@ try {
   const terminalClock = await page.evaluate(() => Date.now());
   boardMode = 'error';
   await Promise.all(pendingBoards.splice(0).map(request => request.abort('failed')));
-  await page.waitForFunction(() => document.body.innerText.includes('Radar temporariamente indisponível'));
+  await page.waitForFunction(() => document.body.innerText.includes('Consulta indisponível'));
   [searchKey, search] = await page.evaluate(() => {
     const key = Object.keys(localStorage).find(key => key.startsWith('crewcheck_positioning_search:'));
     return [key, JSON.parse(localStorage.getItem(key))];
@@ -79,8 +80,8 @@ try {
   assert.equal(Date.parse(search.expiresAt) - Date.parse(search.checkedAt), 1800000);
   await page.clock.setSystemTime(terminalClock);
   await capture('Departure: terminal Radar error');
-  assert.equal(await departureLabel().innerText(), 'Dia anterior', 'terminal Radar error must retain previous-day plan');
-  assert.match(await page.locator('.cz-depart-when').innerText(), /10 de janeiro de 2030/);
+  assert.equal(await departureLabel().innerText(), 'Confirmar posicionamento', 'failed lookup must remain unresolved');
+  assert.match(await page.locator('.cz-depart-when').innerText(), /11 de janeiro de 2030/);
   routeError = true;
   await page.clock.fastForward(65000);
   await page.waitForFunction(() => document.querySelector('[data-departure-route-state="stale"]'));
@@ -92,17 +93,17 @@ try {
   const remaining = await page.evaluate(expires => Date.parse(expires) - Date.now(), search.expiresAt);
   await page.clock.fastForward(remaining - 60000);
   await go('departure');
-  await waitLabel(departureLabel(), 'Dia anterior', 'departure');
+  await waitLabel(departureLabel(), 'Confirmar posicionamento', 'departure');
   assert.equal(boardCalls, callsAfterError, '30-minute error cache must prevent repeat lookup');
   await capture('Departure: error cache at minute 29');
   await go('cockpit');
-  await waitLabel(smartLabel(), 'Dia anterior', 'smart');
+  await waitLabel(smartLabel(), 'Confirmar posicionamento', 'smart');
   await capture('Home SmartCard: cached error');
   await page.clock.fastForward(120000);
   await go('cockpit');
   await waitLabel(smartLabel(), 'Confirmar posicionamento', 'smart');
   await capture('Home SmartCard: expired cache, lookup not yet started');
-  for (const [status, expected] of [['checking', 'Confirmar posicionamento'], ['none', 'Dia anterior'], ['error', 'Dia anterior']]) {
+  for (const [status, expected] of [['checking', 'Confirmar posicionamento'], ['none', 'Confirmar posicionamento'], ['error', 'Confirmar posicionamento']]) {
     await setSearch(status);
     await go('cockpit');
     await waitLabel(smartLabel(), expected, 'smart');
@@ -115,10 +116,11 @@ try {
     localStorage.setItem(searchKey, JSON.stringify({ ...search, status: 'found', expiresAt: '2030-01-11T10:00:00Z' }));
   }, { search, searchKey });
   await go('cockpit');
-  await waitLabel(smartLabel(), 'CC900', 'smart');
+  await waitLabel(smartLabel(), '01:45', 'smart'); // voo 03:00 em Brasília − 60 min no aeroporto − 15 min até lá
   await capture('Home SmartCard: confirmed same-day flight');
   await go('departure');
-  await waitLabel(departureLabel(), 'CC900', 'departure');
+  await waitLabel(departureLabel(), '01:45', 'departure');
+  assert.match(await page.locator('.cz-depart-hero').innerText(), /CC900/, 'the flight itself stays visible');
   await capture('Departure: confirmed same-day flight');
   meters = 12000;
   await go('departure');

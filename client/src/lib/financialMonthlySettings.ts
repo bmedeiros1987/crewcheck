@@ -1,3 +1,4 @@
+import {planReviewedPayrollDeductions,type DeductionReviewContext} from './reviewedPayrollDeductions';
 import { financialRateOwner, financialRateSession } from './financialStatementLearning';
 import { getMe } from './authClient';
 import { payrollMonthBounds } from './financialPayrollPeriods';
@@ -9,6 +10,11 @@ const validField=(key:string)=>/^(fixed_with_co|other_fixed|inss|irrf|other_dedu
 function validValue(value:MonthlyFinancialValue){return value&&value.currency==='BRL'&&(value.amountMinor===null||(Number.isSafeInteger(value.amountMinor)&&value.amountMinor>=0))&&['earning','deduction','informational'].includes(value.kind)&&['manual','reviewed_statement','derived_reference'].includes(value.source)&&typeof value.sourceId==='string'&&/^[a-zA-Z0-9:._-]{1,160}$/.test(value.sourceId)&&['once','monthly'].includes(value.recurrence);}
 function validEntry(field:string,value:MonthlyFinancialValue){return validField(field)&&validValue(value)&&(!['fixed_with_co','other_fixed'].includes(field)||value.kind==='earning')&&(!['inss','irrf','other_deductions'].includes(field)||value.kind==='deduction');}
 const key=(owner:string,month:string)=>prefix+encodeURIComponent(owner)+':'+month;
+export function isMonthlyFinancialSettingsKey(storageKey:string|null,owner:string):boolean {
+  if(!storageKey||!owner)return false;
+  const scope=key(owner,'');
+  return storageKey.startsWith(scope)&&payrollMonthBounds(storageKey.slice(scope.length))!==null;
+}
 
 /** A planning operation: only chosen fields change. Missing and explicit zero
  * remain distinct; resetting never erases other rubrics, history or documents. */
@@ -56,4 +62,25 @@ export async function saveMonthlyFinancialEdit(args:{month:string;expectedRevisi
     window.dispatchEvent(new Event('crewcheck:financial-config-changed'));
     return {saved:true as const,scope:'account_local' as const,month:next.month,revision:next.revision};
   }catch{return {saved:false as const,reason:'verification_or_storage_unavailable'};}
+}
+
+/** Explicit document review only; replan against live account and revision after verification. */
+export async function saveReviewedPayrollDeductions(context:DeductionReviewContext, reviewIsCurrent:()=>boolean) {
+  const request=structuredClone(context), owner=financialRateOwner();
+  if(typeof reviewIsCurrent!=='function'||!reviewIsCurrent())return {saved:false,reason:'review_cancelled'};
+  if(!owner||owner!==request.ownerId||financialRateSession()!==request.expectedSession)return {saved:false,reason:'session_changed'};
+  try {
+    const verified=await getMe();
+    if(verified.id!==owner||['visitor','guest'].includes(verified.role||'')||financialRateOwner()!==owner||financialRateSession()!==request.expectedSession)return {saved:false,reason:'session_changed'};
+    if(!reviewIsCurrent())return {saved:false,reason:'review_cancelled'};
+    const current=readMonthlyFinancialSettings(request.month);
+    const plan=planReviewedPayrollDeductions({...request,current,currentSession:financialRateSession()||''});
+    if(!plan.reviewable||!current)return {saved:false,reason:'review_conflict'};
+    const next=planMonthlyFinancialEdit(current,request.expectedRevision,plan.changes);
+    if(!next)return {saved:false,reason:'review_conflict'};
+    if(!reviewIsCurrent())return {saved:false,reason:'review_cancelled'};
+    localStorage.setItem(key(owner,request.month),JSON.stringify(next));
+    window.dispatchEvent(new Event('crewcheck:financial-config-changed'));
+    return {saved:true,reason:'saved'};
+  } catch {return {saved:false,reason:'verification_or_storage_unavailable'};}
 }

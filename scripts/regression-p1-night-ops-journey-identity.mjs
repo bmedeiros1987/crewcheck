@@ -138,17 +138,16 @@ const dayC = {
 };
 const sameNightTwice = analyzeCompliance(makeRoster([dayC, journeyA, journeyB, journeyBCarryOver]));
 console.log(`[3 jornadas, 19/08 com 2] maxConsecutiveNights=${sameNightTwice.metrics.maxConsecutiveNights}`);
-// These original fixture fields have no published endpoint provenance. The
-// arrival-to-next-departure span can exceed48h, so3 is possible, not proven.
-check('sem origem dos endpoints:2 comprovadas,3 possíveis; sequência pendente',
-  sameNightTwice.metrics.maxConsecutiveNights === 2 && sameNightTwice.metrics.maxConsecutiveNightsPossible === 3 && sameNightTwice.metrics.maxConsecutiveNightsPending === true,
+// Regra do produto: a noite de 18 não foi trabalhada, então 17 fica isolada de 19 e 20.
+// Os horários dos voos bastam para isso, com ou sem origem publicada dos endpoints.
+check('noite sem trabalho no meio zera: 17 | 19, 20, sem pendência',
+  sameNightTwice.metrics.maxConsecutiveNights === 2 && sameNightTwice.metrics.maxConsecutiveNightsPossible === 2 && sameNightTwice.metrics.maxConsecutiveNightsPending === false,
   `metrics=${JSON.stringify(sameNightTwice.metrics)}`);
-// Positive control: explicitly published endpoints prove the45h30 gap, so the
-// same3 journeys remain a determined sequence. No default/estimated cut is used.
+// Endpoints publicados provam 45h30 de intervalo: menos de 48h livres não junta noites não vizinhas.
 const publishedEndpoints = item => ({ ...item, dutyReportSource: 'published', dutyDebriefSource: 'published' });
 const verifiedSameNightTwice = analyzeCompliance(makeRoster([dayC,journeyA,journeyB,journeyBCarryOver].map(publishedEndpoints)));
-check('origem publicada dos endpoints preserva a sequência comprovada3',
-  verifiedSameNightTwice.metrics.maxConsecutiveNights === 3 && verifiedSameNightTwice.metrics.maxConsecutiveNightsPending === false,
+check('origem publicada dos endpoints chega ao mesmo resultado',
+  verifiedSameNightTwice.metrics.maxConsecutiveNights === 2 && verifiedSameNightTwice.metrics.maxConsecutiveNightsPending === false,
   `metrics=${JSON.stringify(verifiedSameNightTwice.metrics)}`);
 const interveningDaytime = {
   ...dayC, date: '18/08/2026', dayNumber: 18, dutyReport: '08:00', dutyDebrief: '12:00',

@@ -33,7 +33,7 @@ function normalizeSearch(value: string) {
 export function IanaTimeZoneSelect({ value, onChange, label, instant }: { value: string; onChange: (value: string) => void; label: string; instant?: string | null }) {
   const [query, setQuery] = useState('');
   const choices = timeZoneChoices(value).filter(zone => normalizeSearch(`${labels[zone] || ''} ${zone}`).includes(normalizeSearch(query)));
-  const option = (zone: string) => `${labels[zone] || zone.split('/').at(-1)?.replaceAll('_', ' ')} · ${zone}${timeZoneOffsetLabel(zone, instant) ? ` · ${timeZoneOffsetLabel(zone, instant)}` : ''}`;
+  const option = (zone: string) => { const offset = timeZoneOffsetLabel(zone, instant); return `${labels[zone] || zone.split('/').at(-1)?.replaceAll('_', ' ')} · ${zone}${offset ? ` · ${offset}` : ''}`; };
   return <div className="cc139-form wide"><label>Buscar {label.toLocaleLowerCase('pt-BR')}<input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Cidade ou zona IANA"/></label>
     <label>{label}<select value={value} onChange={event => onChange(event.target.value)}><option value="">Escolher zona IANA</option>{validTimeZone(value) && <option value={value}>{option(value)}</option>}{choices.filter(zone => zone !== value).map(zone => <option key={zone} value={zone}>{option(zone)}</option>)}</select></label>
     {choices.length === 0 && <p>Nenhum resultado. Sua escolha anterior foi preservada.</p>}</div>;

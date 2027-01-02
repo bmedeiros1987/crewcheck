@@ -62,13 +62,14 @@ import { MenuPersonalization } from '${path.resolve('client/src/components/v1391
 import { setPendingNavigationContext } from '${path.resolve('client/src/lib/navigationContext.ts')}';
 const code = ${JSON.stringify(menuCode)};
 window.__account = 'account-a';
+window.__role = 'admin';
 localStorage.setItem('crewcheck_auth_user', JSON.stringify({id:'account-a',role:'admin'}));
 window.__nav = [];
 const scope = {
   React, ...React, ...icons, ...menuPreference, ...menuUsage, ...menuNested, MenuPersonalization, setPendingNavigationContext, HomeIcon: icons.Home, MapIcon: icons.Map,
   storage: { get: (_k, f) => f, set: () => {} },
   getStoredUser: () => window.__account ? { id: window.__account, name: 'Tripulante ' + window.__account, email: 'demo@example.invalid' } : null,
-  isAdmin: () => true,
+  isAdmin: () => window.__role === 'admin',
 };
 const keys = Object.keys(scope).filter((k) => k !== 'default' && /^[A-Za-z_$][\\w$]*$/.test(k));
 const MenuDrawer = new Function(...keys, code)(...keys.map((k) => scope[k]));
@@ -113,6 +114,7 @@ const matrix = [
 ];
 const themedMatrix = matrix.flatMap(device => ['dark', 'light'].map(theme => ({ ...device, name: device.name + '-' + theme, theme })));
 const failures = [];
+const policyResults = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
 try {
   for (const device of themedMatrix) {
@@ -135,11 +137,15 @@ try {
     const chips = () => page.locator('.cc-menu-favorite-chip[data-menu-label]').allTextContents();
     const rows = () => page.locator('.cc-menu-destination[data-menu-label]').evaluateAll((els) => els.map((e) => e.dataset.menuLabel));
     const stars = () => page.locator('.cc-menu-favorite').count();
+    const initialOrder = await rows();
+    check(initialOrder.indexOf('Rotina') < initialOrder.indexOf('Importar escala'), label('routine precedes occasional planning'));
+    check(JSON.stringify(initialOrder.filter(v => !['Atualizações','Manutenção','Admin'].includes(v)).slice(-3)) === JSON.stringify(['Configurações','Manual CrewCheck','Suporte']), label('settings/help/support close common catalog'));
+    policyResults.push({case:device.name,initialOrder});
     const snap = (name) => page.screenshot({ path: path.join(output, `${device.name}-${name}.png`), animations: 'disabled' });
     const readableFavorites = async () => {
       // Exercise shipped semantic CSS through the actual 5S row wrapper and chips.
       const semantic = await page.locator('.cc-menu-destination, .cc-menu-favorite-chip').evaluateAll(els => {
-        const expected = { 'FlightDeck': '--cz-pink', 'Escala oficial': '--event-flight', 'Meteorologia': '--event-flight', 'Planejado x atual': '--event-reserve', 'Saída Inteligente': '--event-conforme', 'Despertador': '--event-layover', 'Emergência': '--event-alert', 'Configurações': '--cz-purple' };
+        const expected = { 'FlightDeck': '--cz-pink', 'Escala oficial': '--event-flight', 'Meteorologia': '--event-flight', 'Publicada x executada': '--event-reserve', 'Saída Inteligente': '--event-conforme', 'Despertador': '--event-layover', 'Emergência': '--event-alert', 'Configurações': '--cz-purple' };
         return els.map(e => {
           const icon = e.querySelector('svg'), style = getComputedStyle(icon);
           const probe = document.createElement('i'); probe.style.color = `var(${expected[e.dataset.menuLabel] || '--cc-atlas-tone'})`; e.append(probe);
@@ -162,7 +168,7 @@ try {
     };
     const stored = (account) => page.evaluate((a) => JSON.parse(localStorage.getItem('crewcheck:menu-favorites:v1:' + a) || 'null'), account);
 
-    // default: 3 favorites on top, 38 in the catalog, no stars, each destination once
+    // default: 3 favorites on top, 39 in the catalog, no stars, each destination once
     const initialChips = await chips(); const initialRows = await rows();
     check(initialChips.length === 3, label(`3 default favorites, got ${initialChips.length}`));
     check(initialRows.length === 39, label(`39 catalog rows, got ${initialRows.length}`));
@@ -298,6 +304,24 @@ try {
     await page.evaluate(() => window.__setAccount('account-a'));
     await page.waitForFunction(() => document.querySelector('main').dataset.account === 'account-a');
     check((await chips()).length === 4, label('account A favorites restored'));
+    // The same catalog respects its existing admin fence across role/account changes.
+    for (const role of ['member','visitor']) {
+      await page.evaluate(role => { window.__role = role; window.__setAccount('synthetic-' + role); }, role);
+      await page.waitForFunction(role => document.querySelector('main').dataset.account === 'synthetic-' + role, role);
+      const roleOrder = await rows();
+      check(!roleOrder.some(v => ['Atualizações','Manutenção','Admin'].includes(v)), label(role + ' cannot see admin destinations'));
+      check(JSON.stringify(roleOrder.slice(-3)) === JSON.stringify(['Configurações','Manual CrewCheck','Suporte']), label(role + ' retains trailing help/settings'));
+      policyResults.push({case:device.name,role,order:roleOrder});
+    }
+    // Losing the admin role frees the slots its hidden favorites held; switching never rewrites them.
+    const favoritesKey = 'crewcheck:menu-favorites:v' + fs.readFileSync('client/src/lib/menuPreference.ts', 'utf8').match(/MENU_FAVORITES_VERSION = (\d+)/)[1] + ':former-admin';
+    const saved = JSON.stringify(['admin','updates','maintenance','roster','radar']);
+    await page.evaluate(([key, value]) => { localStorage.setItem(key, value); window.__role = 'member'; window.__setAccount('former-admin'); }, [favoritesKey, saved]);
+    await page.waitForFunction(() => document.querySelector('main').dataset.account === 'former-admin');
+    check(await page.evaluate(key => localStorage.getItem(key), favoritesKey) === saved, label('losing the admin role must not rewrite favorites'));
+    await page.click('.cc-menu-edit-favorites');
+    for (const id of ['departure','hotels','settings']) await page.locator(`[data-menu-favorite-id="${id}"]`).first().click();
+    check(await page.evaluate(key => localStorage.getItem(key), favoritesKey) === JSON.stringify(['roster','radar','departure','hotels','settings']), label('hidden admin favorites must not hold any of the five slots'));
     // signed out: no private favorites
     await page.evaluate(() => window.__setAccount(null));
     await page.waitForFunction(() => !document.querySelector('.cc-menu-favorites'));
@@ -314,6 +338,6 @@ try {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));
 }
-fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ scope: 'Real prepared MenuDrawer and themes; synthetic accounts and navigation callbacks; not full-app E2E', cases: themedMatrix.length, failures }, null, 2));
+fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify({ scope: 'Real prepared MenuDrawer and themes; synthetic accounts and navigation callbacks; not full-app E2E', cases: themedMatrix.length, policyResults, failures }, null, 2));
 assert.deepEqual(failures, [], 'Menu favorites interaction failures');
 console.log('PASS: edit favorites, add/remove, limit of five, search, navigation and account isolation');

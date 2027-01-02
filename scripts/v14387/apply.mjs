@@ -38,20 +38,13 @@ if (!source.includes(rosterKpisNew)) {
   source = source.replace(rosterKpisOld, rosterKpisNew);
 }
 
-// "Total mensal" em Carga/Limites é jornada regulatória (compliance.metrics.totalDutyHours),
-// conceito diferente de horas de programação exibidas em outras superfícies.
-source = source.replace(
-  `HourLimitBar title="Total mensal" used={monthlyHours}`,
-  `HourLimitBar title="Jornada regulatória mensal" used={monthlyHours}`,
-);
-
 for (const required of [
   'const previewRosterCounts = rosterCounters(roster);',
   'const days = previewRosterCounts.days;',
   'const rosterSurfaceCounts = rosterCounters(roster);',
   '<strong>{rosterSurfaceCounts.days}</strong>',
   '<strong>{rosterSurfaceCounts.flights}</strong>',
-  source.includes('title="Horas de trabalho no mês"') ? 'title="Horas de trabalho no mês"' : 'title="Jornada regulatória mensal"',
+  '<WorkHourBars roster={bundle.roster} compliance={compliance}/>',
 ]) {
   if (!source.includes(required)) throw new Error(`[v14387] contrato não aplicado: ${required}`);
 }

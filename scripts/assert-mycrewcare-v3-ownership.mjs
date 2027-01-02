@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mccChangedPaths } from './ci/mcc-comparison.mjs';
 import { reconcileMyCrewCareLogistics, normalizeMyCrewCareStays } from '../shared/myCrewCareLogistics.mjs';
 import { createMyCrewCarePersistentSession } from '../shared/myCrewCarePersistentSession.mjs';
 
 const read = (path) => readFileSync(path, 'utf8');
 const allowed = [
+  'scripts/ci/mcc-comparison.mjs',
+  'scripts/regression-mcc-comparison.mjs',
   // Explicit OFF-only contract/fixture/regression additions; no directory wildcard.
   'docs/mycrewcare-concierge-wake-handoff-off.md',
   'docs/mycrewcare-partial-hotel-review-off.md',
@@ -74,23 +77,92 @@ const allowed = [
   'shared/myCrewCareSyncPolicy.mjs',
 ];
 
-function changedFiles() {
-  try {
-    const base = execFileSync('git', ['merge-base', 'HEAD', 'origin/main'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return execFileSync('git', ['diff', '--name-only', `${base}..HEAD`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim().split('\n').filter(Boolean);
-  } catch {
-    return [];
+// This is a path-ownership exception, not a way around the content/lifecycle
+// audit below. Default local invocations stay strictly isolated. One opt-in
+// lane is the exact, reviewed OFF FCM scope from #1218; the other is discovery
+// of the canonical writer when the old workflow would not have run at all.
+const gradlePath = 'android-wrapper/app/build.gradle';
+const canonicalWriter = 'scripts/v139/apply.mjs';
+// Exactly the legacy discovery triggers, other than the shared Gradle path.
+// Everything else in the legacy workflow path list is under mycrewcare (case
+// insensitive), the Android debug source-set, or one of the comparison files.
+const isMccOwnedPath = path => /mycrewcare/i.test(path)
+  || path.startsWith('android-wrapper/app/src/debug/')
+  || path === 'scripts/ci/mcc-comparison.mjs'
+  || path === 'scripts/regression-mcc-comparison.mjs';
+const wasDiscovered = path => isMccOwnedPath(path) || path === gradlePath;
+const fcmGradlePaths = new Set([
+  '.github/workflows/android.yml',
+  gradlePath,
+  'android-wrapper/app/src/main/AndroidManifest.xml',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckFirebaseMessagingService.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/NativePushPolicy.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/NativePushRuntime.java',
+  'android-wrapper/app/src/main/java/com/crewcheck/app/NativePushSession.java',
+  'client/src/lib/androidPushHost.ts',
+  'client/src/lib/androidPushLifecycle.ts',
+  'client/src/main.tsx',
+  'docs/android-native-push-off-20261023.md',
+  'scripts/assert-android-native-push-off-manifest.py',
+  'scripts/fixtures/NativePushSessionFixture.java',
+  'scripts/regression-android-native-push-off.mjs',
+  'scripts/regression-android-native-registry-client-off.mjs',
+  'scripts/regression-stay-alarm-android.mjs',
+]);
+const comparison = {
+  baseSha: process.env.CREWCHECK_MCC_BASE_SHA,
+  headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
+  checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
+};
+const ciSharedDiscovery = process.argv?.includes('--reviewed-fcm-gradle')
+  || process.argv?.includes('--canonical-writer-discovery');
+const changed = [...mccChangedPaths(comparison, '.', {requireMergeComposition: ciSharedDiscovery})];
+let ownershipScope = 'isolated-mcc';
+if (process.argv?.includes('--reviewed-fcm-gradle') && changed.includes(gradlePath)
+    && changed.every((path) => fcmGradlePaths.has(path))) {
+  // mccChangedPaths above has already verified exact commit objects, checkout,
+  // unique merge base and regular file modes. The delta here uses that same
+  // immutable merge base (not mutable origin/main or a workspace diff).
+  const { baseSha, headSha } = comparison;
+  const delta = execFileSync('git', [
+    'diff', '--no-ext-diff', '--no-renames', '--merge-base', '--unified=0',
+    baseSha, headSha, '--', gradlePath,
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const changes = [];
+  let inHunk = false;
+  for (const line of delta.split('\n')) {
+    if (line.startsWith('@@ ')) inHunk = true;
+    else if (inHunk && /^[+-]/.test(line)) changes.push(line);
   }
-}
-
-const changed = changedFiles();
-if (changed.length > 0) {
+  assert.equal(changes.length, 1, 'Unproven shared Gradle delta: require exactly one dependency addition');
+  assert.equal(changes[0][0], '+', 'Unproven shared Gradle delta: removal is prohibited');
+  assert.equal(changes[0].slice(1).trim(), "implementation 'com.google.firebase:firebase-messaging:25.1.3'",
+    'Unproven shared Gradle delta: unexpected dependency');
+  ownershipScope = 'reviewed-fcm-gradle';
+} else if (process.argv?.includes('--canonical-writer-discovery') && changed.includes(canonicalWriter)
+    && !changed.some(wasDiscovered)) {
+  // This lane covers normal v139 changes, whether alone or with other
+  // unrelated paths, previously outside MCC discovery. No established MCC
+  // path trigger can take it. Do not permit MCC-related textual changes hidden
+  // in a generic writer or entry point; inspect immutable added/deleted lines.
+  const { baseSha, headSha } = comparison;
+  const marker = '[mM][yY][cC][rR][eE][wW][cC][aA][rR][eE]|[mM][cC][cC][tT][eE][sS][tT]|[mM][cC][cC][-_]([cC]omparison|[oO]wnership)';
+  const signalled = execFileSync('git', [
+    'diff', '--no-ext-diff', '--no-renames', '--merge-base', '--name-only', '-z', '-G', marker,
+    baseSha, headSha, '--',
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
+  assert.equal(signalled.length, 0, 'Canonical writer discovery contains MCC content; isolate the MCC change for full ownership audit');
+  // Preparation may legitimately generate ordinary UI/Android files. It must
+  // not mutate or add MCC-owned source/contract/debug files through the writer
+  // lane. The shared Gradle effective contract and complete content audit still
+  // run below/on both sides of preparation.
+  const dirty = execFileSync('git', ['diff','--name-only','-z','HEAD','--'], {encoding:'utf8'}).split('\0').filter(Boolean);
+  const added = execFileSync('git', ['ls-files','--others','--exclude-standard','-z'], {encoding:'utf8'}).split('\0').filter(Boolean);
+  assert.equal([...dirty, ...added].some(isMccOwnedPath), false,
+    'Canonical writer discovery must not materialize MCC-owned files');
+  ownershipScope = 'canonical-writer-content';
+} else {
   const unexpected = changed.filter((path) => !allowed.includes(path));
   assert.deepEqual(
     unexpected,
@@ -167,12 +239,22 @@ assert.doesNotMatch(sessionSource, /Math\.random/);
 assert.match(sessionSource, /cleanup-error/);
 assert.match(build, /androidx\.webkit:webkit:1\.17\.1/);
 
+// The reviewed FCM lane includes shared Android entry points. Guard their
+// content in every lane, including after canonical preparation, rather than
+// treating a path-list match as permission to wire MyCrewCare.
+for (const path of [
+  'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java',
+  'android-wrapper/app/src/main/AndroidManifest.xml',
+]) {
+  assert.doesNotMatch(read(path), /mycrewcare/i, `${path} must not wire the disabled MyCrewCare runtime`);
+}
+
 // Interface wiring stays off and unmounted until a separately reviewed change.
 const controllerSource = read('shared/myCrewCareController.mjs');
 assert.match(controllerSource, /export const MYCREWCARE_UI_ENABLED = false;/);
 assert.match(controllerSource, /nativeReady\(bridge\)/);
 assert.doesNotMatch(controllerSource, /setTimeout|setInterval|WorkManager/);
-const mountable = execFileSync('git', ['ls-files', 'client/src'], { encoding: 'utf8' }).trim().split('\n')
+const mountable = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', 'client/src'], { encoding: 'utf8' }).split('\0').filter(Boolean)
   .filter((path) => /\.(tsx?|jsx?)$/.test(path) && !/myCrewCare|MyCrewCare/.test(path));
 for (const path of mountable) {
   assert.doesNotMatch(read(path), /MyCrewCareV3Panel|useMyCrewCareV3|myCrewCareV3Runtime|myCrewCareController/, `${path} must not mount the disabled MyCrewCare interface`);
@@ -303,4 +385,5 @@ console.log(JSON.stringify({
   status: 'PASS',
   scope: 'MyCrewCare v3 isolated ownership, strict cache schema and fail-closed lifecycle',
   changed,
+  ownershipScope,
 }));
