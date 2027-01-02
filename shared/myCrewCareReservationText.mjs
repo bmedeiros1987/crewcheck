@@ -15,12 +15,6 @@ const MAX_TEXT = 20_000;
 
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 
-// Uma quebra de linha perdida na cópia pode juntar o telefone ou outro campo ao valor visível.
-function displayValue(value) {
-  if (EMBEDDED_LABEL.test(value)) fail('mycrewcare-text-ambiguous');
-  return value;
-}
-
 function field(lines, label) {
   let value;
   for (const line of lines) {
@@ -53,7 +47,7 @@ function transport(lines) {
   const pickupWallTime = field(lines, 'pick-up time');
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(pickupWallTime)) return null;
   const transit = /^(\d{1,3}) minutes?$/i.exec(field(lines, 'transit time'));
-  const providerName = lines[0] && !LABEL.test(lines[0]) ? displayValue(lines[0]) : '';
+  const providerName = lines[0] && !LABEL.test(lines[0]) ? lines[0] : '';
   // O portal mostra só a hora do transfer; a data não é deduzida.
   return Object.freeze({ providerName, pickupWallTime, pickupDate: null, transitMinutes: transit ? Number(transit[1]) : null });
 }
@@ -78,11 +72,15 @@ export function readMyCrewCareReservationText(text) {
       if (sections[section]) fail('mycrewcare-text-ambiguous');
       sections[section] = [];
       current = section;
-    } else if (current) sections[current].push(line);
+    } else if (current) {
+      // Uma quebra perdida pode expor o telefone ou ocultar um cancelamento até em linhas descartadas.
+      if (EMBEDDED_LABEL.test(line.replace(LABEL, ''))) fail('mycrewcare-text-ambiguous');
+      sections[current].push(line);
+    }
   }
   if (!sections.hotel) fail('mycrewcare-text-not-reservation');
-  const hotelName = sections.hotel[0] && !LABEL.test(sections.hotel[0]) ? displayValue(sections.hotel[0]) : '';
-  const confirmation = displayValue(field(sections.hotel, 'confirmation'));
+  const hotelName = sections.hotel[0] && !LABEL.test(sections.hotel[0]) ? sections.hotel[0] : '';
+  const confirmation = field(sections.hotel, 'confirmation');
   const checkIn = wall(field(sections.hotel, 'check-in')), checkOut = wall(field(sections.hotel, 'check-out'));
   if (!hotelName || !confirmation || !checkIn || !checkOut || checkOut <= checkIn) fail('mycrewcare-text-incomplete');
   const arrival = flight(sections.arrival), departure = flight(sections.departure);

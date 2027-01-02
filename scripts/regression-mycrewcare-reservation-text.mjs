@@ -48,6 +48,12 @@ test('não devolve dados privados colados na mesma linha de um campo exibido', (
   fails(copied.replace('Confirmation: Planned', 'Confirmation: Planned Confirmation: Cancelled'), 'mycrewcare-text-ambiguous');
 });
 
+test('recusa outra situação ou pareamento escondido em linhas descartadas ou incompletas', () => {
+  fails(copied.replace('555 0102', '555 0102 Confirmation: Cancelled'), 'mycrewcare-text-ambiguous');
+  fails(copied.replace('21:10\nPairing ID: SYNTHETIC-PAIRING-001', '21:10 Pairing ID: OTHER'), 'mycrewcare-text-ambiguous');
+  fails(copied.replace('Transit time: 50 minutes', 'Transit time: 50 minutes Pick-up time: 04:00'), 'mycrewcare-text-ambiguous');
+});
+
 test('prévia não permite completar o pickup ou alterar o voo e a situação após a leitura', () => {
   const preview = read(copied);
   for (const part of [preview.arrival, preview.departure, preview.transportToHotel, preview.transportToAirport, preview.status]) {
