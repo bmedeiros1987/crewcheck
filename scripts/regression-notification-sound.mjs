@@ -105,6 +105,47 @@ try {
   const disabledCount=count(); now+=9_000; runtime.publishCrewCheckNotice({id:'disabled',title:'Disabled',systemNotification:'never'}); assert.equal(count(),disabledCount);
   runtime.setCrewCheckPulseEnabled(true);accountPulse(true);
   now+=310_000; runtime.publishCrewCheckNotice({id:'live',title:'Later same context',systemNotification:'never'}); await tick(); assert.equal(count(),disabledCount+1,'cooldown expires');
+  function noticeFor(context) {
+    now += 9_000;
+    runtime.publishCrewCheckNotice({id:'ctx-'+now,title:'CrewCheck '+now,systemNotification:'never',...context});
+  }
+  sound.setCrewCheckNotificationSound('crewcheck');
+  for (const [context,key] of [
+    [{category:'gate'},'portao'], [{category:'traffic'},'saida'], [{category:'roster'},'atualizacao'],
+    [{category:'compliance'},'atencao'], [{category:'weather'},'atencao'], [{category:'wakeup'},'atencao'],
+    [{category:'gate',priority:'critica'},'atencao'], [{category:'roster',tone:'erro'},'atencao'],
+    [{tone:'sucesso'},'confirmacao'], [{},'atualizacao'],
+  ]) {
+    const before=count();
+    noticeFor(context);
+    assert.equal(count(),before+1);
+    assert.equal(audios.at(-1).src,'/assets/sounds/crewcheck/'+key+'.mp3');
+  }
+  for (const key of ['rota','despertar','aurora','horizonte','chamada']) {
+    values.set(sound.NOTIFICATION_SOUND_KEY,key);
+    assert.equal(sound.getCrewCheckNotificationSound(),'off');
+    const before=count();
+    noticeFor({});
+    assert.equal(count(),before,'manual tracks are never notification sounds');
+    sound.toggleSoundPreview(key);
+    const audio=audios.at(-1);
+    assert.equal(audio.src,'/assets/sounds/crewcheck/'+key+'.mp3');
+    audio.duration=20;
+    sound.toggleSoundPreview(key);
+    assert.equal(states.at(-1),'paused');
+    sound.seekSoundPreview(key,10);
+    assert.equal(audio.currentTime,10);
+    sound.toggleSoundPreview(key);
+    assert.equal(states.at(-1),'playing');
+    assert.equal(count(),before+1,'resume reuses audio');
+    emit('blur');
+    assert.equal(states.at(-1),'idle');
+  }
+  for (const key of ['confirmacao','portao','atencao','saida','atualizacao','assinatura','aurora_acorde','aurora_resposta']) {
+    sound.setCrewCheckNotificationSound(key);
+    noticeFor({category:'gate'});
+    assert.equal(audios.at(-1).src,'/assets/sounds/crewcheck/'+key+'.mp3','fixed choice overrides context');
+  }
   emit('crewcheck:auth-changed');assert(audios.at(-1).pauses,'account transition stops current sound');values.set('crewcheck_auth_user',JSON.stringify({id:'other-owner'}));values.set('crewcheck_pulse_enabled','1');assert.deepEqual(runtime.publishCrewCheckNotice({id:'foreign',title:'Foreign legacy',systemNotification:'never'}),{pulse:false,notification:false},'unowned legacy flag cannot enable another account');
   runtime.clearCrewCheckPulse();
   console.log('PASS notification sound: provenance, silent default, opt-in, foreground, dedupe, mute, interruption, failures, and actual Pulse integration');

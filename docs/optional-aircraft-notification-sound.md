@@ -1,12 +1,41 @@
-# Optional aircraft notification sound
+# Sons dos avisos no CrewCheck
 
-The existing Settings → Notificações e concierge section offers “Som dos avisos no app”. It defaults to “Sem som adicional”. Choosing “Interfone A320 · gravação CC0” saves only a local browser preference. Selection does not play audio. “Ouvir prévia” explicitly plays the clip; the same button becomes “Parar prévia”.
+## Como testar
 
-This is a foreground web enhancement to the existing Pulse notice pipeline. Playback requires a visible, focused page, opted-in sound and an accepted Pulse notice. It does not create an additional notification surface. Notices never interrupt a preview, duplicate notice keys stay quiet for five minutes, and different notices cannot create a burst within eight seconds. A six-second hard stop bounds each playback. Leaving the page, hiding it, losing focus, back/forward navigation, app navigation, dismissing/clearing Pulse or disabling sound cancels current playback. Leaving Settings cancels its preview, including a pending play promise. Muting in another tab also stops playback.
+Em **Notificações → Este aparelho → Som dos avisos no app**, mantenha o Pulse ativo para avisos em primeiro plano. O padrão continua sendo **Sem som adicional**. A preferência é local ao navegador. Escolher uma opção não reproduz áudio. **Ouvir prévia** toca um exemplo e o mesmo botão permite parar. Também é possível manter o interfone A320 ou escolher um dos oito clipes para todos os avisos.
 
-OS notification tones, device permissions, Telegram, native alarm channels and any existing assets remain unchanged. No new push transport, background audio, paid provider or store release is included. Browsers may block playback; failures stay contained and preview feedback explains how to retry. Preferences fail closed if storage is unavailable. This chime is not an operational warning; the UI cautions against using it during operations.
+No modo **CrewCheck por tipo de aviso**, a primeira regra aplicável determina o som. A prévia desse modo usa Atualização.
 
-## Provenance
+| Regra do Pulse | Som |
+| --- | --- |
+| Prioridade crítica ou erro | Atenção |
+| Sucesso | Confirmação |
+| Portão | Portão |
+| Trânsito | Saída |
+| Escala | Atualização |
+| Meteorologia, regulamentação ou despertar | Atenção |
+| Outros avisos com tom de atenção | Atenção |
+| Demais avisos | Atualização |
+
+Assinatura e os dois finais de Aurora (Acorde e Resposta) ficam disponíveis para seleção individual. Em **Sons do CrewCheck**, as oito prévias e as cinco faixas podem ser ouvidas mesmo com o som adicional desligado. As faixas longas permitem pausar, continuar, avançar e parar. Rota, Despertar, Aurora, Horizonte e Chamada só tocam por ação do usuário. A opção de baixar Chamada permite configurar o toque de um contato no celular, se o número for estável. Nenhuma prévia agenda alarmes ou faz ligações.
+
+## Limites de reprodução
+
+O som automático exige uma página visível e em foco, uma preferência válida e um aviso aceito pelo Pulse. Há oito segundos de intervalo mínimo entre avisos e cinco minutos para a mesma chave. Uma prévia toma precedência e o próximo aviso não a interrompe. Cada clipe tem limite de seis segundos. A sessão de uma faixa longa termina em até cinco minutos, inclusive com a reprodução pausada.
+
+Sair da página, ocultá-la, perder o foco ou navegar pelo app interrompe o áudio. Sair da tela de notificações cancela a prévia. Alterar a preferência em outra aba também interrompe o som. Se o armazenamento falhar, o app não inicia um aviso sonoro. O navegador pode bloquear a reprodução. A prévia permite tentar de novo.
+
+O catálogo não altera o transporte de push, os canais nativos, as permissões do aparelho, as chamadas ou os provedores de mensagens. Os efeitos são opcionais e não substituem os alertas operacionais. A homologação do despertador nativo está separada na PR #1409.
+
+## Origem dos arquivos do CrewCheck
+
+Os 13 arquivos em `client/public/assets/sounds/crewcheck/` são MP3 estéreo a 48 kHz e 160 kbps para distribuição no app. As faixas são abertas sob demanda. A assinatura de quatro notas (Mi, Si, Fá sustenido e Sol sustenido) aparece em Rota, Despertar e Chamada.
+
+As gravações instrumentais CC0 vieram de [Meta Open Sound](https://github.com/facebookincubator/Meta-open-sound), [Versilian Community Sample Library](https://github.com/sgossner/VCSL) e [Versilian Studios Chamber Orchestra 2 Community Edition](https://versilian-studios.com/vsco-community/), de Sam Gossner e Simon Dalzell, com edição de Elan Hickler. A montagem inclui edição de tempo, afinação, dinâmica e espaço estéreo.
+
+Aurora e Horizonte são releituras para avaliação. Acorde e Resposta derivam do encerramento do arranjo de Aurora. Não foram incluídas vozes ou amostras da ligação. Confirmar a autoria e as permissões de lançamento das composições de referência antes de distribuir as adaptações em produção.
+
+## Interfone A320 · gravação existente
 
 - Creator: Shamrock132; source: https://freesound.org/people/Shamrock132/sounds/245851/
 - Source identifies the clip as an A320 interphone recording and notes the handset click at the end. That description is the uploader’s claim, not manufacturer authentication.
@@ -16,6 +45,6 @@ OS notification tones, device permissions, Telegram, native alarm channels and a
 - MP3 decoded successfully, mono 44.1 kHz, encoded duration 4.571429 s (source WAV duration listed as 4.526 s), nonzero samples, no NaN/Inf. Human listening was unavailable in the implementation environment, so no listening assessment is claimed.
 - Full machine-readable attribution is in client/public/assets/sounds/ATTRIBUTION.json and source/license links appear in Settings.
 
-## Validation
+## Validação
 
-Run the sound regression before and after canonical preparation, then existing Pulse regressions, TypeScript and Vite. The finalizer is narrow and idempotent and runs before the canonical manual sync. The browser regression mounts the actual sound-settings component and the actual Pulse runtime with synthetic notices; it checks default/select/preview/stop/mute/unmount/back/hidden/error/reload flows and captures mobile/tablet/desktop light/dark settings screenshots. This is focused component QA, not a claim of end-to-end live notification delivery.
+Execute `node scripts/regression-notification-sound.mjs` antes e depois de `npm run prepare:v139`. Para testar o componente e o Pulse localmente com avisos fictícios, execute `node scripts/regression-notification-sound-browser.mjs` com Playwright e Chromium disponíveis. Confira também os testes do Pulse, `npm run check` e `npm run build`. Os cenários de navegador não enviam notificações reais.
