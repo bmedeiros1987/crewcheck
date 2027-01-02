@@ -31,32 +31,63 @@ const seed = () => { if (!localStorage.getItem('crewcheck_auth_token')) { localS
 const notice = { id: 'n1', title: 'Portão alterado', detail: 'LA0000 · fictício', systemNotification: 'always', notificationCooldownMs: 0 };
 try {
   // 1. Instalação limpa do Android: permissão concedida, chave do CrewCheck ainda desligada.
-  const android = await browser.newContext();
+  const android = await browser.newContext({ serviceWorkers: 'block' });
+  await android.route('**/*', route => [origin + '/', origin + '/fixture.js'].includes(route.request().url()) ? route.continue() : route.abort());
   await android.addInitScript(seed);
-  await android.addInitScript(() => { window.sent = []; window.CrewCheckNative = { permissionStatus: () => JSON.stringify({ notifications: true, notificationAppEnabled: true, notificationChannelEnabled: true }), notify: title => { window.sent.push(title); return true; } }; });
+  await android.addInitScript(() => {
+    window.sent = []; window.settings = 0; window.media = 0; window.fallbacks = 0;
+    window.Audio = class { constructor() { window.media++; } };
+    window.Notification = class { static permission = 'granted'; constructor() { window.fallbacks++; } };
+    localStorage.setItem('crewcheck_notification_sound_v1', 'a320-interphone');
+    localStorage.setItem('crewcheck:notification-preferences:v1:owner-aaaa', JSON.stringify({ ownerId: 'owner-aaaa', preferences: { settings: { crewcheck_pulse_enabled: true } } }));
+    window.CrewCheckNative = {
+      permissionStatus: () => JSON.stringify({ notifications: true, notificationAppEnabled: true, notificationChannelEnabled: true, notificationChannelSoundEnabled: !window.muted }),
+      openNotificationChannelSettings: () => { window.settings++; return !window.rejectSettings; },
+      notify: title => { window.sent.push(title); return true; },
+    };
+  });
   const app = await android.newPage(); await app.goto(origin);
   assert.equal(await app.evaluate(n => window.publish(n).notification, notice), false, 'permissão do Android sozinha não liga os avisos');
   await app.getByText('os avisos do CrewCheck estão desligados aqui', { exact: false }).waitFor();
   // A manual test is intentionally subject to the CrewCheck opt-in too.
   assert.equal(await app.getByRole('button', { name: 'Testar agora' }).count(), 0, 'sem opt-in local não oferecer teste');
   assert.deepEqual(await app.evaluate(() => window.sent), [], 'sem opt-in local nenhum aviso');
+  const settings = app.getByRole('button', { name: 'Configurar canal no Android' });
+  assert.equal(await settings.count(), 1);
+  await settings.evaluate(button => button.click());
+  assert.equal(await app.evaluate(() => window.settings), 0, 'renderização e cliques sintéticos não abrem ajustes');
+  await settings.click();
+  assert.deepEqual(await app.evaluate(() => [window.settings, window.sent, localStorage.getItem('crewcheck_device_notifications')]), [1, [], null]);
+  await app.evaluate(() => { window.rejectSettings = true; window.muted = true; dispatchEvent(new Event('focus')); });
+  await app.getByText('Canal sem som no Android.').waitFor();
+  await settings.click();
+  await app.getByText('Configurações do Android → CrewCheck → Notificações.').waitFor();
+  assert.equal(await app.evaluate(() => window.settings), 2, 'só abre por gesto');
   await app.getByRole('button', { name: 'Ligar avisos neste aparelho' }).click();
   await app.getByRole('button', { name: 'Testar agora' }).click();
   await app.getByText('Teste pedido ao aparelho.', { exact: false }).waitFor();
   assert.equal(await app.getByRole('button', { name: 'Ligar avisos neste aparelho' }).count(), 0);
-  assert.equal(await app.evaluate(n => window.publish(n).notification, notice), true);
+  assert.deepEqual(await app.evaluate(n => window.publish(n), notice), { pulse: true, notification: true });
   assert.deepEqual(await app.evaluate(() => window.sent), ['CrewCheck · teste', 'Portão alterado']);
+  assert.deepEqual(await app.evaluate(() => [window.media, window.fallbacks]), [0, 0], 'canal silencioso conserva o aviso visual sem som extra');
   // A partial native bridge is not a browser, even if a browser Notification
   // constructor exists. Use a fake sink to prove refusal without real delivery.
   await app.evaluate(() => {
     window.browserFallbacks = [];
     window.Notification = class { static permission = 'granted'; constructor(title) { window.browserFallbacks.push(title); } close() {} };
     window.CrewCheckNative = { permissionStatus: () => JSON.stringify({ notifications: true, notificationAppEnabled: true, notificationChannelEnabled: true }) };
+    dispatchEvent(new Event('crewcheck:native-ready'));
   });
+  await settings.waitFor({ state: 'detached' });
   await app.getByRole('button', { name: 'Testar agora' }).click();
   await app.getByText('O aparelho não aceitou o teste.', { exact: false }).waitFor();
   assert.deepEqual(await app.evaluate(() => window.browserFallbacks), [], 'ponte incompleta não cai no navegador');
   await android.close();
+  if (process.argv.includes('--android-only')) console.log('PASS Android simulado: canal por gesto, silêncio, opt-in, Testar agora e recusa sem alternativa no navegador.');
+  else await checkBrowserNotices();
+} finally { await browser.close(); server.close(); }
+
+async function checkBrowserNotices() {
   // 2. Navegador de celular: new Notification lança TypeError, como no Chrome do Android.
   const mobile = await browser.newContext({ permissions: ['notifications'], userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile' });
   await mobile.addInitScript(seed);
@@ -310,4 +341,4 @@ try {
   assert.deepEqual(await main.evaluate(() => window.shows), [], 'desligado e religado, ou vencido, não aparece');
   await stuck.close();
   console.log('Device notice PASS: clean install explained, explicit opt-in, local test, service-worker display on mobile, session fence on mobile and desktop (same-account relogin, A→B→A, late and rejected display), two live tabs with concurrent cleanup, server proof before display, no external send.');
-} finally { await browser.close(); server.close(); }
+}

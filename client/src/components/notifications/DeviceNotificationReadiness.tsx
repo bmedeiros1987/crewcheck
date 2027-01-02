@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { DEVICE_NOTIFICATIONS_KEY, DEVICE_NOTIFICATIONS_CHANGED_EVENT, readDeviceNoticeChoice, readDeviceNoticeSystemReady, requestCrewCheckNotificationPermission, setCrewCheckDeviceNotificationsEnabled } from '../pulse/pulseRuntime';
 import { choiceAfterSystemGesture, observeDeviceNoticeChoiceChanges } from '../../lib/deviceNoticePreference';
 
-type Status = { notifications?: boolean; notificationAppEnabled?: boolean; notificationChannelEnabled?: boolean | null; exactAlarms?: boolean };
+type Status = { notifications?: boolean; notificationAppEnabled?: boolean; notificationChannelEnabled?: boolean | null; notificationChannelSoundEnabled?: boolean | null; exactAlarms?: boolean };
 
 export function readStatus(): { native: boolean; status: Status } {
   const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
@@ -30,6 +30,7 @@ export function DeviceNotificationReadiness() {
   const [on, setOn] = useState(noticesOn);
   const [tested, setTested] = useState('');
   const [requesting, setRequesting] = useState(false);
+  const [channelError, setChannelError] = useState(false);
   useEffect(() => {
     const refresh = () => { setSnapshot(readStatus()); setOn(noticesOn()); };
     const events = ['crewcheck:native-ready', 'crewcheck:permissions-updated', 'crewcheck:notification-permission', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'focus', 'storage', DEVICE_NOTIFICATIONS_CHANGED_EVENT];
@@ -38,6 +39,7 @@ export function DeviceNotificationReadiness() {
     return () => { events.forEach(event => window.removeEventListener(event, refresh)); document.removeEventListener('visibilitychange', refresh); };
   }, []);
   const { native, status } = snapshot;
+  const canOpenChannel = native && typeof (window.CrewCheckNative || window.AndroidCrewCheckNative)?.openNotificationChannelSettings === 'function';
   const message = status.notifications === false ? 'Notificações não autorizadas.'
     : status.notifications !== true ? 'Permissão não verificada.'
     : native && status.notificationAppEnabled === false ? 'App bloqueado no Android.'
@@ -87,7 +89,15 @@ export function DeviceNotificationReadiness() {
   }
   return <div aria-label="Notificações neste aparelho">
     <h3>Permissão do aparelho</h3>
-    <p role="status">{message}</p>{native && (status.notifications === false || status.notificationAppEnabled === false || status.notificationChannelEnabled === false) && <p className="cc-notification-guidance">Configurações do Android → CrewCheck → Notificações.</p>}
+    <p role="status">{message}</p>
+    {native && status.notificationChannelSoundEnabled === false && <p role="status">Canal sem som no Android.</p>}
+    {native && (channelError || status.notifications === false || status.notificationAppEnabled === false || status.notificationChannelEnabled === false) && <p className="cc-notification-guidance">Configurações do Android → CrewCheck → Notificações.</p>}
+    {canOpenChannel && <button type="button" onClick={event => {
+      if (!event.isTrusted) return;
+      try {
+        setChannelError((window.CrewCheckNative || window.AndroidCrewCheckNative)?.openNotificationChannelSettings?.() !== true);
+      } catch { setChannelError(true); }
+    }}>Configurar canal no Android</button>}
     {status.notifications === false && <button type="button" disabled={requesting} onClick={() => { request().catch(() => undefined); }}>{requesting ? 'Consultando…' : 'Autorizar notificações'}</button>}
     {native && status.notifications === true && status.exactAlarms === false && <button type="button" onClick={() => { (window.CrewCheckNative || window.AndroidCrewCheckNative)?.requestExactAlarms?.(); }}>Permitir avisos na hora certa</button>}
     {status.notifications === true && !on && <div><p role="status">Os avisos do CrewCheck estão desligados aqui. Confira o canal do aparelho.</p><button type="button" onClick={() => turnOn()}>Ligar avisos neste aparelho</button></div>}

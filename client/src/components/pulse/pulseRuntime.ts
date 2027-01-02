@@ -92,19 +92,31 @@ export const DEVICE_NOTIFICATIONS_CHANGED_EVENT = 'crewcheck:device-notification
 export function readDeviceNoticeChoice(): LocalChoice {
   try { return decodeChoice(localStorage.getItem(DEVICE_NOTIFICATIONS_KEY)); } catch { return 'unknown'; }
 }
+function readNativeNoticeStatus(native: { permissionStatus?: () => unknown }): Record<string, unknown> | undefined {
+  try {
+    const raw = native.permissionStatus?.();
+    const status = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return status && typeof status === 'object' ? status : undefined;
+  } catch { return undefined; }
+}
 export function readDeviceNoticeSystemReady(): SystemReady {
   if (typeof window === 'undefined') return 'unknown';
   const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
-  if (native) {
-    try {
-      const raw = native.permissionStatus?.();
-      return nativeSystemReady(typeof raw === 'string' ? JSON.parse(raw) : raw);
-    } catch { return 'unknown'; }
-  }
+  if (native) return nativeSystemReady(readNativeNoticeStatus(native));
   return browserSystemReady(typeof Notification === 'undefined' ? undefined : Notification.permission);
 }
 function deviceNotificationsEnabled(): boolean {
   return readDeviceNoticeChoice() === 'on';
+}
+
+function allowForegroundSound(policy: CrewCheckPulseSystemNotification = 'never', requested: boolean): boolean {
+  if (typeof window === 'undefined') return false;
+  const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
+  if (!native) return true;
+  // Android owns system notices, including a refusal. Never use media audio as a fallback.
+  if (requested || policy === 'always' || !deviceNotificationsEnabled()) return false;
+  const status = readNativeNoticeStatus(native);
+  return nativeSystemReady(status) === 'granted' && status?.notificationChannelSoundEnabled === true;
 }
 
 type SeenMap = Record<string, number>;
@@ -254,7 +266,9 @@ export function publishCrewCheckNotice(message: CrewCheckPulseMessage, refused?:
   const pulse = publishCrewCheckPulse(normalized);
   const notification = deliverSystemNotification(normalized, refused);
   const soundKey = `${normalized.account || 'ephemeral'}:${normalized.review?.occurrence}:${normalized.review?.version}`;
-  if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0))) playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title));
+  if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0)) && allowForegroundSound(normalized.systemNotification, notification)) {
+    playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title));
+  }
   return { pulse, notification };
 }
 

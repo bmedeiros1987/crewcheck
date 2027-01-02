@@ -69,7 +69,6 @@ public class MainActivity extends Activity {
     private static final int NATIVE_PDF_PICKER_REQUEST_CODE = 4343;
     private static final int LOCATION_PERMISSION_REQUEST_CODE = 4545;
     private static final int NOTIFICATION_PERMISSION_REQUEST_CODE = 4646;
-    private static final String NOTIFICATION_CHANNEL_ID = "crewcheck_alerts";
     public static final String ACTION_WATCH_SYNC_REQUEST = "com.crewcheck.app.WATCH_SYNC_REQUEST";
     private static final int MAX_PDF_BYTES = 35 * 1024 * 1024;
     private static final String IFLIGHT_CREW_MAIN_URL = "https://iflightla.ibsplc.aero/iflight-crew/web/getMainPage";
@@ -365,14 +364,7 @@ public class MainActivity extends Activity {
     }
 
     private void ensureCrewCheckNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        try {
-            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager == null) return;
-            NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, "Alertas CrewCheck", NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Escala, saída inteligente, calendário e lembretes do CrewCheck.");
-            manager.createNotificationChannel(channel);
-        } catch (Exception ignored) {}
+        CrewCheckAlertChannel.ensure(this);
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -392,30 +384,30 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void showCrewCheckNotification(String title, String body) {
-        try {
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestNotificationPermissionIfNeeded();
-                return;
+    private boolean showCrewCheckNotification(String title, String body) {
+        // Serialize the entire request with logout and account changes.
+        synchronized (NotificationLedger.LOCK) {
+            try {
+                if (!CrewCheckAlertChannel.canPost(this)) return false;
+                Intent intent = new Intent(this, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Notification.Builder builder = new Notification.Builder(this, CrewCheckAlertChannel.ID);
+                builder.setContentTitle(title == null || title.trim().isEmpty() ? "CrewCheck" : title)
+                        .setVisibility(Notification.VISIBILITY_PRIVATE)
+                        .setContentText(body == null ? "" : body)
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentIntent(pendingIntent)
+                        .setAutoCancel(true)
+                        .setStyle(new Notification.BigTextStyle().bigText(body == null ? "" : body));
+                NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager == null) return false;
+                // Normal return confirms submission only, not delivery.
+                manager.notify(NotificationLedgerAndroid.TAG + "instant:" + java.util.UUID.randomUUID(), 0, builder.build());
+                return true;
+            } catch (RuntimeException unavailable) {
+                return false;
             }
-            ensureCrewCheckNotificationChannel();
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
-                    : new Notification.Builder(this);
-            builder.setContentTitle(title == null || title.trim().isEmpty() ? "CrewCheck" : title)
-                    .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    .setContentText(body == null ? "" : body)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentIntent(pendingIntent)
-                    .setAutoCancel(true)
-                    .setStyle(new Notification.BigTextStyle().bigText(body == null ? "" : body));
-            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager != null) manager.notify((int) (System.currentTimeMillis() % 100000), builder.build());
-        } catch (Exception ex) {
-            Toast.makeText(this, body == null || body.trim().isEmpty() ? "CrewCheck" : body, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -583,13 +575,17 @@ public class MainActivity extends Activity {
             NotificationManager notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             boolean appEnabled = notificationManager != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || notificationManager.areNotificationsEnabled());
             Boolean channelEnabled = null;
+            Boolean soundEnabled = null;
             if (notificationManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel channel = notificationManager.getNotificationChannel(NOTIFICATION_CHANNEL_ID);
-                if (channel != null) channelEnabled = channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+                NotificationChannel channel = notificationManager.getNotificationChannel(CrewCheckAlertChannel.ID);
+                if (channel != null) {
+                    channelEnabled = CrewCheckAlertChannel.enabled(notificationManager, channel);
+                    soundEnabled = notif && appEnabled && channelEnabled && CrewCheckAlertChannel.soundEnabled(channel);
+                }
             }
             boolean unrestricted = isCrewCheckBatteryUnrestricted();
             boolean exact = canScheduleExactCrewCheckAlarms();
-            return "{\"location\":" + loc + ",\"notifications\":" + notif + ",\"notificationAppEnabled\":" + appEnabled + ",\"notificationChannelEnabled\":" + channelEnabled + ",\"background\":" + unrestricted + ",\"batteryUnrestricted\":" + unrestricted + ",\"exactAlarms\":" + exact + "}";
+            return "{\"location\":" + loc + ",\"notifications\":" + notif + ",\"notificationAppEnabled\":" + appEnabled + ",\"notificationChannelEnabled\":" + channelEnabled + ",\"notificationChannelSoundEnabled\":" + soundEnabled + ",\"background\":" + unrestricted + ",\"batteryUnrestricted\":" + unrestricted + ",\"exactAlarms\":" + exact + "}";
         } catch (Exception ex) {
             return "{\"location\":false,\"notifications\":false,\"background\":false,\"batteryUnrestricted\":false}";
         }
@@ -614,7 +610,7 @@ public class MainActivity extends Activity {
     private boolean scheduleCrewCheckNotification(String title, String body, long epochMillis) {
         try {
             if (epochMillis <= System.currentTimeMillis() || !hasCrewCheckNotificationPermission()) return false;
-            ensureCrewCheckNotificationChannel();
+            if (!CrewCheckAlertChannel.canPost(this)) return false;
             String key = NotificationIdentity.key(title, body, epochMillis);
             NotificationLedger ledger = new NotificationLedgerAndroid(this).ledger();
             return ledger.schedule(key, epochMillis, epoch -> {
@@ -746,6 +742,7 @@ public class MainActivity extends Activity {
                 "});" +
                 "}};" +
                 "window.CrewCheckNative={openExternal:function(url){try{return AndroidCrewCheckNative.openExternal(String(url));}catch(e){return false;}},requestLocation:function(){try{return AndroidCrewCheckNative.requestLocation();}catch(e){return false;}},requestCurrentLocation:function(callbackId){try{return AndroidCrewCheckNative.requestCurrentLocation(String(callbackId||''));}catch(e){return false;}},requestNotifications:function(){try{return AndroidCrewCheckNative.requestNotifications();}catch(e){return false;}},requestExactAlarms:function(){try{return AndroidCrewCheckNative.requestExactAlarms();}catch(e){return false;}},requestBackgroundMode:function(){try{return AndroidCrewCheckNative.requestBackgroundMode();}catch(e){return false;}},openPowerSettings:function(){try{return AndroidCrewCheckNative.openPowerSettings();}catch(e){return false;}},permissionStatus:function(){try{return JSON.parse(AndroidCrewCheckNative.permissionStatus());}catch(e){return {location:false,notifications:false};}},watchSyncAvailable:function(){try{return AndroidCrewCheckNative.watchSyncAvailable();}catch(e){return false;}},syncWatchSnapshot:function(snapshot){try{var raw=(typeof snapshot==='string')?snapshot:JSON.stringify(snapshot||{});return AndroidCrewCheckNative.syncWatchSnapshot(String(raw));}catch(e){return false;}},requestWatchSnapshot:function(){try{return AndroidCrewCheckNative.requestWatchSnapshot();}catch(e){return false;}},notify:function(title,body){try{return AndroidCrewCheckNative.notify(String(title||'CrewCheck'),String(body||''));}catch(e){return false;}},scheduleNotification:function(title,body,epochMillis){try{return AndroidCrewCheckNative.scheduleNotification(String(title||'CrewCheck'),String(body||''),String(epochMillis||Date.now()));}catch(e){return false;}}};" +
+                "window.CrewCheckNative.openNotificationChannelSettings=function(){try{return navigator.userActivation && navigator.userActivation.isActive===true && AndroidCrewCheckNative.openNotificationChannelSettings()===true;}catch(e){return false;}};" +
                 "if(!window.__crewcheckWatchSnapshotListener){window.__crewcheckWatchSnapshotListener=true;window.addEventListener(\'crewcheck:watch-snapshot\',function(event){try{window.CrewCheckNative.syncWatchSnapshot(event&&event.detail?event.detail:{});}catch(e){}});}" +
                 "window.CrewCheckPremium=window.CrewCheckNative;" +
                 "try{window.dispatchEvent(new CustomEvent('crewcheck:native-ready',{detail:window.CrewCheckNative.permissionStatus()}));}catch(e){}" +
@@ -1090,6 +1087,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean openNotificationChannelSettings() {
+            return CrewCheckAlertChannel.openSettings(MainActivity.this);
+        }
+
+        @JavascriptInterface
         public boolean requestBackgroundMode() {
             runOnUiThread(() -> requestCrewCheckBackgroundMode());
             return true;
@@ -1293,8 +1295,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean notify(final String title, final String body) {
-            runOnUiThread(() -> showCrewCheckNotification(title, body));
-            return true;
+            return showCrewCheckNotification(title, body);
         }
     }
 

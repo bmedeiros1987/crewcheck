@@ -34,7 +34,10 @@ static class Intent {String data="";Intent(Object context,Class<?> receiver){} v
 static class PendingIntent {static final int FLAG_UPDATE_CURRENT=1,FLAG_IMMUTABLE=2;static java.util.Set<String> identities=new java.util.HashSet<>();static PendingIntent getBroadcast(Object c,int id,Intent i,int f){identities.add(id+":"+i.data);return new PendingIntent();}}
 boolean permission=true; android.app.AlarmManager alarm=new android.app.AlarmManager();
 boolean hasCrewCheckNotificationPermission(){return permission;}
-void ensureCrewCheckNotificationChannel(){}
+static class CrewCheckAlertChannel {
+ static boolean enabled=true;
+ static boolean canPost(AlarmAcceptance app){return enabled && app.hasCrewCheckNotificationPermission();}
+}
 void runOnUiThread(Runnable task){}
 Object getSystemService(String name){return alarm;}
 ${schedule}
@@ -43,7 +46,8 @@ static int cases;static void check(boolean value){cases++;if(!value)throw new As
 public static void main(String[] args){AlarmAcceptance a=new AlarmAcceptance();long future=System.currentTimeMillis()+600000;
 check(!a.scheduleNotification("a","b","NaN"));check(!a.scheduleNotification("a","b","-1"));
 a.permission=false;check(!a.scheduleNotification("a","b",""+future));check(a.alarm.idle==0);
-a.permission=true;a.alarm.fail=true;check(!a.scheduleNotification("a","b",""+future));
+a.permission=true;CrewCheckAlertChannel.enabled=false;check(!a.scheduleNotification("a","b",""+future));check(a.alarm.idle==0);
+CrewCheckAlertChannel.enabled=true;a.alarm.fail=true;check(!a.scheduleNotification("a","b",""+future));
 a.alarm.fail=false;check(a.scheduleNotification("a","b",""+future));check(a.alarm.idle==1&&a.alarm.at==future);
 a.alarm.allowed=true;check(a.scheduleNotification("a","b",""+future));check(a.alarm.exact==1&&a.alarm.idle==1);
 a.alarm.revoked=true;check(a.scheduleNotification("a","b",""+future));check(a.alarm.exact==1&&a.alarm.idle==2);
