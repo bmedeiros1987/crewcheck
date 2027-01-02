@@ -1,0 +1,23 @@
+# CrewCheck Conversas — contrato inicial de privacidade e moderação
+
+Estado: código isolado, sem rota, flag de produção, notificação ou alteração de banco. O módulo decide permissões com dados já resolvidos pelo servidor; não implementa criptografia, sessão Telegram, persistência, envio ou interface.
+
+## Produto e fronteiras
+
+- Um histórico por conversa para CrewCheck e miniapp CrewCierge. O bot só abre o miniapp e, com adesão separada, envia aviso genérico; não recebe conteúdo.
+- Contato interno fixado Falar com Bruno para Premium e Unlimited. Permissão calculada a partir do plano vigente e conferida no servidor em cada ação. Chat de pares por aceitação; remover desfaz o vínculo, bloquear impede novas interações entre as contas, sem apagar a cópia privada da outra.
+- Localidade (somente cidade canônica) e atividade têm audiências independentes e padrão Ninguém. Todos significa contas autenticadas elegíveis a Conversas, excluindo bloqueados. Amigos escolhidos requer vínculo aceito e selecionado. Sem endereço, hotel, voo, matrícula, posição em tempo real ou horário de sono de terceiros.
+- Presença automática opcional por fonte (escala confirmada, intervalo de sono configurado, treino agendado). Limite de validade para fontes e mudança de fuso; treino agendado não significa presença. Status manual prevalece.
+- Avisos de chat ligados por padrão após permissão do aparelho, com controles global e por conversa. Pedido urgente só quando receptor está disponível, optou por receber e autorizou remetente; ultrapassa só o silêncio da conversa. Não ultrapassa bloqueio, mudo global, sistema/Não Perturbe nem limite de pedidos. Não é canal de emergência e não garante resposta.
+- Denúncia opcionalmente com seleção de mensagens, prévia exata, confirmação explícita e protocolo. Não copiar o resto do histórico. Bloqueio pessoal imediato; restrição pela plataforma após análise. Recurso acessível fora do chat mesmo suspenso; revisão por pessoa diferente e sem expor identidade do denunciante.
+
+## Gates antes de integrar ou lançar
+
+1. Escolher biblioteca e protocolo de criptografia de ponta a ponta revisados, com identidade e verificação de chaves, vínculo e revogação de dispositivos, recuperação e troca de conta. Não prometer ponta a ponta antes de verificar. Não usar criptografia própria nem aceitar texto em claro no histórico. O miniapp é um cliente vinculado, não ponte de conteúdo pelo bot.
+2. Estado de participante, bloqueios, plano e sanções vem da base transacional a cada requisição; somente ID de conta resolvido em sessão autenticada. Confirmar autorização de leitura/escrita e vínculo Telegram a cada acesso; revogar acesso e limpar caches quando necessário. A confirmação de evidência deve vincular conteúdo exato, identidade, IDs e caso, não ser um booleano vindo do cliente. Não apresentar trecho fornecido como autenticação incontestável de autoria.
+3. Persistir só dados necessários; separar envelopes opacos e evidência voluntária com controles próprios. Suprimir conteúdo de mensagens, tokens e localização de logs, telemetria e push. Restringir moderadores por caso, registrar consultas, limitar e deduplicar urgência de forma atômica. Nada de suspensão automática por denúncia isolada.
+4. Confirmar com o jurídico finalidades e bases legais, aviso de privacidade, prazos distintos para mensagens, registros de acesso e casos, direitos e exclusão, preservação excepcional documentada e incidente. Dados de acesso não são conteúdo de conversa; guarda indefinida e promessa de blindagem são excluídas. Fontes: [LGPD, arts. 6, 7, 9, 15, 16, 18, 46 e 48](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm), [Marco Civil, arts. 10 e 15](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/lei/l12965.htm) e [guia de segurança da ANPD](https://www.gov.br/anpd/pt-br/centrais-de-conteudo/materiais-educativos-e-publicacoes/guia-orientativo-sobre-seguranca-da-informacao-para-agentes-de-tratamento-de-pequeno-porte). A especificação não é parecer jurídico.
+5. Testar com contas fictícias em dois aparelhos, Android, PWA e miniapp, incluindo desligamento de permissões, downgrade, troca/revogação de sessão, expiração de estado, repetição e bloqueio antes da entrega, denúncia sem evidência, integridade do trecho e recurso após suspensão. O assistente só responde se autorizado separadamente e identificado como IA; não ganha acesso geral por indisponibilidade.
+6. Revisão jurídica e de segurança, evidências de testes e aprovação operacional antes de qualquer rollout. Não mudar a prioridade do teste de portão.
+
+Teste local: `node --test scripts/regression-crew-chat-policy.mjs`.
