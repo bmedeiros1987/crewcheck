@@ -32,10 +32,22 @@ const {syncRosterToGoogleCalendar} = await import('data:text/javascript;base64,'
 const roster = {crewName:'SYNTHETIC', base:'BSB', year:2026, month:12,
   days:[{date:'01/12/2026', type:'DO', pairingCode:'DO', base:'BSB', legs:[]}]};
 const sync = () => syncRosterToGoogleCalendar(roster, {exportMode:'rest', selectedCalendarId:'primary'});
-await sync();
+Object.defineProperty(globalThis, 'navigator', {configurable:true, value:{}});
+const concurrent = await Promise.allSettled([sync(), sync()]);
 assert.deepEqual(writes, ['POST']);
+assert.equal(concurrent[0].status, 'fulfilled');
+assert.equal(concurrent[1].status, 'rejected');
+assert.match(concurrent[1].reason.message, /em andamento/i);
 writes.length = 0;
 const original = structuredClone(items[0]);
+let occupied = true;
+navigator.locks = {request: async (name, options, callback) => {
+  assert.equal(options.ifAvailable, true, 'never queue an outdated roster');
+  return callback(occupied ? null : {name});
+}};
+await assert.rejects(sync, /em andamento/i);
+assert.deepEqual(writes, [], 'another tab holds the lock');
+occupied = false;
 await sync();
 assert.deepEqual(writes, [], 'unchanged replay');
 items.push({...original, id:'neighbor', extendedProperties:{private:{
@@ -62,4 +74,4 @@ await sync();
 assert.deepEqual(writes, ['POST'], 'only the missing day');
 await sync();
 assert.deepEqual(writes, ['POST'], 'no additional write');
-console.log('PASS calendar replay, personal marker, copied metadata, edits and duplicates');
+console.log('PASS calendar concurrent calls, busy tab, replay, personal marker, copied metadata, edits and duplicates');

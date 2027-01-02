@@ -348,7 +348,27 @@ export async function getCalendarFeedInfo(): Promise<CalendarFeedInfo> {
   };
 }
 
+let syncInProgress = false;
+
 export async function syncRosterToGoogleCalendar(roster: CrewRoster, settings = loadGoogleCalendarSettings(), extras: GoogleCalendarSyncExtras = {}): Promise<GoogleSyncResult> {
+  const busy = 'Sincronização da agenda em andamento. Aguarde a conclusão antes de tentar novamente.';
+  if (syncInProgress) throw new Error(busy);
+  syncInProgress = true;
+  try {
+    // Do not queue a stale roster to run after a possible account change.
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      return await navigator.locks.request('crewcheck-calendar-sync', { ifAvailable: true }, async lock => {
+        if (!lock) throw new Error(busy);
+        return syncCalendarOnce(roster, settings, extras);
+      });
+    }
+    return await syncCalendarOnce(roster, settings, extras);
+  } finally {
+    syncInProgress = false;
+  }
+}
+
+async function syncCalendarOnce(roster: CrewRoster, settings: GoogleCalendarSettings, extras: GoogleCalendarSyncExtras): Promise<GoogleSyncResult> {
   const calendarId = settings.selectedCalendarId || 'primary';
   const mode = normalizeExportMode(settings.exportMode || 'flights-rest');
   const ical = generateICalendar(roster, extras.gymRecommendations, {
