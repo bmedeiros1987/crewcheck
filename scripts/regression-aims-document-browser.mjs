@@ -169,10 +169,16 @@ try{
  await firstCard.evaluate(el=>el.scrollIntoView({inline:'center',block:'center',behavior:'instant'}));
  await painted();
  const before=await snapshot();
+ const dayStay=page.locator('.cc-doc-detail .cc-aims-activity[data-roster-event-id="day-stay"][data-roster-mode="stay"]');
+ const stayToggle=dayStay.locator('.cc-aims-activity-toggle');
  for(let repeat=0;repeat<3;repeat++){
    await page.locator('.cc-doc-token button').first().click();
    await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);
-   const text=await page.locator('.cc-doc-detail').innerText();for(const code of ['QA1001','QA1002','QA1003','PERNOITE'])assert.ok(text.includes(code),'complete day '+code);
+   const text=await page.locator('.cc-doc-detail').innerText();for(const code of ['QA1001','QA1002','QA1003'])assert.ok(text.includes(code),'complete day '+code);
+   assert.equal(await stayToggle.getAttribute('aria-expanded'),'false');
+   assert.match(await stayToggle.locator('.cc-roster-card-heading').innerText(),/^Pernoite(?: · .+)?$/,'complete day includes the stay');
+   assert.equal(await dayStay.locator('.cc-aims-source-details, .cc-aims-published-code').count(),0);
+   assert.doesNotMatch(await dayStay.innerText(),/Dados da fonte|PERNOITE/);
    assert.match(text,/01:15\(\+1\)/,'expanded day keeps published next-day suffix');
    assert.equal(await page.locator('.cc-doc-overview').isVisible(),false);
    await page.screenshot({path:path.join(output,'expanded-day-'+repeat+'.png')});
@@ -185,6 +191,14 @@ try{
    assert.ok(Math.abs(after.top-before.top)<=1,positions);
    assert.ok(Math.abs(after.y-before.y)<=1,positions);
  }
+ // The literal published code belongs to the expanded stay, not the adjacent flight.
+ await firstCard.click();
+ await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);
+ await stayToggle.press('Enter');
+ assert.equal(await stayToggle.getAttribute('aria-expanded'),'true');
+ assert.equal(await dayStay.locator('.cc-aims-activity-detail .cc-aims-published-code').innerText(),'Código publicado: PERNOITE');
+ await page.keyboard.press('Escape');
+ await page.waitForFunction(()=>document.querySelector('.cc-doc-token button')===document.activeElement);
  await page.getByRole('button',{name:'100%',exact:true}).click();
  const duplicates=page.locator('.cc-doc-token button[data-roster-event-id="duplicate"]');await duplicates.nth(1).click();await page.waitForFunction(()=>document.querySelector('.cc-doc-detail')===document.activeElement);assert.match(await page.locator('.cc-doc-detail').innerText(),/QA1003/);assert.equal(await page.locator('.cc-doc-detail button[aria-expanded="true"] strong').innerText(),'QA1003','duplicate IDs focus exact array position');assert.match(await page.locator('.cc-doc-detail').innerText(),/QA1002/,'all legs of the selected day remain available');assert.equal(await page.locator('.cc-doc-detail').evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Escape');await page.waitForFunction(()=>document.querySelectorAll('.cc-doc-token button[data-roster-event-id="duplicate"]')[1]===document.activeElement);assert.equal(await page.locator('.cc-doc-detail').count(),0);assert.equal(await duplicates.nth(1).evaluate(e=>e===document.activeElement),true);
  await page.keyboard.press('Enter');assert.match(await page.locator('.cc-doc-detail').innerText(),/QA1003/);await page.getByRole('button',{name:'← Voltar à escala inteira',exact:true}).click();
