@@ -29,6 +29,7 @@ type Listener = (state: PulseSessionState) => void;
 let runtimeState: PulseSessionState = { message: null, leaving: false, queued: 0 };
 const listeners = new Set<Listener>();
 const notificationMemory = new Map<string, number>();
+let noticeGeneration = 0;
 
 const session = createPulseSession((next) => {
   runtimeState = next;
@@ -206,7 +207,7 @@ function systemNotificationAllowed(policy: CrewCheckPulseSystemNotification): bo
   return readDeviceNoticeSystemReady() === 'granted';
 }
 
-function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () => void): boolean {
+function deliverSystemNotification(message: CrewCheckPulseMessage, generation: number, refused?: () => void): boolean {
   const policy = message.systemNotification || 'never';
   if (!systemNotificationAllowed(policy)) return false;
 
@@ -223,7 +224,8 @@ function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () 
   const native = bridge();
   // Recusa posterior do sistema não conta como aviso dado: libera o intervalo e avisa quem pediu.
   // A prova da conta pode demorar: desligar os avisos ou revisar o alerta nesse meio tempo cancela o pedido.
-  const allowed = () => systemNotificationAllowed(policy) && !(message.review && alertIsReviewed(message.review));
+  const allowed = () => systemNotificationAllowed(policy) && generation === noticeGeneration
+    && message.account === alertAccount() && !(message.review && alertIsReviewed(message.review));
   const undo = () => { if (notificationMemory.get(memoryKey) === now) notificationMemory.delete(memoryKey); refused?.(); };
 
   // A re-read immediately before dispatch covers changes since initial admission.
@@ -263,8 +265,11 @@ export function publishCrewCheckPulse(message: CrewCheckPulseMessage): boolean {
 export function publishCrewCheckNotice(message: CrewCheckPulseMessage, refused?: () => void): { pulse: boolean; notification: boolean } {
   const normalized = normalizeMessage(message);
   if (normalized.account !== alertAccount() || normalized.review && alertIsReviewed(normalized.review)) return { pulse: false, notification: false };
+  // A synchronous Pulse subscriber can log out or change the account before dispatch.
+  const generation = noticeGeneration;
   const pulse = publishCrewCheckPulse(normalized);
-  const notification = deliverSystemNotification(normalized, refused);
+  const notification = deliverSystemNotification(normalized, generation, refused);
+  if (generation !== noticeGeneration || normalized.account !== alertAccount()) return { pulse, notification };
   const soundKey = `${normalized.account || 'ephemeral'}:${normalized.review?.occurrence}:${normalized.review?.version}`;
   if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0)) && allowForegroundSound(normalized.systemNotification, notification)) {
     playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title));
@@ -317,7 +322,7 @@ export function setCrewCheckPulseEnabled(enabled: boolean): void {
 export function setCrewCheckDeviceNotificationsEnabled(enabled: boolean): boolean {
   const value = enabled ? '1' : '0';
   safeLocalSet(DEVICE_NOTIFICATIONS_KEY, value);
-  if (!enabled) cancelPendingNotices();
+  if (!enabled) { stopCrewCheckNotificationSound(); cancelPendingNotices(); }
   const saved = readDeviceNoticeChoice() === (enabled ? 'on' : 'off');
   if (saved && typeof window !== 'undefined') window.dispatchEvent(new Event(DEVICE_NOTIFICATIONS_CHANGED_EVENT));
   return saved;
@@ -334,7 +339,12 @@ if (typeof window !== 'undefined' && !window.__crewcheckPulseEventBridgeV2) {
     const detail = (event as CustomEvent<CrewCheckPulseMessage>).detail;
     if (detail?.title) publishCrewCheckPulse(detail);
   });
-  for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired']) window.addEventListener(name, clearCrewCheckPulse);
+  for (const name of ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired']) {
+    window.addEventListener(name, () => { noticeGeneration++; clearCrewCheckPulse(); });
+  }
+  window.addEventListener('storage', event => {
+    if ((!event.key || event.key === DEVICE_NOTIFICATIONS_KEY) && !deviceNotificationsEnabled()) stopCrewCheckNotificationSound();
+  });
   const removeReviewed = () => session.removeWhere(message => message.account !== alertAccount() || Boolean(message.review && alertIsReviewed(message.review)));
   window.addEventListener(ALERT_REVIEW_EVENT, removeReviewed);
   window.addEventListener('storage', removeReviewed);

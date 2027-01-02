@@ -29,5 +29,17 @@ final class NotificationLedgerAndroid implements NotificationLedger.Store,Notifi
     }
     public long now(){return System.currentTimeMillis();}
     public void cancel(String key){AlarmManager alarms=(AlarmManager)context.getSystemService(Context.ALARM_SERVICE);if(alarms==null)throw new IllegalStateException("alarm unavailable");PendingIntent pi=PendingIntent.getBroadcast(context,0,envelope(context,key),PendingIntent.FLAG_NO_CREATE|PendingIntent.FLAG_IMMUTABLE);if(pi!=null){alarms.cancel(pi);pi.cancel();}}
-    public void dismiss(){NotificationManager notifications=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);if(notifications==null)throw new IllegalStateException("notifications unavailable");for(StatusBarNotification active:notifications.getActiveNotifications())if(active.getTag()!=null&&active.getTag().startsWith(TAG))notifications.cancel(active.getTag(),0);}
+    public void dismiss(){
+        NotificationManager notifications=(NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if(notifications==null)throw new IllegalStateException("notifications unavailable");
+        for(StatusBarNotification active:notifications.getActiveNotifications()){
+            if(active.getTag()!=null && active.getTag().startsWith(TAG)){
+                notifications.cancel(active.getTag(),0);
+            } else if(active.getTag()==null && active.getId()>=0 && active.getId()<100000
+                    && CrewCheckAlertChannel.ID.equals(active.getNotification().getChannelId())){
+                // Before this update immediate notices used an untagged time % 100000 ID.
+                notifications.cancel(active.getId());
+            }
+        }
+    }
 }

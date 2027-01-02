@@ -146,6 +146,24 @@ try {
   const beforeLocal = count();
   assert.deepEqual(notice('local-only pulse', 'never'), { pulse: true, notification: false });
   assert.equal(count(), beforeLocal + 1, 'opted-in local Pulse remains audible when no native request is due');
+  const previousLocal = audios.at(-1);
+  runtime.setCrewCheckDeviceNotificationsEnabled(false);
+  assert(previousLocal.pauses, 'switching OFF interrupts ongoing audio');
+  values.set(runtime.DEVICE_NOTIFICATIONS_KEY, '1');
+  for (const transition of ['switch', 'expire', 'return-to-same-owner']) {
+    runtime.clearCrewCheckPulse();
+    const before = nativeRequests.length;
+    const id = 'synthetic-in-flight-' + transition;
+    const release = runtime.subscribeCrewCheckPulse(state => {
+      if (state.message?.id !== id) return;
+      if (transition === 'switch') values.set('crewcheck_auth_user', JSON.stringify({id:'second-owner'}));
+      else emit(transition === 'expire' ? 'crewcheck:auth-expired' : 'crewcheck:auth-will-change');
+    });
+    assert.equal(notice(id).notification, false, 'discard stale ' + transition);
+    release();
+    assert.equal(nativeRequests.length, before, 'no native dispatch after ' + transition);
+    values.set('crewcheck_auth_user', JSON.stringify({id:'sound-owner'}));
+  }
   delete windowEvents.AndroidCrewCheckNative;
   emit('crewcheck:auth-changed');assert(audios.at(-1).pauses,'account transition stops current sound');values.set('crewcheck_auth_user',JSON.stringify({id:'other-owner'}));values.set('crewcheck_pulse_enabled','1');assert.deepEqual(runtime.publishCrewCheckNotice({id:'foreign',title:'Foreign legacy',systemNotification:'never'}),{pulse:false,notification:false},'unowned legacy flag cannot enable another account');
   runtime.clearCrewCheckPulse();

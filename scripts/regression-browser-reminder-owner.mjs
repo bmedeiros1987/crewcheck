@@ -316,7 +316,7 @@ for (const hostName of ['CrewCheckNative', 'AndroidCrewCheckNative']) {
 for (const [name, receipt] of [['accepted', true], ['rejected', false], ['throws', 'throw']]) {
   check(`native ${name} remains authoritative without any browser fallback`, () => {
     let nativeSchedules = 0, nativeNotices = 0, nativeArgs;
-    const f = fixture({ owner: null, token: null, storageBlocked: true, native: {
+    const f = fixture({ owner: null, token: null, deviceChoice: '1', native: {
       scheduleNotification(title, body, epoch) {
         nativeSchedules++;
         nativeArgs = [title, body, epoch];
@@ -329,6 +329,17 @@ for (const [name, receipt] of [['accepted', true], ['rejected', false], ['throws
     assert.deepEqual(nativeArgs, ['Synthetic reminder', 'Synthetic content only', String(NOW + 1_000)]);
     assert.equal(nativeSchedules, 1);
     assert.equal(nativeNotices, 0);
+    assert.equal(f.timers.jobs.length, 0);
+    assert.equal(f.notices.length, 0);
+  });
+}
+
+for (const options of [{ storageBlocked: true }, { deviceChoice: '0' }, { deviceChoice: 'invalid' }]) {
+  check(`native reminder rejects ${JSON.stringify(options)} before any bridge call`, () => {
+    let calls = 0;
+    const f = fixture({ ...options, native: { scheduleNotification() { calls++; return true; } } });
+    assert.equal(f.schedule(), false);
+    assert.equal(calls, 0);
     assert.equal(f.timers.jobs.length, 0);
     assert.equal(f.notices.length, 0);
   });

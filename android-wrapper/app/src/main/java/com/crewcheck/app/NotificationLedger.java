@@ -8,6 +8,13 @@ import java.util.UUID;
 public final class NotificationLedger {
     static final Object LOCK = new Object();
     private static boolean uncertain;
+    // Process-local identity only. A bridge caller waiting for LOCK must not post
+    // after logout, device OFF or an account switch, even on a return to A.
+    private static volatile Object postingGeneration = new Object();
+    static Object postingGeneration() { return postingGeneration; }
+    static boolean mayPost(Object generation) {
+        return generation != null && generation == postingGeneration && !uncertain;
+    }
     public interface Store {
         String scope(); String epoch(); Map<String,Long> entries();
         void commit(String scope,String epoch,Map<String,Long> entries) throws Exception;
@@ -23,15 +30,18 @@ public final class NotificationLedger {
                 if(!uncertain&&next.equals(store.scope())&&!store.epoch().isEmpty())return true;
                 Map<String,Long> previous=store.entries();
                 uncertain=true;
+                postingGeneration=null;
                 // Invalidate first: even failed OS cancellation cannot make an old intent eligible.
                 store.commit(next,UUID.randomUUID().toString(),new HashMap<>());
                 boolean cancelled=true;
                 for(String key:previous.keySet())try{device.cancel(key);}catch(Exception error){cancelled=false;}
                 try{device.dismiss();}catch(Exception error){cancelled=false;}
                 uncertain=!cancelled;
+                if(cancelled)postingGeneration=new Object();
                 return cancelled;
             }catch(Exception error){
                 uncertain=true;
+                postingGeneration=null;
                 // Best effort even if persistence failed; never acknowledge an uncertain fence.
                 try { for(String key:store.entries().keySet())device.cancel(key); device.dismiss(); } catch(Exception ignored) {}
                 return false;

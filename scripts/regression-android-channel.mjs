@@ -50,6 +50,25 @@ accepted = false;
 assert.equal(open(), false);
 assert.equal(calls, 2);
 
+// The Android host may replace CrewCheckPremium after React has loaded.
+// Exercise the injected functions, including the separate Life opt-in on legacy devices.
+const injected = activity.match(/"(window\.CrewCheckNative=\{openExternal:[^"\r\n]+)"/)?.[1];
+assert.ok(injected);
+let choice = '0', submits = 0;
+const localStorage = { getItem(key) {
+  if (key !== 'crewcheck_device_notifications') throw Error('unexpected storage access');
+  if (choice === 'unavailable') throw Error('unavailable');
+  return choice;
+} };
+AndroidCrewCheckNative.notify = AndroidCrewCheckNative.scheduleNotification = () => { submits++; return true; };
+vm.runInNewContext(injected, { window, AndroidCrewCheckNative, localStorage }, { timeout: 1000 });
+for (choice of ['0', 'unknown', 'unavailable', '', null, '1']) {
+  const before = submits;
+  assert.equal(window.CrewCheckNative.notify('Synthetic',''), choice === '1');
+  assert.equal(window.CrewCheckNative.scheduleNotification('Synthetic','',123), choice === '1' || choice === null);
+  assert.equal(submits - before, choice === '1' ? 2 : choice === null ? 1 : 0);
+}
+
 const fixtures = {
   'android.Manifest': `public final class Manifest {
     public static class permission { public static final String POST_NOTIFICATIONS = "POST_NOTIFICATIONS"; }
@@ -166,6 +185,7 @@ const fixtures = {
       public static final int VISIBILITY_PRIVATE=0;
       public int visibility=1;
       public String channel;
+      public String getChannelId() { return channel; }
       public static class BigTextStyle { public BigTextStyle bigText(CharSequence text) { return this; } }
       public static class Builder {
         private final Notification value=new Notification();
@@ -181,7 +201,7 @@ const fixtures = {
         public Notification build() { return value; }
       }
     }`,
-  'android.service.notification.StatusBarNotification': `public record StatusBarNotification(String getTag) {}`,
+  'android.service.notification.StatusBarNotification': `public record StatusBarNotification(String getTag, int getId, android.app.Notification getNotification) {}`,
   'android.app.NotificationManager': `import android.service.notification.StatusBarNotification;
     import java.util.*;
     public class NotificationManager {
@@ -192,6 +212,7 @@ const fixtures = {
       public int creates, calls;
       public Object expectedLock;
       public final Map<String,Notification> active=new HashMap<>();
+      public final Map<Integer,Notification> legacy=new HashMap<>();
       public boolean areNotificationsEnabled() { return enabled && !(blockWhileLocked && Thread.holdsLock(expectedLock)); }
       public NotificationChannel getNotificationChannel(String id) {
         return channel!=null && id.equals(channel.getId()) ? channel : null;
@@ -213,8 +234,12 @@ const fixtures = {
         if (!dropAfterAcceptance) active.put(tag,notification);
       }
       public StatusBarNotification[] getActiveNotifications() {
-        return active.keySet().stream().map(StatusBarNotification::new).toArray(StatusBarNotification[]::new);
+        List<StatusBarNotification> result=new ArrayList<>();
+        active.forEach((t,n)->result.add(new StatusBarNotification(t,0,n)));
+        legacy.forEach((i,n)->result.add(new StatusBarNotification(null,i,n)));
+        return result.toArray(StatusBarNotification[]::new);
       }
+      public void cancel(int id) { legacy.remove(id); }
       public void cancel(String tag,int id) { if(id==0) active.remove(tag); }
     }`,
   'com.crewcheck.app.MainActivity': `import android.app.*;
@@ -326,7 +351,22 @@ const fixtures = {
           check(ID.equals(n.channel) && n.visibility==Notification.VISIBILITY_PRIVATE,"private notification on shipping channel");
         });
         m.active.put("unrelated",new Notification());
-        check(ledger.scope("synthetic-B"),"scope switch");
+        m.legacy.put(42,new Notification.Builder(a,ID).build());
+        m.legacy.put(43,new Notification.Builder(a,"app-update").build());
+        m.legacy.put(100000,new Notification.Builder(a,ID).build());
+        // Hold the lock so the older request has entered the bridge but cannot post yet.
+        boolean[] stale={true};
+        Thread waiting=new Thread(()->stale[0]=a.post());
+        synchronized(NotificationLedger.LOCK) {
+          waiting.start();
+          long deadline=System.nanoTime()+2_000_000_000L;
+          while(waiting.getState()!=Thread.State.BLOCKED && System.nanoTime()<deadline) Thread.yield();
+          check(waiting.getState()==Thread.State.BLOCKED,"in-flight synthetic request waiting");
+          check(ledger.scope("synthetic-B"),"scope switch");
+        }
+        try { waiting.join(2000); } catch(InterruptedException e){throw new AssertionError(e);}
+        check(!waiting.isAlive() && !stale[0],"in-flight old account request refused after scope change");
+        check(!m.legacy.containsKey(42) && m.legacy.size()==2,"remove only legacy immediate ids in shipping channel");
         check(m.active.size()==1 && m.active.containsKey("unrelated"),"switch removes only owned notices");
         check(a.post() && ledger.scope("") && m.active.size()==1 && m.active.containsKey("unrelated"),
               "logout removes the immediate notice");

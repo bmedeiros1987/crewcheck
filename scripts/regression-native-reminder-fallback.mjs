@@ -42,9 +42,17 @@ const blocked = run(null, 'granted', null, true);
 assert.equal(blocked.accepted, false); assert.equal(blocked.timers.length, 0); cases++;
 const explicitOn = run(null, 'granted', '1');
 assert.equal(explicitOn.accepted, true); assert.equal(explicitOn.timers.length, 1); cases++;
-for (const deviceChoice of ['0', 'unknown']) {
-  const refusal = run({ scheduleNotification() { return false; } }, 'granted', deviceChoice);
-  assert.equal(refusal.accepted, false); assert.equal(refusal.timers.length, 0); cases++;
+for (const [choice, blocked] of [['0'], ['unknown'], [''], [null, true], [null], ['1']]) {
+  let called = 0;
+  const result = run({ scheduleNotification() { called++; return true; } }, 'granted', choice, blocked);
+  const permitted = !blocked && (choice === null || choice === '1');
+  assert.equal(result.accepted, permitted);
+  assert.equal(called, Number(permitted));
+  assert.equal(result.timers.length, 0); cases++;
+}
+for (const partial of [{}, { scheduleNotification: 'invalid' }]) {
+  const result = run(partial, 'granted', '1');
+  assert.equal(result.accepted, false); assert.equal(result.timers.length, 0); cases++;
 }
 
 // Generic manual notification uses the same bridge authority boundary. A

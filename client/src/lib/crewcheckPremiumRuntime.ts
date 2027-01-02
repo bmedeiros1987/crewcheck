@@ -5,7 +5,7 @@ import { showBrowserNotice } from './browserNotice';
 // Browser timers belong to the session that admitted them. A ticket also fences
 // a callback retained after clearTimeout, including timer-ID reuse.
 const pendingBrowserNotificationTimers = new Map<object, number>();
-// Only the in-page Life reminder path is covered here. An unset legacy
+// Applies to both native and in-page Life reminders. An unset legacy
 // value is not explicit opt-out; the separate Life opt-in admits the request.
 // Do not interpret unreadable or malformed state as consent.
 function browserLifeDeviceChoiceAllows(): boolean {
@@ -119,16 +119,16 @@ function notify(title: string, body: string, options?: Parameters<typeof showBro
 
 function scheduleNotification(title: string, body: string, epochMillis: number): boolean {
   const timestamp = Number(epochMillis);
-  if (!Number.isFinite(timestamp) || timestamp <= Date.now()) return false;
+  if (!Number.isFinite(timestamp) || timestamp <= Date.now() || !browserLifeDeviceChoiceAllows()) return false;
   const native = bridge();
   try {
-    if (native?.scheduleNotification) return native.scheduleNotification(title, body, String(Math.round(epochMillis))) === true;
+    if (native) return typeof native.scheduleNotification === 'function' && native.scheduleNotification(title, body, String(Math.round(epochMillis))) === true;
   } catch { return false; }
   const delay = timestamp - Date.now();
   if (!Number.isFinite(delay) || delay > 2147483647) return false;
   // This is only an in-page timer, not a background alarm or remote push.
   try {
-    if (!browserLifeDeviceChoiceAllows() || typeof Notification !== 'function' || Notification.permission !== 'granted') return false;
+    if (typeof Notification !== 'function' || Notification.permission !== 'granted') return false;
     const session = captureAuthSession();
     if (!session.token || !session.owner || !session.isCurrent()) return false;
     const ticket = {};
