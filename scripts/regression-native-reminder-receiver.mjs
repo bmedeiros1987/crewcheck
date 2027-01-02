@@ -12,7 +12,11 @@ try {
  fs.writeFileSync(path.join(output,'ReceiverFenceFixture.java'),`package com.crewcheck.app;
 import java.util.*;
 public class ReceiverFenceFixture {
- static long NOW=1_800_000_000_000L;static final String CHANNEL_ID="crewcheck_alerts";static int cases;
+ static long NOW=1_800_000_000_000L;static int cases;
+ static class CrewCheckAlertChannel {
+  static final String ID="crewcheck_alerts"; static boolean enabled=true;
+  static boolean canPost(Context context){return context.allowed && enabled;}
+ }
  static void check(boolean value){if(!value)throw new AssertionError("receiver case "+(++cases));cases++;}
  static class Manifest {static class permission{static final String POST_NOTIFICATIONS="notify";}}
  static class PackageManager {static final int PERMISSION_GRANTED=0;}
@@ -28,7 +32,6 @@ public class ReceiverFenceFixture {
  static class Store implements NotificationLedger.Store {String scope="",epoch="";Map<String,Long> rows=new HashMap<>();public String scope(){return scope;}public String epoch(){return epoch;}public Map<String,Long> entries(){return new HashMap<>(rows);}public void commit(String s,String e,Map<String,Long> rows){scope=s;epoch=e;this.rows=new HashMap<>(rows);}}
  static class NotificationLedgerAndroid {static final String TAG="crewcheck-reminder:";static final Store store=new Store();Context context;NotificationLedgerAndroid(Context c){context=c;}NotificationLedger ledger(){return new NotificationLedger(store,new NotificationLedger.Device(){public long now(){return NOW;}public void cancel(String key){}public void dismiss(){context.manager.displayed=0;}});}}
  ${extract('public void onReceive(')}
- ${extract('private static void ensureChannel(')}
  static Intent prepare(Context c,String title){long at=NOW-1;String key=NotificationIdentity.key(title,"synthetic",at);Intent i=new Intent();i.values.put("scheduledAt",at);i.values.put("title",title);i.values.put("body","synthetic");long saved=NOW;NOW-=60000;check(new NotificationLedgerAndroid(c).ledger().schedule(key,at,e->{i.values.put("notificationKey",key);i.values.put("notificationEpoch",e);}));NOW=saved;return i;}
  public static void main(String[] args){Context c=new Context();NotificationLedger ledger=new NotificationLedgerAndroid(c).ledger();ReceiverFenceFixture r=new ReceiverFenceFixture();
  check(ledger.scope("account-A"));Intent old=prepare(c,"old-account");check(ledger.scope(""));check(ledger.scope("account-B"));r.onReceive(c,old);check(c.manager.displayed==0); // baseline receiver fails here
@@ -36,6 +39,9 @@ public class ReceiverFenceFixture {
  check(ledger.scope(""));check(c.manager.displayed==0);check(ledger.scope("account-B"));
  Intent legacy=new Intent();legacy.values.put("scheduledAt",NOW-1);legacy.values.put("title","legacy");r.onReceive(c,legacy);check(c.manager.displayed==0);
  Intent denied=prepare(c,"denied");c.allowed=false;r.onReceive(c,denied);check(c.manager.displayed==0);c.allowed=true;r.onReceive(c,denied);check(c.manager.displayed==1);
+ check(ledger.scope(""));check(ledger.scope("account-B"));
+ Intent blocked=prepare(c,"blocked");CrewCheckAlertChannel.enabled=false;r.onReceive(c,blocked);check(c.manager.displayed==0);
+ CrewCheckAlertChannel.enabled=true;r.onReceive(c,blocked);check(c.manager.displayed==1);
  check(ledger.scope(""));check(ledger.scope("account-B"));Intent expired=prepare(c,"expired");NOW+=120001;check(Notification.Builder.shown.equals("synthetic"));r.onReceive(c,expired);check(c.manager.displayed==1);check(Notification.Builder.shown.startsWith("Aviso atrasado, previsto para "));
  check(ledger.scope(""));check(ledger.scope("account-B"));Intent tooLate=prepare(c,"too-late");NOW+=3600001;r.onReceive(c,tooLate);check(c.manager.displayed==0);
  System.out.println("PASS actual receiver method: "+cases+" assertions; prior-account and legacy suppression, single claim, permission, expiry, own-tray cleanup; clock/dependencies synthetic");}}

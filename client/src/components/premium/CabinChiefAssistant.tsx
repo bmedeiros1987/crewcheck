@@ -1,4 +1,5 @@
 import { crewCheckLogoDataUrl, addCrewCheckPdfLogo } from '../../lib/brand';
+import { captureAuthSession } from '../../lib/authClient';
 
 import { useEffect, useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
@@ -519,15 +520,30 @@ function buildReportText(flight: FlightOption | undefined, log: CabinLogState) {
   ].filter((line) => line !== '').join('\n');
 }
 
-function requestLocalNotification(title: string, body: string) {
+function captureCabinNoticeSession(): () => boolean {
   try {
-    const native = (window as any).CrewCheckNative || (window as any).CrewCheckPremium;
-    if (native?.notify) { native.notify(title, body); return; }
-    if ('Notification' in window) {
-      if (Notification.permission === 'granted') new Notification(title, { body, tag: 'crewcheck-cabin-chief' });
-      else if (Notification.permission === 'default') Notification.requestPermission().then((p) => p === 'granted' && new Notification(title, { body }));
-    }
-  } catch {}
+    const session = captureAuthSession();
+    if (session.token && session.owner) return () => {
+      try { return session.isCurrent(); } catch { return false; }
+    };
+  } catch { /* Unavailable storage cannot establish a session. */ }
+  return () => false;
+}
+
+function requestLocalNotification(kind: 'landing' | 'checkin', isCurrent: () => boolean): boolean {
+  try {
+    const allowed = () => {
+      try { return isCurrent() && localStorage.getItem('crewcheck_device_notifications') === '1'; }
+      catch { return false; }
+    };
+    if (!allowed()) return false;
+    // The aircraft log and any assistance details stay inside the app.
+    const title = kind === 'landing' ? 'CrewCheck · Atenções no pouso' : 'CrewCheck · Check-in da escala';
+    const body = kind === 'landing' ? 'Confira os lembretes de desembarque no CrewCheck.' : 'Confira o formulário de check-in no CrewCheck.';
+    const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
+    if (native) return native.notify?.(title, body) === true;
+    return window.CrewCheckPremium?.notify?.(title, body, { key: 'crewcheck-cabin-' + kind, allowed }) === true;
+  } catch { return false; }
 }
 
 function safeFilename(value: string) {
@@ -678,6 +694,7 @@ function getChiefReportColor(): [number, number, number] {
 }
 
 export default function CabinChiefAssistant({ bundle, onBack, onOpenRoster, initialFocus = 'chief' }: CabinChiefAssistantProps) {
+  const [noticeSession] = useState(captureCabinNoticeSession);
   const flights = useMemo(() => getFlightOptions(bundle?.roster), [bundle?.roster]);
   const next = useMemo(() => upcomingFlight(flights), [flights]);
   const [autoSelectFlight, setAutoSelectFlight] = useState(true);
@@ -735,7 +752,9 @@ export default function CabinChiefAssistant({ bundle, onBack, onOpenRoster, init
       setLandingWatchStatus('Geolocalização indisponível neste dispositivo.');
       return;
     }
+    let watching = true;
     const watchId = navigator.geolocation.watchPosition((position) => {
+      if (!watching || !noticeSession()) return;
       const km = distanceKmFromCoords(position.coords.latitude, position.coords.longitude, coords[0], coords[1]);
       setLandingDistanceKm(km);
       const win = flightReportWindow(flight);
@@ -744,16 +763,16 @@ export default function CabinChiefAssistant({ bundle, onBack, onOpenRoster, init
       setLandingWatchStatus(`${destination}: ${km.toFixed(1)} km do aeroporto · precisão ${Math.round(position.coords.accuracy || 0)} m.`);
       const key = `${flight.id}:${alerts.join('|')}`;
       if (closeEnough && timeWindow && alerts.length && key !== lastLandingNotificationKey) {
-        requestLocalNotification('CrewCheck · Atenções no pouso', `Conferir no desembarque: ${alerts.join(' · ')}`);
+        const accepted = requestLocalNotification('landing', noticeSession);
         setLastLandingNotificationKey(key);
         setTimelineValue('landing', 'Pouso', formatNow(), 'GPS próximo ao destino');
-        toast.success(`Pouso detectado próximo a ${destination}. Lembrete enviado.`);
+        toast.message(accepted ? 'Lembrete de pouso solicitado ao aparelho.' : 'Confira os lembretes de pouso no CrewCheck. Aviso não solicitado.');
       }
     }, (error) => {
       setLandingWatchStatus(error?.message || 'Não foi possível monitorar a localização.');
     }, { enableHighAccuracy: true, maximumAge: 30_000, timeout: 20_000 });
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [landingWatchActive, flight?.id, flight?.destination, log.general, lastLandingNotificationKey]);
+    return () => { watching = false; navigator.geolocation.clearWatch(watchId); };
+  }, [landingWatchActive, flight?.id, flight?.destination, log.general, lastLandingNotificationKey, noticeSession]);
 
 
   function updateLog(nextLog: Partial<CabinLogState>) {
@@ -776,7 +795,8 @@ export default function CabinChiefAssistant({ bundle, onBack, onOpenRoster, init
   function notifyLandingSpecials() {
     const alerts = specialLandingAlerts(log.general);
     if (!alerts.length) { toast.message('Preencha MAAS, WCH ou outras assistências antes de ativar o lembrete.'); return; }
-    requestLocalNotification('CrewCheck · Atenções no pouso', `Conferir no desembarque: ${alerts.join(' · ')}`);
+    toast.message(requestLocalNotification('landing', noticeSession)
+      ? 'Lembrete de pouso solicitado ao aparelho.' : 'Confira os lembretes de pouso no CrewCheck. Aviso não solicitado.');
   }
 
   function toggleLandingWatch() {
@@ -945,9 +965,11 @@ ${reportText.slice(0, 1500)}`);
   }
 
   function remindCheckin() {
-    requestLocalNotification('CrewCheck · Check-in da escala', 'Lembrete: confirme/preencha o formulário de check-in da escala.');
-    setLog((current) => ({ ...current, checklist: { ...current.checklist, form: true } }));
-    toast.success('Lembrete de check-in disparado.');
+    if (!requestLocalNotification('checkin', noticeSession)) {
+      toast.message('O aparelho não aceitou o lembrete de check-in.');
+      return;
+    }
+    toast.message('Lembrete de check-in solicitado ao aparelho.');
   }
 
   function addOccurrence() {

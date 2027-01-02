@@ -105,6 +105,66 @@ try {
   const disabledCount=count(); now+=9_000; runtime.publishCrewCheckNotice({id:'disabled',title:'Disabled',systemNotification:'never'}); assert.equal(count(),disabledCount);
   runtime.setCrewCheckPulseEnabled(true);accountPulse(true);
   now+=310_000; runtime.publishCrewCheckNotice({id:'live',title:'Later same context',systemNotification:'never'}); await tick(); assert.equal(count(),disabledCount+1,'cooldown expires');
+  // Only simulated sinks. A native request owns its sound even when Android refuses it.
+  const ready = { notifications: true, notificationAppEnabled: true, notificationChannelEnabled: true, notificationChannelSoundEnabled: true };
+  const nativeRequests = [];
+  let accepted = true;
+  const native = { permissionStatus: () => JSON.stringify(ready), notify: (...args) => { nativeRequests.push(args); return accepted; } };
+  windowEvents.CrewCheckNative = native;
+  values.set(runtime.DEVICE_NOTIFICATIONS_KEY, '1');
+  const notice = (id, systemNotification = 'always') => {
+    now += 310_000;
+    return runtime.publishCrewCheckNotice({ id, title: id, systemNotification });
+  };
+  const silent = (id, notification = false, policy = 'always') => {
+    const before = count();
+    assert.deepEqual(notice(id, policy), { pulse: true, notification }, id);
+    assert.equal(count(), before, id + ': no foreground audio');
+  };
+  silent('native accepted', true);
+  accepted = false;
+  silent('native refused');
+  assert.deepEqual(nativeRequests, [['native accepted', ''], ['native refused', '']]);
+  accepted = true;
+  values.set(runtime.DEVICE_NOTIFICATIONS_KEY, '0');
+  silent('device off');
+  silent('device off, pulse only', false, 'never');
+  values.set(runtime.DEVICE_NOTIFICATIONS_KEY, '1');
+  delete windowEvents.CrewCheckNative;
+  windowEvents.AndroidCrewCheckNative = native;
+  native.permissionStatus = () => ({ ...ready, notificationChannelEnabled: false });
+  silent('blocked channel');
+  assert.equal(nativeRequests.length, 2);
+  native.permissionStatus = () => ({ ...ready, notificationChannelSoundEnabled: false });
+  silent('muted channel, still visual', true);
+  silent('muted channel, pulse only', false, 'never');
+  native.permissionStatus = () => ({ ...ready, notificationChannelSoundEnabled: null });
+  silent('unverified sound', false, 'never');
+  native.permissionStatus = () => { throw Error('status unavailable'); };
+  silent('unreadable bridge');
+  native.permissionStatus = () => ready;
+  const beforeLocal = count();
+  assert.deepEqual(notice('local-only pulse', 'never'), { pulse: true, notification: false });
+  assert.equal(count(), beforeLocal + 1, 'opted-in local Pulse remains audible when no native request is due');
+  const previousLocal = audios.at(-1);
+  runtime.setCrewCheckDeviceNotificationsEnabled(false);
+  assert(previousLocal.pauses, 'switching OFF interrupts ongoing audio');
+  values.set(runtime.DEVICE_NOTIFICATIONS_KEY, '1');
+  for (const transition of ['switch', 'expire', 'return-to-same-owner']) {
+    runtime.clearCrewCheckPulse();
+    const before = nativeRequests.length;
+    const id = 'synthetic-in-flight-' + transition;
+    const release = runtime.subscribeCrewCheckPulse(state => {
+      if (state.message?.id !== id) return;
+      if (transition === 'switch') values.set('crewcheck_auth_user', JSON.stringify({id:'second-owner'}));
+      else emit(transition === 'expire' ? 'crewcheck:auth-expired' : 'crewcheck:auth-will-change');
+    });
+    assert.equal(notice(id).notification, false, 'discard stale ' + transition);
+    release();
+    assert.equal(nativeRequests.length, before, 'no native dispatch after ' + transition);
+    values.set('crewcheck_auth_user', JSON.stringify({id:'sound-owner'}));
+  }
+  delete windowEvents.AndroidCrewCheckNative;
   emit('crewcheck:auth-changed');assert(audios.at(-1).pauses,'account transition stops current sound');values.set('crewcheck_auth_user',JSON.stringify({id:'other-owner'}));values.set('crewcheck_pulse_enabled','1');assert.deepEqual(runtime.publishCrewCheckNotice({id:'foreign',title:'Foreign legacy',systemNotification:'never'}),{pulse:false,notification:false},'unowned legacy flag cannot enable another account');
   runtime.clearCrewCheckPulse();
   console.log('PASS notification sound: provenance, silent default, opt-in, foreground, dedupe, mute, interruption, failures, and actual Pulse integration');

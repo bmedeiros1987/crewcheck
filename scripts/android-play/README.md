@@ -6,17 +6,21 @@ The terminal canonical preparation step applies `release-policy.json` after all 
 The web version is independent of Android store version codes. Increment all applicable codes
 before each new upload; codes are unique across phone and Wear because they share a package.
 Known floors are a conservative snapshot, not a substitute for live Play validation.
-The shared-package floor 144159 records the latest supplied read-only QA snapshot:
-mobile 144158 is already used, and 144159 belongs to an existing open-test draft.
-This is an observed lower bound, not a complete current inventory or a reservation.
+The shared-package floor 144163 records the read-only Play Console inventory on 26 December 2026 (83 bundles, highest listed code 144163): Wear 144163 is active in internal testing, mobile 144162 is approved but not published, and mobile 144159 belongs to an existing open-test draft. Mobile internal 144158 remains active with an unnamed draft. Production 140319 remains live.
+A read-only operator recheck on 30 December 2026 at 13:59 BRT confirmed production 140319,
+mobile internal 144158, old approved mobile 144162, and highest observed Wear code 144163.
+A read-only complete catalog recheck on 2 January 2027 at 00:08 BRT enumerated all 83 shared-package bundles (maximum 144163) and all 29 separate CrewCheck Watch bundles (maximum 144128; 144112 is already in the catalog). Production mobile 140319 and the old approved mobile 144162 remain distinct. No upload or reservation was made.
+Do not publish the old approved 144162 or overwrite existing drafts.
+This remains an observed lower bound, not a reservation; recheck the complete package
+inventory and every affected track immediately before any upload or submission.
 Historical candidate 144157 and the uncertain 144156 draft remain historical evidence;
 this preparation does not resolve or replace any existing draft.
 
 | Artifact | Package | Code | Track |
 | --- | --- | --- | --- |
-| Mobile | com.crewcheck.app | 144160 | qa (internal testing) |
-| CrewWatch | com.crewcheck.app | 144161 | wear:qa |
-| Watch face (WFF 1) | com.crewcheck.watch.app | 144112 | wear:qa |
+| Mobile | com.crewcheck.app | 144166 | qa (internal testing) |
+| CrewWatch | com.crewcheck.app | 144167 | wear:qa |
+| Watch face (WFF 1) | com.crewcheck.watch.app | 144129 | wear:qa |
 
 All target API 36. Minimum APIs remain 26/30/33. The resource-only WFF 1 face requires
 Wear OS 4; the companion remains compatible with Wear OS 3. The phone and companion
@@ -24,10 +28,8 @@ retain their existing shared application ID and signing key for Data Layer compa
 
 ## Provisional build-only preparation
 
-Mobile 144160 and Wear 144161 are distinct provisional build codes above that observed
-shared-package floor. Neither code is confirmed free or reserved in Play. Watch face 144112
-and its package policy are unchanged; its current Play maximum has not been verified.
-No Watch Face upload or new code is selected by this change.
+Mobile 144166 and Wear 144167 are distinct provisional build codes above that observed
+shared-package floor. The intervening 144164/144165 codes are intentionally skipped to avoid confusing earlier local QA artifacts with this build. The complete catalog recheck did not list either provisional code. This is not a reservation. The separate watch face package uses provisional 144129 above the observed 144128 floor; 144112 is already in the catalog and cannot be used for a new upload. 144129 was absent from the catalog on this check, not reserved. No upload is authorized or selected by this change.
 
 Use the existing `Android signed store bundles` workflow only for build/validation,
 with `publish_internal_drafts=false` (also the default for manual dispatch). Normal PR

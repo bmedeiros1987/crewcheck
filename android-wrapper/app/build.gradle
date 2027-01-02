@@ -9,6 +9,21 @@ def crewcheckKeyPassword = project.findProperty('CREWCHECK_KEY_PASSWORD') ?: Sys
 def crewcheckSigningReady = crewcheckStoreFile && crewcheckStorePassword && crewcheckKeyAlias && crewcheckKeyPassword
 def generatedCrewCheckRes = file("$buildDir/generated/res/crewcheckBrand")
 
+// Packaging a different chime would pin it to a new user's channel across updates.
+// Keep source/manifest checks available while the original CC0 file is in transit.
+def approvedAlert = tasks.register('verifyCrewCheckAlertSound') {
+    doLast {
+        def sounds = fileTree('src/main/res/raw') { include 'crewcheck_high_low.*' }.files
+        if (sounds.size() != 1) throw new GradleException('Expected one approved CC0 raw/crewcheck_high_low audio file.')
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(sounds.first().bytes).encodeHex().toString()
+        if (digest != '6310678760996d3a0f56fc83199e564c1b81144aa6c4bdf5e6c85f151fff8d4b') {
+            throw new GradleException('High-Low audio differs from the approved CC0 source.')
+        }
+    }
+}
+tasks.matching { it.name in ['packageRelease', 'packageReleaseBundle', 'assembleRelease', 'bundleRelease'] }
+        .configureEach { dependsOn approvedAlert }
+
 tasks.register('generateCrewCheckBrandAssets') {
     inputs.file(file('../../client/public/icons/crewcheck-icon-v2.png'))
     outputs.file(file("$generatedCrewCheckRes/drawable-nodpi/crewcheck_icon_site.png"))

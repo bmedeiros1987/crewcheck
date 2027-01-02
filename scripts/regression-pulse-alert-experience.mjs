@@ -106,13 +106,20 @@ try{
  if (!selected || selected==='phone-limit') {
   // Only an exceeded limit reaches the phone, with its cause, once per fact even after a restart.
   const isolated=await browser.newContext({viewport:{width:390,height:844}}),tab=await isolated.newPage();tab.on('pageerror',e=>errors.push(String(e)));tab.setDefaultTimeout(8000);
-  await tab.addInitScript(()=>{localStorage.setItem('crewcheck:notification-preferences:v1:SYN-A',JSON.stringify({ownerId:'SYN-A',revision:0,preferences:{settings:{crewcheck_pulse_enabled:true}}}));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYNTHETIC_TOKEN');localStorage.setItem('crewcheck_language','pt-BR');localStorage.setItem('crewcheck_device_notifications','1');localStorage.setItem('crewcheck_roster_choice_v1_syn-a',JSON.stringify({owner:'syn-a',roster:{year:2032,month:10,days:[{date:'01/10/2032',type:'VOO',dutyReport:'01:00',dutyDebrief:'04:30',legs:[]}]}}));window.phoneCalls=[];window.CrewCheckNative={permissionStatus:()=>({notifications:true}),notify:(title,body)=>{window.phoneCalls.push([title,body]);return true}}});
+  await tab.addInitScript(()=>{localStorage.setItem('crewcheck:notification-preferences:v1:SYN-A',JSON.stringify({ownerId:'SYN-A',revision:0,preferences:{settings:{crewcheck_pulse_enabled:true}}}));localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'SYN-A'}));localStorage.setItem('crewcheck_auth_token','SYNTHETIC_TOKEN');localStorage.setItem('crewcheck_language','pt-BR');localStorage.setItem('crewcheck_device_notifications','1');localStorage.setItem('crewcheck_roster_choice_v1_syn-a',JSON.stringify({owner:'syn-a',roster:{year:2032,month:10,days:[{date:'01/10/2032',type:'VOO',dutyReport:'01:00',dutyDebrief:'04:30',legs:[]}]}}));window.phoneCalls=[];window.CrewCheckNative={permissionStatus:()=>({notifications:true,notificationAppEnabled:true,notificationChannelEnabled:true}),notify:(title,body)=>{window.phoneCalls.push([title,body]);return true}}});
   const exceed=description=>tab.evaluate(description=>{const next=structuredClone(fixture.initial);next.compliance.alerts.push({id:'alert_2',code:'NIGHT_168H_LIMIT',title:'Madrugadas sintéticas',description,severity:'warning',actionable:true,explain:{headline:'Mais madrugadas que o limite em 168 h',fact:'5 madrugadas em 168 h; o limite é 4.',programming:'',rule:''}});fixture.update(next)},description).then(()=>tab.waitForTimeout(80)).then(()=>tab.evaluate(()=>phoneCalls));
   const load=()=>tab.goto(`http://127.0.0.1:${server.address().port}`).then(()=>tab.waitForSelector('.cc-pulse-compact-trigger'));
   await load();assert.deepEqual(await tab.evaluate(()=>phoneCalls),[],'an ordinary review alert never reaches the phone');
   assert.deepEqual(await exceed('cinco'),[['Mais madrugadas que o limite em 168 h','5 madrugadas em 168 h; o limite é 4.']]);
   await load();assert.deepEqual(await exceed('cinco'),[],'the same fact is not repeated after reopening the app');
   assert.equal((await exceed('seis')).length,1,'a changed roster may notify again');
+  // A later material fact with only the legacy permission bit must not be
+  // admitted; a fake browser sink proves there is no escape via fallback.
+  const beforeLegacy=await tab.evaluate(()=>phoneCalls);
+  await tab.evaluate(()=>{window.browserFallbackCalls=[];window.CrewCheckNative.permissionStatus=()=>({notifications:true});window.Notification=class{static permission='granted';constructor(title){window.browserFallbackCalls.push(title)}close(){}};});
+  assert.deepEqual(await exceed('sete'),beforeLegacy,'legacy permission alone must not admit a new limit notice');
+  assert.deepEqual(await tab.evaluate(()=>browserFallbackCalls),[],'unverified native channel cannot fall back to the browser');
+
   await isolated.close();
  }
  if (!selected || selected==='ground-controls') {
