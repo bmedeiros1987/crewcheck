@@ -82,6 +82,7 @@ const allowed = [
 // lane is the exact, reviewed OFF FCM scope from #1218; the other is discovery
 // of the canonical writer when the old workflow would not have run at all.
 const gradlePath = 'android-wrapper/app/build.gradle';
+const storePolicy = 'android-wrapper/store-policy.gradle';
 const canonicalWriter = 'scripts/v139/apply.mjs';
 // Exactly the legacy discovery triggers, other than the shared Gradle path.
 // Everything else in the legacy workflow path list is under mycrewcare (case
@@ -90,7 +91,7 @@ const isMccOwnedPath = path => /mycrewcare/i.test(path)
   || path.startsWith('android-wrapper/app/src/debug/')
   || path === 'scripts/ci/mcc-comparison.mjs'
   || path === 'scripts/regression-mcc-comparison.mjs';
-const wasDiscovered = path => isMccOwnedPath(path) || path === gradlePath;
+const wasDiscovered = path => isMccOwnedPath(path) || path === gradlePath || path === storePolicy;
 const fcmGradlePaths = new Set([
   '.github/workflows/android.yml',
   gradlePath,
@@ -115,11 +116,103 @@ const comparison = {
   headSha: process.env.CREWCHECK_MCC_HEAD_SHA,
   checkoutSha: process.env.CREWCHECK_MCC_CHECKOUT_SHA,
 };
-const ciSharedDiscovery = process.argv?.includes('--reviewed-fcm-gradle')
+const storePhases = process.argv?.filter(arg=>arg.startsWith('--reviewed-phone-store=')) ?? [];
+const ciSharedDiscovery = storePhases.length > 0 || process.argv?.includes('--reviewed-fcm-gradle')
   || process.argv?.includes('--canonical-writer-discovery');
 const changed = [...mccChangedPaths(comparison, '.', {requireMergeComposition: ciSharedDiscovery})];
 let ownershipScope = 'isolated-mcc';
-if (process.argv?.includes('--reviewed-fcm-gradle') && changed.includes(gradlePath)
+if (storePhases.length && changed.includes(storePolicy)) {
+  // Narrower than discovery. This proof covers ONLY the reviewed Phone delta
+  // 3c8bcbf3..367d9ab2. No change to this gate, the MCC workflow or any other
+  // MCC owner, app/build.gradle, FCM set or canonical writer may travel with it.
+  assert.equal(storePhases.length,1,'Invalid phone packaging phase');
+  const phase=storePhases[0].split('=')[1];
+  assert(storePhases[0]==='--reviewed-phone-store=raw'||storePhases[0]==='--reviewed-phone-store=prepared',
+    'Invalid phone packaging phase');
+  assert(!changed.some(p=>isMccOwnedPath(p)||p===gradlePath||p===canonicalWriter),'Mixed phone packaging scope');
+  const reviewedPaths = [
+    '.github/workflows/notification-settings-ui.yml',
+    'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckAlertChannel.java',
+    'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckNotificationReceiver.java',
+    'android-wrapper/app/src/main/java/com/crewcheck/app/MainActivity.java',
+    'android-wrapper/app/src/main/java/com/crewcheck/app/NotificationLedger.java',
+    'android-wrapper/app/src/main/java/com/crewcheck/app/NotificationLedgerAndroid.java',
+    'android-wrapper/app/src/main/res/raw/crewcheck_high_low.mp3',
+    'android-wrapper/store-policy.gradle',
+    'client/public/crewcheck-push-offline.js',
+    'client/src/components/notifications/DeviceNotificationReadiness.tsx',
+    'client/src/components/premium/CabinChiefAssistant.tsx',
+    'client/src/components/pulse/pulseRuntime.ts',
+    'client/src/lib/alertPhoneNotice.ts',
+    'client/src/lib/browserNotice.ts',
+    'client/src/lib/crewcheckPremiumRuntime.ts',
+    'client/src/lib/deviceNoticePreference.ts',
+    'client/src/lib/freeDayAlertDelivery.ts',
+    'client/src/lib/nativeNotificationCancellation.ts',
+    'client/src/lib/useDutyMarginPulse.ts',
+    'client/src/pages/Home.tsx',
+    'scripts/android-play/README.md',
+    'scripts/android-play/release-policy.json',
+    'scripts/regression-android-alarm-acceptance.mjs',
+    'scripts/regression-android-channel.mjs',
+    'scripts/regression-browser-reminder-owner.mjs',
+    'scripts/regression-browser-reminder-scheduling.mjs',
+    'scripts/regression-cabin-notice.mjs',
+    'scripts/regression-device-notice-browser.mjs',
+    'scripts/regression-duty-delay-browser.mjs',
+    'scripts/regression-free-day-browser.cjs',
+    'scripts/regression-native-reminder-cancellation.mjs',
+    'scripts/regression-native-reminder-fallback.mjs',
+    'scripts/regression-native-reminder-receiver.mjs',
+    'scripts/regression-notification-sound.mjs',
+    'scripts/regression-p1-546-pulse-live.mjs',
+    'scripts/regression-pulse-alert-experience.mjs',
+    'scripts/regression-theme-initialization.cjs',
+    'scripts/tests/weather-notice-producers.test.mjs',
+  ];
+  assert(changed.length===reviewedPaths.length && changed.every(p=>reviewedPaths.includes(p)),
+    'Unreviewed phone packaging paths');
+
+  const {baseSha,headSha}=comparison;
+  const gitBytes=(...args)=>execFileSync('git',args,{stdio:['ignore','pipe','pipe']});
+  const sha256=data=>createHash('sha256').update(data).digest('hex');
+  // Hash all full pre/post blob IDs, file modes, status and NUL-delimited
+  // names. No author labels or mutable refs. Even one extra line needs review.
+  const delta=gitBytes('diff','--no-ext-diff','--no-textconv','--no-renames','--raw',
+    '--no-abbrev','-z','--merge-base',baseSha,headSha,'--');
+  assert.equal(sha256(delta),'2ffd3c66a9a92c6c61d49c5802cb433b1c46e557d9f89d475c5770bff1657f27',
+    'Phone packaging delta differs from reviewed blobs or modes');
+
+  // Also inspect effective inputs after preparation. No untracked or modified
+  // MCC file can ride along. The three app module Gradle files are generated.
+  const dirty=gitBytes('diff','--name-only','-z','HEAD','--').toString().split('\0');
+  const added=gitBytes('ls-files','--others','--exclude-standard','-z').toString().split('\0');
+  assert(![...dirty,...added].some(isMccOwnedPath),'Phone packaging changed MCC inputs');
+  const effective = [
+    ['android-wrapper/store-policy.gradle',
+      'cb78975d9058d2821d390bfdff66be52191e763d9471d5712c2c97abbd96389d'],
+    ['scripts/android-play/release-policy.json',
+      'e3ec87dd6b2d982dc5afe3836d1f3b3debf6a24ec7575cccc8baeab029dffb15'],
+    ['android-wrapper/app/src/main/res/raw/crewcheck_high_low.mp3',
+      '6310678760996d3a0f56fc83199e564c1b81144aa6c4bdf5e6c85f151fff8d4b'],
+    ['android-wrapper/app/build.gradle',
+      '6c322b76b412f0295f7a6daf53892ca84b8692286d0e7e3f54ad64c2f8475320',
+      'a60b54ecc06751fde4cb521a807e1dbc995b09d8be4b3593ccc3e0368c0a5697'],
+    ['android-wrapper/wear/build.gradle',
+      '9bc2fa83442f38c35789a56202be442a555972c3c3dd698da3667a9aa14837db',
+      'e8b8a7cda4b98ac7f92c898000cee67eda534caf033444894428ae69d014a0a9'],
+    ['android-wrapper/watchface/build.gradle',
+      'ef81a1e9dcd91614579ed4eb4f5416a0e367cc4bec5663db5c0bccb7bc73bfa8',
+      'a14422678ac35fe537c9b1ef81c0c1ae9857fc92597e4853d5c4cafb91033c97'],
+  ];
+  for(const [file,raw,prepared=raw] of effective) {
+    assert.equal(sha256(gitBytes('show',headSha+':'+file)),raw,'Unexpected source for '+file);
+    assert.equal(sha256(readFileSync(file)),phase==='raw'?raw:prepared,'Unexpected effective input for '+file);
+  }
+  // Continue into the unchanged complete audit below. Neither Gradle checks
+  // nor content, ownership, session and lifecycle suites are optional here.
+  ownershipScope='reviewed-phone-store';
+} else if (process.argv?.includes('--reviewed-fcm-gradle') && changed.includes(gradlePath)
     && changed.every((path) => fcmGradlePaths.has(path))) {
   // mccChangedPaths above has already verified exact commit objects, checkout,
   // unique merge base and regular file modes. The delta here uses that same
