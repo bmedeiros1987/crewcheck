@@ -49,7 +49,7 @@ try{
   await reading('14:25',{status:'Em voo',operationalDeparture:'2032-10-21T11:10:00.000',actualDepartureUtc:'2032-10-21T14:10:00Z'},'QA1235');await expectBoth(35,'next flight, effective time');assert.match(await page.locator('#home').innerText(),/QA1235 saiu com 10 min de atraso/);
   // OAG never moves the forecast. An expired reading keeps the number, says so and sends nothing new; each band reaches the device once.
   const sent=()=>page.evaluate(()=>window.sent),at=clock=>page.evaluate(value=>window.at(value),clock);
-  await page.evaluate(()=>{window.sent=[];localStorage.setItem('crewcheck_device_notifications','1');window.CrewCheckNative={permissionStatus:()=>'{"notifications":true}',notify:title=>{window.sent.push(title);return true;}};Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});});
+  await page.evaluate(()=>{window.sent=[];localStorage.setItem('crewcheck_device_notifications','1');window.CrewCheckNative={permissionStatus:()=>'{"notifications":true,"notificationAppEnabled":true,"notificationChannelEnabled":true}',notify:title=>{window.sent.push(title);return true;}};Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});});
   await at('09:30');await mount([{},{}]);await reading('10:40',{provider:'oag',status:'Programado'});await expectBoth(45,'OAG refused');
   const first=(await sent()).length;await reading('10:41',{status:'Programado'});await expectBoth(4,'waiting 41 min');assert.equal((await sent()).length,first+1);
   await at('12:30');await expectBoth(4,'expired reading keeps the number');assert.match(await notice(),/Margem de 4 min/);for(const id of ['#home','#rules'])assert.match(await page.locator(id).innerText(),/Leitura vencida: às 07:41/);

@@ -23,7 +23,7 @@ for (const file of ['client/src/lib/crewcheckPremiumRuntime.ts', 'client/src/lib
   assert.ok(bundled.metafile.inputs[file], `the complete real module is bundled: ${file}`);
 }
 const code = bundled.outputFiles[0].text;
-const TOKEN = 'crewcheck_auth_token', USER = 'crewcheck_auth_user';
+const TOKEN = 'crewcheck_auth_token', USER = 'crewcheck_auth_user', DEVICE = 'crewcheck_device_notifications';
 const NOW = 1_000;
 const fixtures = [];
 let cases = 0;
@@ -81,12 +81,13 @@ class CustomEventMock extends Event {
   constructor(name, options) { super(name); this.detail = options?.detail; }
 }
 
-function fixture({ owner = 'fixture-owner-A', token = 'synthetic-session-A', rawUser, storageBlocked = false, native } = {}) {
+function fixture({ owner = 'fixture-owner-A', token = 'synthetic-session-A', rawUser, storageBlocked = false, native, deviceChoice = null } = {}) {
   const local = new StorageMock(), session = new StorageMock(), timers = new TimerMock();
   const notices = [], forbidden = { fetch: 0, permission: 0, geolocation: 0 };
   if (token !== null) local.setItem(TOKEN, token);
   if (rawUser !== undefined) local.setItem(USER, rawUser);
   else if (owner !== null) local.setItem(USER, JSON.stringify({ id: owner, email: `${owner}@example.invalid` }));
+  if (deviceChoice !== null) local.setItem(DEVICE, deviceChoice);
   local.blocked = storageBlocked;
   class NotificationMock {
     static permission = 'granted';
@@ -101,6 +102,7 @@ function fixture({ owner = 'fixture-owner-A', token = 'synthetic-session-A', raw
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     Notification: NotificationMock,
+    localStorage: local, sessionStorage: session, // window and global refer to the same browser storage
     location: { origin: 'https://crewcheck-fixture.example.invalid' },
     ...(native ? { CrewCheckNative: native } : {}),
   });
@@ -156,6 +158,26 @@ check('current owner receives one browser notice only when its callback runs', (
   assert.equal(f.notices.length, 1, 'one admission is consumed only once');
 });
 
+for (const deviceChoice of ['0', 'malformed', '']) {
+  check(`explicit OFF or malformed device choice cannot admit browser timer (${JSON.stringify(deviceChoice)})`, () => {
+    const f = fixture({deviceChoice}); assert.equal(f.schedule(), false); assert.equal(f.timers.jobs.length, 0); assert.equal(f.notices.length, 0);
+  });
+}
+check('explicit device ON admits browser timer; same-tab OFF cancels, ON does not replay', () => {
+  const f = fixture({deviceChoice:'1'});
+  assert.equal(f.schedule(), true); const old = f.timers.jobs[0];
+  f.local.setItem(DEVICE, '0'); f.emit('crewcheck:device-notifications-changed');
+  assert.equal(f.timers.active.size, 0);
+  f.local.setItem(DEVICE, '1'); f.emit('crewcheck:device-notifications-changed');
+  f.timers.fire(old); assert.equal(f.notices.length, 0);
+  assert.equal(f.schedule(), true); f.timers.fire(f.timers.jobs[1]); assert.equal(f.notices.length, 1);
+});
+check('cross-tab OFF cancels browser timer and blocks retained callback', () => {
+  const f = fixture({deviceChoice:'1'});
+  assert.equal(f.schedule(), true); const old = f.timers.jobs[0];
+  f.local.setItem(DEVICE, '0'); f.storage(DEVICE);
+  assert.equal(f.timers.active.size, 0); f.timers.fire(old); assert.equal(f.notices.length, 0);
+});
 for (const [name, invalidate] of [
   ['real authClient logout', f => f.auth.clearSession()],
   ['real authClient expiry', f => f.auth.expireSession()],
@@ -200,6 +222,8 @@ for (const [name, mutate] of [
   ['identity removed without an event', f => f.local.removeItem(USER)],
   ['identity becomes malformed without an event', f => f.local.setItem(USER, '{synthetic-invalid-json')],
   ['storage becomes unreadable', f => { f.local.blocked = true; }],
+  ['device choice turned OFF without event', f => f.local.setItem(DEVICE, '0')],
+  ['device choice became malformed without event', f => f.local.setItem(DEVICE, 'unknown')],
   ['permission revoked', f => { f.Notification.permission = 'denied'; }],
   ['permission reset', f => { f.Notification.permission = 'default'; }],
 ]) {

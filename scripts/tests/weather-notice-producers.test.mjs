@@ -21,11 +21,11 @@ const event = { id: 'synthetic-flight', kind: 'flight', flightNumber: 'TEST1', o
 const station = { icao: 'SBGR', metar: 'METAR SBGR 221000Z 02015G30KT 9000 -RA BKN042', taf: 'TAF SBGR 220900Z 2212/2312 9999', monitoring: { severity: 2, hazards: [] }, observedAt: { metar: '2026-10-22T10:00:00Z' }, provider: { metar: 'redemet' }, official: { metar: true }, available: { metar: true } };
 const storage = () => { const data = new Map(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key) }; };
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
-function harness({ native = false, permission = 'granted', device = true, pulse = true, weather = true, hidden = true, formatter = formatWeatherNoticeDetails } = {}) {
+function harness({ native = false, permission = 'granted', device = true, deviceChoice, nativeLegacy = false, nativeAppEnabled = true, nativeChannelEnabled = true, pulse = true, weather = true, hidden = true, formatter = formatWeatherNoticeDetails } = {}) {
   const localStorage = storage(), sessionStorage = storage(), listeners = new Map(), intervals = new Map(), cleanups = [], sent = [], publications = [], fetches = [];
   localStorage.setItem('crewcheck_auth_token', 'synthetic-only');
   localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'synthetic-owner' }));
-  localStorage.setItem('crewcheck_device_notifications', device ? '1' : '0');
+  if (deviceChoice !== null) localStorage.setItem('crewcheck_device_notifications', deviceChoice === undefined ? (device ? '1' : '0') : deviceChoice);
   localStorage.setItem('crewcheck_weather_hourly', weather ? '1' : '0');
   const window = {
     addEventListener(name, listener) { listeners.set(name, [...listeners.get(name) || [], listener]); },
@@ -33,12 +33,15 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
     setTimeout: () => 1, clearTimeout() {},
     setInterval(fn) { const id = intervals.size + 1; intervals.set(id, fn); return id; },
     clearInterval(id) { intervals.delete(id); },
-    ...(native ? { CrewCheckNative: { permissionStatus: () => JSON.stringify({ notifications: permission === 'granted' }), notify: (title, body) => { sent.push({ title, body, channel: 'native' }); return true; } } } : {}),
+    BroadcastChannel: class { constructor(name) { this.name = name; BroadcastChannel_.push(this); } postMessage(data) { for (const other of BroadcastChannel_) if (other !== this && other.name === this.name) other.onmessage?.({ data }); } close() {} },
+    ...(native ? { CrewCheckNative: { permissionStatus: () => JSON.stringify({ notifications: permission === 'granted', ...(nativeLegacy ? {} : { notificationAppEnabled: nativeAppEnabled, notificationChannelEnabled: nativeChannelEnabled }) }), notify: (title, body) => { sent.push({ title, body, channel: 'native' }); return true; } } } : {}),
   };
+  const BroadcastChannel_ = [];
   class Notification { static permission = permission; constructor(title, options) { sent.push({ title, ...options, channel: 'browser' }); } }
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [NOW])); } static now() { return NOW; } }
   let payload = { stations: { GRU: structuredClone(station) } }, response;
   const context = vm.createContext({ window, document: { visibilityState: hidden ? 'hidden' : 'visible' }, localStorage, sessionStorage, Notification, Date: Clock, console,
+    navigator: { locks: { request: async (_name, run) => run() } }, setTimeout: () => 1, clearTimeout() {},
     Event: class { constructor(type) { this.type = type; } },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
   });
@@ -59,12 +62,15 @@ function harness({ native = false, permission = 'granted', device = true, pulse 
   }
   const review = module('alertReviewStore', 'client/src/lib/alertReviewStore.ts');
   module('pulseSession', 'client/src/components/pulse/pulseSession.ts');
+  modules.authClient = { captureAuthSession: () => ({ token: 'synthetic-only', owner: 'synthetic-owner', isCurrent: () => true }), captureConfirmedGetMe: () => ({ owner: 'synthetic-owner' }), getMe: async () => ({}), getStoredUser: () => ({ id: 'synthetic-owner' }) };
+  module('browserNotice', 'client/src/lib/browserNotice.ts');
+  module('deviceNoticePreference', 'client/src/lib/deviceNoticePreference.ts');
   const runtime = module('pulseRuntime', 'client/src/components/pulse/pulseRuntime.ts');
   Object.assign(context, {
     storage: { get: (key, fallback) => localStorage.getItem(key) ?? fallback, set: (key, value) => localStorage.setItem(key, value) },
     useRef: value => ({ current: value }),
     useEffect: callback => { cleanups.push(callback()); },
-    navigator: { geolocation: { getCurrentPosition() {} } },
+    navigator: { ...context.navigator, geolocation: { getCurrentPosition() {} } },
     airportIcao: airport => airport === 'GRU' ? 'SBGR' : 'SBFL',
     weatherLooksWorse: () => true, // Existing classifier is not part of this copy change.
     formatWeatherNoticeDetails: formatter, evaluateWeatherObservation, weatherFlightWindow,
@@ -142,6 +148,16 @@ test('existing auth events clear the real Pulse queue without modifying another 
   h.cleanup();
 });
 for (const options of [{ permission: 'denied' }, { device: false }, { hidden: false }]) test(`existing device admission stays unchanged: ${JSON.stringify(options)}`, async () => {
+  const h = harness(options); h.start(); await flush();
+  assert.equal(h.publications.length, 1); assert.equal(h.sent.length, 0); h.cleanup();
+});
+// Strict native readiness: partial/legacy or blocked app/channel is not an
+// admission and must never fall back to the browser. In-app Pulse remains.
+for (const options of [
+  {native:true,nativeLegacy:true}, {native:true,nativeAppEnabled:false},
+  {native:true,nativeChannelEnabled:false}, {native:true,nativeChannelEnabled:null},
+  {native:true,permission:'denied'}, {deviceChoice:null}, {deviceChoice:'malformed'},
+]) test(`verified device boundary refuses ${JSON.stringify(options)} without losing Pulse`, async () => {
   const h = harness(options); h.start(); await flush();
   assert.equal(h.publications.length, 1); assert.equal(h.sent.length, 0); h.cleanup();
 });
