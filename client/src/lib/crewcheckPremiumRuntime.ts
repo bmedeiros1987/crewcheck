@@ -1,9 +1,19 @@
 // CrewCheck v14.3.43 — runtime premium para permissões explícitas, notificações locais e radar privado.
 import { captureAuthSession } from './authClient';
+import { showBrowserNotice } from './browserNotice';
 
 // Browser timers belong to the session that admitted them. A ticket also fences
 // a callback retained after clearTimeout, including timer-ID reuse.
 const pendingBrowserNotificationTimers = new Map<object, number>();
+// Only the in-page Life reminder path is covered here. An unset legacy
+// value is not explicit opt-out; the separate Life opt-in admits the request.
+// Do not interpret unreadable or malformed state as consent.
+function browserLifeDeviceChoiceAllows(): boolean {
+  try {
+    const raw = window.localStorage.getItem('crewcheck_device_notifications');
+    return raw === null || raw === '1';
+  } catch { return false; }
+}
 function cancelBrowserNotificationTimers() {
   const timers = [...pendingBrowserNotificationTimers.values()];
   pendingBrowserNotificationTimers.clear();
@@ -16,8 +26,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   for (const event of ['crewcheck:auth-will-change', 'crewcheck:auth-changed', 'crewcheck:auth-expired', 'pagehide']) {
     window.addEventListener(event, cancelBrowserNotificationTimers);
   }
+  window.addEventListener('crewcheck:device-notifications-changed', () => {
+    if (!browserLifeDeviceChoiceAllows()) cancelBrowserNotificationTimers();
+  });
   window.addEventListener('storage', event => {
     if (event.key === null || ['crewcheck_auth_token', 'crewcheck_auth_user'].includes(event.key)) cancelBrowserNotificationTimers();
+    else if (event.key === 'crewcheck_device_notifications' && !browserLifeDeviceChoiceAllows()) cancelBrowserNotificationTimers();
   });
 }
 
@@ -92,14 +106,13 @@ function permissionStatus(): { location?: boolean; notifications?: boolean; noti
   };
 }
 
-function notify(title: string, body: string): boolean {
+/** `options` só vale no navegador; a ponte Java recebe sempre dois argumentos. */
+function notify(title: string, body: string, options?: Parameters<typeof showBrowserNotice>[2]): boolean {
   const native = bridge();
   try {
-    if (native?.notify) return Boolean(native.notify(title, body));
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body });
-      return true;
-    }
+    // An installed native bridge is authoritative even when its method is absent.
+    if (native) return typeof native.notify === 'function' && Boolean(native.notify(title, body));
+    return showBrowserNotice(title, body, options);
   } catch {}
   return false;
 }
@@ -115,7 +128,7 @@ function scheduleNotification(title: string, body: string, epochMillis: number):
   if (!Number.isFinite(delay) || delay > 2147483647) return false;
   // This is only an in-page timer, not a background alarm or remote push.
   try {
-    if (typeof Notification !== 'function' || Notification.permission !== 'granted') return false;
+    if (!browserLifeDeviceChoiceAllows() || typeof Notification !== 'function' || Notification.permission !== 'granted') return false;
     const session = captureAuthSession();
     if (!session.token || !session.owner || !session.isCurrent()) return false;
     const ticket = {};
@@ -123,9 +136,12 @@ function scheduleNotification(title: string, body: string, epochMillis: number):
       if (!pendingBrowserNotificationTimers.has(ticket)) return;
       pendingBrowserNotificationTimers.delete(ticket);
       try {
-        if (!session.isCurrent() || typeof Notification !== 'function' || Notification.permission !== 'granted') return;
+        const allowed = () => session.isCurrent() && browserLifeDeviceChoiceAllows()
+          && typeof Notification === 'function' && Notification.permission === 'granted';
+        if (!allowed()) return;
         // A browser admission must never be rerouted into a later native bridge.
-        new Notification(title, { body });
+        // Lembrete do Life: texto genérico, já preso à sessão deste agendamento.
+        showBrowserNotice(title, body, { personal: false, allowed });
       } catch {}
     }, delay);
     pendingBrowserNotificationTimers.set(ticket, timer);

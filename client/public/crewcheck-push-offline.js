@@ -88,7 +88,13 @@
   }
   async function processClick({ notification, store, clients, origin, now, exclusive = run => run() }) {
     notification.close();
-    const { route, binding, envelope } = notification.data || {};
+    const { route, binding, envelope, local } = notification.data || {};
+    // Aviso criado pela própria página: sem vínculo de push, só reabre o app.
+    if (local === true && route === '/app' && !binding && !envelope) {
+      const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const own = windows.find(client => { try { return new URL(client.url).origin === origin; } catch { return false; } });
+      return { opened: Boolean(own ? await own.focus() : await clients.openWindow(new URL('/app', origin).href)) };
+    }
     const current = async () => sameBinding(await store.binding(), binding) && await gateCurrent(store, envelope);
     if (route !== '/app' || !await current()) return { opened: false };
     if (store.report && valid(envelope)) await store.report(JSON.stringify([envelope.ownerId, envelope.eventKey, envelope.installationId, envelope.consentRevision]), envelope, 'clicked');

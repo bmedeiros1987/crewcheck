@@ -49,7 +49,15 @@ const publishBlock = runtime.slice(publishStart, publishEnd);
 assert.ok(publishStart >= 0 && publishEnd > publishStart, 'publishCrewCheckNotice não localizado');
 assert.ok(!publishBlock.includes('requestPermission'), 'publicar aviso não pode abrir prompt de permissão');
 assert.ok(!publishBlock.includes('requestCrewCheckNotificationPermission'), 'publicar aviso não pode pedir permissão nativa');
-assert.ok(runtime.includes("safeLocalGet(DEVICE_NOTIFICATIONS_KEY, '0')"), 'notificações do aparelho precisam continuar opt-in');
+// Preserve the opt-in invariant at the actual new boundary, not its old
+// safeLocalGet implementation spelling. Verify missing/malformed values below.
+const choiceStart = runtime.indexOf('export function readDeviceNoticeChoice()');
+const choiceEnd = runtime.indexOf('export function readDeviceNoticeSystemReady()', choiceStart);
+const choiceBlock = runtime.slice(choiceStart, choiceEnd);
+assert.ok(choiceStart >= 0 && choiceEnd > choiceStart && choiceBlock.includes('decodeChoice(localStorage.getItem(DEVICE_NOTIFICATIONS_KEY))') && choiceBlock.includes("return 'unknown'"), 'notificações do aparelho precisam ler escolha explícita e falhar fechado');
+const admissionStart = runtime.indexOf('function deviceNotificationsEnabled()');
+const admissionEnd = runtime.indexOf('type SeenMap', admissionStart);
+assert.ok(admissionStart >= 0 && admissionEnd > admissionStart && runtime.slice(admissionStart, admissionEnd).includes("return readDeviceNoticeChoice() === 'on'"), 'notificações do aparelho precisam continuar opt-in');
 assert.ok(runtime.includes("policy === 'background'") && runtime.includes("document.visibilityState !== 'hidden'"), 'política background deve notificar somente fora do foreground');
 assert.ok(runtime.includes("pulseCooldownMs"), 'runtime precisa deduplicar contexto recorrente');
 assert.ok(runtime.includes("notificationCooldownMs"), 'runtime precisa deduplicar notificações de sistema');
@@ -100,11 +108,20 @@ for (const protectedToken of ['pdfParser', 'canonicalRoster', 'financialRules', 
     files: [
       'client/src/components/pulse/pulseTypes.ts',
       'client/src/components/pulse/pulseSession.ts',
+      'client/src/lib/deviceNoticePreference.ts',
     ],
     stubs: TYPE_ONLY_PDF_PARSER_STUB,
     prefix: 'crewcheck-546-live-',
   });
   const { createPulseSession, PULSE_LEAVE_MS, PULSE_QUEUE_LIMIT } = load('pulseSession');
+  const { decodeChoice, nativeSystemReady } = load('deviceNoticePreference');
+  for (const [raw, expected] of [[null,'unset'],['0','off'],['','unknown'],['malformed','unknown'],['1','on']]) {
+    assert.equal(decodeChoice(raw), expected, 'apenas escolha explícita ON admite aviso');
+  }
+  assert.equal(decodeChoice('1',false),'unknown','armazenamento não verificável não admite aviso');
+  assert.equal(nativeSystemReady({notifications:true}), 'unknown','grant legado não prova app/canal');
+  assert.equal(nativeSystemReady({notifications:true,notificationAppEnabled:true,notificationChannelEnabled:false}), 'blocked');
+  assert.equal(nativeSystemReady({notifications:true,notificationAppEnabled:true,notificationChannelEnabled:true}), 'granted');
 
   function fakeClock() {
     const jobs = new Map();

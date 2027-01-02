@@ -88,7 +88,7 @@ export function useDutyMarginPulse(events: readonly any[], profile: LegalProfile
           // One device notice per journey and band, also after reopening. Shown in the app and then expired: not sent.
           systemNotification: ledger[id] === 2 || delayExpired(duty.delayEvidence, now) && ledger[id] === 1 ? 'never' : 'background', notificationTag: `crewcheck:${id}`, notificationCooldownMs: 24 * 60 * 60_000,
           action: { label: 'Ver jornada', view: 'cockpit' },
-        });
+        }, () => saveMarginLedger(window.localStorage, account, id, 1));
         if (sent.pulse || sent.notification) saveMarginLedger(window.localStorage, account, id, sent.notification ? 2 : 1);
       }
       reconcileCrewCheckPulse('duty-margin', active);

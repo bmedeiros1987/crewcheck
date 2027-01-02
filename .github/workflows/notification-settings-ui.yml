@@ -11,6 +11,8 @@ on:
       - 'client/src/components/notifications/**'
       - 'client/src/components/v139/BidsAlertPreferences.tsx'
       - 'client/src/lib/crewcheckPushRuntime.ts'
+      - 'client/src/lib/browserNotice.ts'
+      - 'scripts/regression-device-notice-browser.mjs'
       - 'client/src/lib/crewcheckPushActivation.ts'
       - 'scripts/regression-web-push-cancellation-contract.mjs'
       - 'scripts/regression-web-push-lifecycle.mjs'
@@ -32,6 +34,8 @@ on:
       - 'client/src/components/notifications/**'
       - 'client/src/components/v139/BidsAlertPreferences.tsx'
       - 'client/src/lib/crewcheckPushRuntime.ts'
+      - 'client/src/lib/browserNotice.ts'
+      - 'scripts/regression-device-notice-browser.mjs'
       - 'client/src/lib/crewcheckPushActivation.ts'
       - 'scripts/regression-web-push-cancellation-contract.mjs'
       - 'scripts/regression-web-push-lifecycle.mjs'
@@ -92,6 +96,7 @@ jobs:
           node scripts/regression-notification-settings-dom.mjs
           node scripts/regression-notification-settings-dom.mjs --browser
           node scripts/regression-notification-readiness-browser.mjs
+          node scripts/regression-device-notice-browser.mjs
           node scripts/regression-notification-center-browser.mjs
           node scripts/regression-bids-alert-preferences-browser.mjs
           node scripts/regression-web-push-device-browser.mjs
@@ -113,6 +118,7 @@ jobs:
           node scripts/regression-notification-settings-dom.mjs
           node scripts/regression-notification-settings-dom.mjs --browser
           node scripts/regression-notification-readiness-browser.mjs
+          node scripts/regression-device-notice-browser.mjs
           node scripts/regression-notification-center-browser.mjs
           node scripts/regression-bids-alert-preferences-browser.mjs
           node scripts/regression-web-push-device-browser.mjs

@@ -1,4 +1,6 @@
 import {readAccountNotificationSetting} from '@/lib/notificationPreferences';
+import { cancelPendingNotices, showBrowserNotice } from '../../lib/browserNotice';
+import { decodeChoice, nativeSystemReady, browserSystemReady, type LocalChoice, type SystemReady } from '../../lib/deviceNoticePreference';
 import { playCrewCheckNoticeSound, stopCrewCheckNotificationSound } from './pulseSound';
 import { createPulseSession, type PulseSessionState } from './pulseSession';
 import { alertAccount, alertDigest, alertIsReviewed, saveAlertReview, ALERT_REVIEW_EVENT, type AlertIdentity } from '../../lib/alertReviewStore';
@@ -86,8 +88,23 @@ function pulseEnabled(): boolean {
   return readAccountNotificationSetting(PULSE_ENABLED_KEY,'0') !== '0';
 }
 
+export const DEVICE_NOTIFICATIONS_CHANGED_EVENT = 'crewcheck:device-notifications-changed';
+export function readDeviceNoticeChoice(): LocalChoice {
+  try { return decodeChoice(localStorage.getItem(DEVICE_NOTIFICATIONS_KEY)); } catch { return 'unknown'; }
+}
+export function readDeviceNoticeSystemReady(): SystemReady {
+  if (typeof window === 'undefined') return 'unknown';
+  const native = window.CrewCheckNative || window.AndroidCrewCheckNative;
+  if (native) {
+    try {
+      const raw = native.permissionStatus?.();
+      return nativeSystemReady(typeof raw === 'string' ? JSON.parse(raw) : raw);
+    } catch { return 'unknown'; }
+  }
+  return browserSystemReady(typeof Notification === 'undefined' ? undefined : Notification.permission);
+}
 function deviceNotificationsEnabled(): boolean {
-  return safeLocalGet(DEVICE_NOTIFICATIONS_KEY, '0') !== '0';
+  return readDeviceNoticeChoice() === 'on';
 }
 
 type SeenMap = Record<string, number>;
@@ -172,34 +189,47 @@ export async function requestCrewCheckNotificationPermission(): Promise<boolean>
 function systemNotificationAllowed(policy: CrewCheckPulseSystemNotification): boolean {
   if (policy === 'never' || !deviceNotificationsEnabled()) return false;
   if (policy === 'background' && typeof document !== 'undefined' && document.visibilityState !== 'hidden') return false;
-  return crewCheckNotificationPermission() === 'granted';
+  // A native permission grant alone does not prove that the app and channel
+  // can present a notification. Unknown legacy bridge status is not acceptance.
+  return readDeviceNoticeSystemReady() === 'granted';
 }
 
-function deliverSystemNotification(message: CrewCheckPulseMessage): boolean {
+function deliverSystemNotification(message: CrewCheckPulseMessage, refused?: () => void): boolean {
   const policy = message.systemNotification || 'never';
   if (!systemNotificationAllowed(policy)) return false;
 
   const key = String(message.notificationTag || message.dedupeKey || message.id || `${message.title}|${message.detail || ''}`);
+  // O intervalo é de cada conta: o aviso de uma não cala o da outra.
+  const memoryKey = `${message.account || ''}:${key}`;
   const cooldownMs = Math.max(0, Number(message.notificationCooldownMs ?? 5 * 60_000));
   const now = Date.now();
-  const previous = notificationMemory.get(key) || 0;
+  const previous = notificationMemory.get(memoryKey) || 0;
   if (previous && now - previous < cooldownMs) return false;
 
   const title = String(message.title || 'CrewCheck');
   const body = String(message.detail || '');
   const native = bridge();
+  // Recusa posterior do sistema não conta como aviso dado: libera o intervalo e avisa quem pediu.
+  // A prova da conta pode demorar: desligar os avisos ou revisar o alerta nesse meio tempo cancela o pedido.
+  const allowed = () => systemNotificationAllowed(policy) && !(message.review && alertIsReviewed(message.review));
+  const undo = () => { if (notificationMemory.get(memoryKey) === now) notificationMemory.delete(memoryKey); refused?.(); };
 
+  // A re-read immediately before dispatch covers changes since initial admission.
+  // A native refusal must not be silently retried through WebView/browser.
+  if (!allowed()) return false;
+  const hasNative = Boolean(window.CrewCheckNative || window.AndroidCrewCheckNative);
   try {
-    if (native?.notify && Boolean(native.notify(title, body))) {
-      notificationMemory.set(key, now);
-      return true;
+    // Só a nossa camada aceita o terceiro argumento; a ponte Java rejeitaria a chamada.
+    if (native?.notify && Boolean(native === window.CrewCheckPremium ? native.notify(title, body, { key, allowed, refused: undo }) : native.notify(title, body))) {
+      notificationMemory.set(memoryKey, now);
+      return true; // Pedido aceito; não é confirmação de entrega.
     }
   } catch {}
+  if (hasNative) return false;
 
   try {
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      new Notification(title, { body, tag: key });
-      notificationMemory.set(key, now);
+    if (allowed() && showBrowserNotice(title, body, { key, allowed, refused: undo })) {
+      notificationMemory.set(memoryKey, now);
       return true;
     }
   } catch {}
@@ -217,11 +247,12 @@ export function publishCrewCheckPulse(message: CrewCheckPulseMessage): boolean {
   return true;
 }
 
-export function publishCrewCheckNotice(message: CrewCheckPulseMessage): { pulse: boolean; notification: boolean } {
+/** `notification: true` é pedido feito, não entrega; `refused` roda depois se o aparelho não o exibiu. */
+export function publishCrewCheckNotice(message: CrewCheckPulseMessage, refused?: () => void): { pulse: boolean; notification: boolean } {
   const normalized = normalizeMessage(message);
   if (normalized.account !== alertAccount() || normalized.review && alertIsReviewed(normalized.review)) return { pulse: false, notification: false };
   const pulse = publishCrewCheckPulse(normalized);
-  const notification = deliverSystemNotification(normalized);
+  const notification = deliverSystemNotification(normalized, refused);
   const soundKey = `${normalized.account || 'ephemeral'}:${normalized.review?.occurrence}:${normalized.review?.version}`;
   if (pulse && !recentlySeen(soundKey, Number(normalized.pulseCooldownMs || 0))) playCrewCheckNoticeSound(String(normalized.notificationTag || normalized.dedupeKey || normalized.id || normalized.title));
   return { pulse, notification };
@@ -269,8 +300,13 @@ export function setCrewCheckPulseEnabled(enabled: boolean): void {
   }
 }
 
-export function setCrewCheckDeviceNotificationsEnabled(enabled: boolean): void {
-  safeLocalSet(DEVICE_NOTIFICATIONS_KEY, enabled ? '1' : '0');
+export function setCrewCheckDeviceNotificationsEnabled(enabled: boolean): boolean {
+  const value = enabled ? '1' : '0';
+  safeLocalSet(DEVICE_NOTIFICATIONS_KEY, value);
+  if (!enabled) cancelPendingNotices();
+  const saved = readDeviceNoticeChoice() === (enabled ? 'on' : 'off');
+  if (saved && typeof window !== 'undefined') window.dispatchEvent(new Event(DEVICE_NOTIFICATIONS_CHANGED_EVENT));
+  return saved;
 }
 
 if (typeof window !== 'undefined' && !window.__crewcheckPulseEventBridgeV2) {
