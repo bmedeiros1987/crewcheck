@@ -17,7 +17,8 @@ public void setExactAndAllowWhileIdle(int type,long when,Object pi){if(fail||rev
 public void setExact(int type,long when,Object pi){if(fail)throw new SecurityException();exact++;at=when;}
 public void setAndAllowWhileIdle(int type,long when,Object pi){if(fail)throw new SecurityException();idle++;at=when;}
 public void set(int type,long when,Object pi){if(fail)throw new SecurityException();normal++;at=when;}}`);
- fs.writeFileSync(path.join(temp,'AlarmAcceptance.java'),`import com.crewcheck.app.NotificationIdentity;
+ fs.writeFileSync(path.join(temp,'AlarmAcceptance.java'),`package com.crewcheck.app;
+import com.crewcheck.app.NotificationIdentity;
 import com.crewcheck.app.NotificationLedger;
 public class AlarmAcceptance {
 static class Context {static final String ALARM_SERVICE="alarm";}
@@ -59,10 +60,28 @@ check(a.scheduleNotification("Aa","body",""+future));check(a.scheduleNotificatio
 check(a.scheduleNotification("Aa","body",""+future));check(PendingIntent.identities.size()==2);
 check(!NotificationIdentity.key("ab","c",future).equals(NotificationIdentity.key("a","bc",future)));
 check(NotificationIdentity.key("a","b",future).matches("[0-9a-f]{64}"));
+// One bridge is waiting to arm a reminder while another revokes the old owner.
+AlarmAcceptance other=new AlarmAcceptance();
+NotificationLedger ledger=new NotificationLedgerAndroid(a).ledger();
+boolean[] stale={true};
+Thread waiting=new Thread(()->stale[0]=other.scheduleNotification("old-A","test",""+future));
+synchronized(NotificationLedger.LOCK){
+ check(ledger.scope("synthetic-A"));
+ waiting.start();
+ long deadline=System.nanoTime()+2_000_000_000L;
+ while(waiting.getState()!=Thread.State.BLOCKED && System.nanoTime()<deadline)Thread.yield();
+ check(waiting.getState()==Thread.State.BLOCKED);
+ check(ledger.scope("synthetic-B"));
+}
+try{waiting.join(2000);}catch(InterruptedException interrupted){throw new AssertionError(interrupted);}
+check(!waiting.isAlive() && !stale[0]);
+check(other.alarm.idle==0 && other.alarm.exact==0 && NotificationLedgerAndroid.store.rows.isEmpty());
+check(other.scheduleNotification("current-B","test",""+future));
+check(other.alarm.idle==1 && NotificationLedgerAndroid.store.rows.size()==1);
 a.alarm=null;check(!a.scheduleNotification("a","b",""+future));
 System.out.println("PASS actual schedule and bridge Java methods: "+cases+" synthetic acceptance/failure cases; no OS scheduling or send");}}
 `);
  const run=args=>{const r=spawnSync('java',args,{encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);return r.stdout;};
  run(['com.sun.tools.javac.Main','-d',temp,'android-wrapper/app/src/main/java/com/crewcheck/app/NotificationIdentity.java','android-wrapper/app/src/main/java/com/crewcheck/app/NotificationTiming.java','android-wrapper/app/src/main/java/com/crewcheck/app/NotificationLedger.java',path.join(temp,'android/app/AlarmManager.java'),path.join(temp,'AlarmAcceptance.java')]);
- process.stdout.write(run(['-cp',temp,'AlarmAcceptance']));
+ process.stdout.write(run(['-cp',temp,'com.crewcheck.app.AlarmAcceptance']));
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

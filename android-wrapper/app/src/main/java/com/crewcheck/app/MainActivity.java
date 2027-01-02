@@ -1286,11 +1286,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean scheduleNotification(final String title, final String body, final String epochMillis) {
+            Object generation = NotificationLedger.postingGeneration();
             final long when;
             try { when = Long.parseLong(epochMillis); } catch (Exception ex) { return false; }
             if (when <= System.currentTimeMillis() || !hasCrewCheckNotificationPermission()) return false;
-            // AlarmManager is callable on the bridge thread; report OS acceptance, not UI enqueue.
-            return scheduleCrewCheckNotification(title, body, when);
+            // Keep the owner stable through the ledger commit and AlarmManager acceptance.
+            synchronized (NotificationLedger.LOCK) {
+                return NotificationLedger.mayPost(generation) && scheduleCrewCheckNotification(title, body, when);
+            }
         }
 
         @JavascriptInterface
