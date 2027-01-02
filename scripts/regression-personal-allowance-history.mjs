@@ -107,7 +107,7 @@ try{
   '@/lib/rosterFocus':{consumePendingRosterFocus:()=>null},
   '../alerts/AlertRosterNavigation':{AlertRosterNavigation:decoration},
   '@/components/v139/Shell':{V139Header:decoration},
-  './AimsDocumentView':{AimsDocumentView:decoration},'./AimsRosterTable':{AimsRosterTable:decoration},'./CalendarRosterView':{CalendarRosterView:decoration},'./RosterListRow':{RosterListRow:decoration},
+  './AimsDocumentView':{AimsDocumentView:decoration},'./AimsRosterTable':{AimsRosterTable:decoration},'./CalendarRosterView':{CalendarRosterView:decoration},'./RosterPeriodNavigator':{RosterPeriodNavigator:decoration},'./RosterListRow':{RosterListRow:decoration},
   // The legend/filter is a transient view selection covered by its own suite; keep every card visible here.
   './RosterLegend':{RosterLegend:decoration,RosterActivityIcon:decoration,useRosterCategoryFilter:()=>({filter:'all',choose(){},reset(){},signature:''})},
  };
@@ -116,6 +116,7 @@ try{
   if(id==='@/components/roster/FlightCrewDetails')return loadUi('client/src/components/roster/FlightCrewDetails.tsx');
   if(id==='react/jsx-runtime'||id==='react-dom')return nodeRequire(id);
   if(id==='./RosterProgramDetailScreen')return loadUi('client/src/components/v1391/RosterProgramDetailScreen.tsx');
+  if(id==='./RosterClockBoundary')return loadUi('client/src/components/v1391/RosterClockBoundary.tsx');
   if(id.endsWith('.css'))return {};
   if(shell[id])return shell[id];
   if(id==='@/components/finance/FinancialPrivacy'||id==='./finance/FinancialPrivacy')return loadUi('client/src/components/finance/FinancialPrivacy.tsx');

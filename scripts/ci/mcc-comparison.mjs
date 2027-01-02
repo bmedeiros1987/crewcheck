@@ -26,7 +26,7 @@ export function resolveMccComparison({eventName, event, githubSha, repository}) 
   assert.notEqual(baseSha, headSha, 'Empty comparison is not an ownership audit');
   return {baseSha, headSha, checkoutSha};
 }
-export function mccChangedPaths({baseSha, headSha, checkoutSha}, cwd = '.') {
+export function mccChangedPaths({baseSha, headSha, checkoutSha}, cwd = '.', {requireMergeComposition = false} = {}) {
   for (const [label, value] of Object.entries({baseSha,headSha,checkoutSha})) {
     sha(value,label);
     assert.equal(git(['rev-parse','--verify',`${value}^{commit}`],cwd), value, `${label} is not the exact commit`);
@@ -45,6 +45,13 @@ export function mccChangedPaths({baseSha, headSha, checkoutSha}, cwd = '.') {
   assert.equal(bases.length,1,'Ambiguous merge base');
   sha(bases[0],'merge base');
   assert.notEqual(bases[0],headSha,'Head already contained by base: empty or reversed comparison');
+  // CI pins the event head instead of a potentially drifting synthetic merge.
+  // The checked head is equivalent to the composed tree only when it already
+  // contains the immutable event base. Otherwise demand reconciliation, or
+  // inspect a verified synthetic composition via the branch above.
+  if (requireMergeComposition && checkoutSha === headSha) {
+    assert.equal(bases[0],baseSha,'MCC composition is unproven: reconcile the PR head with the exact event base and rerun CI');
+  }
   // --no-renames preserves both old and new paths. NUL delimiters preserve unusual names.
   const paths = execFileSync('git',['diff','--no-renames','--name-only','-z',bases[0],headSha,'--'],{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).split('\0').filter(Boolean);
   assert.ok(paths.length,'No changed paths to audit');
@@ -59,7 +66,7 @@ export function mccChangedPaths({baseSha, headSha, checkoutSha}, cwd = '.') {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const plan=resolveMccComparison({eventName:process.env.GITHUB_EVENT_NAME,event:JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')),githubSha:process.env.GITHUB_SHA,repository:process.env.GITHUB_REPOSITORY});
-  const changed=mccChangedPaths(plan);
+  const changed=mccChangedPaths(plan,'.',{requireMergeComposition:process.argv.includes('--require-merge-composition')});
   assert(process.env.GITHUB_ENV,'GitHub environment output required');
   fs.appendFileSync(process.env.GITHUB_ENV,`CREWCHECK_MCC_BASE_SHA=${plan.baseSha}\nCREWCHECK_MCC_HEAD_SHA=${plan.headSha}\nCREWCHECK_MCC_CHECKOUT_SHA=${plan.checkoutSha}\n`);
   console.log(JSON.stringify({...plan,changed}));

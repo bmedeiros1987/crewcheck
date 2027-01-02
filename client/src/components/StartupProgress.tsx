@@ -1,8 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type SyntheticEvent } from 'react';
 import './startup-progress.css';
 import { useStartupCopy } from './startupCopy';
 
 export type StartupStage = 'session' | 'profile';
+
+/** Do not paint an incomplete PNG as the native/React boot surfaces hand off.
+ * This is visual only: neither authentication nor the startup clock waits for it.
+ * A failed asset keeps the text/progress fallback rather than a broken image. */
+export function revealStartupBrand(event: SyntheticEvent<HTMLImageElement>) {
+  const image = event.currentTarget;
+  const source = image.currentSrc;
+  const reveal = () => {
+    if (image.isConnected && image.currentSrc === source && image.complete && image.naturalWidth > 0) {
+      image.dataset.logoReady = 'true';
+    }
+  };
+  if (typeof image.decode === 'function') void image.decode().then(reveal, () => undefined);
+  else reveal();
+}
 
 /** Milestones reflect completed work, never elapsed-time percentages. */
 export function StartupProgress({ stage }: { stage: StartupStage }) {

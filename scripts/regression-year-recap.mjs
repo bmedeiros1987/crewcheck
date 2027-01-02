@@ -28,6 +28,33 @@ try {
   assert.equal(huge.next, null);
   assert.equal(huge.remainingKm, null);
   assert.equal(huge.stagePercent, null);
+  // The next landmark is a cumulative target, not only the segment since the
+  // preceding landmark. The older stagePercent remains a compatibility value.
+  const screenshot = recapDistanceMilestones(342430);
+  assert.equal(screenshot.stagePercent, 77);
+  assert.equal(screenshot.next.id, 'moon');
+  assert.equal(screenshot.remainingKm, 41970);
+  assert.equal(screenshot.moonPercent, 89);
+  assert.equal(screenshot.nextProgressPercent, screenshot.moonPercent);
+  assert.equal(before.nextProgressPercent, 99.9, 'just below a target is never 100%');
+  assert.equal(moon.nextProgressPercent, 95.9, 'new target retains already accumulated kilometres');
+  assert.equal(moon.moonPercent, 100);
+  assert.equal(huge.nextProgressPercent, null);
+  const targets = [40075, 200375, 384400, 400750, 768800, 1000000, 10000000, 54600000];
+  for (const [index, target] of targets.entries()) {
+    for (const km of [target - 1, target - .01, target, target + 1]) {
+      const result = recapDistanceMilestones(km);
+      const nextTarget = targets.find(value => value > km);
+      assert.equal(result.next?.km, nextTarget, 'strictly next cumulative target');
+      assert.equal(result.remainingKm, nextTarget ? Math.ceil(nextTarget - km) : null);
+      assert.equal(result.nextProgressPercent, nextTarget ? Math.min(99.9, Math.floor(km / nextTarget * 1000) / 10) : null);
+      if (km >= target) assert.equal(result.last.km, target);
+      if (index < targets.length - 1) assert.ok(result.nextProgressPercent < 100);
+      if (result.next?.id === 'moon') assert.equal(result.nextProgressPercent, result.moonPercent);
+    }
+  }
+  assert.deepEqual(recapFlightTime(635 + 22/60), {days: 26, hours: 11, minutes: 22});
+
   assert.deepEqual(recapFlightTime(48.5), { days: 2, hours: 0, minutes: 30 });
   for (const hours of [NaN, Infinity, -1, null, undefined]) assert.equal(recapFlightTime(hours), null);
   assert.deepEqual(recapFlightTime(0), { days: 0, hours: 0, minutes: 0 });

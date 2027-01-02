@@ -1,3 +1,4 @@
+import { RosterClockValue, RosterDateSuffix } from './RosterClockBoundary';
 import { allowanceRowMark } from '@/lib/latamAllowanceCatalog';
 import { FlightCrewDetails } from '@/components/roster/FlightCrewDetails';
 import { addPublishedRestContinuations, filterRosterEvents, rosterCardPresentation, rosterClockLabels, rosterProgramMode, rosterModeMeta, type RosterMode } from '@/lib/rosterPresentation';
@@ -5,7 +6,7 @@ import { carePresentationForScheduleActivity } from '@/lib/scheduleActivityClass
 import { RosterActivityIcon, RosterLegend, useRosterCategoryFilter } from './RosterLegend';
 import { useFinancialPrivacy, FinancialPrivacyToggle } from '@/components/finance/FinancialPrivacy';
 import { rosterDisplayCompare, rosterDisplaySortInstant, rosterDisplayIso, rosterInstantIso, rosterLabelDate, rosterStrictInstant, ROSTER_DISPLAY_TIME_ZONE } from '@/lib/rosterDisplayDate';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RosterProgramDetailScreen } from './RosterProgramDetailScreen';
 import { summarizeForecastRows, summarizeNativeForecastRows } from '@/lib/financialForecastPeriods';
 import { rosterDayAllowanceSummary } from '@/lib/rosterDayAllowanceSummary';
@@ -52,10 +53,11 @@ import '@/launch-v13-9-1.css';
 import { setPendingNavigationContext } from '@/lib/navigationContext';
 import '@/components/v1397/roster-premium.css';
 import { useRosterLayout } from './useRosterLayout';
-import { TodayCalendarIcon } from '@/components/navigation/HeaderSymbols';
+import { RosterPeriodNavigator } from './RosterPeriodNavigator';
 import { RosterListRow } from './RosterListRow';
 import './roster-layout.css';
 import './roster-list.css';
+import './roster-shortcuts.css';
 
 type RosterEvent = {
   id: string;
@@ -212,6 +214,89 @@ function readableHours(value: number) {
 const formatMoney = money;
 const formatCurrencyMoney = currencyMoney;
 
+const rosterFormats = [
+  { value: 'calendar', label: 'Agenda', name: 'Calendário', Icon: CalendarDays },
+  { value: 'list', label: 'Simplificada', name: 'Simplificada', Icon: List },
+  { value: 'cards', label: 'Completa', name: 'Completa', Icon: LayoutGrid },
+  { value: 'aims', label: 'AIMS', name: 'CrewCheck AIMS', Icon: FileText },
+] as const;
+
+function revealRosterDay(target: HTMLElement) {
+  if (!target.matches('.cc-roster-day-v1397')) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  // The day immediately above the destination can grow on first paint.
+  // Measure that one neighbour before scrolling. All other days stay lazy.
+  const previous = target.previousElementSibling;
+  const deferred = previous instanceof HTMLElement && previous.matches('.cc-roster-day-v1397')
+    && getComputedStyle(previous).contentVisibility === 'auto' ? previous : null;
+  if (deferred) deferred.setAttribute('data-roster-measure', '');
+  target.scrollIntoView({ behavior: 'instant', block: 'start' });
+  const initialY = window.scrollY;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    deferred?.removeAttribute('data-roster-measure');
+    if (!target.isConnected || Math.abs(window.scrollY - initialY) > 1 || document.querySelector('dialog[open]')) return;
+    const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    const padding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const delta = target.getBoundingClientRect().top - margin - padding;
+    if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
+  }));
+}
+
+const weekdayShort = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: ROSTER_DISPLAY_TIME_ZONE });
+
+function RosterDayStrip({ month, day, today, events, onDay, onMonth }: {
+  month: string; day?: string; today: string; events: RosterEvent[];
+  onDay: (iso: string) => void; onMonth: () => void;
+}) {
+  const track = useRef<HTMLDivElement>(null);
+  const [year, monthNumber] = month.split('-').map(Number);
+  const count = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const modes = new Map<string, Set<ProgramMode>>();
+  for (const event of events) {
+    const iso = isoOf(event);
+    if (!modes.has(iso)) modes.set(iso, new Set());
+    modes.get(iso)!.add(workMode(event));
+  }
+  const anchor = day || (today.startsWith(month + '-') ? today : `${month}-01`);
+  useEffect(() => {
+    // Center inside the strip only. Opening the roster must not scroll the page.
+    const row = track.current;
+    const button = row?.querySelector<HTMLElement>(`[data-roster-quick-day="${anchor}"]`);
+    if (row && button) row.scrollLeft = button.offsetLeft + (button.offsetWidth - row.clientWidth) / 2;
+  }, [anchor]);
+
+  return <div className="cc-roster-quick-dates" role="group" aria-label={`Dias de ${monthLabel(month)}`}>
+    <button type="button" data-roster-quick-month="" aria-pressed={!day} aria-label="Ver mês inteiro" onClick={onMonth}>
+      <CalendarDays aria-hidden="true"/>Mês
+    </button>
+    <div className="cc-roster-date-track" ref={track} onKeyDown={event => {
+      const target = event.target as HTMLElement;
+      const next = event.key === 'ArrowLeft' ? target.previousElementSibling : event.key === 'ArrowRight' ? target.nextElementSibling
+        : event.key === 'Home' ? track.current?.firstElementChild : event.key === 'End' ? track.current?.lastElementChild : null;
+      if (next instanceof HTMLButtonElement) { event.preventDefault(); next.focus(); }
+    }}>
+      {Array.from({ length: count }, (_, index) => {
+        const number = String(index + 1).padStart(2, '0');
+        const iso = `${month}-${number}`;
+        const date = new Date(`${iso}T12:00:00-03:00`);
+        const categories = Array.from(modes.get(iso) || []);
+        const description = categories.map(mode => modeMeta[mode].shortLabel).join(', ');
+        return <button key={iso} type="button" data-roster-quick-day={iso} tabIndex={iso === anchor ? 0 : -1}
+          aria-pressed={day === iso} aria-current={iso === today ? 'date' : undefined}
+          aria-label={`${formatDate(date)}, ${description || 'sem itens visíveis'}`} onClick={() => onDay(iso)}>
+          <span>{weekdayShort.format(date).replace('.', '')}</span>
+          <time dateTime={iso}>{number}</time>
+          <span className="cc-roster-quick-marks" aria-hidden="true">
+            {categories.map(mode => <i key={mode} className="cc-roster-token" data-roster-mode={mode}/>)}
+          </span>
+        </button>;
+      })}
+    </div>
+  </div>;
+}
+
 export default function RosterLaunchView({ events, finance, financeMonth, setView, roster, alertDays }: { alertDays?: Record<string, string>; events: RosterEvent[]; finance?: RosterFinance; financeMonth?: string; setView: (view: any) => void; roster?: CrewRoster }) {
   const privacy = useFinancialPrivacy();
   const money = (value: number | null) => privacy.text(formatMoney(value));
@@ -224,8 +309,6 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   const months = useMemo(() => Array.from(new Set(allOrdered.map(monthOf).filter(Boolean))).sort(), [allOrdered]);
   const currentMonth = isoFromDate(new Date()).slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(() => months.includes(currentMonth) ? currentMonth : months[0] || currentMonth);
-  const years = Array.from(new Set(months.map((month) => month.slice(0, 4))));
-  const selectedYear = selectedMonth.slice(0, 4);
   const [selectedDay, setSelectedDay] = useState('');
   // Keep the compact list mounted; selected details live only in the current
   // account/publication and are never persisted with the roster preferences.
@@ -233,6 +316,52 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
   useEffect(() => { setSelectedDetail(null); }, [categoryFilter.scopeKey, layout, zoom, selectedMonth, selectedDay, categoryFilter.filter]);
   const listed = layout === 'list';
   const optionsDialog = useRef<HTMLDialogElement>(null);
+  const shortcuts = useRef<HTMLDivElement>(null);
+  const [overviewRequest, setOverviewRequest] = useState(0);
+  const todayRequest = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(todayRequest.current), []);
+  useLayoutEffect(() => {
+    const bar = shortcuts.current;
+    const host = bar?.parentElement;
+    if (!bar || !host) return;
+    const toolbar = host.querySelector<HTMLElement>('.cc-doc-toolbar');
+    const row = bar.querySelector<HTMLElement>('.cc-roster-quick-formats');
+    // Only the AIMS zoom controls can cover a scroll target. The shortcuts
+    // scroll away with the page, and only their horizontal focus needs centering.
+    const measure = () => {
+      host.style.setProperty('--roster-zoom-height', (toolbar?.offsetHeight ?? 0) + 'px');
+      if (row && row.scrollWidth > row.clientWidth) {
+        const button = row.querySelector<HTMLElement>('button:focus') || row.querySelector<HTMLElement>('[aria-pressed="true"]');
+        if (button) row.scrollLeft = button.offsetLeft + (button.offsetWidth - row.clientWidth) / 2;
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    if (toolbar) observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [layout, zoom]);
+  function startReading() {
+    // A later shortcut must take precedence over a pending Today jump.
+    window.clearTimeout(todayRequest.current);
+    setPendingRosterFocusIso(null);
+    setFocusedEventId(undefined);
+    setRosterFocusStatus('');
+    // On small screens with enlarged text, keep the focused row clear of
+    // the footer without resetting the page when the shortcuts already fit.
+    const bar = shortcuts.current;
+    const footer = document.querySelector('body > nav.cz-bottom-nav');
+    if (!bar || !footer) return;
+    const rect = bar.getBoundingClientRect();
+    const overlap = rect.bottom - footer.getBoundingClientRect().top;
+    if (overlap > 0) {
+      const inset = parseFloat(getComputedStyle(bar).scrollMarginTop) || 0;
+      const shift = Math.min(overlap + 12, rect.top - inset);
+      if (shift > 0) window.scrollBy({ top: shift, behavior: 'instant' });
+    }
+  }
+  const closeOptions = () => { if (optionsDialog.current?.open) optionsDialog.current.close(); };
   const [focusedEventId,setFocusedEventId] = useState<string>();
   const [pendingRosterFocusIso, setPendingRosterFocusIso] = useState<string | null>(null);
   const [rosterFocusStatus, setRosterFocusStatus] = useState('');
@@ -272,6 +401,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     setSelectedMonth(iso.slice(0, 7)); setSelectedDay(iso); showOnce('day');
   }
   function showFullRoster() {
+    window.clearTimeout(todayRequest.current);
     setRosterFocusStatus(''); setSelectedDay(''); showOnce('month');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -296,7 +426,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
         setPendingRosterFocusIso(null);
         return;
       }
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      revealRosterDay(target);
       if (target.tabIndex >= 0) target.focus({ preventScroll: true });
       const [year, month, day] = pendingRosterFocusIso.split('-');
       setRosterFocusStatus(`Programação localizada em ${day}/${month}/${year}.`);
@@ -388,46 +518,69 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
 
   function goToday() {
     const month = todayIso.slice(0, 7);
-    if (months.includes(month)) { setSelectedMonth(month); setSelectedDay(todayIso); }
-    window.setTimeout(() => document.querySelector(`[data-roster-iso="${todayIso}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    if (months.includes(month)) {
+      setSelectedMonth(month);
+      setSelectedDay(todayIso);
+      if (layout === 'aims') setOverviewRequest(value => value + 1);
+    }
+    window.clearTimeout(todayRequest.current);
+    todayRequest.current = window.setTimeout(() => {
+      const today = shortcuts.current?.parentElement?.querySelector<HTMLElement>(`[data-roster-iso="${todayIso}"]`);
+      if (today) revealRosterDay(today);
+    }, 60);
   }
 
   return <div className="cc-roster-premium-v1397">
-    <V139Header title="Escala" detail="" hideBrand/>
+    <div className="cc-roster-heading">
+      <V139Header title="Escala" detail="" hideBrand/>
+      <div className="cc-roster-top-controls cc-roster-compact-actions">
+        <button type="button" className="cc-roster-options-trigger" aria-label="Exibir opções da escala" aria-haspopup="dialog" onClick={()=>optionsDialog.current?.showModal()}><SlidersHorizontal aria-hidden="true"/><span>Exibir</span></button>
+        {ordered.length > 0 && <RosterLegend events={periodEvents} selected={categoryFilter.filter} onSelect={categoryFilter.choose} periodLabel={zoom === 'day' ? activeDay.split('-').reverse().join('/') : monthLabel(selectedMonth)}/>}
+      </div>
+    </div>
     {roster && <AlertRosterNavigation roster={roster} onFocus={focusAlertDate}/>}
 
-    <section className="cc-roster-period-v1399" aria-label="Período da escala">
-
-      <label><CalendarDays/><span>Mês</span><select value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)}>{months.filter((month) => years.length < 2 || month.startsWith(selectedYear)).map((month) => <option key={month} value={month}>{monthLabel(month).replace(/ de (\d{4})$/, years.length < 2 ? ' $1' : '')}</option>)}</select></label>
-      {years.length > 1 && <label><span>Ano</span><select value={selectedYear} onChange={(event) => setSelectedMonth(monthInYear(months, selectedMonth, event.target.value))}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>}
-      <button type="button" onClick={goToday}><TodayCalendarIcon size={22}/> Hoje</button>
+    <section className="cc-roster-period-v1399 cc-roster-period-navigation" aria-label="Período da escala">
+      <RosterPeriodNavigator months={months} month={selectedMonth} formatMonth={monthLabel} resolveYear={(month, year) => monthInYear(months, month, year)}
+        scopeKey={categoryFilter.scopeKey} isCurrentScope={categoryFilter.isCurrentScope}
+        onChoose={month => { if (!categoryFilter.isCurrentScope() || !months.includes(month)) return; setSelectedMonth(month); setPendingRosterFocusIso(null); setFocusedEventId(undefined); showFullRoster(); }} onToday={goToday}/>
       <p className="cc-roster-period-count" role="status">{countedEvents.length} {countedEvents.length === 1 ? 'programação' : 'programações'} {zoom === 'day' ? `em ${activeDay.split('-').reverse().join('/')}` : 'no mês'}</p>
     </section>
 
-    <div className="cc-roster-top-controls cc-roster-compact-actions">
-      <button type="button" className="cc-roster-options-trigger" aria-label="Exibir opções da escala" aria-haspopup="dialog" onClick={()=>optionsDialog.current?.showModal()}><SlidersHorizontal aria-hidden="true"/><span>Exibir</span></button>
-      {ordered.length > 0 && <RosterLegend events={periodEvents} selected={categoryFilter.filter} onSelect={categoryFilter.choose} periodLabel={zoom === 'day' ? activeDay.split('-').reverse().join('/') : monthLabel(selectedMonth)}/>}
+    <div className="cc-roster-shortcuts" ref={shortcuts}>
+      <div className="cc-roster-quick-formats" role="group" aria-label="Atalhos de exibição">
+        {rosterFormats.map(({ value, label, Icon }) =>
+          <button key={value} type="button" data-roster-quick-layout={value} aria-pressed={layout === value}
+            onClick={() => { startReading(); choose(value); }}>
+            <Icon aria-hidden="true"/><span>{label}</span>
+          </button>
+        )}
+      </div>
+      {ordered.length > 0 &&
+        <RosterDayStrip month={selectedMonth} today={todayIso} day={zoom === 'day' ? activeDay : undefined}
+          events={zoom === 'month' ? visibleEvents : filterRosterEvents(ordered, categoryFilter.filter).filter(inLayout)}
+          onDay={iso => { startReading(); selectDay(iso); }}
+          onMonth={() => {
+            startReading();
+            if (layout === 'aims') setOverviewRequest(value => value + 1);
+            chooseZoom('month');
+          }}/>}
     </div>
     <dialog ref={optionsDialog} className="cc-roster-options-dialog" aria-labelledby="cc-roster-options-title">
-      <header><h2 id="cc-roster-options-title">Visualização</h2><button type="button" autoFocus aria-label="Fechar visualização" onClick={()=>optionsDialog.current?.close()}><X aria-hidden="true"/></button></header>
+      <header><h2 id="cc-roster-options-title">Visualização</h2><button type="button" autoFocus aria-label="Fechar visualização" onClick={closeOptions}><X aria-hidden="true"/></button></header>
     <section className="cc-roster-view-options cc-roster-view-toolbar" aria-label="Exibição da escala">
       <div className="cc-roster-layout-buttons" role="group" aria-label="Formato da escala">
-        {([
-          {value:'cards',label:'Cards',name:'Cards',Icon:LayoutGrid},
-          {value:'list',label:'Lista',name:'Lista',Icon:List},
-          {value:'aims',label:'AIMS',name:'CrewCheck AIMS',Icon:FileText},
-          {value:'calendar',label:'Agenda',name:'Calendário',Icon:CalendarDays},
-        ] as const).map(({value,label,name,Icon})=><button key={value} type="button" data-roster-layout-choice={value} aria-label={`Formato ${label}${label!==name?` · ${name}`:''}`} aria-pressed={layout===value} onClick={()=>choose(value)}><Icon aria-hidden="true"/><span>{label}</span></button>)}
+        {rosterFormats.map(({value,label,name,Icon})=><button key={value} type="button" data-roster-layout-choice={value} aria-label={`Formato ${label}${label!==name?` · ${name}`:''}`} aria-pressed={layout===value} onClick={()=>{choose(value);closeOptions();}}><Icon aria-hidden="true"/><span>{label}</span></button>)}
       </div>
       <div className="cc-roster-direct-period" role="group" aria-label="Escolher período de leitura">
         <button type="button" aria-label="Mês completo" aria-pressed={zoom==='month'} onClick={()=>chooseZoom('month')}><CalendarDays aria-hidden="true"/><span>Mês</span></button>
         <button type="button" aria-label="Dia ampliado" aria-pressed={zoom==='day'} onClick={()=>chooseZoom('day')}><Clock aria-hidden="true"/><span>Dia</span></button>
-        <button className="cc-roster-layout-reset" type="button" aria-label="Restaurar padrão" onClick={()=>choose('cards','month')} disabled={layout==='cards'&&zoom==='month'}><RotateCcw aria-hidden="true"/><span>Padrão</span></button>
+        <button className="cc-roster-layout-reset" type="button" aria-label="Restaurar padrão" onClick={()=>{choose('cards','month');closeOptions();}} disabled={layout==='cards'&&zoom==='month'}><RotateCcw aria-hidden="true"/><span>Padrão</span></button>
       </div>
       {zoom === 'day' && <label className="cc-roster-direct-date">Dia da escala<input type="date" aria-label="Dia da escala" value={activeDay} min={`${selectedMonth}-01`} max={`${selectedMonth}-${new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5)), 0).getDate()}`} onChange={event => { if (event.target.value.startsWith(`${selectedMonth}-`)) setSelectedDay(event.target.value); }}/></label>}
     </section>
     <div className="cz-roster-actions cc-share-entry"><a className="cc-roster-changes-link" href="?view=perdiem&fmode=allowance&fscreen=changes" aria-label="Alterações" title="Alterações"><GitCompareArrows size={18} aria-hidden="true"/></a><button type="button" onClick={() => { setPendingNavigationContext({sourceView:'roster',targetView:'community',programId:'share-roster',returnView:'roster',policy:'once'}); setView('community'); }}>Compartilhar escala</button></div>
-      <button type="button" className="cc-roster-options-done" onClick={()=>optionsDialog.current?.close()}>Ver escala</button>
+      <button type="button" className="cc-roster-options-done" onClick={closeOptions}>Ver escala</button>
     </dialog>
     <p className="cc-roster-layout-status" role="status" aria-live="polite">{rosterFocusStatus || message}</p>
 
@@ -440,7 +593,7 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
     </section>}
 
     {(layout === 'aims' || layout === 'document')
-      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }}/>
+      ? <AimsDocumentView events={visibleEvents} periodEvents={periodEvents} filtered={categoryFilter.filter !== 'all'} operationalEvents={operationalEvents} onReturnToMonth={() => chooseZoom('month')} month={selectedMonth} day={zoom === 'day' ? activeDay : undefined} focusEventId={focusedEventId} describe={event => { const mode = workMode(event); return { mode, label: modeMeta[mode].label }; }} overviewRequest={overviewRequest}/>
       : layout === 'calendar' && ordered.length
         ? <CalendarRosterView operationalEvents={operationalEvents} events={filterRosterEvents(ordered, categoryFilter.filter)} periodEvents={ordered} filtered={categoryFilter.filter !== 'all'} month={selectedMonth} zoom={zoom} selectedDay={activeDay} onSelectDay={selectDay}/>
         : <section className="cc-roster-days-v1397" data-roster-layout={layout}>
@@ -496,17 +649,17 @@ export default function RosterLaunchView({ events, finance, financeMonth, setVie
                 {mode === 'rest' && rosterDisplaySortInstant(event) === null && <p>Data publicada; ordem no dia não confirmada.</p>}
                 {(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397">
                   {card.presentation && <span><small>Apresentação</small><b>{card.presentation}</b></span>}
-                  <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
-                  <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
+                  <span><small>{rosterClockLabels[mode][0]}<RosterDateSuffix date={card.startDate} clock={card.start}/></small><b><RosterClockValue clock={card.start} date={card.startDate}/></b></span>
+                  <span><small>{rosterClockLabels[mode][1]}<RosterDateSuffix date={card.endDate} clock={card.end}/></small><b><RosterClockValue clock={card.end} date={card.endDate}/></b></span>
                   {card.detail && <span className="wide"><small>Detalhes da etapa</small><b>{card.detail}</b></span>}
                 </div>}
 
                 {!(mode === 'operating' || mode === 'extra') && <div className="cc-roster-flight-grid-v1397 cc-roster-program-time-grid-v1397" aria-label="Horários publicados da programação">
-                  <span><small>{rosterClockLabels[mode][0]}{card.startDate && ` · ${card.startDate}`}</small><b>{card.start}</b></span>
-                  <span><small>{rosterClockLabels[mode][1]}{card.endDate && ` · ${card.endDate}`}</small><b>{card.end}</b></span>
+                  <span><small>{rosterClockLabels[mode][0]}<RosterDateSuffix date={card.startDate} clock={card.start}/></small><b><RosterClockValue clock={card.start} date={card.startDate}/></b></span>
+                  <span><small>{rosterClockLabels[mode][1]}<RosterDateSuffix date={card.endDate} clock={card.end}/></small><b><RosterClockValue clock={card.end} date={card.endDate}/></b></span>
                 </div>}
 
-                {rowOpen && restCard && <p className="cc-roster-summary-v1397">Descanso depois da jornada · {restHours ? `${readableHours(restHours)} · ${restCard.start} → ${restCard.end}${restCard.endDate && ` (${restCard.endDate})`}` : 'duração a confirmar'}<small>{restCard.note}</small></p>}
+                {rowOpen && restCard && <p className="cc-roster-summary-v1397">Descanso depois da jornada · {restHours ? <>{readableHours(restHours)} · <RosterClockValue clock={restCard.start} date={restCard.startDate}/> → <RosterClockValue clock={restCard.end} date={restCard.endDate}/><RosterDateSuffix date={restCard.endDate} clock={restCard.end} before=" (" after=")"/></> : 'duração a confirmar'}<small>{restCard.note}</small></p>}
                 {card.nonOperational && <p className="cc-roster-summary-v1397">{card.note}{card.context && ` · ${card.context}`}{card.hotel && ` · Hotel: ${card.hotel}`}</p>}
                 {card.datesUnconfirmed && <p>Virada de dia indicada; datas a confirmar.</p>}
                 {['reserve', 'standby', 'training', 'duty'].includes(mode) && <p className="cc-roster-summary-v1397">{event.subtitle || `${card.start === '—' ? 'Horário a confirmar' : card.start} → ${card.end === '—' ? 'Horário a confirmar' : card.end}`}</p>}

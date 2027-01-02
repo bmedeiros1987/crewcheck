@@ -34,3 +34,14 @@ if (!source.includes('BackSymbol')) {
   source = "import { BackSymbol, TodayCalendarIcon, requestFullRoster, type BackDestination } from '@/components/navigation/HeaderSymbols';\n" + source;
   fs.writeFileSync(file, source);
 }
+
+// Keep this targeted to the footer: ordinary home destinations remain unchanged.
+if (!source.includes('FlightDeckIcon')) {
+  const from = "['cockpit','FlightDeck',HomeIcon]";
+  const start = source.indexOf('function BottomNav(');
+  const end = source.indexOf('function KpiCard(', start);
+  if (start < 0 || end <= start || source.slice(start, end).split(from).length !== 2) throw new Error('[ui-symbols] expected one FlightDeck footer entry');
+  source = source.slice(0, start) + source.slice(start, end).replace(from, "['cockpit','FlightDeck',FlightDeckIcon]") + source.slice(end);
+  source = source.replace('import { BackSymbol, TodayCalendarIcon,', 'import { BackSymbol, FlightDeckIcon, TodayCalendarIcon,');
+  fs.writeFileSync(file, source);
+}

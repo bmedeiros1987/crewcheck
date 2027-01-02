@@ -12,10 +12,8 @@ function update(path, transform) {
 
 update('client/src/App.tsx', (source) => {
   let next = source;
-  next = next.replace(
-    /function CrewCheckOpeningSplash\([^)]*\) \{[\s\S]*?\n\}/,
-    `function CrewCheckOpeningSplash({ label, stage = "session" }: { label?: string; stage?: StartupStage }) {\n  const copy = useStartupCopy();\n  return <div className="cc1270-loader cc-startup-shell" aria-label={label || copy.opening}><div className="cc1270-loader-bg" /><div className="cc1270-loader-card"><img className="cc1270-loader-brand" src="${LOGO}" alt="CrewCheck" width="96" height="96" decoding="sync" fetchPriority="high" /><strong>CrewCheck</strong><StartupProgress stage={stage} /></div></div>;\n}`,
-  );
+  // Keep the live component. Older preparations can only rewrite its URL.
+  next = next.replace(/(<img className="cc1270-loader-brand" src=")[^"]+(")/g, '$1' + LOGO + '$2');
   next = next.replace(/crewcheck_last_loaded_version',\s*'[^']+'/g, `crewcheck_last_loaded_version', '${VERSION}'`);
   return next;
 });
@@ -25,6 +23,33 @@ update('client/index.html', (source) => {
   if (!next.includes(`rel="preload" as="image" href="${LOGO}"`)) {
     next = next.replace('</title>', `</title>\n    <link rel="preload" as="image" href="${LOGO}" fetchpriority="high" />`);
   }
+
+  // Inline the same styles, static cloud banks and civil-date rule that
+  // the import view uses. No second asset URL, runtime compilation or fetch.
+  const dir = 'client/src/components/roster/';
+  const read = file => fs.readFileSync(dir + file, 'utf8');
+  const scene = read('roster-import-scene.css').split('/* Import only */')[0];
+  const shell = fs.readFileSync('client/src/styles/opening-splash-identity.css', 'utf8').split('/* First paint */')[1];
+  const light = read('cabinLight.ts').trim().replace('export function', 'function');
+  if (!shell || !light.includes('function cabinLight(')) throw Error('Opening assets missing');
+  const skies = [...read('cabinClouds.ts').matchAll(/<svg [^]*?<\/svg>/g)];
+  if (skies.length !== 2) throw Error('Expected two local cloud banks');
+  const clouds = skies.map(([svg], index) => svg.replaceAll('CCID', 'cc-initial-' + index)).join('');
+  function embed(before, after, text) {
+    const start = next.indexOf(before), end = next.indexOf(after, start);
+    if (start < 0 || end < 0) throw Error('Missing opening anchor ' + before);
+    next = next.slice(0,start + before.length) + text + next.slice(end);
+  }
+  embed('<!-- cc-cabin-styles -->', '<!-- cc-cabin-styles-end -->',
+    '<style id="cc-first-style">' + scene + shell + '</style>');
+  embed('<!-- cc-sky -->', '<!-- cc-sky-end -->', clouds);
+  embed('/* cc-civil-date */', '/* cc-civil-date-end */', '\n' + light + '\n');
+
+  const copy = fs.readFileSync('client/src/components/startupCopy.ts','utf8');
+  const labels = [...copy.matchAll(/^  ([a-z]{2}): \{ opening: '([^']+)'/gm)];
+  const opening = Object.fromEntries(labels.map(([,language,text]) => [language,text]));
+  if (!opening.pt) throw Error('Missing opening copy');
+  embed('/* cc-open-copy */','/* cc-open-copy-end */',JSON.stringify(opening).replaceAll('<','\\u003c'));
 
   // The canonical PWA coordinator lives in TypeScript. Inline HTML must never force a reload
   // or unregister a worker during boot, regardless of which historical patch inserted the block.

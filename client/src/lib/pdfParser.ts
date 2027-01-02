@@ -67,6 +67,8 @@ export interface RosterDay {
   publishedRestWindow?: import('./freeDayStartEvidence').PublishedRestWindow;
   /** A sigla está na linha das programações do PDF, sem data nem horário próprios: não é legenda. */
   publishedWithoutClock?: boolean;
+  /** Espaço de calendário criado sem publicação; não é programação nem cancelamento. */
+  continuityPlaceholder?: true;
   date: string; // DD/MM/YYYY
   dayOfWeek: string;
   dayNumber?: number;
@@ -317,7 +319,7 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
   const crewRecords = parseGenericTripulationRecords(fullText, header.crewName, header.year, header.month, rows);
   const days = applyGenericTripulationRecordsToDays(normalizeCrewRosterReportContinuationDays(rescuedDays, header.month, header.year, header.base), crewRecords, header.crewName);
 
-  const restoredDays = recoverLeadingReportRest(days, rows, header.base);
+  const restoredDays = recoverLeadingReportRest(recoverDatedHolidayRest(days, rows, header.month, header.year, header.base), rows, header.base);
   return keepPublishedRestWindows(normalizeRosterDays({
     crewName: header.crewName,
     crewId: header.crewId,
@@ -333,6 +335,43 @@ function parseCrewRosterReportRows(rows: VisualRow[], fullText: string): CrewRos
 }
 
 
+
+/** A dated, standalone DH with the base and its literal rest clocks denotes
+ * Folga Final de Ano, not the DH work type of a flight. Recover only an entire
+ * unambiguous source row, never a token within flight text or the legend. */
+function recoverDatedHolidayRest(days: RosterDay[], rows: VisualRow[], month: number, year: number, base: string): RosterDay[] {
+  // Keep the same terminal publication boundary in raw and materialized source.
+  // A dated-looking legend line is not a published holiday.
+  const legendIndex = rows.findIndex(row => /\bLEGEND\b/i.test(normalizeSpaces(String(row.text || ''))));
+  const publicationRows = legendIndex < 0 ? rows : rows.slice(0, legendIndex);
+  const boundaryRow = legendIndex < 0 ? null : rows[legendIndex];
+  const legendItemIndex = boundaryRow?.items?.findIndex(item => /\bLEGEND\b/i.test(String(item.str || ''))) ?? -1;
+  const boundaryItems = boundaryRow && legendItemIndex > 0 ? boundaryRow.items.slice(0, legendItemIndex) : [];
+  const candidateRows = boundaryRow && boundaryItems.length
+    ? [...publicationRows, { ...boundaryRow, items: boundaryItems, text: normalizeSpaces(boundaryItems.map(item => item.str).join(' ')) }]
+    : publicationRows;
+  const result = [...days];
+  for (const row of candidateRows) {
+    const match = /^(\d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{4})\s+(?:(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\s+)?DH\s+([A-Z]{3})\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+\3\s+((?:[01]\d|2[0-3]):[0-5]\d(?:\(\+1\))?)(?:\s+00:00){0,2}$/i.exec(row.text.trim());
+    if (!match || match[3].toUpperCase() !== base.toUpperCase()) continue;
+    if (!match[5].endsWith('(+1)') && match[5] <= match[4]) continue;
+    const parsed = parseDateToken(match[1], month, year);
+    if (!isPublishedRosterContextMonth(parsed.month, parsed.year, month, year)) continue;
+    const civil = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day));
+    if (civil.getUTCDate() !== parsed.day || civil.getUTCMonth() + 1 !== parsed.month) continue;
+    const weekday = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][civil.getUTCDay()];
+    if (match[2] && match[2].toLowerCase() !== weekday.toLowerCase()) continue;
+    const day = createRosterDay(parsed.day, parsed.month, parsed.year, base);
+    if (result.some(item => item.date === day.date && item.pairingCode === 'DH' && !item.legs?.length)) continue;
+    // Remove only the parser's misclassified copy of this exact standalone row.
+    const index = result.findIndex(item => item.date === day.date && !item.legs?.length && item.type === 'OTHER'
+      && !item.pairingCode && [row.text.trim(), row.text.trim().slice(match[1].length).trim()].includes(String(item.rawText || '').trim()));
+    const restored: RosterDay = { ...day, type: 'DO', pairingCode: 'DH', dutyHours: 0, flyingHours: 0,
+      rawText: row.text, publishedRestWindow: { start: match[4], end: match[5] } };
+    if (index >= 0) result.splice(index, 1, restored); else result.push(restored);
+  }
+  return result;
+}
 
 /** A report starting after the first of the month can omit the date on the
  * preceding rest row, while printing <==, the weekday, and a next-day end.
