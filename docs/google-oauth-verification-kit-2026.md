@@ -1,10 +1,19 @@
 # CrewCheck — Google OAuth Verification Kit (2026)
 
+> **Hold for review.** The sections below describe a proposed verification and demo. They do not attest to the live configuration, an approved brand, an audit or an available integration. Do not submit while the Google project issue or the checks below remain open.
+
+## Public entry and disclosure checks
+
+- Open the exact homepage URL in a new signed-out browser. The intended canonical page is `/about`. A plain web visit to `/` should show the same information. Verify the final URL and links to `/privacy`, `/terms`, support, `/google-calendar` and sign-in. Keep dashboard, account, app shortcuts and roster behind their existing controls.
+- Compare the actual consent screen with the [Google homepage requirements](https://support.google.com/cloud/answer/13807376) and [verification requirements](https://support.google.com/cloud/answer/13464321). Confirm domain ownership, the support address and the exact privacy link separately.
+- Review the prepared build. Calendar authorization is separate from signing in. The primary-calendar sync looks around the roster dates, may export crew details and may delete and recreate matching events. Text markers alone do not prove ownership. Validate event ownership (#989), current-account checks (#1546), idempotence and unrelated-event preservation with synthetic fixtures.
+- Reconcile the published policy, static privacy page and in-product notices with renewable authorization stored encrypted on the server, actual event fields, retention, revocation and deletion. Confirm how to remove access in Google Account connections. Do not promise an in-app disconnect control until verified.
+
 Project: `sonic-charmer-399015`  
 Project number: `777637106343`  
 Feature under review: export and synchronize the user's imported crew roster with Google Calendar.
 
-## Final production configuration
+## Intended configuration to verify
 
 | Field | Value |
 |---|---|
@@ -20,12 +29,12 @@ Remove the legacy scopes `calendar.events`, `calendar.calendarlist.readonly` and
 
 ## Scope justification — English
 
-> CrewCheck uses `https://www.googleapis.com/auth/calendar.events.owned` solely for the user-facing Google Calendar synchronization feature. After a user imports their own crew roster, they may explicitly choose Calendar > Google Calendar > Connect/Sync. CrewCheck then creates roster events in the authenticated user's primary calendar, searches only the roster date range to locate events previously created by CrewCheck, and updates or deletes only events tagged with CrewCheck private extended properties or the `#CREWCHECK` marker. A read-only scope is not sufficient because the user explicitly requests creation, replacement and deletion of their roster events. The broader `calendar.events` scope is not necessary because CrewCheck does not need to modify events on shared calendars, and CalendarList scopes are not requested because the app uses only the primary calendar. Google user data is not used for advertising, credit decisions, sale, profiling or general AI/ML model training.
+> CrewCheck requests `https://www.googleapis.com/auth/calendar.events.owned` for optional roster synchronization. Signing in to CrewCheck does not authorize Calendar access. Synchronization uses the primary calendar, checks the roster period with a margin of three days before and seven days after, and can delete and recreate matching events. This requires write access. The prepared implementation does not need permission to list calendars.
 
 ## Reviewer navigation
 
 1. Open `https://crewcheck.online/about`.
-2. Review the Google Calendar feature and open the Privacy Policy and Terms.
+2. Follow the Google Calendar link to `/google-calendar`. Open the Privacy Policy and Terms without signing in.
 3. Open `https://crewcheck.online/login` and sign in with the test account supplied privately in the verification form.
 4. Import the supplied synthetic roster PDF.
 5. Open **Calendário** > **Google Calendar**.
@@ -58,7 +67,7 @@ Show `https://crewcheck.online/about`, the CrewCheck identity and the Calendar f
 
 Open `/privacy` and show the Google data, use, transfer, security, retention, deletion and Limited Use sections. Open `/terms` and show the Calendar section.
 
-> Our public privacy policy explains exactly what Google Calendar event data is accessed, how it is used, protected, retained and deleted, and how access can be revoked. Google user data is not sold, used for advertising, credit decisions or general AI model training.
+Check the published text against the actual grant storage, data fields, retention, deletion and Limited Use commitments. Stop if any statement is incomplete or inaccurate.
 
 ### 01:05–01:35 — Test access
 
@@ -94,13 +103,13 @@ Click **Synchronize now**, show the CrewCheck result, then open Google Calendar 
 
 Create one unrelated event named “Personal event — do not change.” Import the second synthetic roster version and synchronize again. Show that CrewCheck events were replaced or removed and the unrelated event remains unchanged.
 
-> CrewCheck searches only the roster period and deletes or replaces only events identified by CrewCheck private properties or the CrewCheck marker. This demonstrates the write and delete impact in the source Google account. Unrelated personal events are not modified.
+Confirm that an unrelated event remains intact even if its text contains a CrewCheck marker. Check for duplicates and verify the handling of older events with no proof of origin. Record the result before making any claim about replacement.
 
 ### 05:05–05:35 — Disconnect and revoke
 
-Disconnect in CrewCheck and show the Google Account connections page.
+Show the Google Account connections page. Verify any in-app disconnect action separately before including it.
 
-> The user can disconnect within CrewCheck and revoke access from their Google Account. Revocation prevents future synchronization. Existing events remain under the user's control.
+> Users can remove CrewCheck access from their Google Account. Revocation does not delete existing calendar events.
 
 ### 05:35–05:55 — Account deletion
 
@@ -126,7 +135,7 @@ Open `/delete-account` without deleting the reusable reviewer account.
 - [ ] Video visibility is Public or Unlisted.
 - [ ] No real personal or operational data is exposed.
 
-## Suggested reply to Google
+## Historical reply draft — do not send or treat as evidence
 
 Subject: `OAuth verification update — CrewCheck / sonic-charmer-399015 / 777637106343`
 
