@@ -42,6 +42,8 @@ const allowed = [
   'shared/myCrewCareObservedCoordinator.mjs',
   'scripts/regression-mycrewcare-observed-coordinator.mjs',
   'shared/myCrewCareObservedContract.mjs',
+  'shared/myCrewCareReservationText.mjs',
+  'scripts/regression-mycrewcare-reservation-text.mjs',
   'scripts/regression-mycrewcare-observed.mjs',
   'docs/mycrewcare-observed-contract-off.md',
   'scripts/fixtures/mycrewcare-observed/README.md',
