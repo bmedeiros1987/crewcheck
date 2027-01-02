@@ -136,10 +136,11 @@ export function AimsRosterTable({ events, filtered = false, operationalEvents = 
                 <div><dt>Chegada / fim<RosterDateSuffix date={card.endDate} clock={card.end}/></dt><dd><RosterClockValue clock={card.end} date={card.endDate}/></dd></div>
                 {card.datesUnconfirmed && <div><dt>Datas</dt><dd>Virada de dia indicada; datas a confirmar</dd></div>}
                 {card.hotel && <div><dt>Hotel publicado</dt><dd>{card.hotel}</dd></div>}
-                <div className="cc-aims-source-details"><dt>Dados da fonte · {card.code}</dt><dd>{details(event)}</dd></div>
+                {card.nonOperational && card.note && (event.restContinuation || card.mode !== 'rest' || card.start === '—' || card.end === '—') && <div><dt>Contexto</dt><dd>{card.note}</dd></div>}
               </dl>
               {expanded && <div id={detailId} className="cc-aims-activity-detail">
-                {card.mode === 'stay' ? <StayOperationalDetails event={event} events={operationalEvents}/> : <>
+                {card.code && card.code !== card.title && <small className="cc-aims-published-code">Código publicado: {card.code}</small>}
+                {card.mode === 'stay' ? <><StayOperationalDetails event={event} events={operationalEvents}/><p>{details(event)}</p></> : <>
                   <strong>{event.restContinuation ? 'Continuação de horário publicado' : 'Detalhes publicados'}</strong>
                   <p>{details(event)}</p>
                   {['operating','extra'].includes(card.mode) && <FlightCrewDetails leg={event.leg}/>}

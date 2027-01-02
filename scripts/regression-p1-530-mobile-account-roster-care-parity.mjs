@@ -118,15 +118,20 @@ try {
     assert.equal(card.title, expected, `Published ${type} must preserve its distinct Care title`);
     assert.equal(card.mode, 'rest', 'Published Care days remain Folga, not inferred rest');
   }
-  // CC-R015: the source detail opens only when it says something the card title does not.
+  // CC-R015 original source identity stays available internally even though normal UI no longer repeats it.
   for (const [event, repeats] of [
     [{ kind: 'standby', day: { type: 'HSB' }, canonical: { kind: 'standby', code: 'HSB' } }, true],
     [{ kind: 'reserve', day: { type: 'ASB' }, canonical: { kind: 'reserve', code: 'ASB' } }, true],
     [{ kind: 'rest', day: { type: 'DR' }, canonical: { kind: 'rest', publishedDay: { type: 'DR' } } }, false],
     [{ kind: 'flight', flightNumber: 'QA0001', origin: 'AAA', destination: 'BBB', canonical: { kind: 'flight' } }, false],
-  ]) assert.equal(rosterCardPresentation(event).codeIsTitle, repeats, JSON.stringify(event));
+  ]) {
+    const before = JSON.stringify(event), card = rosterCardPresentation(event);
+    assert.equal(card.codeIsTitle, repeats, JSON.stringify(event));
+    assert.equal(card.code, event.day?.type || event.flightNumber, 'original source code remains internally available');
+    assert.equal(JSON.stringify(event), before, 'presentation never mutates published source');
+  }
 } finally { presentationHarness.cleanup(); }
-assert.match(roster, /!card\.codeIsTitle && <details className="cc-roster-source-code">/, 'Roster hides only a repeated source code');
+assert.doesNotMatch(roster, /cc-roster-source-code|Dados da fonte/, 'normal roster and detail omit redundant source disclosure');
 assert.match(
   roster,
   /carePresentation\?\.label \|\| meta\.label/,

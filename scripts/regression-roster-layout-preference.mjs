@@ -57,9 +57,13 @@ assert.ok(prepared.includes('<CalendarRosterView operationalEvents={operationalE
 
 assert.ok(prepared.includes('data-roster-iso={group.iso}'), 'date navigation remains reachable');
 const aimsTable = fs.readFileSync('client/src/components/v1391/AimsRosterTable.tsx', 'utf8');
-for (const heading of ["<small>{event.restContinuation ? 'Continuação' : 'Atividade'}</small>", 'Apresentação', 'Origem', 'Partida / início', 'Destino', 'Chegada / fim', 'Dados da fonte · {card.code}', 'Detalhes publicados']) {
+for (const heading of ["<small>{event.restContinuation ? 'Continuação' : 'Atividade'}</small>", 'Apresentação', 'Origem', 'Partida / início', 'Destino', 'Chegada / fim', 'Detalhes publicados']) {
   assert.ok(aimsTable.includes(heading), `missing published AIMS field: ${heading}`);
 }
+assert.doesNotMatch(prepared, /cc-roster-source-code|Dados da fonte/, 'normal Complete and Simplified-detail views omit the redundant source disclosure');
+assert.doesNotMatch(aimsTable, /cc-aims-source-details|Dados da fonte/, 'AIMS daily fields omit redundant raw source row');
+assert.ok(aimsTable.includes('{card.note}'), 'source-derived uncertainty and continuity note remain where applicable');
+assert.ok(aimsTable.includes('<p>{details(event)}</p>'), 'explicit expanded details retain source context');
 assert.ok(aimsTable.includes('const publishedCount = events.filter(event => !event.restContinuation).length;'), 'continuation is not a published activity');
 assert.ok(aimsTable.includes('const item = !event.restContinuation && event.canonical ? publication'), 'continuation cannot be joined to publication history');
 assert.ok(aimsTable.includes('className="cc-aims-days"'), 'AIMS must group each published day in a vertical column');

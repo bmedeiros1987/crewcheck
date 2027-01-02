@@ -36,12 +36,13 @@ import {recordPublication,currentPublicationReview} from '${path.resolve('client
 const canonical = departure => ({kind:'flight',date:'2026-10-12',flightNumber:'QA1001',origin:'AAA',destination:'BBB',presentation:'07:00',departure,arrival:'09:00'});
 const flight = (id,code,date,departure='08:00') => ({id,kind:'flight',flightNumber:code,day:{date},presentation:'07:00',departure,arrival:'09:00',origin:'AAA',destination:'BBB',subtitle:'Detalhes sintéticos publicados '+code,canonical:{...canonical(departure),date,flightNumber:code}});
 const fixtures = [flight('flight-1','QA1001','2026-10-12'),flight('duplicate','QA1002','2026-10-12','11:00'),flight('duplicate','QA1003','2026-10-12','15:00'),{id:'off',kind:'rest',day:{date:'2026-10-13',type:'DO',startTime:'00:00',endTime:'23:59'},title:'Folga publicada',origin:'BBB',destination:'BBB'},{id:'standby',kind:'duty',day:{date:'2026-10-14',type:'HSB',startTime:'03:00',endTime:'15:00'},origin:'CCC',destination:'CCC'},flight('unknown','QA2001','2026-02-31')];
+const recovery={id:'recovery',kind:'stay',day:{date:'2026-10-15',type:'DESCANSO_BASE_CONTINUIDADE',continuityInferred:true,continuityHours:null,dutyReportSource:'unknown',dutyDebriefSource:'unknown'},canonical:{kind:'stay',date:'2026-10-15',code:'DESCANSO_BASE_CONTINUIDADE',publishedDay:{date:'2026-10-15',type:'DESCANSO_BASE_CONTINUIDADE',continuityInferred:true,continuityHours:null,dutyReportSource:'unknown',dutyDebriefSource:'unknown'}},origin:'BBB',destination:'BBB',subtitle:'Intervalo a confirmar; fonte sintética'};
 localStorage.setItem('crewcheck_auth_token','synthetic-local-only');
 localStorage.setItem('crewcheck_auth_user',JSON.stringify({id:'aims-test-a'}));
 window.readReview = currentPublicationReview;
 window.publishChanged = async () => {await recordPublication('aims-test-a',[canonical('07:55')]);await recordPublication('aims-test-a',[canonical('08:00')]);};
 function App(){const [events,setEvents]=useState(fixtures),[visible,setVisible]=useState(true),[dayView,setDayView]=useState(false),[focus,setFocus]=useState(undefined);
-window.setAimsTest = patch => {if(patch.events==='empty')setEvents([]);if(patch.events==='default')setEvents(fixtures);if(patch.events==='other')setEvents([flight('other','QA9000','2026-11-01')]);if(patch.visible!==undefined)setVisible(patch.visible);if(patch.dayView!==undefined){setDayView(patch.dayView);setEvents(patch.dayView?fixtures.slice(0,3):fixtures);}if(patch.focus!==undefined)setFocus(patch.focus);};
+window.setAimsTest = patch => {if(patch.events==='empty')setEvents([]);if(patch.events==='default')setEvents(fixtures);if(patch.events==='other')setEvents([flight('other','QA9000','2026-11-01')]);if(patch.events==='recovery')setEvents([recovery]);if(patch.visible!==undefined)setVisible(patch.visible);if(patch.dayView!==undefined){setDayView(patch.dayView);setEvents(patch.dayView?fixtures.slice(0,3):fixtures);}if(patch.focus!==undefined)setFocus(patch.focus);};
 return <main {...${JSON.stringify(shellProps)}}><div className="cc-roster-premium-v1397" style={{maxWidth:1100,margin:'0 auto',padding:12}}>{visible&&<AimsRosterTable events={events} dayView={dayView} focusEventId={focus}/>}</div></main>}
 createRoot(document.getElementById('root')).render(<App/>);
 `;
@@ -62,7 +63,16 @@ try{
  assert.equal(await page.locator('[data-roster-event-id]').count(),6);
  assert.deepEqual(await page.locator('.cc-aims-day').first().locator('[data-roster-event-id]').evaluateAll(es=>es.map(e=>e.dataset.rosterEventId)),['flight-1','duplicate','duplicate']);
  assert.equal(await page.locator('.cc-aims-date').last().innerText(),'Data não confirmada');
- assert.match(await page.locator('[data-roster-event-id="flight-1"] .cc-aims-source-details').innerText(),/Detalhes sintéticos publicados QA1001/,'published details remain visible without opening history');
+ const firstRow=page.locator('[data-roster-event-id="flight-1"]');
+ assert.equal(await page.locator('.cc-aims-source-details').count(),0,'collapsed AIMS does not repeat raw source');
+ assert.doesNotMatch(await firstRow.innerText(),/Dados da fonte|Detalhes sintéticos publicados QA1001/);
+ assert.match(await firstRow.locator('.cc-aims-published-fields').innerText(),/Apresentação[\s\S]*07:00[\s\S]*08:00[\s\S]*09:00/);
+ const firstToggle=firstRow.locator('.cc-aims-activity-toggle');
+ await firstToggle.press('Enter');
+ assert.match(await firstRow.locator('.cc-aims-activity-detail').innerText(),/Detalhes sintéticos publicados QA1001/,'explicit details keep source context');
+ await firstToggle.press('Enter');
+ assert.equal(await firstRow.locator('.cc-aims-activity-detail').count(),0);
+ assert.match(await page.locator('[data-roster-event-id="unknown"]').innerText(),/Confirme a data operacional e o fuso na fonte/);
  for(const width of [320,390,844,1024,1440])for(const theme of ['dark','light'])for(const font of [16,32]){
   await page.setViewportSize({width,height:900});await page.evaluate(({theme,font})=>{window.setAimsTheme(theme);document.documentElement.style.setProperty('font-size',font+'px','important');},{theme,font});
   await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{})));});
@@ -91,6 +101,13 @@ try{
  await page.waitForFunction(()=>!document.querySelector('.cc-aims-activity-detail'));assert.equal(await page.evaluate(()=>window.readReview()),null);assert.doesNotMatch(await page.locator('.cc-publication-history').innerText(),/QA1001/);
  await page.evaluate(()=>window.setAimsTest({dayView:true}));assert.equal(await page.locator('.cc-aims-day').count(),1);assert.equal(await page.locator('[data-roster-event-id]').count(),3);
  await page.evaluate(()=>window.setAimsTest({dayView:false,focus:'duplicate'}));await page.waitForFunction(()=>document.querySelectorAll('.cc-aims-activity-toggle[aria-expanded="true"]').length===1);
+ await page.evaluate(()=>window.setAimsTest({events:'recovery',focus:undefined}));
+ const recoveryRow=page.locator('[data-roster-event-id="recovery"]');await recoveryRow.waitFor();
+ assert.match(await recoveryRow.innerText(),/Não é folga publicada/,'recovery provenance stays visible without raw row');
+ assert.deepEqual(await recoveryRow.locator('.cc-aims-published-fields dd').allTextContents().then(xs=>xs.filter(x=>x==='—')),['—','—'],'unproven bounds remain unavailable');
+ assert.equal(await recoveryRow.locator('.cc-aims-source-details').count(),0);
+ await recoveryRow.locator('.cc-aims-activity-toggle').press('Enter');
+ assert.match(await recoveryRow.locator('.cc-aims-activity-detail').innerText(),/Intervalo a confirmar/,'explicit detail keeps uncertainty source context');
  await page.evaluate(()=>window.setAimsTest({events:'empty'}));await page.getByRole('status').filter({hasText:'Nenhuma programação'}).waitFor();
  assert.deepEqual(failures,[]);
  fs.writeFileSync(path.join(output,'report.json'),JSON.stringify({results,checks:['original event order and duplicate IDs','unconfirmed date remains explicit','monthly and daily vertical fields','20 viewport/theme/200% text cases','keyboard, repeat toggle and repeated navigation','navigation does not acknowledge publication','explicit visible detail records only its change','account switch closes detail and isolates history','focus and empty state'],realAPIRequests:0,failures},null,2));
