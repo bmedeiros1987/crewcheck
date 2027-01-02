@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { readMyCrewCareReservationText as read } from '../shared/myCrewCareReservationText.mjs';
+import { reconcileMyCrewCareLogistics } from '../shared/myCrewCareLogistics.mjs';
 
 const fixture = readFileSync(new URL('./fixtures/mycrewcare-observed/reservation.synthetic.html', import.meta.url), 'utf8');
 const copied = fixture.replace(/<title>.*?<\/title>|<!--.*?-->/gs, '').replace(/<br>|<\/(?:p|div|h2)>/g, '\n').replace(/<[^>]+>/g, '');
@@ -61,4 +62,43 @@ test('recusa outra página, texto parcial, datas inválidas e duas reservas junt
 
 test('situação desconhecida é preservada como veio', () => {
   assert.equal(read(copied.replace('Confirmation: Planned', 'Confirmation: Waitlisted')).status.display, 'Waitlisted');
+});
+
+test('exige um único cabeçalho de reserva antes dos blocos de logística', () => {
+  fails(copied.replace('Reservation', 'My Travel'), 'mycrewcare-text-not-reservation');
+  fails(copied.replace('Reservation', '') + '\nReservation', 'mycrewcare-text-not-reservation');
+  fails(copied + '\nReservation', 'mycrewcare-text-ambiguous');
+  assert.deepEqual(read(copied.replace('Reservation', '  RESERVATION  ')), read(copied));
+});
+
+test('exige situação explícita no hotel e não usa a de outro bloco', () => {
+  const absent = copied.replace('Confirmation: Planned', '');
+  fails(absent, 'mycrewcare-text-incomplete');
+  fails(absent + '\nConfirmation: Planned', 'mycrewcare-text-incomplete');
+  fails(copied.replace('Confirmation: Planned', 'Confirmation :  '), 'mycrewcare-text-incomplete');
+  fails(copied.replace('Confirmation: Planned', 'Confirmation: Planned\nConfirmation : Cancelled'), 'mycrewcare-text-ambiguous');
+});
+
+test('texto copiado não prova titularidade nem autoriza importação em nenhuma conta', () => {
+  const now = Date.parse('2031-11-19T20:00:00Z');
+  for (const status of ['Planned', 'Cancelled', 'Waitlisted']) {
+    const stay = read(copied.replace('Confirmation: Planned', 'Confirmation: ' + status));
+    assert.equal(stay.operationalImportAllowed, false);
+    assert.equal(Object.isFrozen(stay), true);
+    assert.equal(stay.timeZone, null);
+    assert.equal(stay.transportToAirport.pickupDate, null);
+    for (const key of ['accountId', 'providerSubject', 'pairingId', 'presentation', 'rawText']) {
+      assert.equal(Object.hasOwn(stay, key), false);
+    }
+    for (const accountId of ['synthetic-A', 'synthetic-B']) {
+      const context = { accountId, rosterId: 'roster', rosterRevision: 'r1', providerSubject: 'subject-' + accountId };
+      const empty = { observedAt: new Date(now).toISOString(), records: [], emptyConfirmed: true };
+      assert.equal(reconcileMyCrewCareLogistics({ context, stays: [], snapshot: empty, now }).accepted, true);
+      const snapshot = { ...empty, ...stay };
+      const result = reconcileMyCrewCareLogistics({ context, stays: [], snapshot, now });
+      assert.equal(result.error, 'invalid-snapshot');
+      assert.equal(result.accepted, false);
+      assert.deepEqual(result.facts, []);
+    }
+  }
 });

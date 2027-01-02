@@ -56,10 +56,17 @@ export function readMyCrewCareReservationText(text) {
   if (source.length > MAX_TEXT) fail('mycrewcare-text-too-long');
   const lines = source.split(/\r?\n/).map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const sections = {};
+  let reservation = false;
   let current = '';
   for (const line of lines) {
+    if (line.toLowerCase() === 'reservation') {
+      if (reservation) fail('mycrewcare-text-ambiguous');
+      reservation = true;
+      continue;
+    }
     const section = SECTIONS.get(line.toLowerCase());
     if (section) {
+      if (!reservation) fail('mycrewcare-text-not-reservation');
       // Duas reservas coladas juntas não são separadas por adivinhação.
       if (sections[section]) fail('mycrewcare-text-ambiguous');
       sections[section] = [];
@@ -68,15 +75,18 @@ export function readMyCrewCareReservationText(text) {
   }
   if (!sections.hotel) fail('mycrewcare-text-not-reservation');
   const hotelName = sections.hotel[0] && !LABEL.test(sections.hotel[0]) ? sections.hotel[0] : '';
+  const confirmation = field(sections.hotel, 'confirmation');
   const checkIn = wall(field(sections.hotel, 'check-in')), checkOut = wall(field(sections.hotel, 'check-out'));
-  if (!hotelName || !checkIn || !checkOut || checkOut <= checkIn) fail('mycrewcare-text-incomplete');
+  if (!hotelName || !confirmation || !checkIn || !checkOut || checkOut <= checkIn) fail('mycrewcare-text-incomplete');
   const arrival = flight(sections.arrival), departure = flight(sections.departure);
   if (arrival && departure && arrival.airport !== departure.airport) fail('mycrewcare-text-ambiguous');
-  return {
+  // O texto identifica a seção, mas não comprova o titular, a sessão ou a atualidade da reserva.
+  return Object.freeze({
+    operationalImportAllowed: false,
     airport: arrival?.airport || departure?.airport || '',
     hotelName, checkInWallDateTime: checkIn, checkOutWallDateTime: checkOut, timeZone: null,
-    status: myCrewCareObservedStatus(field(sections.hotel, 'confirmation')),
+    status: myCrewCareObservedStatus(confirmation),
     arrival, departure,
     transportToHotel: transport(sections.toHotel), transportToAirport: transport(sections.toAirport),
-  };
+  });
 }
