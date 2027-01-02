@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { readMyCrewCareReservationText as read } from '../shared/myCrewCareReservationText.mjs';
 import { reconcileMyCrewCareLogistics } from '../shared/myCrewCareLogistics.mjs';
+import { calculateStayWakeup, inspectStayPickup, planStayAlarm, reconcileStayDraft } from '../shared/stay-edit-plan.mjs';
 
 const fixture = readFileSync(new URL('./fixtures/mycrewcare-observed/reservation.synthetic.html', import.meta.url), 'utf8');
 const copied = fixture.replace(/<title>.*?<\/title>|<!--.*?-->/gs, '').replace(/<br>|<\/(?:p|div|h2)>/g, '\n').replace(/<[^>]+>/g, '');
@@ -24,6 +25,36 @@ test('lê hotel, datas e os dois transfers', () => {
 
 test('não devolve nome, telefone, endereço nem Pairing ID', () => {
   assert.doesNotMatch(JSON.stringify(read(copied)), /Welcome|Crew Member|\+1|555|Example Road|PAIRING/i);
+});
+
+test('recusa voos de pareamentos diferentes no mesmo aeroporto sem expor o identificador', () => {
+  const label = 'Pairing ID: SYNTHETIC-PAIRING-001';
+  for (const value of ['Pairing ID: OTHER', label + '\nPairing ID : OTHER']) {
+    assert.throws(() => read(copied.replace(label, value)), {
+      code: 'mycrewcare-text-ambiguous', message: 'mycrewcare-text-ambiguous',
+    });
+  }
+  // Um ID ausente não vira vínculo com a escala ou com o outro voo.
+  assert.deepEqual(read(copied.replace(label, '')), read(copied));
+  assert.deepEqual(read(copied.replaceAll(label, '')), read(copied));
+});
+
+test('não devolve dados privados colados na mesma linha de um campo exibido', () => {
+  for (const line of ['Synthetic Harbor Hotel', 'Synthetic Return Shuttle', 'Confirmation: Planned']) {
+    fails(copied.replace(line, line + '\tPhone : +1 202 555 0199'), 'mycrewcare-text-ambiguous');
+  }
+  fails(copied.replace('Synthetic Harbor Hotel\nPhone', 'Synthetic Harbor HotelPhone'), 'mycrewcare-text-ambiguous');
+  fails(copied.replace('Confirmation: Planned', 'Confirmation: Planned Pairing ID: SYNTHETIC'), 'mycrewcare-text-ambiguous');
+  fails(copied.replace('Confirmation: Planned', 'Confirmation: Planned Confirmation: Cancelled'), 'mycrewcare-text-ambiguous');
+});
+
+test('prévia não permite completar o pickup ou alterar o voo e a situação após a leitura', () => {
+  const preview = read(copied);
+  for (const part of [preview.arrival, preview.departure, preview.transportToHotel, preview.transportToAirport, preview.status]) {
+    assert.equal(Object.isFrozen(part), true);
+  }
+  assert.throws(() => { preview.transportToAirport.pickupDate = '2031-11-20'; }, TypeError);
+  assert.throws(() => { preview.arrival.airport = 'BBB'; }, TypeError);
 });
 
 test('tolera espaços do celular e transfer ausente, sem inventar valores', () => {
@@ -100,5 +131,26 @@ test('texto copiado não prova titularidade nem autoriza importação em nenhuma
       assert.equal(result.accepted, false);
       assert.deepEqual(result.facts, []);
     }
+  }
+});
+
+test('a prévia não é um rascunho de pernoite, pickup confirmado ou apresentação no hotel', () => {
+  const now = Date.parse('2031-11-19T23:00:00Z');
+  const scope = { accountId: 'synthetic-A', rosterId: 'roster', rosterRevision: 'r1' };
+  const stay = { ...scope, id: 'stay', eventId: 'event', airport: 'AAA', timeZone: 'UTC',
+    startAt: '2031-11-19T21:10:00Z', endAt: '2031-11-20T09:10:00Z' };
+  const link = { ...scope, stayId: stay.id, rosterEventId: stay.eventId };
+  const options = { scope, stay, now, defaultLeadMinutes: 60 };
+  const manual = { ...link, source: 'manual', confirmed: true, timeZone: 'UTC', hotelReportAt: '2031-11-20T06:30:00Z' };
+  const control = calculateStayWakeup({ ...options, hotelApz: manual });
+  assert.equal(control.scheduledAt, '2031-11-20T05:30:00.000Z');
+  assert.equal(control.schedulingState, 'not-programmed');
+  for (const status of ['Planned', 'Cancelled', 'Waitlisted']) {
+    const preview = read(copied.replace('Confirmation: Planned', 'Confirmation: ' + status));
+    assert.equal(reconcileStayDraft(null, preview, scope), null);
+    const linked = { ...preview, ...link };
+    assert.equal(inspectStayPickup({ ...options, fact: linked }).reason, 'invalid-contract');
+    assert.equal(calculateStayWakeup({ ...options, hotelApz: linked }).reason, 'hotel-apz-provider-contract-unavailable');
+    assert.deepEqual(planStayAlarm({ ...options, hotelApz: linked }), { action: 'none', reason: 'integration-disabled' });
   }
 });

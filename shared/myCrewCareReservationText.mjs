@@ -9,10 +9,17 @@ const SECTIONS = new Map([
   ['transportation to airport', 'toAirport'], ['departure flight', 'departure'],
 ]);
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const LABEL = /^(phone|confirmation|check-in|check-out|pick-up time|transit time|pairing id)\s*:/i;
+const EMBEDDED_LABEL = /(phone|confirmation|check-in|check-out|pick-up time|transit time|pairing id)\s*:/i;
+const LABEL = new RegExp('^' + EMBEDDED_LABEL.source, 'i');
 const MAX_TEXT = 20_000;
 
 function fail(code) { throw Object.assign(new Error(code), { code }); }
+
+// Uma quebra de linha perdida na cópia pode juntar o telefone ou outro campo ao valor visível.
+function displayValue(value) {
+  if (EMBEDDED_LABEL.test(value)) fail('mycrewcare-text-ambiguous');
+  return value;
+}
 
 function field(lines, label) {
   let value;
@@ -38,7 +45,7 @@ function wall(value) {
 function flight(lines) {
   const match = /^([A-Z]{3}) - Flight: ?(\w+) - (.+)$/.exec(lines?.[0] || '');
   const at = match ? wall(match[3]) : '';
-  return at ? { airport: match[1], number: match[2], wallDateTime: at } : null;
+  return at ? Object.freeze({ airport: match[1], number: match[2], wallDateTime: at }) : null;
 }
 
 function transport(lines) {
@@ -46,9 +53,9 @@ function transport(lines) {
   const pickupWallTime = field(lines, 'pick-up time');
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(pickupWallTime)) return null;
   const transit = /^(\d{1,3}) minutes?$/i.exec(field(lines, 'transit time'));
-  const providerName = lines[0] && !LABEL.test(lines[0]) ? lines[0] : '';
+  const providerName = lines[0] && !LABEL.test(lines[0]) ? displayValue(lines[0]) : '';
   // O portal mostra só a hora do transfer; a data não é deduzida.
-  return { providerName, pickupWallTime, pickupDate: null, transitMinutes: transit ? Number(transit[1]) : null };
+  return Object.freeze({ providerName, pickupWallTime, pickupDate: null, transitMinutes: transit ? Number(transit[1]) : null });
 }
 
 export function readMyCrewCareReservationText(text) {
@@ -74,12 +81,16 @@ export function readMyCrewCareReservationText(text) {
     } else if (current) sections[current].push(line);
   }
   if (!sections.hotel) fail('mycrewcare-text-not-reservation');
-  const hotelName = sections.hotel[0] && !LABEL.test(sections.hotel[0]) ? sections.hotel[0] : '';
-  const confirmation = field(sections.hotel, 'confirmation');
+  const hotelName = sections.hotel[0] && !LABEL.test(sections.hotel[0]) ? displayValue(sections.hotel[0]) : '';
+  const confirmation = displayValue(field(sections.hotel, 'confirmation'));
   const checkIn = wall(field(sections.hotel, 'check-in')), checkOut = wall(field(sections.hotel, 'check-out'));
   if (!hotelName || !confirmation || !checkIn || !checkOut || checkOut <= checkIn) fail('mycrewcare-text-incomplete');
   const arrival = flight(sections.arrival), departure = flight(sections.departure);
   if (arrival && departure && arrival.airport !== departure.airport) fail('mycrewcare-text-ambiguous');
+  // Use os IDs só para rejeitar blocos incompatíveis, sem devolvê-los ou inferir o titular.
+  const arrivingPair = field(sections.arrival ?? [], 'pairing id');
+  const departingPair = field(sections.departure ?? [], 'pairing id');
+  if (arrivingPair && departingPair && arrivingPair !== departingPair) fail('mycrewcare-text-ambiguous');
   // O texto identifica a seção, mas não comprova o titular, a sessão ou a atualidade da reserva.
   return Object.freeze({
     operationalImportAllowed: false,
