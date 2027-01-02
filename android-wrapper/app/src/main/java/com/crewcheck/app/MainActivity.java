@@ -94,8 +94,14 @@ public class MainActivity extends Activity {
     private boolean portalSsoErrorDetected = false;
     private boolean iflightPdfReceived = false;
     private String lastIFlightUrl = IFLIGHT_CREW_MAIN_URL;
-    private String pendingSharedPdfBase64;
-    private String pendingSharedPdfName;
+    private final SharedPdfDelivery sharedPdf = new SharedPdfDelivery(() -> webView, 60_000, new SharedPdfDelivery.Listener() {
+        @Override public void confirmed() {
+            Toast.makeText(getApplicationContext(), "PDF recebido pelo CrewCheck.", Toast.LENGTH_LONG).show();
+        }
+        @Override public void problem(String message) {
+            Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
+        }
+    });
     private GeolocationPermissions.Callback pendingGeolocationCallback;
     private String pendingGeolocationOrigin;
     private String pendingNativeLocationCallbackId;
@@ -147,7 +153,8 @@ public class MainActivity extends Activity {
         if (lastRendererGoneAt > 0 && now - lastRendererGoneAt < RENDERER_REOPEN_GUARD_MS) return false;
         lastRendererGoneAt = now;
         if (rootLayout != null) rootLayout.removeView(view);
-        // A shared PDF already delivered must not be imported again by the new screen.
+        // A shared PDF already delivered must not be imported again by the new screen. One still waiting is told as not imported.
+        sharedPdf.abandon();
         setIntent(new Intent(this, MainActivity.class));
         recreate();
         return true;
@@ -165,7 +172,7 @@ public class MainActivity extends Activity {
         rootLayout.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(rootLayout);
 
-        webView = new WebView(this);
+        webView = new CrewCheckGuardedWebView(this);
         webView.setBackgroundColor(Color.WHITE);
         webView.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         rootLayout.addView(webView);
@@ -181,6 +188,8 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
                 super.onPageStarted(view, url, icon);
+                ((CrewCheckGuardedWebView) view).installLate();
+                sharedPdf.pageStarted();
                 if (stayAlarmHost != null) stayAlarmHost.navigationStarted();
             }
             @Override
@@ -203,7 +212,7 @@ public class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 if (!isCrewCheckWebUrl(url)) return;
                 injectCrewCheckBridge();
-                dispatchPendingSharedPdf();
+                sharedPdf.pageReady();
                 syncLifeCompanionToCrewCheckAndWatch("page-finished");
                 view.postDelayed(() -> requestCrewCheckWatchSnapshotFromWeb("page-finished"), 700);
             }
@@ -250,6 +259,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        sharedPdf.reopen(getIntent(), savedInstanceState);
         handleIncomingPdfIntent(getIntent());
         webView.loadUrl("https://crewcheck.online?app=1");
         ensureCrewCheckNotificationChannel();
@@ -734,6 +744,7 @@ public class MainActivity extends Activity {
 
     private void injectCrewCheckBridge() {
         if (webView == null) return;
+        ((CrewCheckGuardedWebView) webView).installLate();
         String js = "(function(){" +
                 "if(window.__crewcheckNativeBridgeInstalled)return;" +
                 "window.__crewcheckNativeBridgeInstalled=true;" +
@@ -1017,8 +1028,9 @@ public class MainActivity extends Activity {
     private void dispatchLifeCompanionSummaryRaw(String raw) {
         try {
             if (webView == null) return;
+            // Comes from another app: only data may reach the page, never code.
             String safe = raw == null || raw.isBlank() ? "{}" : raw;
-            final String js = "(function(){try{var detail=" + safe + ";" +
+            final String js = "(function(){try{var detail=JSON.parse(" + JSONObject.quote(safe) + ");" +
                     "window.__crewcheckLifeCompanionSummary=detail;" +
                     "window.dispatchEvent(new CustomEvent('crewcheck:life-companion-summary',{detail:detail}));" +
                     "}catch(e){}})();";
@@ -1063,6 +1075,67 @@ public class MainActivity extends Activity {
         public boolean openPdfPicker() {
             runOnUiThread(() -> openNativePdfPicker(false));
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean confirmSharedPdf(final String shareId, final String receipt, final String document, final String account, final String commit) {
+            return sharedPdf.acknowledge(shareId, receipt, document, account, commit);
+        }
+
+        @JavascriptInterface
+        public boolean acknowledgeSharedPdf(final String shareId) {
+            // Only the earlier app versions let a file go by its id alone; here it takes a receipt or an offer.
+            return false;
+        }
+
+        @JavascriptInterface
+        public boolean declineSharedPdf(final String shareId, final String proof) {
+            return sharedPdf.decline(shareId, proof);
+        }
+
+        @JavascriptInterface
+        public String ownSharedPdf(final String shareId, final String document, final String offer, final String account) {
+            return sharedPdf.own(shareId, document, offer, account);
+        }
+
+        @JavascriptInterface
+        public boolean sessionSharedPdfs(final String document, final String account) {
+            return sharedPdf.session(document, account);
+        }
+
+        @JavascriptInterface
+        public String takeSharedPdf(final String shareId, final String document, final String offer, final String account, final boolean agreed) {
+            return sharedPdf.take(shareId, document, offer, account, agreed);
+        }
+
+        @JavascriptInterface
+        public boolean holdSharedPdf(final String shareId, final String document, final String offer) {
+            return sharedPdf.hold(shareId, document, offer);
+        }
+
+        @JavascriptInterface
+        public String describeSharedPdf(final String shareId, final String receipt, final String document) {
+            return sharedPdf.describe(shareId, receipt, document);
+        }
+
+        @JavascriptInterface
+        public String readSharedPdf(final String shareId, final String receipt, final String document, final String from) {
+            return sharedPdf.read(shareId, receipt, document, from);
+        }
+
+        @JavascriptInterface
+        public boolean renewSharedPdfs(final String document) {
+            return sharedPdf.renew(document);
+        }
+
+        @JavascriptInterface
+        public boolean returnSharedPdf(final String shareId, final String receipt) {
+            return sharedPdf.giveBack(shareId, receipt);
+        }
+
+        @JavascriptInterface
+        public boolean discardSharedPdfs(final String document) {
+            return sharedPdf.discard(document);
         }
 
         @JavascriptInterface
@@ -1864,13 +1937,15 @@ public class MainActivity extends Activity {
                 uri = intent.getData();
             }
             if (uri == null) return;
-            readIncomingPdfUri(uri);
+            readIncomingPdfUri(uri, intent);
+        } catch (OutOfMemoryError tooLarge) {
+            Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
         } catch (Exception error) {
             Toast.makeText(this, "Não consegui receber o PDF compartilhado.", Toast.LENGTH_LONG).show();
         }
     }
 
-    private void readIncomingPdfUri(Uri uri) throws Exception {
+    private void readIncomingPdfUri(Uri uri, Intent source) throws Exception {
         String filename = "iFlight_RosterReport.pdf";
         String last = uri.getLastPathSegment();
         if (last != null && last.toLowerCase(Locale.US).contains("pdf")) filename = last.substring(Math.max(0, last.lastIndexOf('/') + 1));
@@ -1890,9 +1965,7 @@ public class MainActivity extends Activity {
         if (bytes.length < 4 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
             throw new Exception("Arquivo recebido não parece ser PDF.");
         }
-        pendingSharedPdfName = filename;
-        pendingSharedPdfBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
-        dispatchPendingSharedPdf();
+        sharedPdf.offer(filename, Base64.encodeToString(bytes, Base64.NO_WRAP), source);
     }
 
     private void returnPdfBase64FromPortal(final String filename, final String dataBase64) {
@@ -1951,22 +2024,6 @@ public class MainActivity extends Activity {
             synchronized (MainActivity.this) { iflightPdfReceived = false; }
             finishIFlightWithError(error.getMessage() == null ? "Falha ao receber calendário do iFlight." : error.getMessage());
         }
-    }
-
-    private void dispatchPendingSharedPdf() {
-        if (webView == null || pendingSharedPdfBase64 == null) return;
-        try {
-            JSONObject payload = new JSONObject();
-            payload.put("ok", true);
-            payload.put("filename", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);
-            payload.put("sourceFileName", pendingSharedPdfName == null ? "iFlight_RosterReport.pdf" : pendingSharedPdfName);
-            payload.put("dataBase64", pendingSharedPdfBase64);
-            String js = "(function(){var payload=" + payload.toString() + ";window.__crewcheckPendingNativePdf=payload;window.dispatchEvent(new CustomEvent('crewcheck:native-pdf',{detail:payload}));})();";
-            webView.evaluateJavascript(js, null);
-            pendingSharedPdfBase64 = null;
-            pendingSharedPdfName = null;
-            Toast.makeText(this, "Dados recebidos pelo CrewCheck. Importando escala...", Toast.LENGTH_LONG).show();
-        } catch (Exception ignored) {}
     }
 
     private void injectIFlightAutomation(WebView view) {
@@ -2708,7 +2765,7 @@ try{
             String requestId = activeIFlightRequestId;
             closePortalOnly();
             if (webView != null && requestId != null) {
-                String js = "(function(){var cb=window.__crewcheckIflightCallbacks&&window.__crewcheckIflightCallbacks['" + escapeJs(requestId) + "'];if(cb)cb(" + payload.toString() + ");})();";
+                String js = CrewCheckGuardedWebView.onlyHere(this) + "(function(){var cb=window.__crewcheckIflightCallbacks&&window.__crewcheckIflightCallbacks['" + escapeJs(requestId) + "'];if(cb)cb(" + payload.toString() + ");})();" + CrewCheckGuardedWebView.END;
                 try { webView.evaluateJavascript(js, null); } catch (Exception ignored) {}
             }
             activeIFlightRequestId = null;
@@ -2750,6 +2807,12 @@ try{
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        sharedPdf.save(outState);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -2784,8 +2847,9 @@ try{
                     getContentResolver().takePersistableUriPermission(uri, takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 } catch (Exception ignored) {}
                 try {
-                    readIncomingPdfUri(uri);
-                    Toast.makeText(this, "PDF recebido do Drive/Arquivos. Importando escala...", Toast.LENGTH_LONG).show();
+                    readIncomingPdfUri(uri, null);
+                } catch (OutOfMemoryError tooLarge) {
+                    Toast.makeText(this, SharedPdfDelivery.TOO_LARGE, Toast.LENGTH_LONG).show();
                 } catch (Exception error) {
                     Toast.makeText(this, error.getMessage() == null ? "Não consegui ler o PDF selecionado." : error.getMessage(), Toast.LENGTH_LONG).show();
                 }
@@ -2807,6 +2871,8 @@ try{
 
     @Override
     protected void onDestroy() {
+        // Only a configuration change brings back the intent of this screen; otherwise Android uses the first one.
+        if (isFinishing()) sharedPdf.abandon(); else sharedPdf.pause();
         closePortalOnly();
         if (stayAlarmHost != null) { stayAlarmHost.close(); stayAlarmHost = null; }
         if (billingBridge != null) {

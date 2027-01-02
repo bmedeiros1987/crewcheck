@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission tools:node="removeAll" />
+    <uses-permission-sdk-23 tools:node="removeAll" />
+    <permission tools:node="removeAll" />
+    <queries tools:node="removeAll" />
+    <!-- The WebView refuses to load even pages served in process without it; the test blocks everything else. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:label="CrewCheck Teste Ponte Isolado" android:allowBackup="false" tools:replace="android:label">
+        <meta-data tools:node="removeAll" />
+        <activity tools:node="removeAll" />
+        <activity-alias tools:node="removeAll" />
+        <receiver tools:node="removeAll" />
+        <service tools:node="removeAll" />
+        <provider tools:node="removeAll" />
+        <activity android:name="com.crewcheck.app.BridgeQaActivity" android:exported="false" />
+    </application>
+</manifest>

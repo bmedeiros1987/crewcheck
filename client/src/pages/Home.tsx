@@ -1130,7 +1130,28 @@ function saveRoster(roster: CrewRoster, source: string): ComplianceResult {
     localStorage.setItem('crewcheck_last_roster', JSON.stringify(roster));
     window.dispatchEvent(new CustomEvent('crewcheck:roster-updated', { detail: { roster, compliance, source } }));
   } catch {}
+  const commit = importWatch.has(roster) ? storedRosterCommit(roster) : '';
+  if (commit) {
+    storedImports.add(roster);
+    importWatch.get(roster)?.(String(getStoredUser()?.id || ''), commit);
+  }
   return compliance;
+}
+/** A shared file is settled as soon as its roster is stored, and for whom, however the import ends after that. */
+type StoredImport = (owner: string, commit: string) => void;
+const sharedImports = new WeakMap<File, { admit(): Promise<boolean>; stored: StoredImport }>();
+const importWatch = new WeakMap<CrewRoster, StoredImport | undefined>();
+const storedImports = new WeakSet<CrewRoster>();
+/** A mark of what is stored, or empty when it is not this roster. */
+function storedRosterCommit(roster: CrewRoster): string {
+  try {
+    // Reads as the next opening will, whatever saveRoster could not write.
+    const stored = JSON.stringify(loadRoster().roster);
+    if (stored !== JSON.stringify(roster)) return '';
+    let hash = 0;
+    for (let index = 0; index < stored.length; index += 1) hash = (Math.imul(hash, 31) + stored.charCodeAt(index)) >>> 0;
+    return `${stored.length}:${hash.toString(16)}`;
+  } catch { return ''; }
 }
 
 type PlannedRosterSnapshot = OwnedPlannedRoster;
@@ -6469,11 +6490,16 @@ export default function Home() {
         return;
       }
       if (!plannedImport.canCommit()) return;
+      // A review may stay open for long: for a shared file the server names the account again before anything is stored.
+      const shared = sharedImports.get(file);
+      if (shared && !(await shared.admit())) return;
+      if (!plannedImport.canCommit()) return;
       const plannedSnapshot = preservePlannedRosterBeforeImport(bundle, roster, plannedImport.session);
       const importComparison = plannedSnapshot && sameRosterPeriod(plannedSnapshot.roster, roster)
         ? compareRosters(plannedSnapshot.roster, roster)
         : null;
       const opensComparison = Boolean(importComparison && !importComparison.summary.unchanged);
+      importWatch.set(roster, shared?.stored);
       const newCompliance = saveRoster(roster, file.name);
       storage.set('crewcheck_last_import_guardian_summary', decision.summaryText);
       storage.set('crewcheck_last_import_guardian_period', decision.periodLabel);
@@ -6516,7 +6542,9 @@ export default function Home() {
       syncPlatformRoster(roster, newCompliance, file.name).catch(() => toast.message('Escala salva neste dispositivo; a sincronização com o banco será tentada novamente.'));
       sessionStorage.setItem('crewcheck_force_view_once', opensComparison ? 'compare' : 'roster');
       setView(opensComparison ? 'compare' : 'roster');
-      toast.success(`${decision.toastText || 'Escala real importada e detalhes liberados.'}${parsed.source === 'server-fallback' ? ' Leitura alternativa concluída.' : ''}`);
+      // Full storage is silent: the file is only done with once the roster is really kept.
+      if (!storedImports.has(roster)) toast.error('A escala abriu, mas não foi guardada neste aparelho. Libere espaço e importe de novo.');
+      else toast.success(`${decision.toastText || 'Escala real importada e detalhes liberados.'}${parsed.source === 'server-fallback' ? ' Leitura alternativa concluída.' : ''}`);
       if (opensComparison) toast.info(`${importComparison?.summary.changedDays || 0} dia(s) com mudanças em relação à escala publicada.`);
       if (!decision.hasFuture) toast.error('A escala importada não possui programação futura após agora.');
       setLocation('/result');

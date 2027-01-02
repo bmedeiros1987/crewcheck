@@ -145,8 +145,14 @@ if (source.includes(pdfStart)) {
         toast.message('Importação cancelada. Sua escala ativa foi preservada.');
         return;
       }`;
+  // The check of a shared file, which earlier steps drop with the block they rewrite: after the review, before anything is stored.
+  const admission = source.includes('const sharedImports = new WeakMap') ? `
+      // A review may stay open for long: for a shared file the server names the account again before anything is stored.
+      const shared = sharedImports.get(file);
+      if (shared && !(await shared.admit())) return;
+      if (!canCommit() || !plannedImport.canCommit()) return;` : '';
   const guardedPdfReplacement = source.includes('const plannedImport = beginOwnedPlannedImport();')
-    ? pdfReplacement + '\n      if (!plannedImport.canCommit()) return;' : pdfReplacement;
+    ? pdfReplacement + '\n      if (!plannedImport.canCommit()) return;' + admission : pdfReplacement;
   source = replaceBlock(source, pdfStart, pdfEnd, guardedPdfReplacement, 'consentimento PDF');
 }
 

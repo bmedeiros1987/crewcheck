@@ -19,6 +19,7 @@ const declarations=filters.map(block=>`{IntentFilter f=new IntentFilter();${[...
 function method(signature){const start=source.indexOf(signature);assert(start>=0,signature);const open=source.indexOf('{',start);let depth=0;for(let i=open;i<source.length;i++){if(source[i]==='{')depth++;if(source[i]==='}'&&!--depth)return source.slice(start,i+1);}throw Error('Method not closed');}
 const receiver=method('private void handleIncomingPdfIntent('),reader=method('private void readIncomingPdfUri('),warm=method('protected void onNewIntent(');
 assert(method('protected void onCreate(').includes('handleIncomingPdfIntent(getIntent());'),'cold entry must call actual receiver');
+assert(/sharedPdf\.reopen\(getIntent\(\), savedInstanceState\);\s+handleIncomingPdfIntent\(getIntent\(\)\);/.test(method('protected void onCreate('))&&method('protected void onSaveInstanceState(').includes('sharedPdf.save(outState);'),'a reopened screen must not import a settled share');
 assert(warm.includes('setIntent(intent);')&&warm.includes('handleIncomingPdfIntent(intent);'),'warm entry must use new intent');
 const clipped=receiver.includes('intent.getClipData()');
 const expectMatch=true;
@@ -28,12 +29,13 @@ const harness=`import android.content.*;import android.net.Uri;import android.ut
 class ShareLifecycle {int warmEntries;protected void onNewIntent(Intent i){warmEntries++;}}
 public class ShareReceiveHarness extends ShareLifecycle {
  static final int MAX_PDF_BYTES=35*1024*1024;
- private String pendingSharedPdfName,pendingSharedPdfBase64,pendingSharedPdfId;
+ private String pendingSharedPdfName,pendingSharedPdfBase64;
  private Intent current;int dispatches,reads;final List<String> errors=new ArrayList<>();
  static final byte[] PDF="%PDF-1.7\\nSynthetic roster fixture only\\n%%EOF".getBytes(StandardCharsets.UTF_8);
  void setIntent(Intent i){current=i;}Intent getIntent(){return current;}
  void cold(Intent i){setIntent(i);handleIncomingPdfIntent(getIntent());}
- void dispatchPendingSharedPdf(){dispatches++;}
+ static class SharedPdfDelivery {static final String TOO_LARGE="synthetic";}
+ class Delivery {Intent source;void offer(String name,String base64,Intent source){this.source=source;pendingSharedPdfName=name;pendingSharedPdfBase64=base64;dispatches++;}}final Delivery sharedPdf=new Delivery();
  class Resolver {InputStream openInputStream(Uri u){reads++;if((current.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new SecurityException("synthetic grant denied");if(u.toString().contains("bad"))return new ByteArrayInputStream(new byte[]{1,2,3,4,5});return new ByteArrayInputStream(PDF);}}
  Resolver getContentResolver(){return new Resolver();}
  static class Toast {static final int LENGTH_LONG=1;ShareReceiveHarness h;String m;static Toast makeText(Object o,String m,int n){Toast t=new Toast();t.h=(ShareReceiveHarness)o;t.m=m;return t;}void show(){h.errors.add(m);}}
@@ -55,6 +57,7 @@ public class ShareReceiveHarness extends ShareLifecycle {
   check(resolves(filters,new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("file:///synthetic.pdf"),"application/pdf")),"VIEW file PDF retained");
   check(!resolves(filters,new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("https://example.test/roster.pdf"),"application/pdf")),"do not widen VIEW to remote URLs");
   ShareReceiveHarness cold=new ShareReceiveHarness();cold.cold(incoming);check(cold.dispatches==1&&cold.reads==1,"cold receive reads bytes and dispatches exactly once");check(cold.errors.isEmpty(),"valid cold PDF accepted");check(Arrays.equals(Base64.decode(cold.pendingSharedPdfBase64,Base64.DEFAULT),PDF),"actual reader passes identical bytes");check(cold.pendingSharedPdfName.endsWith(".pdf"),"filename retained");
+  check(cold.sharedPdf.source==cold.getIntent(),"the file is tied to the intent a recreated screen reads");cold.sharedPdf.source.setAction(Intent.ACTION_MAIN);cold.handleIncomingPdfIntent(cold.getIntent());check(cold.dispatches==1&&cold.reads==1,"a recreated screen does not import a settled share");
   cold.onNewIntent(send("application/pdf",Uri.parse("content://synthetic/next.pdf")));check(cold.warmEntries==1&&cold.current.getParcelableExtra(Intent.EXTRA_STREAM)!=null&&cold.dispatches==2,"actual warm method reads new intent");
   ${clipped?`ShareReceiveHarness clip=new ShareReceiveHarness();Intent clipIntent=new Intent(Intent.ACTION_SEND).setType("application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);clipIntent.setClipData(ClipData.newRawUri("synthetic",uri));clip.cold(clipIntent);check(clip.dispatches==1,"ClipData fallback receives PDF");`:''}
   ShareReceiveHarness denied=new ShareReceiveHarness();denied.cold(send("application/pdf",uri).setFlags(0));check(denied.dispatches==0&&denied.errors.size()==1,"grant denial must not dispatch");

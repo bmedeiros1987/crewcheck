@@ -1,0 +1,19 @@
+// Builds the isolated bridge test package. Never loaded by a store or app build.
+gradle.beforeProject { project ->
+    project.afterEvaluate {
+        if (project.path != ':app') return
+        def id = System.getenv('BRIDGE_QA_PACKAGE')
+        if (!(id ==~ /com\.crewcheck\.app\.bridgeqa[0-9]{8,20}r[0-9]{1,5}/)) throw new GradleException('invalid isolated QA package')
+        def android = project.extensions.getByName('android')
+        def fixture = new File(System.getenv('BRIDGE_QA_FIXTURE') ?: System.getenv('GITHUB_WORKSPACE') + '/scripts/fixtures/bridge-qa')
+        android.buildTypes.getByName('debug').applicationIdSuffix = id.substring('com.crewcheck.app'.length())
+        // 'update' keeps the real app and its own manifest; otherwise only the empty test screen is packaged.
+        def update = System.getenv('BRIDGE_QA_UPDATE_VERSION')
+        android.sourceSets.getByName('debug').manifest.srcFile(new File(fixture, update ? 'EmptyDebugManifest.xml' : 'AndroidManifest.xml'))
+        if (update) android.defaultConfig.versionCode = Integer.parseInt(update)
+        else android.sourceSets.getByName('debug').java.srcDir(new File(fixture, 'java'))
+        android.sourceSets.getByName('androidTest').java.srcDir(new File(fixture, update ? 'updateTest' : 'androidTest'))
+        android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+        ['androidx.test:runner:1.6.2', 'androidx.test.ext:junit:1.2.1'].each { project.dependencies.add('androidTestImplementation', it) }
+    }
+}
