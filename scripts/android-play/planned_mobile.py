@@ -52,6 +52,8 @@ class PlannedMobileController:
         targets = [t for t in inventory['tracks'] if t['track'] in ('internal', 'qa')]
         assert len(targets) == 1 and targets[0]['track'] == 'internal', 'Resolve phone track first'
         assert all(r['status'] == 'completed' for r in targets[0]['releases']), 'Unfinished phone release'
+        # This single-release payload cannot preserve multiple releases' metadata.
+        assert len(targets[0]['releases']) <= 1, 'Resolve multiple completed phone releases'
         earlier = [v for r in targets[0]['releases'] for v in r['versionCodes']]
         assert all(re.fullmatch(r'[1-9][0-9]{0,9}', str(v)) and int(v) < 2100000000 for v in earlier)
         assert len(set(map(int, earlier))) == len(earlier), 'Duplicate phone version'
@@ -108,6 +110,7 @@ class PlannedMobileController:
         assert hashlib.sha256((root / 'app-manifest.xml').read_bytes()).hexdigest() == artifact['manifestSha256']
         target = next(t for t in self.inventory['tracks'] if t['track'] == 'internal')
         assert all(r['status'] == 'completed' for r in target['releases'])
+        assert len(target['releases']) <= 1, 'Do not consolidate distinct phone releases'
         codes = {str(v) for r in target['releases'] for v in r['versionCodes']}
         assert str(artifact['versionCode']) not in codes
         payload = {'track': 'internal', 'releases': [{'status': 'completed', 'versionCodes': sorted(codes | {str(artifact['versionCode'])}, key=int)}]}

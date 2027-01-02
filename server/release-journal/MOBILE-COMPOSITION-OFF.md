@@ -55,7 +55,7 @@ A complete post-commit provider must be independently implemented/verified; a
 
 No activation approval is requested until exact SHA review/CI, existing deployment
 bindings, authoritative complete inventory/review/edit coordination and all-writer
-fencing are evidenced. The current Console observation is insufficient: reported
+fencing are evidenced. The original PR observation was insufficient: it reported
 79 shared-package versions but late pages returned no rows, 13 pending changes,
 production rejection/not-sent releases and preexisting drafts remain. No code is
 reserved or proposed here. Device target Galaxy Watch4 does not alter that gate.
@@ -114,7 +114,7 @@ settings changes are NOT performed by this patch. No production or paid service.
 
 ## Tests and exact limits
 
-23 new controlled SQL cases use actual receiver, RSA/JWT, GitHub-shaped proof,
+43 controlled SQL cases use actual receiver, RSA/JWT, GitHub-shaped proof,
 platform adapter and fictional Store responses. The same file runs on existing
 isolated MySQL8.4 CI socket raw/prepared (no new container/service). Python bridge
 checks actual planned transport with synthetic HTTP envelopes. Existing OIDC,
@@ -140,7 +140,11 @@ The journal checks the allocation, then checks the approved version again
 before pending, before commit and when reconciling.
 
 Only one unambiguous internal phone track can participate. An unfinished
-release blocks the batch even when it lists no code. Preserve the previous
+release blocks the batch even when it lists no code. Do not collapse multiple
+completed releases into a single payload. Their names and notes are separate,
+and preserving the code set alone would not preserve that information. The
+metadata of the new release still requires review before activation.
+Preserve the previous
 phone codes and add exactly one reviewed phone code. Reject additional
 releases, lost or duplicate codes, changed APKs, other bundle changes and
 changes to non-target tracks. The ordinary recovery path still requires an

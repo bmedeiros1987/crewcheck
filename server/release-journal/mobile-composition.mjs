@@ -18,6 +18,8 @@ function phoneCodes(tracks) {
  assert.equal(targets.length,1,'Missing or ambiguous phone track');
  const [target]=targets;
  assert.equal(target.track,'internal','Unresolved internal alias');
+ // Comparing only the union of codes would miss a loss of per-release metadata.
+ assert(target.releases.length<=1,'Do not consolidate distinct phone releases');
  const codes=target.releases.flatMap(r=>{
   assert.equal(r.status,'completed','Unfinished phone release');
   return r.versionCodes.map(value=>checkedCode(Number(value)));

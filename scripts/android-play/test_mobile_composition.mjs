@@ -60,6 +60,11 @@ async function fixture(scenario='valid'){
   if(req.url.endsWith('/edits/original'))return {status:200,body:{id:'original',expiryTimeSeconds:'99999999'}};
   if(req.url.endsWith('/tracks')){
    const t=structuredClone(tracks);
+   if(scenario==='multiple-completed'){
+    if(staged)t[0].releases[0].versionCodes.push('144150');
+    else t[0].releases.push({name:'Synthetic prior',status:'completed',versionCodes:['144150'],
+     releaseNotes:[{language:'pt-BR',text:'QA'}]});
+   }
    if(!staged&&scenario==='prior-duplicate')t[0].releases[0].versionCodes.push(144158);
    if(!staged&&scenario==='unnamed-draft')t[0].releases.push({status:'draft',versionCodes:[]});
    if(!staged&&scenario==='unfinished')t[0].releases[0].status='inProgress';
@@ -136,7 +141,7 @@ try{
   const x=await fixture();assert.equal((await x.call(x.frame('bad','reserve',0,x.f.binding.plan),'invalid.jwt.token')).status,403);assert.equal(x.poolCalls,0);assert.equal(x.requests.length,0);
  });
  for(const scenario of ['permission-denied','incomplete-inventory','review-pending','other-edit','wear-unfenced','forged-proof','stale-proof','proof-aged-in-admission'])await run(scenario,async()=>{const x=await fixture(scenario);assert.equal((await x.call(x.frame('denied','reserve',0,x.f.binding.plan))).status,409);assert.equal(await x.journal(),null);assert.equal(x.commits,0);assert.equal(x.requests.length,0);});
- for(const scenario of ['prior-duplicate','unnamed-draft','unfinished','internal-alias','unapproved-gap','reserved-wear','missing-policy','other-source','fake-floor','expired-policy','extra-code','duplicate-code','removed-code','extra-release','extra-apk','extra-bundle'])await run(scenario,async()=>{
+ for(const scenario of ['multiple-completed','prior-duplicate','unnamed-draft','unfinished','internal-alias','unapproved-gap','reserved-wear','missing-policy','other-source','fake-floor','expired-policy','extra-code','duplicate-code','removed-code','extra-release','extra-apk','extra-bundle'])await run(scenario,async()=>{
   const x=await fixture(scenario),r=await x.throughStage();
   assert.equal(r.status,409,scenario);assert.equal(x.commits,0,scenario);
   const expected=['expired-policy','extra-code','duplicate-code','removed-code','extra-release','extra-apk','extra-bundle'].includes(scenario)?'stage_started':'edit_known';

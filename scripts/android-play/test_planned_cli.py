@@ -33,6 +33,9 @@ def exercise(scenario, isolated_qa=False, handoff=None, *, reviewed_gap=False):
    fixture_policy['artifacts']['app']['versionCode']=next_code
    fixture_policy['artifacts']['wear']['versionCode']=next_code+1
    if scenario=='wear-collision':fixture_policy['artifacts']['wear']['versionCode']=next_code
+   if scenario=='multiple-completed':
+    initial_tracks[0]['releases'].append(dict(name='Synthetic prior',status='completed',versionCodes=['144149'],
+     releaseNotes=[dict(language='pt-BR',text='QA')]))
    if scenario=='prior-duplicate':initial_tracks[0]['releases'][0]['versionCodes'].append(144150)
    if scenario=='zero-policy-floor':fixture_policy['knownMaxVersionCode'][m.PACKAGE]=0
    if scenario=='version-bound':fixture_policy['artifacts']['app']['versionCode']=2100000000
@@ -108,7 +111,7 @@ def exercise(scenario, isolated_qa=False, handoff=None, *, reviewed_gap=False):
     except (AssertionError,RuntimeError,TimeoutError) as e:failure=e
    if scenario=='wrong-binding':assert failure is not None and last is None and state['creates']==0;return
    assert last and state['creates']==1
-   if scenario in ('prior-duplicate','zero-policy-floor','version-bound','occupied-code','wear-collision','unfinished-internal','ambiguous-internal'):
+   if scenario in ('multiple-completed','prior-duplicate','zero-policy-floor','version-bound','occupied-code','wear-collision','unfinished-internal','ambiguous-internal'):
     assert failure is not None and last['record']['state']=='edit_known' and state['stages']==0 and last['commits']==0,scenario
     assert json.loads(policy_path.read_text())==fixture_policy
    if reviewed_gap:
@@ -143,7 +146,7 @@ if __name__ == '__main__':
   exercise(sys.argv[2], isolated_qa=True, handoff=handoff)
  else:
   exercise('complete-proof',reviewed_gap=True)
-  for scenario in ['prior-duplicate','zero-policy-floor','version-bound','occupied-code','wear-collision','unfinished-internal','ambiguous-internal','wrong-binding','signer-drift','manifest-drift','complete-proof','original-gone','wrong-edit','incomplete','local-hash','remote-hash','other-track','review-pending','lost-create','lost-stage','lost-pending-sql','unknown-commit','lost-transport']:exercise(scenario)
+  for scenario in ['multiple-completed','prior-duplicate','zero-policy-floor','version-bound','occupied-code','wear-collision','unfinished-internal','ambiguous-internal','wrong-binding','signer-drift','manifest-drift','complete-proof','original-gone','wrong-edit','incomplete','local-hash','remote-hash','other-track','review-pending','lost-create','lost-stage','lost-pending-sql','unknown-commit','lost-transport']:exercise(scenario)
   print('PASS real CLI allocate/validate/publish flags through schema-v2 Python/Node protocol; independent official-shaped reader, APK floor, signer/bytes, retained tracks, uncertain staging/commit/recovery; all fictional; real connection OFF')
 
   # Unconfigured executable entrypoint retains OFF guards before any session/API.
