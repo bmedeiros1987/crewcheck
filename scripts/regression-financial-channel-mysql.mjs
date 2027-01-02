@@ -16,7 +16,7 @@ const root=mkdtempSync(path.join(tmpdir(),'cc-fin-channel-qa-')),socketDir=path.
 const name='cc-fin-channel-qa-'+process.pid+'-'+Date.now();let launched=false,pool;
 const docker=(args)=>execFileSync('docker',args,{encoding:'utf8',maxBuffer:1024*1024});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-const owner={authenticated:true,role:'owner',ownerId:'fixture-a@example.invalid'},other={...owner,ownerId:'fixture-b@example.invalid'};
+const owner={authenticated:true,role:'owner',ownerId:'fixture-a@example.invalid',publicId:'synthetic-A-gen1'},other={...owner,ownerId:'fixture-b@example.invalid',publicId:'synthetic-B-gen1'};
 const target={channel:'telegram',chatType:'private',conversationId:'123456'};
 const start='2032-12-20T12:00:00.000Z';let clock=start;
 const passed=[];async function check(name,work){await work();passed.push(name);}
@@ -32,9 +32,9 @@ try {
  await pool.end();pool=mysql.createPool({socketPath,user:'root',database:'crewcheck_financial_channel_qa',connectionLimit:8,dateStrings:true});
  const db=mysqlAdapter(pool),service=createFinancialChannelSqlService(db,{now:()=>new Date(clock),maxSourceAgeMs:7200000});
  const [[server]]=await pool.query('SELECT DATABASE() db,@@skip_networking isolated,VERSION() version');assert.equal(server.db,'crewcheck_financial_channel_qa');assert.equal(server.isolated,1);assert.match(server.version,/^8\.4\./);
- await pool.query('CREATE TABLE crewcheck_platform_profiles(email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY) ENGINE=InnoDB');
+ await pool.query('CREATE TABLE crewcheck_platform_profiles(email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,public_id VARCHAR(64) NOT NULL) ENGINE=InnoDB');
  await pool.query('CREATE TABLE crewcheck_telegram_state(state_key VARCHAR(255) PRIMARY KEY,payload JSON NOT NULL,updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB');
- for(const identity of [owner,other])await pool.query('INSERT INTO crewcheck_platform_profiles(email) VALUES(?)',[identity.ownerId]);
+ for(const identity of [owner,other])await pool.query('INSERT INTO crewcheck_platform_profiles(email,public_id) VALUES(?,?)',[identity.ownerId,identity.publicId]);
  async function migrate(file){for(const sql of readFileSync(file,'utf8').split(';').map(x=>x.trim()).filter(Boolean))await pool.query(sql);}
  await migrate('migrations/20261017_020_financial_ledger_mysql.sql');
  await check('missing channel schema fails closed',async()=>assert.equal((await service.read(target)).state,'unavailable'));
@@ -47,7 +47,7 @@ try {
  const grant={action:'grant',conversationId:target.conversationId,binding:preview.binding,expectedRevision:0,confirmed:true,categories:['allowance'],expiresAt:'2032-12-21T12:00:00.000Z'};
  await check('explicit owner consent persists and concurrent revisions serialize',async()=>{await assert.rejects(service.changeConsent({...owner,role:'visitor'},grant));await assert.rejects(service.changeConsent(owner,{...grant,confirmed:false}));const results=await Promise.allSettled([service.changeConsent(owner,grant),service.changeConsent(owner,grant)]);assert.equal(results.filter(x=>x.status==='fulfilled').length,1);assert.equal(results.filter(x=>x.status==='rejected').length,1);assert.equal((await service.previewConsent(owner,target.conversationId)).consent.state,'granted');});
  const {createFinancialSqlStore}=await import('../server/financial-ledger-sql.mjs');
- const store=createFinancialSqlStore(db);
+ const store=createFinancialSqlStore(db,owner),otherStore=createFinancialSqlStore(db,other);
  const input={action:'capture_forecast',expectedRevision:0,idempotencyKey:'synthetic-one',sourceFingerprint:'1'.repeat(64),provenance:{kind:'roster_snapshot',reference:'synthetic-review'},record:{sourceId:'synthetic-meal',category:'allowance',currency:'BRL',amountMinor:12345,periodStart:'2032-12-19',periodEnd:'2032-12-19',aggregationLevel:'item',timezone:'UTC',status:'forecast',ruleVersion:'synthetic-v1'},schedule:{airline:'TAM',policy:{ownerId:owner.ownerId,reviewed:true,reference:'synthetic-rule',timing:'brl_wed_tue_next_thursday',currencies:['BRL']}}};
  // Use existing canonical writer, not a second fixture ledger/forecast calculator.
  const receipt=await appendFinancialRecord({store,identity:owner,input});
@@ -62,9 +62,9 @@ try {
  await check('trusted capture composes existing reviewed producer and persists exact freshness; retry replays',async()=>{
   const source={kind:'reviewed_financial_forecast',ownerId:other.ownerId,scopeId:'synthetic-capture',reviewReference:'synthetic-reviewed-capture',ruleVersion:'synthetic-v1',fingerprint:'4'.repeat(64),items:[{key:'synthetic-item',expectedRevision:0,record:{category:'allowance',currency:'BRL',amountMinor:0,periodStart:'2032-12-18',periodEnd:'2032-12-18',aggregationLevel:'item',timezone:'UTC'}}]};
   const observation={kind:'published_source_timestamp',sourceFingerprint:source.fingerprint,evidenceDigest:'5'.repeat(64),sourceAsOf:'2032-12-20T10:00:00.000Z'};
-  await assert.rejects(service.captureTrustedSource({identity:other,source,observation:{...observation,sourceFingerprint:'6'.repeat(64)},store}));
-  const result=await service.captureTrustedSource({identity:other,source,observation,store});assert.equal(result.receipts.length,1);
-  const replay=await service.captureTrustedSource({identity:other,source,observation,store});assert.equal(replay.receipts[0].replayed,true);
+  await assert.rejects(service.captureTrustedSource({identity:other,source,observation:{...observation,sourceFingerprint:'6'.repeat(64)},store:otherStore}));
+  const result=await service.captureTrustedSource({identity:other,source,observation,store:otherStore});assert.equal(result.receipts.length,1);
+  const replay=await service.captureTrustedSource({identity:other,source,observation,store:otherStore});assert.equal(replay.receipts[0].replayed,true);
   const [[count]]=await pool.query('SELECT COUNT(*) n FROM crewcheck_financial_source_observations WHERE owner_id=?',[other.ownerId]);assert.equal(count.n,1);
  });
  await check('new ledger revision cannot inherit old freshness; zero and unknown remain distinct',async()=>{
@@ -78,8 +78,8 @@ try {
  });
  await check('reader waiting for owner writer never reuses a pre-lock old revision',async()=>{
   let writerLocked,releaseWriter,readerLooked;const locked=new Promise(r=>writerLocked=r),hold=new Promise(r=>releaseWriter=r),looked=new Promise(r=>readerLooked=r);
-  const writerDb={...db,connect:async()=>{const c=await db.connect();return {...c,query:async(sql,p)=>{const result=await c.query(sql,p);if(sql.startsWith('SELECT email FROM crewcheck_platform_profiles')&&sql.includes('FOR UPDATE')){writerLocked();await hold;}return result;}};}};
-  const writing=appendFinancialRecord({store:createFinancialSqlStore(writerDb),identity:owner,input:{...input,expectedRevision:3,idempotencyKey:'synthetic-current-read',record:{...input.record,amountMinor:77777}}});await locked;
+  const writerDb={...db,connect:async()=>{const c=await db.connect();return {...c,query:async(sql,p)=>{const result=await c.query(sql,p);if(sql.startsWith('SELECT email,public_id FROM crewcheck_platform_profiles')&&sql.includes('FOR UPDATE')){writerLocked();await hold;}return result;}};}};
+  const writing=appendFinancialRecord({store:createFinancialSqlStore(writerDb,owner),identity:owner,input:{...input,expectedRevision:3,idempotencyKey:'synthetic-current-read',record:{...input.record,amountMinor:77777}}});await locked;
   const readerDb={...db,connect:async()=>{const c=await db.connect();return {...c,query:async(sql,p)=>{const result=await c.query(sql,p);if(sql.startsWith('SELECT payload FROM crewcheck_telegram_state')&&!sql.includes('FOR UPDATE'))readerLooked();return result;}};}};
   let settled=false;const reading=createFinancialChannelSqlService(readerDb,{now:()=>new Date(clock),maxSourceAgeMs:7200000}).read(target).then(value=>{settled=true;return value;});await looked;await pause(50);assert.equal(settled,false);releaseWriter();const receipt=await writing;
   const result=await reading;assert.equal(result.reason,'source_freshness_unproven');assert.deepEqual(result.events,[]);

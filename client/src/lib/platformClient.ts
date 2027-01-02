@@ -452,6 +452,6 @@ export async function deleteParkingPosition(): Promise<{ ok: boolean; localOnly?
   }
 }
 
-export async function deleteCrewCheckAccount(confirmation: string, account: string) {
-  return authFetch<any>('/api/platform/account/delete', { method: 'POST', headers: expectedAccountHeader(account), body: JSON.stringify({ confirmation }) });
+export async function deleteCrewCheckAccount(confirmation: string, account: string, generation: string) {
+  return authFetch<any>('/api/platform/account/delete', { method: 'POST', headers: expectedAccountHeader(account, generation), body: JSON.stringify({ confirmation }) });
 }

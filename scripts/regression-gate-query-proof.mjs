@@ -1,3 +1,4 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
 // Review regressions: actual canonical engine + actual handler/Concierge functions.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,7 +36,7 @@ if(!selected||selected==='brt'){
  console.log('PASS canonical BRT -> UTC -> origin day: GRU/MAO/RBR, differing calendar date, real multi-leg rollover');
 }
 function functions(file,names){const source=fs.readFileSync(file,'utf8'),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);return names.map(name=>{const n=ast.statements.find(x=>ts.isFunctionDeclaration(x)&&x.name?.text===name);assert(n,name);return ts.transpileModule(n.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;}).join('\n');}
-let now=Date.parse('2032-10-14T12:00:00Z'),calls=0,writes=0,reads=0,expireOnSecondRead=false,changeAccountOnSecondRead=false,account='fictional-a';
+let now=Date.parse('2032-10-14T12:00:00Z'),calls=0,writes=0,reads=0,expireOnReadAfterProvider=false,changeAccountOnReadAfterProvider=false,account='fictional-a';
 const r=roster(),snapshot={email:'fictional-a',roster:r};const profile={email:'fictional-a',authenticated:true};
 let proven=true;const gateProof=()=>({version:1,provider:'custom',kind:'departure-gate-update',sourceUpdatedAt:new Date(now-60000).toISOString(),gate:'46',flight:'LA100',origin:'GRU',destination:'REC',scheduledDepartureUtc:'2032-10-14T12:00:00.000Z'});
 const fake=async()=>{calls++;return {ok:true,gate:'46',flight:'LA100',origin:'GRU',destination:'REC',scheduledDepartureUtc:'2032-10-14T12:00:00Z',departure:'2032-10-14T12:00:00Z',...(proven?{gateUpdate:gateProof()}:{})};};
@@ -44,10 +45,11 @@ const scope=vm.createContext({...policy,...radarEvidence,parseManualFlightQuery,
  ciriumRadarInjectionEnabled:()=>false,defaultCiriumRadarOptions:()=>undefined,ciriumRadarProjection:()=>({}),scoreRadar:()=>95,configuredProviders:()=>[],
  providerFlightAware:fake,providerCustom:fake,providerAviationstack:fake,providerAirLabs:fake,providerAeroDataBox:fake,
  buildFlightContext:raw=>({raw}),telegramRequestUser:()=>({email:account,authenticated:true}),telegramAppRequestAllowed:()=>true,conciergeSafeKey:x=>x,
- conciergeLoadSnapshot:async()=>{reads++;if(reads===2&&expireOnSecondRead)now=Date.parse('2032-10-15T03:00:00Z');if(reads===2&&changeAccountOnSecondRead)account='fictional-b';return snapshot;},
+ conciergeLoadSnapshot:async()=>{reads++;if(calls>0&&expireOnReadAfterProvider)now=Date.parse('2032-10-15T03:00:00Z');if(calls>0&&changeAccountOnReadAfterProvider)account='fictional-b';return snapshot;},
  conciergeAccessMatches:()=>true,conciergeFindFlight:()=>({record:records[0],leg:r.days[0].legs[0]}),conciergeApplyRadar:()=>{},conciergeSaveSnapshotAsync:async()=>{writes++;},sendJson:(_r,_s,data)=>data,
  conciergeExtractFlight:()=> 'LA100',conciergeNextProgram:()=>records[0],conciergeNextJourneyProgram:()=>records[0],conciergeProgramRecords:()=>records,conciergeJourneyProgramRecords:()=>records,
 });
+  installSyntheticRadarConciergeFence(scope);
 vm.runInContext(functions(held?heldRoot+'/server.mjs':'server.mjs',['firstKnown','publicRadarPayload','runRadarRace','handleRadar','conciergeRadarReply']),scope);
 if(!selected||selected==='concierge'){
  const reply=await scope.conciergeRadarReply('/radar LA100',profile,snapshot);assert(calls>0,'today Concierge must derive UTC from authorized real canonical roster');assert.match(reply,/Portão: 46/);assert.equal(writes,1);const keptWrites=writes;proven=false;const unproven=await scope.conciergeRadarReply('/radar LA100',profile,snapshot);assert.match(unproven,/Portão: indisponível \(fonte sem horário de observação deste campo\)/);assert.doesNotMatch(unproven,/Portão: 46/);assert.equal(writes,keptWrites+1,'unproven reply still records the radar response (raw values plus gaps), never as proof');proven=true;writes=keptWrites;console.log('PASS actual today Concierge derives canonical UTC and queries fictional providers');
@@ -61,9 +63,9 @@ if(!held && (!selected||selected==='concierge')){
  assert.match(exact,/Portão: 46/);assert(calls>before);assert(writes>saved);console.log('PASS actual producer preserves contextual origin/date before provider admission');
 }
 if(!selected||selected==='last-await'){
- calls=0;writes=0;reads=0;now=Date.parse('2032-10-14T12:00:00Z');expireOnSecondRead=true;
+ calls=0;writes=0;reads=0;now=Date.parse('2032-10-14T12:00:00Z');expireOnReadAfterProvider=true;
  const url=new URL('https://fixture.invalid/api/radar-flight?flight=LA100&origin=GRU&destination=REC&departureDate=2032-10-14&scheduledDepartureUtc=2032-10-14T12:00:00Z');
  const result=await scope.handleRadar({}, {}, url);assert(calls>0);assert.equal(writes,0,'midnight during LAST snapshot await must block export');assert.equal(result.ok,false);assert.equal(result.queryReason,'response-context-expired');
- reads=0;writes=0;expireOnSecondRead=false;changeAccountOnSecondRead=true;now=Date.parse('2032-10-14T12:00:00Z');account='fictional-a';
+ reads=0;writes=0;calls=0;expireOnReadAfterProvider=false;changeAccountOnReadAfterProvider=true;now=Date.parse('2032-10-14T12:00:00Z');account='fictional-a';
  const changed=await scope.handleRadar({}, {}, url);assert.equal(writes,0);assert.equal(changed.ok,false);console.log('PASS actual last-await midnight/account fences: zero export and no ok:true');
 }

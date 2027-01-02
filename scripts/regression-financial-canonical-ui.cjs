@@ -57,8 +57,8 @@ async function capture(page, name) {
  const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{}),args:['--no-sandbox']});
  try{
  for(const width of [390,1440])for(const scenario of ['domestic','multi']){
- const db=database(),store=createFinancialSqlStore(db);
- handler=createFinancialLedgerHandler({enabled:()=>true,allowedOrigin:()=>origin,identityProvider:()=>({authenticated:true,role:'owner',ownerId:'synthetic-a@example.invalid'}),poolProvider:async()=>db,storeFactory:()=>store,now:()=>new Date('2032-02-02T15:00:00Z')});
+ const db=database(),identity={authenticated:true,role:'owner',ownerId:'synthetic-a@example.invalid',publicId:'synthetic-a@example.invalid:gen1'},store=createFinancialSqlStore(db,identity);
+ handler=createFinancialLedgerHandler({enabled:()=>true,allowedOrigin:()=>origin,identityProvider:()=>identity,poolProvider:async()=>db,storeFactory:()=>store,now:()=>new Date('2032-02-02T15:00:00Z')});
  const context=await browser.newContext({viewport:{width,height:1000},serviceWorkers:'block'});
  await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!==origin)return route.abort();if(u.pathname.startsWith('/api/')&&!['/api/platform/finance/capture','/api/platform/finance/history','/api/platform/finance/upcoming'].includes(u.pathname))return route.fulfill({status:503,contentType:'application/json',body:'{"ok":false,"items":[],"data":[],"enabled":false}'});return route.continue();});
  const payload=roster(scenario);if(scenario==='multi')payload.days.find(day=>day.date==='01/03/2032').legs=[{flightNumber:'LA8000',origin:'BSB',destination:'JFK',departureTime:'11:00',arrivalTime:'20:00',workType:'OP'}];for(let i=25;i<=29;i++)payload.days.push({...day(String(i)+'/02/2032'),type:'DO',pairingCode:'DO',dutyReport:null,dutyDebrief:null,dutyHours:0});

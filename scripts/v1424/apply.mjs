@@ -167,7 +167,8 @@ ${originalRoute.replace('sendTelegramMessage', 'crewcheckLocationReplySender')}`
   );
 
   if (!next.includes('crewcheckTelegramUpdateClaim(update)')) {
-    const readUpdateAnchor = '  const update = await readJsonBody(req);';
+    const strictBindingAnchor = "  if (await telegramTryBindFromWebhook(ownerLinkMessage,String(ownerLinkMessage.text||''))) return sendJson(res,200,{ok:true,handled:true});";
+    const readUpdateAnchor = next.includes(strictBindingAnchor) ? strictBindingAnchor : '  const update = await readJsonBody(req);';
     if (!next.includes(readUpdateAnchor)) throw new Error('[v1424] Leitura do update do webhook não encontrada.');
     next = next.replace(
       readUpdateAnchor,

@@ -68,8 +68,12 @@ if(process.argv.includes('--prepared')) {
   const output=await vm.runInContext(`(async()=>{${adapter}})()`,ctx);assert.equal(typeof output,channel==='app'?'object':'string');if(channel==='app')assert.equal(output.placeResults.places.length,3);
  }
  const endpoint=source.slice(source.indexOf('async function handleTelegramConciergeAsk('),source.indexOf('function telegramMessagePdfDocument('));
- let response;const ctx=vm.createContext({readJsonBody:async()=>({text:'farmácias'}),telegramRequestUser:()=>({email:profile.email}),telegramAppRequestAllowed:()=>true,telegramLinkedRecordForEmail:async()=>({chatId:'123'}),conciergeAccessMatches:()=>true,conciergeLoadSnapshot:async()=>snapshot,buildTelegramConciergeReply:async()=>({reply:'plain',placeResults:{title:'Farmácias'}}),conciergePreferencesV14336:()=>({}),conciergeVoiceOptionsV14336:()=>[],sendJson:(_r,_s,p)=>{response=p;}});
- vm.runInContext(endpoint,ctx);await ctx.handleTelegramConciergeAsk({method:'POST'},{});assert.equal(response.reply,'plain');assert.equal(response.placeResults.title,'Farmácias');
+ let response,responseStatus,links=0,replies=0;
+ const checks=[true,true,true];
+ const fence={current:async()=>{assert.ok(checks.length,'unexpected generation check');return checks.shift();},loadLink:async()=>{links++;return {chatId:'123'};}};
+ const request={method:'POST'};
+ const ctx=vm.createContext({readJsonBody:async()=>({text:'farmácias',channel:'telegram'}),telegramRequestUser:()=>({email:profile.email,authenticated:true,channel:'telegram'}),createRadarConciergeFence:(req,email)=>{assert.equal(req,request);assert.equal(email,profile.email);return fence;},conciergeAccessMatches:()=>true,conciergeLoadSnapshot:async()=>snapshot,buildTelegramConciergeReply:async(_text,who)=>{replies++;assert.equal(who.channel,'app');assert.equal(who.chatId,'123');assert.equal(who.generationFence,fence);return {reply:'plain',placeResults:{title:'Farmácias'}};},conciergePreferencesV14336:()=>({}),conciergeVoiceOptionsV14336:()=>[],sendJson:(_r,status,p)=>{responseStatus=status;response=p;}});
+ vm.runInContext(endpoint,ctx);await ctx.handleTelegramConciergeAsk(request,{});assert.equal(responseStatus,200);assert.equal(response.reply,'plain');assert.equal(response.placeResults.title,'Farmácias');assert.equal(links,1);assert.equal(replies,1);assert.equal(checks.length,0);
  // Execute the real early Telegram entry, including its canonical-health bypass.
  const index=fs.readFileSync('server/v139/index.mjs','utf8');
  const normalize=index.slice(index.indexOf('function normalizeTelegramIntentText'),index.indexOf('export async function handleV139Route'));

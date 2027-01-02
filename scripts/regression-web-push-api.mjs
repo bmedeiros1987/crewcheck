@@ -23,10 +23,10 @@ const module={exports:{}};vm.runInNewContext(compiled.outputFiles[0].text,{modul
 const {handleCrewCheckPush,issueJwt}=module.exports,token=issueJwt({id:'owner_fixture_1',email:'synthetic@fixture.invalid'});
 async function invoke(method='GET',body,origin='https://crewcheck.onrender.com') {let status,payload;await handleCrewCheckPush({method,headers:{authorization:`Bearer ${token}`,origin}},{setHeader(){},writeHead(value){status=value;},end(value){payload=JSON.parse(value);}},new URL('https://crewcheck.onrender.com/api/platform/notifications/crewcheck-installation?installationId=device_fixture_1'),{read:async()=>body});return{status,payload};}
 assert.equal((await invoke()).status,401);assert(statements.every(sql=>sql.startsWith('SELECT')));assert.equal(profile,null);
-profile={public_id:'owner_fixture_1'};const response=await invoke();assert.equal(response.status,200);assert.equal(response.payload.enabled,false);assert.equal(response.payload.publicKey,null);assert.equal(response.payload.received,null);
+profile={public_id:'owner_fixture_1',email:'synthetic@fixture.invalid'};const response=await invoke();assert.equal(response.status,200);assert.equal(response.payload.enabled,false);assert.equal(response.payload.publicKey,null);assert.equal(response.payload.received,null);
 assert.equal((await invoke('POST',{action:'subscribe',installationId:'device_fixture_1',consent:true},'https://attacker.invalid')).status,403);
 assert.equal((await invoke('POST',{action:'subscribe',installationId:'device_fixture_1',consent:true})).status,503);assert(statements.every(sql=>sql.startsWith('SELECT')));
-profile={public_id:'owner_fixture_2'};assert.equal((await invoke()).status,401);
+profile={public_id:'owner_fixture_2',email:'synthetic@fixture.invalid'};assert.equal((await invoke()).status,401);
 console.log('PASS actual CrewCheck push API/default JWT/profile chain: missing/stale owner rejects without writes, observational disabled status exposes no key, cross-origin mutations rejected and disabled subscribe inert; synthetic pool only.');
 
 const who={email:'renewal@fixture.invalid',payload:{sub:'owner_renewal_01'},profile:{public_id:'owner_renewal_01'}};

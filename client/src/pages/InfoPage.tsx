@@ -266,7 +266,7 @@ export default function InfoPage({ page }: { page: PageKey }) {
                     const deletingEmail=proof.status==='confirmed'?proof.email:null;
                     let response:Response;
                     try {
-                      response=await fetch('/api/platform/account/delete', { method: 'POST', credentials: 'include', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json', ...expectedAccountHeader(proof.email) }, body: JSON.stringify({ confirmation }) });
+                      response=await fetch('/api/platform/account/delete', { method: 'POST', credentials: 'include', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'content-type': 'application/json', ...expectedAccountHeader(proof.email,proof.generation) }, body: JSON.stringify({ confirmation }) });
                     } catch {
                       if(isCurrent())alert('Não foi possível confirmar a exclusão agora.');
                       return;

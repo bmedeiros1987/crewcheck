@@ -12,6 +12,20 @@ on:
       - 'client/src/components/finance/FinancialHistoryExplorer.tsx'
       - 'server/roster-archive.mjs'
       - 'server/account-deletion-owner.mjs'
+      - 'server/platform.mjs'
+      - 'server/v139/auth.mjs'
+      - 'server/v139/common.mjs'
+      - 'scripts/regression-deleted-session.mjs'
+      - 'scripts/regression-p0-legacy-identity-bridge.mjs'
+      - 'scripts/v14400/apply.mjs'
+      - 'scripts/v14401/apply.mjs'
+      - 'scripts/auth-reset-generation/**'
+      - 'migrations/20260812_015_p1_auth_verification_artifacts.sql'
+      - 'scripts/regression-roster-generation.mjs'
+      - 'scripts/regression-financial-ledger-mysql.mjs'
+      - 'server/financial-ledger-sql.mjs'
+      - 'server/financial-ledger-route.mjs'
+      - 'server/profile-locks.mjs'
       - 'migrations/*_roster_archive_mysql.sql'
       - 'client/src/lib/pdfParser.ts'
       - 'client/src/lib/authClient.ts'
@@ -40,6 +54,10 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node scripts/v139/apply.mjs
+      - run: node scripts/p1-concierge-journey/compile.mjs
+      - run: node scripts/regression-deleted-session.mjs
+      - run: node scripts/regression-p0-legacy-identity-bridge.mjs
+      - run: node scripts/regression-roster-generation.mjs
       - run: npx tsc --noEmit
       - run: node scripts/regression-financial-history-sources.mjs
       - run: node scripts/regression-account-deletion-owner.mjs
@@ -48,6 +66,7 @@ jobs:
           # A copy outside /usr/sbin, because the packaged AppArmor profile only allows /var/lib/mysql.
           cp /usr/sbin/mysqld "$RUNNER_TEMP/mysqld"
           ROSTER_ARCHIVE_TEST_MYSQLD="$RUNNER_TEMP/mysqld" node scripts/regression-roster-archive-mysql.mjs
+          FINANCIAL_TEST_MYSQLD="$RUNNER_TEMP/mysqld" FINANCIAL_TEST_MYSQL_BASEDIR=/usr node scripts/regression-financial-ledger-mysql.mjs
       - run: npx vite build
       - name: Prefer Ubuntu archive for browser system dependencies
         run: |

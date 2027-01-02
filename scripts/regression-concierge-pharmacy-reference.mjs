@@ -92,19 +92,40 @@ for(const query of ['academia perto do hotel','farmácia','quanto recebo de diá
 const formal=normalizeConciergePreferences({mode:'formal'},{mode:'comic'},{});assert.equal(decorateConciergeReply('Farmácia: horário não informado.',{preferences:formal}).humorApplied,false);
 assert.equal(decorateConciergeReply('Emergência: procure o serviço oficial.',{preferences:{mode:'comic'},random:()=>0}).humorApplied,false);
 const source=fs.readFileSync('server.mjs','utf8');assert.match(source,/const poi = await pharmacyReferenceReply/);assert.match(source,/conciergeSearchNearbyHealthPlacesAtReference\(\[kind === 'hospital' \? 'hospital' : 'pharmacy'\], point, 20\)/);assert.match(source,/locationRestriction/);
-// Execute the actual app endpoint: linked identity must not override trusted origin.
-let appRequestProfile;
+// Execute the actual prepared app endpoint. A linked chatId must not override trusted
+// app origin; authenticated generation admission and reply fences must remain enforced.
 const appEndpoint=source.slice(source.indexOf('async function handleTelegramConciergeAsk('),source.indexOf('function telegramMessagePdfDocument('));
-const appContext=vm.createContext({
- readJsonBody:async()=>({text:'1',channel:'telegram'}),
- telegramRequestUser:()=>({email:profile.email,channel:'telegram'}),
- telegramAppRequestAllowed:()=>true,telegramLinkedRecordForEmail:async()=>({chatId:'123456'}),
- conciergeAccessMatches:()=>true,conciergeLoadSnapshot:async()=>snapshot,
- buildTelegramConciergeReply:async(_text,who)=>{appRequestProfile=who;return 'offline';},
- conciergePreferencesV14336:()=>({}),conciergeVoiceOptionsV14336:()=>[],sendJson:()=>({ok:true}),
-});
-vm.runInContext(appEndpoint,appContext);await appContext.handleTelegramConciergeAsk({method:'POST'},{});
-assert.equal(appRequestProfile.channel,'app');assert.equal(appRequestProfile.chatId,'123456');
+for (const test of [
+ {label:'authenticated current generation',authenticated:true,fenceResults:[true,true,true],status:200,links:1,replies:1},
+ {label:'missing authentication',authenticated:undefined,fenceResults:[],status:401,links:0,replies:0},
+ {label:'unauthenticated request',authenticated:false,fenceResults:[],status:401,links:0,replies:0},
+ {label:'stale before linked lookup',authenticated:true,fenceResults:[false],status:401,links:0,replies:0},
+ {label:'revoked before reply',authenticated:true,fenceResults:[true,false],status:401,links:1,replies:0},
+ {label:'revoked after reply generation',authenticated:true,fenceResults:[true,true,false],status:401,links:1,replies:1},
+]) {
+ let appRequestProfile, response, status, links=0, replies=0;
+ const fenceResults=[...test.fenceResults];
+ const fence={current:async()=>{assert.ok(fenceResults.length,test.label+' unexpected generation check');return fenceResults.shift();},
+  loadLink:async()=>{links++;return {chatId:'123456'};}};
+ const request={method:'POST'};
+ const appContext=vm.createContext({
+  readJsonBody:async()=>({text:'1',channel:'telegram'}),
+  telegramRequestUser:()=>({email:profile.email,channel:'telegram',authenticated:test.authenticated}),
+  createRadarConciergeFence:(req,email)=>{assert.equal(req,request);assert.equal(email,profile.email);return fence;},
+  conciergeAccessMatches:()=>true,conciergeLoadSnapshot:async()=>snapshot,
+  buildTelegramConciergeReply:async(_text,who)=>{replies++;appRequestProfile=who;return 'offline';},
+  conciergePreferencesV14336:()=>({}),conciergeVoiceOptionsV14336:()=>[],
+  sendJson:(_res,code,body)=>{status=code;response=body;},
+ });
+ vm.runInContext(appEndpoint,appContext);await appContext.handleTelegramConciergeAsk(request,{});
+ assert.equal(status,test.status,test.label);assert.equal(links,test.links,test.label);assert.equal(replies,test.replies,test.label);
+ assert.equal(fenceResults.length,0,test.label+' missing generation check');
+ if (appRequestProfile) {
+  assert.equal(appRequestProfile.channel,'app');assert.equal(appRequestProfile.chatId,'123456');assert.equal(appRequestProfile.generationFence,fence);
+ }
+ if (test.status===200) assert.equal(response.reply,'offline');
+ else {assert.equal(response.ok,false);assert.equal(response.reply,undefined);}
+}
 console.log('PASS pharmacy hotel/GPS, explicit selection, A/B/channel isolation, TTL/date/stay invalidation, ambiguous/missing coordinates, factual language; zero real APIs');
 
 // Execute the canonical prepared query implementation with a fake transport.

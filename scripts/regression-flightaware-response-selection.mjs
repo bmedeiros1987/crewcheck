@@ -1,3 +1,4 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +23,7 @@ const scope=vm.createContext({...policy,...injection,...radarEvidence,buildCanon
  providerCustom:async()=>customReply,providerAviationstack:async()=>null,providerAirLabs:async()=>null,providerAeroDataBox:async()=>null,
  telegramRequestUser:()=>({email:'fixture@example.invalid',authenticated:true}),telegramAppRequestAllowed:()=>true,conciergeSafeKey:x=>x,
  conciergeLoadSnapshot:async()=>({email:'fixture@example.invalid',roster}),conciergeAccessMatches:()=>true,conciergeApplyRadar:()=>{},conciergeSaveSnapshotAsync:async()=>{saveCalls++;},sendJson:(_r,_s,p)=>p});
+  installSyntheticRadarConciergeFence(scope);
 vm.runInContext(extract('server.mjs',['radarAirportCode','flightAwareAirport','flightAwareScheduledDeparture','flightAwareOccurrenceRank','selectFlightAwareOccurrence'],true)+extract('server.mjs',['firstKnown','normalizeFlightRaw','buildFlightContext','normalizeFlightAwareFlight','providerFlightAware','runRadarRace','handleRadar','scoreRadar','publicRadarPayload']),scope);
 const url=new URL('https://fixture.invalid/api/radar-flight?flight=LA100&origin=GRU&destination=REC&departureDate=2032-10-14&scheduledDepartureUtc=2032-10-14T12:00:00Z&scheduledDeparture=2032-10-15T12:00:00Z&force=1');
 const rejected=await scope.handleRadar({}, {},url);assert.equal(rejected.ok,false,'only neighboring-day source cannot become fresh ok:true');assert(!rejected.gate);assert.equal(saveCalls,0);

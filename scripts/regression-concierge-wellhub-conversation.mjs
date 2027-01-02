@@ -1,3 +1,4 @@
+import {installSyntheticRadarConciergeFence} from './fixtures/stub-radar-concierge-fence.mjs';
 import {restrictConciergeSnapshotWrite,isConciergeConversationWritesOnly} from '../server/concierge-read-only-scope.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -146,6 +147,7 @@ function harness({ realFortalezaCatalog = false, operationalProbe = false } = {}
   for (const name of ['normalizeCrewCheckNaturalLanguage', 'conciergeCareCode', 'conciergeCareState', 'conciergeCarePresentation', 'conciergeDateKey', 'conciergeDayForKey', 'conciergeReplyKeyboard', 'conciergeContextualRoutineReply']) {
     if (source.includes(`function ${name}(`)) functions.push(name);
   }
+  installSyntheticRadarConciergeFence(context);
   for (const name of functions) vm.runInContext(extract(source, name), context);
   if (operationalProbe) {
     const next = { legs: [{ flightNumber: 'LA9999', origin: 'SBBR', destination: 'SBSP' }] };

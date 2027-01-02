@@ -4,7 +4,6 @@
 // VISITOR_ACCESS_TEST_MYSQLD=/usr/sbin/mysqld node scripts/regression-visitor-access-key-mysql.mjs
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -60,13 +59,11 @@ try {
     const response = await localFetch(origin + route, { method, headers: { 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
     return { status: response.status, body: await response.json(), key: response.headers.get(VISITOR_ACCESS_HEADER), cookie: response.headers.getSetCookie().map((line) => line.split(';')[0]).join('; ') };
   };
-  const session = (email) => {
-    const body = [{ alg: 'HS256', typ: 'JWT' }, { email, role: 'admin' }].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.');
-    return { authorization: `Bearer ${body}.${createHmac('sha256', process.env.CREWCHECK_AUTH_SECRET).update(body).digest('base64url')}` };
-  };
+  const { issueJwt } = await import('../server/v139/common.mjs');
+  const session = (email, id) => ({ authorization: 'Bearer '+issueJwt({id,email,name:'Synthetic',role:'free',plan:'premium_unlimited'}) });
   const enter = async (ownerEmail, publicId, email) => {
     await admin.query('INSERT IGNORE INTO crewcheck_platform_profiles(email,public_id,display_name,plan) VALUES(?,?,?,\'premium_unlimited\')', [ownerEmail, publicId, 'Mesmo Nome']);
-    const invited = await request(session(ownerEmail), 'POST', '/api/platform/visitors', { email, displayName: 'Mesmo Nome', permissions: { chat: true, emergency: true } });
+    const invited = await request(session(ownerEmail,publicId), 'POST', '/api/platform/visitors', { email, displayName: 'Mesmo Nome', permissions: { chat: true, emergency: true } });
     assert.ok(invited.status < 300 && invited.body.link && invited.body.temporaryPassword, JSON.stringify([invited.status, invited.body.code, invited.body.message]));
     const accepted = await request({}, 'POST', '/api/platform/visitor/accept', { token: new URL(invited.body.link).searchParams.get('token'), email, temporaryPassword: invited.body.temporaryPassword, newPassword: 'synthetic-password-1' });
     assert.equal(accepted.status, 200, JSON.stringify(accepted.body));

@@ -25,6 +25,11 @@ import { fileURLToPath } from 'node:url';
 import { evaluateCriticalWeatherDelivery, weatherFlightWindow } from './server/weather/critical-observation.mjs';
 import './server/telegram-fast-ack.mjs';
 import { createDownloadRelay } from './server/download-relay.mjs';
+import { guardLegacySession } from './server/legacy-session-gate.mjs';
+import { createRadarConciergeFence } from './server/radar-concierge-fence.mjs';
+import { createOwnerGenerationFence } from './server/owner-generation-fence.mjs';
+import { createTelegramOwnerBinding } from './server/telegram-owner-binding.mjs';
+import { createOwnerTelegramMessageSender } from './server/owner-telegram-message.mjs';
 import { parsePdfOnServer } from './server/rosterParser.mjs';
 import { handlePlatformRoute, consumePlatformUsage, refundPlatformUsage, handlePlatformVisitorTelegram } from './server/platform.mjs';
 import { loadOwnedPlatformRoster } from './server/platform.mjs';
@@ -252,6 +257,7 @@ async function providerFlightAware(ctx, timeoutMs) {
     || (process.env.CIRIUM_FLEX_RADAR_ENABLED === 'true' && ctx?.flightAwareBudgetGranted !== true)) return null;
   const key = envAny(['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY']);
   if (!key || !providerAvailable('flightaware', ['FLIGHTAWARE_AEROAPI_KEY', 'AEROAPI_KEY'])) return null;
+  if (typeof ctx?.radarBeforeTransport === 'function' && !await ctx.radarBeforeTransport()) return null;
   const started = Date.now();
   const url = `https://aeroapi.flightaware.com/aeroapi/flights/${encodeURIComponent(ctx.flightAware)}?max_pages=1`;
   const { response, payload, report = value => value } = await jsonFetch(url, { headers: { accept: 'application/json', 'x-apikey': key } }, timeoutMs, 'flightaware', ctx?.gateQueryEvidence);
@@ -274,6 +280,7 @@ async function providerFlightAware(ctx, timeoutMs) {
 async function providerCustom(ctx, timeoutMs, origin, destination) {
   const template = envAny(['CREWCHECK_FLIGHT_STATUS_URL']);
   if (!template || !providerAvailable('custom', ['CREWCHECK_FLIGHT_STATUS_URL'])) return null;
+  if (typeof ctx?.radarBeforeTransport === 'function' && !await ctx.radarBeforeTransport()) return null;
   const started = Date.now();
   const apiUrl = template
     .replaceAll('{flight}', encodeURIComponent(ctx.iata || ctx.raw))
@@ -307,7 +314,7 @@ async function providerAviationstack(ctx, timeoutMs) {
   return radarQuota.run('aviationstack', ctx?.gateQueryEvidence, {
     force: ctx?.radarForce === true,
     ready: () => providerAvailable('aviationstack', ['AVIATIONSTACK_API_KEY']),
-    call: () => requestAviationstack(ctx, timeoutMs, key),
+    call: async notSent => typeof ctx?.radarBeforeTransport === 'function' && !await ctx.radarBeforeTransport() ? notSent : requestAviationstack(ctx, timeoutMs, key),
   });
 }
 async function requestAviationstack(ctx, timeoutMs, key) {
@@ -431,7 +438,7 @@ async function providerAeroDataBox(ctx, timeoutMs) {
   return radarQuota.run('aerodatabox', ctx?.gateQueryEvidence, {
     force: ctx?.radarForce === true,
     ready: () => providerAvailable('aerodatabox', ['AERODATABOX_API_KEY']),
-    call: () => requestAeroDataBox(ctx, timeoutMs, key),
+    call: async notSent => typeof ctx?.radarBeforeTransport === 'function' && !await ctx.radarBeforeTransport() ? notSent : requestAeroDataBox(ctx, timeoutMs, key),
   });
 }
 async function requestAeroDataBox(ctx, timeoutMs, key) {
@@ -591,43 +598,51 @@ async function handleRadar(req, res, url, radarOptions = {}) {
   if (!ctx.raw) return sendJson(res, 200, { ok: false, configured: false, message: 'Voo não identificado na escala.', quality: 0 });
   ctx.radarForce = url.searchParams.get('force') === '1';
   const radarUser = telegramRequestUser(req, { email: url.searchParams.get('email') || '', name: url.searchParams.get('name') || '', conciergeKey: url.searchParams.get('conciergeKey') || '' });
-  const email = telegramAppRequestAllowed(radarUser) ? conciergeSafeKey(radarUser.email) : '';
-  const authorityCurrent = () => { const user=telegramRequestUser(req,{email:url.searchParams.get('email') || '',name:url.searchParams.get('name') || '',conciergeKey:url.searchParams.get('conciergeKey') || ''}); return telegramAppRequestAllowed(user) && conciergeSafeKey(user.email) === email && user.authenticated === radarUser.authenticated && user.accessKeyHash === radarUser.accessKeyHash; };
+  if (!radarUser.authenticated) return sendJson(res,401,{...gateQuerySuppressed({reason:'account-unverified'}),exportedToConcierge:false});
+  const email = conciergeSafeKey(radarUser.email);
+  const localAuthorityCurrent = () => { const user=telegramRequestUser(req,{email:url.searchParams.get('email') || '',name:url.searchParams.get('name') || '',conciergeKey:url.searchParams.get('conciergeKey') || ''}); return user.authenticated && conciergeSafeKey(user.email) === email && user.authenticated === radarUser.authenticated && user.accessKeyHash === radarUser.accessKeyHash; };
+  let generationFence = null;
+  try {
+    generationFence = createRadarConciergeFence(req,email);
+    if (!await generationFence.current()) return sendJson(res,401,{...gateQuerySuppressed({reason:'account-unverified'}),exportedToConcierge:false});
+  } catch (error) { return sendJson(res, error?.status === 401 ? 401 : error?.status === 403 ? 403 : 503, {...gateQuerySuppressed({reason:'source-unavailable'}),exportedToConcierge:false}); }
+  const authorityCurrent = async () => { try { return localAuthorityCurrent() && await generationFence.current() && localAuthorityCurrent(); } catch { return false; } };
   const profile = { email, name: radarUser.name || '', authenticated: radarUser.authenticated, accessKeyHash: radarUser.accessKeyHash };
   if(typeof oagRadarAccess==='function')ctx.oagRadarAccess=oagRadarAccess({email,authenticated:profile.authenticated,manual:ctx.radarForce,channel:'http'});
   const occurrenceRequest = { flight: ctx.raw, origin, destination, departureDate: url.searchParams.get('departureDate') || '', scheduledDepartureUtc: url.searchParams.get('scheduledDepartureUtc') || '' };
   const loadAuthority = async () => {
-    if (!email || !authorityCurrent()) return null;
-    const snapshot = await conciergeLoadSnapshot(profile);
-    if (!authorityCurrent()) return null;
+    if (!email || !await authorityCurrent()) return null;
+    const durable = await generationFence.loadSnapshot();
+    const snapshot = durable?.snapshot;
+    if (!await authorityCurrent()) return null;
     if (snapshot?.roster) {
       if (!conciergeAccessMatches(profile, snapshot) || conciergeSafeKey(snapshot.email || snapshot.key || '') !== email || (snapshot.key && conciergeSafeKey(snapshot.key) !== email)) return null;
       if (authority?.kind === 'concierge' || findPublishedGateOccurrence(snapshot.roster, occurrenceRequest, buildCanonicalRosterEvents(snapshot.roster)))
-        return { kind:'concierge', snapshot, roster:snapshot.roster, id:'', revision:'' };
+        return { kind:'concierge', snapshot, roster:snapshot.roster, id:generationFence.generation, revision:durable.revision };
     }
-    if (!profile.authenticated || !authorityCurrent()) return null;
+    if (!profile.authenticated || !await authorityCurrent()) return null;
     const active = await loadOwnedPlatformRoster(req, email);
-    if (!authorityCurrent() || !active) return null;
+    if (!await authorityCurrent() || !active) return null;
     const activeOccurrence = findPublishedGateOccurrence(active.roster, occurrenceRequest, buildCanonicalRosterEvents(active.roster));
     const activePeriod = `${Number(active.roster.year)}-${String(Number(active.roster.month)).padStart(2, '0')}`;
     if (activeOccurrence?.publishedDate.slice(0, 7) === activePeriod)
       return { ...active, kind:'platform', snapshot:null };
     const publication = await loadOwnedPlatformRoster(req, email, occurrenceRequest, buildCanonicalRosterEvents);
-    return authorityCurrent() && publication ? { ...publication, kind:'platform', snapshot:null } : null;
+    return await authorityCurrent() && publication ? { ...publication, kind:'platform', snapshot:null } : null;
   };
   let authority;
   try { authority = await loadAuthority(); }
   catch (error) { return sendJson(res, error?.status === 401 ? 401 : error?.status === 403 ? 403 : 503, { ...gateQuerySuppressed({reason:'source-unavailable'}), exportedToConcierge:false }); }
   ctx.gateQueryEvidence = authority
     ? findPublishedGateOccurrence(authority.roster, occurrenceRequest, buildCanonicalRosterEvents(authority.roster)) : null;
-  if (!authorityCurrent()) return sendJson(res,200,{...gateQuerySuppressed({reason:'account-unverified'}),exportedToConcierge:false});
+  if (!await authorityCurrent()) return sendJson(res,200,{...gateQuerySuppressed({reason:'account-unverified'}),exportedToConcierge:false});
   const queryDecision = gateQueryDay(ctx.gateQueryEvidence);
   if (!queryDecision.allowed) return sendJson(res, 200, { ...gateQuerySuppressed(queryDecision), exportedToConcierge: false });
   ctx.radarReadAdmission = async () => {
     try {
-      if (!authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return false;
+      if (!await authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return false;
       const current = await loadAuthority();
-      return Boolean(authorityCurrent() && gateQueryDay(ctx.gateQueryEvidence).allowed && current && current.kind === authority.kind && current.id === authority.id && current.revision === authority.revision
+      return Boolean(await authorityCurrent() && gateQueryDay(ctx.gateQueryEvidence).allowed && current && current.kind === authority.kind && current.id === authority.id && current.revision === authority.revision
         && findPublishedGateLeg(current.roster, ctx.gateQueryEvidence, buildCanonicalRosterEvents(current.roster)));
     } catch { return false; }
   };
@@ -636,16 +651,18 @@ async function handleRadar(req, res, url, radarOptions = {}) {
     ctx.ciriumRadarOptions = radarOptions.cirium;
     ctx.ciriumRadarIdentity = ciriumRadarIdentity(url.searchParams);
   }
-  if (authority.kind === 'platform' && !await ctx.radarReadAdmission())
-    return sendJson(res, 200, { ...gateQuerySuppressed({reason: authorityCurrent() && gateQueryDay(ctx.gateQueryEvidence).allowed ? 'response-occurrence-changed' : 'response-context-expired'}), exportedToConcierge:false });
+  if (!await ctx.radarReadAdmission())
+    return sendJson(res, 200, { ...gateQuerySuppressed({reason: await authorityCurrent() && gateQueryDay(ctx.gateQueryEvidence).allowed ? 'response-occurrence-changed' : 'response-context-expired'}), exportedToConcierge:false });
+  // Re-admit every delayed transport without changing provider quotas or cache policy.
+  ctx.radarBeforeTransport = authorityCurrent;
   const payload = await runRadarRace(ctx, origin, destination);
-  if (!gateQueryDay(ctx.gateQueryEvidence).allowed) return sendJson(res, 200, { ...gateQuerySuppressed({ reason: 'response-context-expired' }), exportedToConcierge: false });
+  if (!await authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return sendJson(res, 200, { ...gateQuerySuppressed({ reason: 'response-context-expired' }), exportedToConcierge: false });
   if (payload.querySuppressed || (payload.provider === 'cirium-sky' && payload.radarRouting !== 'cirium-flightaware-v1')) return sendJson(res, 200, { ...payload, exportedToConcierge: false });
   let exportedToConcierge = false;
   let currentAuthority;
   try { currentAuthority = await loadAuthority(); }
   catch (error) { return sendJson(res, error?.status === 401 ? 401 : error?.status === 403 ? 403 : 503, { ...gateQuerySuppressed({reason:'source-unavailable'}), exportedToConcierge:false }); }
-  if (!authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed)
+  if (!await authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed)
     return sendJson(res, 200, {...gateQuerySuppressed({reason:'response-context-expired'}),exportedToConcierge:false});
   if (!currentAuthority || currentAuthority.kind !== authority.kind || currentAuthority.id !== authority.id || currentAuthority.revision !== authority.revision)
     return sendJson(res,200,{...gateQuerySuppressed({reason:'response-occurrence-changed'}),exportedToConcierge:false});
@@ -654,12 +671,18 @@ async function handleRadar(req, res, url, radarOptions = {}) {
   if (!payload.ok || payload.radarRouting === 'cirium-flightaware-v1') return sendJson(res,200,{...payload,exportedToConcierge:false});
   if (payload.canonicalReadOnly === true) return sendJson(res,200,{...payload,exportedToConcierge:false});
   if (currentAuthority.snapshot) {
-    const snapshot = currentAuthority.snapshot;
-    conciergeApplyRadar(snapshot, info, payload);
-    await conciergeSaveSnapshotAsync(profile, snapshot.roster, { source:snapshot.source || 'app-radar', lastRadar:{...payload,updatedAt:new Date().toISOString()} });
-    exportedToConcierge = true;
+    {
+      try { exportedToConcierge = await generationFence.saveSnapshot(currentAuthority.revision, durableSnapshot => {
+        if (!gateQueryDay(ctx.gateQueryEvidence).allowed) return null;
+        const binding = findPublishedGateLeg(durableSnapshot.roster, ctx.gateQueryEvidence, buildCanonicalRosterEvents(durableSnapshot.roster));
+        if (!binding) return null;
+        conciergeApplyRadar(durableSnapshot, binding, payload);
+        return {...durableSnapshot, source:durableSnapshot.source || 'app-radar', lastRadar:{...payload,updatedAt:new Date().toISOString()}, updatedAt:new Date().toISOString()};
+      }); } catch { exportedToConcierge = false; }
+      if (!exportedToConcierge) return sendJson(res,200,{...gateQuerySuppressed({reason:'response-context-expired'}),exportedToConcierge:false});
+    }
   }
-  if (!authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return sendJson(res, 200, {...gateQuerySuppressed({reason:'response-context-expired'}),exportedToConcierge:false});
+  if (!await authorityCurrent() || !gateQueryDay(ctx.gateQueryEvidence).allowed) return sendJson(res, 200, {...gateQuerySuppressed({reason:'response-context-expired'}),exportedToConcierge:false});
   return sendJson(res, 200, { ...payload, exportedToConcierge });
 }
 function radarHealthAdmin(req) {
@@ -2483,6 +2506,7 @@ async function telegramProfileForChatAsync(message = {}) {
   return { email: conciergeSafeKey(persisted.email), name: persisted.name || cached.name, chatId: cached.chatId, linked: true, accessKeyHash: persisted.accessKeyHash || '' };
 }
 function conciergeSnapshotForProfile(profile = {}) {
+  if (profile.generationFence) return null; // Never admit a disk cache on an authenticated fenced request.
   const key = conciergeSafeKey(profile.email || (profile.chatId ? `telegram:${profile.chatId}` : ''));
   if (!key) return null;
   return telegramRostersRead().snapshots[key] || null;
@@ -2530,11 +2554,25 @@ function conciergeSaveSnapshot(profile = {}, roster = null, metadata = {}) {
   return snapshot;
 }
 async function conciergeSaveSnapshotAsync(profile = {}, roster = null, metadata = {}) {
+  if (profile.generationFence) {
+    // This route only owns current preferences/conversation, not publication
+    // creation. Radar enrichment uses saveSnapshot against its exact revision.
+    if (roster) return null;
+    const key = conciergeSafeKey(profile.email);
+    return profile.generationFence.savePreferences(previous => ({
+      ...previous, key, email:profile.email, name:profile.name || previous.name || '',
+      chatId:String(profile.chatId || previous.chatId || ''), accessKeyHash:profile.accessKeyHash || previous.accessKeyHash || '',
+      roster:previous.roster || null, diagnostics:previous.diagnostics || null,
+      preferences:{...(previous.preferences || {}),...(metadata.preferences || {})},
+      updatedAt:new Date().toISOString(),
+    }));
+  }
   const snapshot = conciergeSaveSnapshot(profile, roster, metadata);
   if (snapshot) await conciergeDbPut(`snapshot:${snapshot.key}`, snapshot);
   return snapshot;
 }
 async function conciergeLoadSnapshot(profile = {}) {
+  if (profile.generationFence) return (await profile.generationFence.loadSnapshot())?.snapshot || null;
   const cached = conciergeSnapshotForProfile(profile);
   if (cached) return cached;
   const key = conciergeSafeKey(profile.email || (profile.chatId ? `telegram:${profile.chatId}` : ''));
@@ -2707,6 +2745,16 @@ function conciergeApplyRadar(snapshot, flightInfo, radar) {
   return snapshot;
 }
 async function conciergeRadarReply(text, profile, snapshot) {
+  const fence = profile.generationFence;
+  const generationCurrent = async () => { try { return !fence || await fence.current(); } catch { return false; } };
+  let revision = '';
+  if (fence) {
+    try {
+      const durable = await fence.loadSnapshot();
+      snapshot = durable?.snapshot || null; revision = durable?.revision || '';
+      if (!await generationCurrent()) return gateQuerySuppressed({reason:'account-unverified'}).message;
+    } catch { return gateQuerySuppressed({reason:'account-unverified'}).message; }
+  }
   if (!snapshot || !conciergeAccessMatches(profile,snapshot)) return gateQuerySuppressed({reason:'account-unverified'}).message;
   const roster = snapshot?.roster;
   const gateCommand = /^(?:\/port[aã]o(?:@\w+)?|port[aã]o)\s+([\s\S]+)$/i.exec(String(text).trim());
@@ -2741,21 +2789,32 @@ async function conciergeRadarReply(text, profile, snapshot) {
     authenticated:profile.authenticated===true || (profile.linked===true && Boolean(profile.chatId) && Boolean(profile.accessKeyHash)),
     channel:'telegram'});
   const paidRoute=ciriumRadarInjectionEnabled(paidOptions) && typeof paidOptions.primary === 'function';
-  if (queryContext.oagRadarAccess || paidRoute) {
+  if (fence || queryContext.oagRadarAccess || paidRoute) {
     if(paidRoute)queryContext.ciriumRadarOptions = paidOptions;
     queryContext.radarReadAdmission = async () => {
       try {
         if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return false;
-        const current = await conciergeLoadSnapshot(profile);
+        const durable = fence ? await fence.loadSnapshot() : null;
+        const current = fence ? durable?.snapshot : await conciergeLoadSnapshot(profile);
+        if (fence && (durable?.revision !== revision || !await generationCurrent())) return false;
         return Boolean(current?.roster && conciergeAccessMatches(profile,current) && gateQueryDay(queryContext.gateQueryEvidence).allowed
           && findPublishedGateLeg(current.roster,queryContext.gateQueryEvidence,buildCanonicalRosterEvents(current.roster)));
       } catch { return false; }
     };
   }
+  if (fence) {
+    queryContext.radarBeforeTransport = generationCurrent;
+    if (!await queryContext.radarReadAdmission()) return gateQuerySuppressed({reason:'account-unverified'}).message;
+  }
   const radar = await runRadarRace(queryContext, info?.leg?.origin || '', info?.leg?.destination || '');
-  if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({ reason: 'response-context-expired' }).message;
+  if ((fence && !await generationCurrent()) || !conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({ reason: 'response-context-expired' }).message;
   if (radar.querySuppressed) return radar.message;
-  const currentSnapshot = await conciergeLoadSnapshot(profile);
+  let currentSnapshot;
+  try {
+    const durable = fence ? await fence.loadSnapshot() : null;
+    if (fence && (durable?.revision !== revision || !await generationCurrent())) return gateQuerySuppressed({reason:'response-context-expired'}).message;
+    currentSnapshot = fence ? durable?.snapshot : await conciergeLoadSnapshot(profile);
+  } catch { return gateQuerySuppressed({reason:'response-context-expired'}).message; }
   if (!currentSnapshot || !conciergeAccessMatches(profile,currentSnapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed)
     return gateQuerySuppressed({reason:'response-context-expired'}).message;
   const currentBinding = findPublishedGateLeg(currentSnapshot.roster,queryContext.gateQueryEvidence,buildCanonicalRosterEvents(currentSnapshot.roster));
@@ -2764,10 +2823,23 @@ async function conciergeRadarReply(text, profile, snapshot) {
   info = currentBinding;
   // Paid/Cirium answers are read-only (as in the HTTP radar): shown, never written to the Concierge.
   if (snapshot && info?.leg && radar.canonicalReadOnly !== true) {
-    conciergeApplyRadar(snapshot, info, radar);
-    await conciergeSaveSnapshotAsync(profile, snapshot.roster, { source: snapshot.source || 'radar', lastRadar: { ...radar, updatedAt: new Date().toISOString() } });
+    if (fence) {
+      try {
+        const saved = await fence.saveSnapshot(revision, durableSnapshot => {
+          if (!gateQueryDay(queryContext.gateQueryEvidence).allowed) return null;
+          const binding = findPublishedGateLeg(durableSnapshot.roster,queryContext.gateQueryEvidence,buildCanonicalRosterEvents(durableSnapshot.roster));
+          if (!binding) return null;
+          conciergeApplyRadar(durableSnapshot,binding,radar);
+          return {...durableSnapshot,source:durableSnapshot.source || 'radar',lastRadar:{...radar,updatedAt:new Date().toISOString()},updatedAt:new Date().toISOString()};
+        });
+        if (!saved) return gateQuerySuppressed({reason:'response-context-expired'}).message;
+      } catch { return gateQuerySuppressed({reason:'response-context-expired'}).message; }
+    } else {
+      conciergeApplyRadar(snapshot, info, radar);
+      await conciergeSaveSnapshotAsync(profile, snapshot.roster, { source: snapshot.source || 'radar', lastRadar: { ...radar, updatedAt: new Date().toISOString() } });
+    }
   }
-  if (!conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({reason:'response-context-expired'}).message;
+  if ((fence && !await generationCurrent()) || !conciergeAccessMatches(profile,snapshot) || !gateQueryDay(queryContext.gateQueryEvidence).allowed) return gateQuerySuppressed({reason:'response-context-expired'}).message;
   const verified = verifiedRadarFields(radar, queryContext.gateQueryEvidence, Date.now());
   const reportedRoute=radar.radarRouting==='oag-airlabs-v1';
   const source=radar.provider==='oag'?'OAG':radar.provider==='airlabs'?'AirLabs':'Fonte operacional';
@@ -3083,60 +3155,68 @@ async function handleParsePdfApi(req, res) {
   }
 }
 async function handleTelegramRosterSync(req, res, url) {
-  const body = req.method === 'POST' ? await readJsonBody(req, 6_000_000) : { email: String(url?.searchParams?.get('email') || ''), name: String(url?.searchParams?.get('name') || ''), conciergeKey: String(url?.searchParams?.get('conciergeKey') || '') };
+  const body = req.method === 'POST' ? await readJsonBody(req, 6_000_000) : { email: String(url?.searchParams?.get('email') || ''), name: String(url?.searchParams?.get('name') || '') };
   const user = telegramRequestUser(req, body);
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faça login para sincronizar a escala com o Concierge.' });
-  const linkedRecord = await telegramLinkedRecordForEmail(user.email);
-  if (linkedRecord && !conciergeAccessMatches(user, linkedRecord)) return sendJson(res, 403, { ok: false, message: 'Este dispositivo não está autorizado a usar o Telegram vinculado.' });
-  const chatId = String(linkedRecord?.chatId || '');
-  const profile = { ...user, chatId, linked: Boolean(chatId) };
-  const existingSnapshot = await conciergeLoadSnapshot(profile);
-  if (existingSnapshot && !conciergeAccessMatches(user, existingSnapshot)) return sendJson(res, 403, { ok: false, message: 'Este dispositivo não está autorizado a acessar a escala do Concierge.' });
-  if (req.method === 'DELETE') {
-    const data = telegramRostersRead();
-    delete data.snapshots[conciergeSafeKey(user.email)];
-    telegramRostersWrite(data);
-    await conciergeDbDelete(`snapshot:${conciergeSafeKey(user.email)}`);
-    return sendJson(res, 200, { ok: true, message: 'Escala removida do Concierge.' });
-  }
-  if (req.method !== 'POST') {
-    const snapshot = existingSnapshot;
-    return sendJson(res, 200, { ok: Boolean(snapshot?.roster), linked: profile.linked, snapshot: snapshot || null, message: snapshot?.roster ? 'Escala do Concierge disponível.' : 'Nenhuma escala sincronizada com o Concierge.' });
-  }
-  const roster = body.roster;
-  if (!roster || !Array.isArray(roster.days) || !roster.days.length) return sendJson(res, 400, { ok: false, message: 'Escala sem dias válidos.' });
-  // This receipt belongs only to app roster-sync. Other writer/loader contracts
-  // remain unchanged. A failed ACK does not prove the durable write was absent.
-  let snapshot = null;
-  let cache = 'unconfirmed', persistence = 'unconfirmed';
+  if (!user.authenticated) return sendJson(res, 401, { ok: false, message: 'Faça login para sincronizar a escala com o Concierge.' });
+  const stale = () => sendJson(res,401,{ok:false,message:'Sessão alterada. Faça login novamente.'});
   try {
-    snapshot = conciergeSaveSnapshot(profile, roster, { source: String(body.source || 'app'), fileName: String(body.fileName || ''), diagnostics: body.diagnostics || null, premiumAccess: user.premiumAccess, subscriptionPlan: user.subscriptionPlan, subscriptionStatus: user.subscriptionStatus, preferences: { premiumAccess: user.premiumAccess, subscriptionPlan: user.subscriptionPlan, subscriptionStatus: user.subscriptionStatus, userRole: user.role || body.rank || body.role || '', conciergeName: existingSnapshot?.preferences?.conciergeName || DEFAULT_CONCIERGE_NAME } });
-    if (snapshot) {
-      try {
-        if (JSON.stringify(conciergeSnapshotForProfile(profile)) === JSON.stringify(snapshot)) cache = 'updated';
-      } catch { /* Local readback is unconfirmed; still attempt durable persistence. */ }
-      if (await conciergeDbPut(`snapshot:${snapshot.key}`, snapshot) === true) persistence = 'confirmed';
+    const fence = createRadarConciergeFence(req,user.email);
+    if (!await fence.current()) return stale();
+    if (req.method === 'DELETE') {
+      await fence.deleteSnapshot();
+      if (!await fence.current()) return stale();
+      return sendJson(res,200,{ok:true,message:'Escala removida do Concierge.'});
     }
-    if (cache !== 'updated' || persistence !== 'confirmed') throw Error('CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED');
-  } catch {
-    return sendJson(res, 503, { ok: false, code: 'CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED', cache, persistence, message: 'Sincronização do Concierge não confirmada. A escala continua no app.' });
+    const linked = Boolean((await fence.loadLink())?.chatId);
+    if (req.method === 'GET') {
+      const snapshot = (await fence.loadSnapshot())?.snapshot || null;
+      if (!await fence.current()) return stale();
+      return sendJson(res,200,{ok:Boolean(snapshot?.roster),linked,snapshot,message:snapshot?.roster?'Escala do Concierge disponível.':'Nenhuma escala sincronizada com o Concierge.'});
+    }
+    if (req.method !== 'POST') return sendJson(res,405,{ok:false,message:'Método não permitido.'});
+    const roster=body.roster;
+    if (!roster || !Array.isArray(roster.days) || !roster.days.length) return sendJson(res,400,{ok:false,message:'Escala sem dias válidos.'});
+    const minimized=conciergeMinimizeRoster(roster);
+    const snapshot=await fence.saveRoster(previous=>({
+      ...previous,key:user.email,email:user.email,name:user.name,
+      // A snapshot is never a delivery authority; only the current binding can
+      // authorize a destination. Do not persist a chat from earlier admission.
+      chatId:'',roster:minimized,source:String(body.source||'app'),fileName:String(body.fileName||''),
+      diagnostics:conciergeRosterDiagnostics(minimized),updatedAt:new Date().toISOString(),
+      premiumAccess:user.premiumAccess,subscriptionPlan:user.subscriptionPlan,subscriptionStatus:user.subscriptionStatus,
+      preferences:{...(previous.preferences||{}),premiumAccess:user.premiumAccess,subscriptionPlan:user.subscriptionPlan,subscriptionStatus:user.subscriptionStatus,userRole:user.role||body.rank||body.role||'',conciergeName:previous.preferences?.conciergeName||DEFAULT_CONCIERGE_NAME}
+    }));
+    if (!await fence.current()) return stale();
+    if (!snapshot) throw Error('CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED');
+    return sendJson(res,200,{ok:true,cache:'not-used',persistence:'confirmed',linked,diagnostics:snapshot.diagnostics,updatedAt:snapshot.updatedAt,message:'Escala salva no Concierge.'});
+  } catch (error) {
+    if (error?.status===401) return stale();
+    return sendJson(res,error?.status===403?403:error?.status===409?409:503,{ok:false,code:'CONCIERGE_ROSTER_PERSISTENCE_UNCONFIRMED',cache:'not-used',persistence:'unconfirmed',message:'Sincronização do Concierge não confirmada. A escala continua no app.'});
   }
-  return sendJson(res, 200, { ok: true, cache, persistence: 'confirmed', linked: profile.linked, diagnostics: snapshot.diagnostics, updatedAt: snapshot.updatedAt, message: 'Escala salva no Concierge.' });
 }
 async function handleTelegramConciergeAsk(req, res) {
   if (req.method !== 'POST') return sendJson(res, 200, { ok: true, commands: ['/hoje','/amanha','/proximo','/escala','/radar','/saida','/metar','/hoteis','/academias','/rotina','/diarias','/conformidade'], message: 'Concierge pronto.' });
   const body = await readJsonBody(req, 1_000_000);
   const user = telegramRequestUser(req, body);
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faça login para consultar o Concierge no app.' });
-  const linkedRecord = await telegramLinkedRecordForEmail(user.email);
+  if (!user.authenticated) return sendJson(res, 401, { ok: false, message: 'Faça login para consultar o Concierge no app.' });
+  try {
+  const generationFence = createRadarConciergeFence(req,user.email);
+  if (!await generationFence.current()) return sendJson(res,401,{ok:false,message:'Faça login para consultar o Concierge no app.'});
+  const linkedRecord = await generationFence.loadLink();
   if (linkedRecord && !conciergeAccessMatches(user, linkedRecord)) return sendJson(res, 403, { ok: false, message: 'Este dispositivo não está autorizado a usar o Telegram vinculado.' });
   const chatId = String(linkedRecord?.chatId || '');
-  const profile = { ...user, chatId, linked: Boolean(chatId) };
+  const profile = { ...user, chatId, linked: Boolean(chatId), generationFence };
   let snapshot = await conciergeLoadSnapshot(profile);
   if (snapshot && !conciergeAccessMatches(user, snapshot)) return sendJson(res, 403, { ok: false, message: 'Este dispositivo não está autorizado a consultar esta escala.' });
   if (body.location && typeof body.location === 'object') snapshot = await conciergeSaveSnapshotAsync(profile, null, { preferences: { location: body.location } });
+  if (body.location && !snapshot) return sendJson(res,503,{ok:false,message:'Localização não confirmada agora.'});
+  if (!await generationFence.current()) return sendJson(res,401,{ok:false,message:'Sessão alterada. Faça login novamente.'});
   const reply = await buildTelegramConciergeReply(String(body.text || body.message || ''), profile, snapshot);
+  if (!await generationFence.current()) return sendJson(res,401,{ok:false,message:'Sessão alterada. Faça login novamente.'});
   return sendJson(res, 200, { ok: true, reply, linked: profile.linked, hasRoster: Boolean(snapshot?.roster), updatedAt: snapshot?.updatedAt || '', message: 'Resposta operacional gerada.' });
+  } catch (error) {
+    return sendJson(res,error?.status===401?401:error?.status===403?403:503,{ok:false,message:'Sessão ou Concierge temporariamente indisponível. Tente novamente.'});
+  }
 }
 function telegramMessagePdfDocument(message = {}) {
   const document = message?.document;
@@ -3270,101 +3350,54 @@ async function telegramLinkedUsernameForEmailAsync(email = '') {
   return String(record?.username || '').trim().replace(/^@/, '');
 }
 async function handleTelegramLinkStart(req, res) {
-  if (req.method !== 'POST') return sendJson(res, 200, { ok: true, configured: telegramConfigured(), botUsername: telegramBotUsername(), message: 'Vínculo Telegram pronto.' });
-  const body = await readJsonBody(req, 300000);
-  const user = telegramRequestUser(req, body);
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faça login para vincular o Telegram.' });
-  const existingLink = await telegramLinkedRecordForEmail(user.email);
-  const existingSnapshot = await conciergeLoadSnapshot(user);
-  const legacyChatId = String(existingLink?.chatId || existingSnapshot?.chatId || '');
-  const legacyMigration = Boolean(user.accessKeyHash && legacyChatId && (!existingLink?.accessKeyHash || !existingSnapshot?.accessKeyHash));
-  if (existingLink && !conciergeAccessMatches(user, existingLink) && !legacyMigration) return sendJson(res, 403, { ok: false, message: 'Este Telegram já está protegido por outro dispositivo. Entre com a conta vinculada para refazer o vínculo.' });
-  if (existingSnapshot && !conciergeAccessMatches(user, existingSnapshot) && !legacyMigration) return sendJson(res, 403, { ok: false, message: 'A escala do Concierge já está protegida. Refaça o vínculo no Telegram antigo ou entre com uma sessão autenticada.' });
-  const code = telegramLinkCode();
-  const data = telegramLinksRead();
-  data.pending[code] = { code, email: user.email, name: user.name, accessKeyHash: user.accessKeyHash || existingLink?.accessKeyHash || '', legacyMigration, existingChatId: legacyMigration ? legacyChatId : '', createdAt: new Date().toISOString() };
-  telegramLinksWrite(data);
-  await conciergeDbPut(`pending:${code}`, data.pending[code]);
-  const username = telegramBotUsername();
-  const link = username ? `https://t.me/${username}?start=${encodeURIComponent(code)}` : '';
-  return sendJson(res, 200, {
-    ok: Boolean(link),
-    configured: telegramConfigured(),
-    code,
-    link,
-    botUsername: username,
-    command: `/start ${code}`,
-    message: link ? 'Abra o Telegram e toque em Start para vincular notificações.' : 'Configure TELEGRAM_BOT_USERNAME no Render para gerar link automático. Use o comando exibido no bot.',
-  });
+  if (req.method !== 'POST') return sendJson(res,200,{ok:true,configured:telegramConfigured(),botUsername:telegramBotUsername(),message:'Vínculo Telegram pronto.'});
+  const body=await readJsonBody(req,300000);
+  const user=telegramRequestUser(req,body);
+  if (!user.authenticated) return sendJson(res,401,{ok:false,message:'Faça login para vincular o Telegram.'});
+  if (!telegramConfigured() || !envAny(['TELEGRAM_WEBHOOK_SECRET']) || !telegramBotUsername()) return sendJson(res,503,{ok:false,message:'Vínculo Telegram indisponível.'});
+  try {
+    const fence=createRadarConciergeFence(req,user.email);
+    const binding=createTelegramOwnerBinding(createOwnerGenerationFence());
+    const {code}=await binding.createPending(req);
+    if (!await fence.current()) return sendJson(res,401,{ok:false,message:'Sessão alterada. Faça login novamente.'});
+    const username=telegramBotUsername(),link=`https://t.me/${username}?start=${encodeURIComponent(code)}`;
+    return sendJson(res,200,{ok:true,configured:true,code,link,botUsername:username,command:`/start ${code}`,message:'Abra o Telegram e toque em Start para vincular notificações.'});
+  } catch(error) {
+    const status=[401,403,409].includes(error?.status)?error.status:503;
+    return sendJson(res,status,{ok:false,message:status===409?'O vínculo existente precisa de revisão antes de uma nova vinculação.':'Não foi possível confirmar o vínculo.'});
+  }
 }
 async function handleTelegramLinkStatus(req, res, url) {
-  const code = String(url.searchParams.get('code') || '').trim();
-  const requestedEmail = String(url.searchParams.get('email') || '').trim().toLowerCase();
-  const user = telegramRequestUser(req, { email: requestedEmail, conciergeKey: String(url.searchParams.get('conciergeKey') || '') });
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, linked: false, message: 'Faça login para consultar o vínculo Telegram.' });
-  const email = user.email;
-  const data = telegramLinksRead();
-  let linked = null;
-  if (code) linked = Object.values(data.linked || {}).find((item) => item && item.code === code) || null;
-  if (!linked && email) linked = data.linked?.[email] || null;
-  if (!linked && code) linked = await conciergeDbGet(`link-code:${code}`);
-  if (!linked && email) linked = await telegramLinkedRecordForEmail(email);
-  if (linked && email && conciergeSafeKey(linked.email) !== conciergeSafeKey(email)) linked = null;
-  if (linked && !conciergeAccessMatches(user, linked)) return sendJson(res, 403, { ok: false, linked: false, message: 'Este dispositivo não está autorizado a consultar este vínculo.' });
-  const snapshot = linked?.email ? await conciergeLoadSnapshot({ ...user, email: linked.email, chatId: linked.chatId }) : (email ? await conciergeLoadSnapshot(user) : null);
-  if (snapshot && !conciergeAccessMatches(user, snapshot)) return sendJson(res, 403, { ok: false, linked: false, message: 'Este dispositivo não está autorizado a consultar a escala vinculada.' });
-  return sendJson(res, 200, {
-    ok: Boolean(linked?.chatId),
-    linked: Boolean(linked?.chatId),
-    chatId: linked?.chatId ? String(linked.chatId) : '',
-    linkedAt: linked?.linkedAt || '',
-    hasRoster: Boolean(snapshot?.roster),
-    rosterUpdatedAt: snapshot?.updatedAt || '',
-    message: linked?.chatId ? 'Telegram vinculado para notificações.' : 'Telegram ainda não vinculado. Abra o bot e toque em Start.',
-  });
+  const user=telegramRequestUser(req,{});
+  if (!user.authenticated) return sendJson(res,401,{ok:false,linked:false,message:'Faça login para consultar o vínculo Telegram.'});
+  try {
+    const owner=createRadarConciergeFence(req,user.email);
+    const candidate=await owner.loadLink();
+    const code=String(url.searchParams.get('code')||'').trim();
+    const linked=candidate&&(!code||candidate.code===code)?candidate:null;
+    const snapshot=(await owner.loadSnapshot())?.snapshot;
+    if (!await owner.current()) return sendJson(res,401,{ok:false,linked:false,message:'Sessão alterada. Faça login novamente.'});
+    const username=String(linked?.username||'').replace(/^@/,'');
+    return sendJson(res,200,{ok:Boolean(linked?.chatId),linked:Boolean(linked?.chatId),
+      chatId:linked?.chatId?String(linked.chatId):'',linkedAt:linked?.linkedAt||'',username,telegramUsername:username,
+      callMeBotReady:false,callMeBotMessage:'Confirmação de ligações indisponível durante revisão.',
+      hasRoster:Boolean(snapshot?.roster),rosterUpdatedAt:snapshot?.updatedAt||'',
+      message:linked?.chatId?'Telegram vinculado.':'Telegram ainda não vinculado.'});
+  } catch(error) {
+    return sendJson(res,[401,403].includes(error?.status)?error.status:503,{ok:false,linked:false,message:'Não foi possível confirmar o vínculo.'});
+  }
 }
 async function telegramTryBindFromWebhook(message = {}, text = '') {
-  const match = String(text || '').trim().match(/^\/start(?:@\S+)?\s+(cc_[A-Za-z0-9_-]+)/i);
-  if (!match) return false;
-  const code = match[1];
-  const chatId = message?.chat?.id;
-  if (!chatId) return false;
-  const data = telegramLinksRead();
-  const pending = data.pending?.[code] || await conciergeDbGet(`pending:${code}`);
-  if (!pending) {
-    await sendTelegramMessage(chatId, 'Código de vínculo não localizado ou expirado. Gere um novo vínculo no CrewCheck.');
-    return true;
-  }
-  if (pending.legacyMigration && String(pending.existingChatId || '') !== String(chatId)) {
-    await sendTelegramMessage(chatId, 'A migração deste vínculo precisa ser confirmada no Telegram que já estava conectado ao CrewCheck.');
-    return true;
-  }
-  const email = String(pending.email || '').trim().toLowerCase();
-  data.linked[email] = {
-    email,
-    name: pending.name || '',
-    code,
-    chatId: String(chatId),
-    username: message?.from?.username || message?.chat?.username || '',
-    accessKeyHash: pending.accessKeyHash || '',
-    linkedAt: new Date().toISOString(),
-  };
-  delete data.pending[code];
-  telegramLinksWrite(data);
-  await Promise.all([
-    conciergeDbPut(`link-email:${email}`, data.linked[email]),
-    conciergeDbPut(`link-chat:${String(chatId)}`, data.linked[email]),
-    conciergeDbPut(`link-code:${code}`, data.linked[email]),
-    conciergeDbDelete(`pending:${code}`),
-  ]);
-  await conciergeMergeChatSnapshot({ email, name: pending.name || '', chatId: String(chatId), accessKeyHash: pending.accessKeyHash || '' });
-  await sendTelegramMessage(chatId, [
-    'Telegram vinculado ao CrewCheck.',
-    '',
-    'Você já pode enviar o PDF da escala aqui e consultar programação, radar, meteorologia, hotéis, academias, rotina e Planejador de Saída.',
-    '',
-    'Use /ajuda para ver os comandos antigos restaurados. Para testar alertas, volte ao CrewCheck e use Despertador > Testar canal.'
-  ].join('\n'), { reply_markup: conciergeKeyboard });
+  const match=String(text||'').trim().match(/^\/start(?:@\S+)?\s+(cc_[A-Za-z0-9_-]+)$/i);
+  if(!match)return false;
+  // Telegram's transport auth is verified by handleTelegramWebhook. Never
+  // bind via forwarded/group messages, nor promote chat snapshots.
+  const chatId=String(message?.chat?.id||'');
+  if(message?.chat?.type!=='private'||String(message?.from?.id||'')!==chatId||message?.from?.is_bot===true)return true;
+  try {
+    await createTelegramOwnerBinding(createOwnerGenerationFence()).bindPending(match[1],chatId,String(message?.from?.username||''));
+    // No outbound notification here: bind is durable; app polls own status.
+  } catch { /* No legacy fallback, no private data in response or logs. */ }
   return true;
 }
 
@@ -3575,23 +3608,33 @@ async function handleTelegramDiagnostic(req, res) {
   return sendJson(res, diagnostic.ok ? 200 : 200, diagnostic);
 }
 
-async function handleTelegramSend(req, res) {
-  if (req.method !== 'POST') return sendJson(res, 200, { ok: true, message: 'Envio do concierge pronto.' });
-  const payload = await readJsonBody(req);
-  const user = telegramRequestUser(req, payload);
-  if (!telegramAppRequestAllowed(user)) return sendJson(res, 401, { ok: false, message: 'Faça login para enviar pelo Concierge.' });
-  const linkedRecord = await telegramLinkedRecordForEmail(user.email);
-  if (linkedRecord && !conciergeAccessMatches(user, linkedRecord)) return sendJson(res, 403, { ok: false, message: 'Este dispositivo não está autorizado a enviar para o Telegram vinculado.' });
-  const linkedChatId = String(linkedRecord?.chatId || '');
-  const admin = Boolean(typeof cc1371IsAdmin === 'function' && cc1371IsAdmin(user.email));
-  const requestedChatId = admin ? String(payload.chatId || payload.chat_id || '') : '';
-  const chatId = String(requestedChatId || linkedChatId || (admin ? telegramDefaultChatId() : '') || '').trim();
-  const text = String(payload.text || payload.message || '').trim();
-  if (!text) return sendJson(res, 400, { ok: false, message: 'Mensagem vazia.' });
-  const result = await sendTelegramMessage(chatId, text);
-  return sendJson(res, 200, result);
+async function dispatchOwnerTelegramMessage({chatId,text,signal}) {
+  const target=telegramApiUrl('sendMessage');
+  if(!target)return {accepted:false};
+  const response=await fetch(target,{method:'POST',signal,headers:{'content-type':'application/json'},
+    body:JSON.stringify({chat_id:chatId,text,disable_web_page_preview:true})});
+  const body=await response.json().catch(()=>null);
+  if(response.ok&&body?.ok===true)return {accepted:true};
+  if(response.status>=400&&response.status<500&&body?.ok===false)return {accepted:false};
+  return {accepted:null};
 }
-
+async function handleTelegramSend(req, res) {
+  if(req.method!=='POST')return sendJson(res,200,{ok:true,message:'Envio do concierge pronto.'});
+  const body=await readJsonBody(req);
+  const user=telegramRequestUser(req,body);
+  if(!user.authenticated)return sendJson(res,401,{ok:false,message:'Faça login para enviar pelo Concierge.'});
+  if(!telegramConfigured())return sendJson(res,503,{ok:false,configured:false,message:'Telegram indisponível.'});
+  // Neither admin nor client can supply a destination; current owner proof
+  // is rechecked under the profile lock by the bounded dispatcher.
+  if(body.chatId!==undefined||body.chat_id!==undefined)return sendJson(res,400,{ok:false,message:'O destino é o Telegram vinculado à conta.'});
+  const text=String(body.text||body.message||'').trim();
+  try {
+    const result=await createOwnerTelegramMessageSender({dispatch:dispatchOwnerTelegramMessage})(req,text);
+    return sendJson(res,result.ok?200:502,{...result,configured:true,message:result.ok?'Mensagem aceita pelo Telegram.':'Entrega não confirmada.'});
+  } catch(error) {
+    return sendJson(res,[400,401,403,409].includes(error?.status)?error.status:503,{ok:false,received:null,message:'Envio não autorizado ou indisponível.'});
+  }
+}
 async function handleTelegramSetupWebhook(req, res) {
   const url = telegramApiUrl('setWebhook');
   const webhookUrl = telegramWebhookUrl();
@@ -3769,13 +3812,13 @@ async function processTelegramUpdate(update = {}) {
 }
 
 async function handleTelegramWebhook(req, res) {
-  const secret = envAny(['TELEGRAM_WEBHOOK_SECRET']);
-  if (secret) {
-    const received = String(req.headers['x-telegram-bot-api-secret-token'] || '');
-    if (received !== secret) return sendJson(res, 403, { ok: false, message: 'Webhook não autorizado.' });
-  }
   if (req.method !== 'POST') return sendJson(res, 200, { ok: true, message: 'Concierge pronto para receber eventos.' });
+  const secret=envAny(['TELEGRAM_WEBHOOK_SECRET']),received=String(req.headers['x-telegram-bot-api-secret-token']||'');
+  if (!secret || Buffer.byteLength(secret)!==Buffer.byteLength(received) || !crypto.timingSafeEqual(Buffer.from(secret),Buffer.from(received)))
+    return sendJson(res,403,{ok:false,message:'Webhook não autorizado.'});
   const update = await readJsonBody(req);
+  const ownerLinkMessage=update?.message||{};
+  if (await telegramTryBindFromWebhook(ownerLinkMessage,String(ownerLinkMessage.text||''))) return sendJson(res,200,{ok:true,handled:true});
 
   // Telegram retries and queues updates when the HTTP acknowledgement is slow.
   // Acknowledge immediately and finish the operational work asynchronously.
@@ -4216,62 +4259,31 @@ async function handleAlarmPreview(req, res, url) {
   return sendJson(res, 200, { ok: true, configured: alarmChannelConfigured(channel, identity.email), presentation, leadMinutes: Number.isFinite(lead) ? lead : 90, channel, maxCallsPerLayover: 2, snoozeTelegram: telegramConfigured(), telegramCallAvailable: telegramCallProviderEnabled(), message: 'Prévia calculada. Confirme o horário no app antes de ativar.' });
 }
 async function handleAlarmTest(req, res) {
-  if (req.method !== 'POST') return sendJson(res, 200, { ok: true, message: 'Teste do despertador pronto.' });
-  const identity = alarmRequestIdentity(req);
-  if (cc1371AuthRequired() && !identity.token) return sendJson(res, 401, { ok: false, message: 'Faça login para testar o despertador.' });
-
-  const payload = await readJsonBody(req, 300_000);
-  const testType = String(payload.testType || 'selected').toLowerCase();
-  const channel = String(payload.channel || 'telegram').toLowerCase();
-  const rateKey = `${identity.email || req.socket?.remoteAddress || 'anonymous'}:${testType}`;
-  const retryAfterSeconds = crewcheckRateLimit(crewcheckAlarmTestRateLimit, rateKey, 35_000);
-  if (retryAfterSeconds) return sendJson(res, 429, { ok: false, retryAfterSeconds, message: `Aguarde ${retryAfterSeconds}s antes de repetir este teste.` });
-
-  const text = cleanVoiceCallText(payload.message || 'Teste do Despertador Inteligente CrewCheck.');
-  const wantsTelegramMessage = testType === 'telegram-message' || (testType === 'selected' && channel !== 'telegram-call' && (channel.includes('telegram') || channel.includes('ambos')));
-  const wantsTelegramCall = testType === 'telegram-call' || (testType === 'selected' && channel === 'telegram-call');
-  const wantsPhoneCall = testType === 'phone-call' || (testType === 'selected' && (channel.includes('liga') || channel.includes('ambos')));
-
-  if (wantsPhoneCall && !identity.admin) return sendJson(res, 403, { ok: false, message: 'O teste de ligação telefônica é exclusivo do administrador. A ligação via Telegram continua disponível para todos.' });
-
-  let usage = null;
-
-  const results = [];
-  if (wantsTelegramMessage) {
-    const linkedChatId = await telegramLinkedChatIdForEmailAsync(identity.email);
-    const chatId = String(payload.chatId || linkedChatId || telegramDefaultChatId() || '').trim();
-    results.push({ channel: 'telegram-message', ...(await sendTelegramMessage(chatId, text)) });
+  if(req.method!=='POST')return sendJson(res,200,{ok:true,message:'Teste do despertador pronto.'});
+  const payload=await readJsonBody(req,300000),user=telegramRequestUser(req,payload);
+  if(!user.authenticated)return sendJson(res,401,{ok:false,message:'Faça login para testar o despertador.'});
+  try {
+    const fence=createRadarConciergeFence(req,user.email);
+    if(!await fence.current())return sendJson(res,401,{ok:false,message:'Sessão alterada. Faça login novamente.'});
+    const testType=String(payload.testType||'selected').toLowerCase(),channel=String(payload.channel||'telegram').toLowerCase();
+    // Paid calls and combinations remain unavailable until generation-safe
+    // usage reservation, refund and destination proof are reviewed together.
+    if(!(testType==='telegram-message'||(testType==='selected'&&channel==='telegram')))
+      return sendJson(res,503,{ok:false,code:'ALARM_DELIVERY_REVIEW_REQUIRED',message:'Ligações aguardam revisão de segurança.'});
+    // Older clients include the displayed chatId and an empty phone field.
+    // A nonempty displayed id is merely a consistency assertion, never a target.
+    const expectedChatId=String(payload.chatId||payload.chat_id||'').trim()||undefined;
+    if(!telegramConfigured())return sendJson(res,503,{ok:false,configured:false,message:'Telegram indisponível.'});
+    const retryAfterSeconds=crewcheckRateLimit(crewcheckAlarmTestRateLimit,`${fence.generation}:telegram-message`,35000);
+    if(retryAfterSeconds)return sendJson(res,429,{ok:false,retryAfterSeconds,message:'Aguarde antes de repetir este teste.'});
+    const text=cleanVoiceCallText(payload.message||'Teste do Despertador Inteligente CrewCheck.');
+    const result=await createOwnerTelegramMessageSender({dispatch:dispatchOwnerTelegramMessage})(req,text,{expectedChatId});
+    return sendJson(res,result.ok?200:502,{...result,configured:true,results:[{channel:'telegram-message',...result}],usage:null,
+      message:result.ok?'Mensagem aceita pelo Telegram.':'Entrega não confirmada.'});
+  } catch(error) {
+    return sendJson(res,[400,401,403,409].includes(error?.status)?error.status:503,{ok:false,received:null,message:'Teste não autorizado ou indisponível.'});
   }
-  if (wantsTelegramCall) {
-    const linkedUsername = await telegramLinkedUsernameForEmailAsync(identity.email);
-    const username = linkedUsername || (identity.admin ? envAny(['CALLMEBOT_TELEGRAM_CALL_USER']) : '');
-    if (!username) return sendJson(res, 400, { ok: false, message: 'Vincule um Telegram com nome de usuário antes de testar a ligação. Nenhuma ligação foi descontada.' });
-    if (!identity.admin) {
-      usage = await consumePlatformUsage(req, 'wakeup_call', 1);
-      if (!usage.allowed) return sendJson(res, Number(usage.status || 429), { ok: false, usage, message: usage.message || 'Limite mensal de ligações atingido.' });
-    }
-    const telegramCallResult = { channel: 'telegram-call', ...(await sendTelegramVoiceCall(username, text)) };
-    results.push(telegramCallResult);
-    if (!identity.admin && !telegramCallResult.ok) {
-      await refundPlatformUsage(req, 'wakeup_call', 1);
-      usage = { ...usage, refunded: true };
-    }
-  }
-  if (wantsPhoneCall) results.push({ channel: 'phone-call', ...(await sendAdminPhoneCall(payload.phone, text)) });
-  if (!results.length) return sendJson(res, 400, { ok: false, message: 'Escolha um canal de teste válido.' });
-
-  const ok = results.some((result) => result.ok);
-  const message = ok ? String(results.find((result) => result.ok)?.message || 'Teste enviado.') : String(results[0]?.message || 'O teste não pôde ser concluído.');
-  return sendJson(res, ok ? 200 : 502, {
-    ok,
-    configured: results.some((result) => result.configured),
-    results,
-    usage,
-    health: { telegram: telegramConfigured(), telegramCall: telegramCallProviderEnabled() && Boolean(await telegramLinkedUsernameForEmailAsync(identity.email)), phoneCall: phoneCallConfigured() },
-    message,
-  });
 }
-
 
 function boolEnv(keys = []) { return keys.some((key) => Boolean(String(process.env[key] || '').trim())); }
 function reliabilityModule(id, label, keys = [], messageOk = 'Configurado.', messageMissing = 'Aguardando configuração.') {
@@ -4461,6 +4473,7 @@ http.createServer(async (req, res) => {
     res.writeHead(308, { location: `https://crewcheck.online${url.pathname}${url.search}`, 'cache-control': 'public, max-age=3600' });
     return res.end();
   }
+  if (!await guardLegacySession(req, res, url)) return;
   if (url.pathname.startsWith('/api/downloads') && await handleDownloadRelay(req, res, url)) return;
   if (await handleV139Route(req, res, url)) return;
   if (['/crewcheck-repair','/repair','/safe-start','/emergency'].includes(url.pathname) || /^\/__crewcheck_boot_rescue_\d+\.html$/.test(url.pathname)) return handleCrewCheckStaticShell(req, res);

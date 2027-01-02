@@ -3663,7 +3663,7 @@ function SettingsView({ setView, actions }: { setView: (v: ZeroView) => void; ac
       if (confirmation.trim().toUpperCase() !== 'EXCLUIR') { toast.message('Exclusão cancelada.'); return; }
       const deletingOwner=proof.status==='confirmed'&&financialRateOwner()===proof.owner?proof.owner:null;
       const deletingEmail=deletingOwner&&proof.status==='confirmed'?proof.email:null;
-      const result = await deleteCrewCheckAccount(confirmation,proof.email);
+      const result = await deleteCrewCheckAccount(confirmation,proof.email,proof.generation);
       if(result?.ok!==true||result?.deleted!==true)throw Error('ACCOUNT_DELETION_UNCONFIRMED');
       let signedOut:ReturnType<typeof captureAuthSession>|undefined;
       try {

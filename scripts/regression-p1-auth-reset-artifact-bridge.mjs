@@ -48,6 +48,9 @@ for (const marker of [
 assert.doesNotMatch(requestReset, /console\.(?:log|warn|error).*?(?:code|token|email)/i, 'bridge must not log secrets or email');
 assert.doesNotMatch(requestReset, /crewcheck_platform_(?:roster|email_identity_state)/, 'password reset bridge must not touch roster or verification state');
 assert.match(bridged, /if \(ownsConnection\) await connection\.commit\(\)/, 'shared transaction helper must not commit caller transaction');
-assert.match(bridged, /if \(ownsConnection\) connection\.release\(\)/, 'shared transaction helper must not release caller connection');
+const ownsRelease = raw.includes('function resetArtifactIdentityScope(')
+  ? /if \(ownsConnection && !discard\) connection\.release\(\)/
+  : /if \(ownsConnection\) connection\.release\(\)/;
+assert.match(bridged, ownsRelease, 'shared transaction helper must not release caller connection');
 
 console.log('P-1 Auth reset artifact bridge regression OK');

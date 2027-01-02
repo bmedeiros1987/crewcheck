@@ -13,41 +13,31 @@ const code=names.map(n=>{assert(declarations.has(n),n);return declarations.get(n
 const roster=revision=>({year:2099,month:10,base:'AAA',publicationRevision:revision,days:[{date:'04/10/2099',type:'RES',legs:[],rawText:''}]});
 const copy=x=>structuredClone(x);
 let checks=0;
-function fixture(outcome,localWrite=true){
- let local={snapshots:{}},durable={roster:roster('A')},calls=0;
+function fixture(outcome){
+ let durable={roster:roster('A')},calls=0;
  const context={Date,console,restrictConciergeSnapshotWrite,DEFAULT_CONCIERGE_NAME:'Synthetic',
-  telegramRostersRead:()=>copy(local),telegramRostersWrite:data=>{if(localWrite==='throw')throw Error('SYNTHETIC_LOCAL_FAILURE');if(localWrite){local=copy(data);return true;}return false;},
-  conciergeDbPut:async(key,value)=>{calls++;assert.equal(key,'snapshot:synthetic@example.test');if(outcome==='throw')throw Error('PRIVATE_PAYLOAD_MUST_NOT_ESCAPE');if(outcome===true||outcome==='uncertain')durable=copy(value);if(outcome==='uncertain')throw Error('SYNTHETIC_ACK_LOST');return outcome;},
-  conciergeLoadSnapshot:async()=>null,telegramLinkedRecordForEmail:async()=>null,
+  telegramRostersRead:()=>{throw Error('LOCAL_STORE_FORBIDDEN');},telegramRostersWrite:()=>{throw Error('LOCAL_STORE_FORBIDDEN');},
+  conciergeDbPut:async()=>{throw Error('UNFENCED_WRITE_FORBIDDEN');},conciergeLoadSnapshot:async()=>{throw Error('UNFENCED_READ_FORBIDDEN');},telegramLinkedRecordForEmail:async()=>{throw Error('UNFENCED_LINK_FORBIDDEN');},
+  createRadarConciergeFence:()=>({current:async()=>true,loadLink:async()=>null,
+   saveRoster:async project=>{calls++;const value=project(durable);if(outcome==='throw')throw Error('PRIVATE_PAYLOAD_MUST_NOT_ESCAPE');if(outcome===true||outcome==='uncertain')durable=copy(value);if(outcome==='uncertain')throw Error('SYNTHETIC_ACK_LOST');return outcome===true?copy(value):null;}}),
   telegramRequestUser:()=>({email:'synthetic@example.test',name:'Synthetic',authenticated:true}),telegramAppRequestAllowed:()=>true,conciergeAccessMatches:()=>true,
   readJsonBody:async req=>req.body,sendJson:(_res,status,body)=>({status,body})};
  vm.createContext(context);vm.runInContext(code,context);
- return {context,local:()=>copy(local),durable:()=>copy(durable),calls:()=>calls,
+ return {context,durable:()=>copy(durable),calls:()=>calls,
   sync:()=>context.handleTelegramRosterSync({method:'POST',body:{roster:roster('B'),source:'Synthetic'}},null,new URL('https://synthetic.invalid/api/telegram/roster-sync'))};
 }
 {
  const f=fixture(true),result=await f.sync();assert.equal(result.status,200);assert.equal(result.body.ok,true);
- assert.equal(result.body.persistence,'confirmed');assert.equal(result.body.cache,'updated');assert.equal(f.calls(),1);
+ assert.equal(result.body.persistence,'confirmed');assert.equal(result.body.cache,'not-used');assert.equal(f.calls(),1);
  assert.equal(f.durable().roster.publicationRevision,'B');checks++;
 }
 for(const outcome of [false,undefined,null,'true',{},'throw','uncertain']){
  const f=fixture(outcome),result=await f.sync();assert.equal(result.status,503);assert.equal(result.body.ok,false);
- assert.equal(result.body.persistence,'unconfirmed');assert.equal(result.body.cache,'updated');assert.equal(f.calls(),1);
- assert.equal(f.local().snapshots['synthetic@example.test'].roster.publicationRevision,'B');
+ assert.equal(result.body.persistence,'unconfirmed');assert.equal(result.body.cache,'not-used');assert.equal(f.calls(),1);
  assert(!JSON.stringify(result).includes('PRIVATE_PAYLOAD'));assert(!JSON.stringify(result).includes('synthetic@example.test'));
  if(outcome!=='uncertain')assert.equal(f.durable().roster.publicationRevision,'A');
  if(outcome==='uncertain')assert.equal(f.durable().roster.publicationRevision,'B','lost ACK may follow a committed write');
  checks++;
-}
-for(const localWrite of [false,'throw']){
-const f=fixture(true,localWrite),result=await f.sync();assert.equal(result.status,503);assert.equal(result.body.cache,'unconfirmed');
-assert.equal(result.body.persistence,localWrite===false?'confirmed':'unconfirmed');assert.equal(f.calls(),localWrite===false?1:0);checks++;
-}
-
-// The shared writer keeps its existing contract for unrelated consumers.
-{
- const f=fixture(false);const saved=await f.context.conciergeSaveSnapshotAsync({email:'synthetic@example.test'},roster('A'),{});
- assert.equal(saved.roster.publicationRevision,'A');assert.equal(f.calls(),1);checks++;
 }
 
 const ht=ts.createSourceFile('Home.tsx',home,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);

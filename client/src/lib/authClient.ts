@@ -395,12 +395,12 @@ export async function getMe(options: { isCurrent?(): boolean; onSessionExpired?(
  * confirmed: the server names the stored owner for the credential being sent; its local data may go.
  * identified: the server names the account and nothing here contradicts it, but no local owner is proven
  *   (cookie-only session, or an identity stored without an id): the account may go, local data stays.
- * Both carry the account's e-mail, which the request repeats (expectedAccountHeader) for the server to compare.
+ * Both carry the account's e-mail and current server-issued id, repeated for the server to compare.
  * Every other answer stops the deletion: it cannot be undone.
  */
 export type DeletionOwner =
-  | { status: 'confirmed'; owner: string; email: string }
-  | { status: 'identified'; email: string }
+  | { status: 'confirmed'; owner: string; email: string; generation: string }
+  | { status: 'identified'; email: string; generation: string }
   | { status: 'mismatch' } | { status: 'changed' } | { status: 'expired' } | { status: 'unavailable' };
 
 /**
@@ -420,16 +420,16 @@ export async function confirmDeletionOwner(session: ReturnType<typeof captureAut
     if (!current()) return { status: 'changed' };
     const user = payload?.ok === true && payload.authenticated === true ? payload.user : null;
     const id = typeof user?.id === 'string' ? user.id.trim() : '', email = typeof user?.email === 'string' ? user.email.trim() : '';
-    if (!user || !email) return { status: 'unavailable' };
+    if (!user || !email || !id || id !== user.id) return { status: 'unavailable' };
     const stored = getStoredUser();
     if (stored?.id && id) {
       if (stored.id !== user.id) return { status: 'mismatch' };
-      return session.token?.trim() ? { status: 'confirmed', owner: stored.id, email } : { status: 'identified', email };
+      return session.token?.trim() ? { status: 'confirmed', owner: stored.id, email, generation: id } : { status: 'identified', email, generation: id };
     }
     // Without two ids to compare, the e-mail shown to the person must be the server's.
-    if (stored?.id || stored?.email) return String(stored.email || '').trim().toLowerCase() === email.toLowerCase() ? { status: 'identified', email } : { status: 'mismatch' };
+    if (stored?.id || stored?.email) return String(stored.email || '').trim().toLowerCase() === email.toLowerCase() ? { status: 'identified', email, generation: id } : { status: 'mismatch' };
     // No stored identity at all: with a bearer nothing says whose it is; a cookie-only visit shows no account to contradict.
-    return session.token?.trim() ? { status: 'unavailable' } : { status: 'identified', email };
+    return session.token?.trim() ? { status: 'unavailable' } : { status: 'identified', email, generation: id };
   } catch (error) {
     if ((error as AuthClientError)?.status === 401) { try { if (!getToken()) return { status: 'expired' }; } catch {} }
     return { status: current() ? 'unavailable' : 'changed' };

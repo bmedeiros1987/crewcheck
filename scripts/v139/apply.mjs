@@ -147,6 +147,7 @@ await import('../v14395/apply.mjs');
 await import('../v14396/apply.mjs');
 await import('../v14400/apply.mjs');
 await import('../v14401/apply.mjs');
+await import('../auth-reset-generation/apply.mjs');
 await import('../v14402/apply.mjs');
 await import('../v14403/apply.mjs');
 await import('../v14404/apply.mjs');
