@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolveMccComparison,mccChangedPaths} from './ci/mcc-comparison.mjs';
@@ -163,6 +164,54 @@ test('Gradle path proof accepts one exact addition, rejects downgrade, suffix de
  });
 });
 
+test('store policy discovery always keeps both complete MCC audits and the Gradle checks',()=>{
+ assert.ok(workflow.includes("- 'android-wrapper/store-policy.gradle'"),'applied store policy must trigger MCC');
+ const calls=workflow.split('\n').filter(l=>l.includes('node scripts/assert-mycrewcare-v3-ownership.mjs'));
+ assert.deepEqual(calls.map(l=>l.trim().split(/\s+/).at(-1)),['--reviewed-phone-store=raw','--reviewed-phone-store=prepared']);
+ assert.ok(workflow.indexOf(calls[0])<workflow.indexOf('Complete canonical preparation'));
+ assert.ok(workflow.indexOf(calls[1])>workflow.indexOf('Complete canonical preparation'));
+});
+
+test('store policy rejects unreviewed changes, scope mixing and the writer fallback',()=>fixture(({root,git,write,commit})=>{
+ const policy='android-wrapper/store-policy.gradle';
+ write(policy,fs.readFileSync(policy,'utf8'));
+ const base=commit();
+ write(policy,fs.readFileSync(policy,'utf8')+'\n// unrelated policy change\n');
+ const justStore=commit();
+ const check=(h,stage='raw')=>vm.runInNewContext(gate,{
+  assert,createHash,readFileSync:(p,...a)=>fs.readFileSync(path.join(root,p),...a),
+  process:{argv:['--reviewed-fcm-gradle','--canonical-writer-discovery','--reviewed-phone-store='+stage],
+   env:{CREWCHECK_MCC_BASE_SHA:base,CREWCHECK_MCC_HEAD_SHA:h,CREWCHECK_MCC_CHECKOUT_SHA:h}},
+  mccChangedPaths:(p,_cwd,opts)=>mccChangedPaths(p,root,opts),
+  execFileSync:(c,args,opts)=>execFileSync(c,args,{...opts,cwd:root}),
+ },{timeout:10000});
+ assert.throws(()=>audit(resolve(base,justStore),root),/outside its isolated/);
+ assert.throws(()=>check(justStore),/Unreviewed phone packaging paths/);
+ assert.throws(()=>check(justStore,'other'),/Invalid phone packaging phase/);
+ for(const extra of ['scripts/v139/apply.mjs',gradleFile,'shared/myCrewCareLogistics.mjs',
+  'android-wrapper/app/src/debug/AndroidManifest.xml','scripts/assert-mycrewcare-v3-ownership.mjs',
+  '.github/workflows/mycrewcare-v3-persistence.yml','scripts/ci/mcc-comparison.mjs',
+  'scripts/regression-mcc-comparison.mjs','server/platform.mjs']){
+  git(['checkout','--detach',justStore]);write(extra,'// synthetic mix\n');const mixed=commit();
+  assert.throws(()=>check(mixed,'prepared'),/Mixed phone packaging scope|Unreviewed phone packaging paths/);
+  assert.throws(()=>audit(resolve(base,mixed),root,true),/outside its isolated/);
+ }
+ // Same file list, wrong blobs. The scope check alone must never admit it.
+ git(['checkout','--detach',base]);
+ const list=gate.match(/const reviewedPaths = \[([\s\S]+?)\n  \];/);
+ assert.ok(list);
+ const paths=[...list[1].matchAll(/'([A-Za-z0-9_./-]+)'/g)].map(m=>m[1]);
+ assert.equal(new Set(paths).size,38);
+ for(const file of paths){
+  assert.ok(!path.isAbsolute(file)&&!file.split('/').includes('..'));
+  write(file,'synthetic unrelated content\n');
+ }
+ const differentBlobs=commit();
+ for(const phase of ['raw','prepared']){
+  assert.throws(()=>check(differentBlobs,phase),/Phone packaging delta differs from reviewed blobs or modes/);
+ }
+}));
+
 test('Gradle proof excludes independent advancement in the base',()=>fixture(({root,git,write,commit})=>{
  write(gradleFile,gradleBase);const common=commit();write(gradleFile,gradleFcm);const head=commit();
  git(['checkout','--detach',common]);write(gradleFile,gradleBase+'// independent base-only change\n');const advanced=commit();
@@ -266,7 +315,7 @@ test('documented local invocation supplies explicit SHAs and fails closed',()=>f
  write('docs/mycrewcare-v3-persistent-session.md','synthetic baseline');const base=commit();
  write('docs/mycrewcare-v3-persistent-session.md','synthetic reviewed change');const head=commit();
  const values={MCC_REVIEW_BASE_SHA:base,MCC_REVIEW_HEAD_SHA:head,MCC_REVIEW_CHECKOUT_SHA:head};
- const run=(changes={})=>spawnSync('/bin/sh',['-c',command],{cwd:root,encoding:'utf8',env:{PATH:path.dirname(process.execPath)+path.delimiter+(process.env.PATH||''),...values,...changes}});
+ const run=(changes={})=>spawnSync(process.platform==='win32'?'sh.exe':'/bin/sh',['-c',command],{cwd:root,encoding:'utf8',env:{PATH:path.dirname(process.execPath)+path.delimiter+(process.env.PATH||''),...values,...changes}});
  let result=run();assert.equal(result.status,0,result.stderr);assert.match(result.stdout,/LOCAL_PATH_AUDIT_PASS/);
  for(const key of Object.keys(values)) { result=run({[key]:''});assert.notEqual(result.status,0);assert.match(result.stderr,/Informe o SHA completo/);assert.doesNotMatch(result.stdout,/LOCAL_PATH_AUDIT_PASS/); }
  for(const [changes,message] of [

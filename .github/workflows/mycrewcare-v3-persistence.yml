@@ -35,6 +35,7 @@ on:
       - 'scripts/assert-mycrewcare-debug-release.mjs'
       - 'docs/mycrewcare-debug-test-off.md'
       - 'android-wrapper/app/build.gradle'
+      - 'android-wrapper/store-policy.gradle'
       - 'android-wrapper/app/src/main/assets/mycrewcare-transport-v3.js'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckMyCrewCareProfile.java'
       - 'android-wrapper/app/src/main/java/com/crewcheck/app/CrewCheckMyCrewCareSecureStore.java'
@@ -165,7 +166,7 @@ jobs:
           echo "WAKEUP_JSDOM_PACKAGE=$RUNNER_TEMP/mycrewcare-dom/package.json" >> "$GITHUB_ENV"
       - name: Focused contracts before canonical preparation
         run: |
-          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle --canonical-writer-discovery
+          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle --canonical-writer-discovery --reviewed-phone-store=raw
           node --test scripts/regression-mcc-comparison.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/regression-mycrewcare-v3.mjs scripts/regression-mycrewcare-controller.mjs
@@ -178,7 +179,7 @@ jobs:
         run: gradle -p android-wrapper --no-daemon --console=plain -I "$RUNNER_TEMP/mcc-effective-contract.gradle" :app:assertMccEffectiveContract
       - name: Focused contracts after canonical preparation
         run: |
-          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle --canonical-writer-discovery
+          node scripts/assert-mycrewcare-v3-ownership.mjs --reviewed-fcm-gradle --canonical-writer-discovery --reviewed-phone-store=prepared
           node --test scripts/regression-mcc-comparison.mjs
           for zone in UTC America/Sao_Paulo Pacific/Auckland; do
             TZ="$zone" node --test scripts/regression-mycrewcare-v3.mjs scripts/regression-mycrewcare-controller.mjs
