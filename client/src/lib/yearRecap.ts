@@ -4,6 +4,7 @@ import { airportCity } from './airports';
 import type { ArchivedMonth } from './archivedMonths';
 import type { FlightLeg, RosterDay } from './pdfParser';
 import { resolveRosterDays, rosterDayKey, type RosterPublication } from './rosterImportOrder';
+import { buildOperationalRecap, operationalRecapDates, type OperationalRecap } from './recapOperationalActivities';
 
 export type RankItem = { label: string; detail?: string; count: number };
 export type Ranking = { id: string; title: string; unit: [string, string]; items: RankItem[] };
@@ -21,11 +22,15 @@ export type YearRecap = {
   complete: boolean;
   /** Months (1-12) with no published day up to `until`; always empty for a month. */
   missingMonths: number[];
+  /** Coverage only: months with records do not prove every day of the period. */
+  coverage: { monthsWithRecords: number; monthsExpected: number; distanceSectors: number };
   totals: { flights: number; hours: number; km: number; cities: number; stays: number; daysOff: number; extras: number };
   rankings: Ranking[];
   records: Array<{ title: string; value: string; detail: string }>;
   /** Health and attendance: shown on the screen only. */
   absences: Absence[];
+  /** Private only; explicitly requested from an account-admitted snapshot. */
+  operations?: OperationalRecap;
   /** Every airport and pair the crew member travelled, for the existing map. */
   airports: Array<{ code: string; count: number }>;
   segments: Array<{ from: string; to: string }>;
@@ -69,10 +74,12 @@ export function recapDays(account: readonly RosterDay[], archive: readonly Archi
 
 const brasiliaMinute = (now: string) => epochDay(now.slice(0, 10)) * DAY_MINUTES + (minutes(now.slice(11)) || 0);
 
-/** Months ('2031-12') and years ('2031') with at least one flight already flown, newest first. On 1 January last year still opens. */
-export function recapPeriods(days: readonly RosterDay[], now: string): { years: string[]; months: string[] } {
+/** Months/years with a completed flight or, for an admitted private snapshot,
+ * a published date (including non-flight duties), newest first. */
+export function recapPeriods(days: readonly RosterDay[], now: string, includeOperations = false): { years: string[]; months: string[] } {
   const limit = brasiliaMinute(now);
   const dates = sectorsOf(days, '').filter((sector) => !sector.extra && sector.end <= limit).map((sector) => sector.iso);
+  if (includeOperations) dates.push(...operationalRecapDates(days,now));
   const newest = (length: number) => [...new Set(dates.map((iso) => iso.slice(0, length)))].sort().reverse();
   return { years: newest(4), months: newest(7) };
 }
@@ -126,9 +133,10 @@ function rank(entries: Iterable<{ label: string; detail?: string; weight?: numbe
 }
 
 function distanceKm(a: RecapPoint, b: RecapPoint): number {
+  if (![a.lat, a.lon, b.lat, b.lon].every(Number.isFinite) || Math.abs(a.lat) > 90 || Math.abs(b.lat) > 90 || Math.abs(a.lon) > 180 || Math.abs(b.lon) > 180) return NaN;
   const rad = (value: number) => value * Math.PI / 180;
   const s = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
-  return 2 * 6371 * Math.asin(Math.sqrt(s));
+  return 2 * 6371 * Math.asin(Math.sqrt(Math.max(0, Math.min(1, s))));
 }
 
 /** Consecutive days are one occurrence. The crew member's own answer about a day wins over the roster code. */
@@ -170,7 +178,7 @@ export function recapChanges(changes: readonly MonthChange[], period: string): R
 }
 
 /** `now` is the wall clock in Brasília as YYYY-MM-DDTHH:MM: flights still ahead are never counted. */
-export function buildYearRecap(days: readonly RosterDay[], options: { period: string; now: string; base?: string; pointOf?: (airport: string) => RecapPoint | null; stays?: readonly SavedStay[]; gyms?: readonly GymVisit[]; absenceAnswers?: Readonly<Record<string, AbsenceReason>> }): YearRecap {
+export function buildYearRecap(days: readonly RosterDay[], options: { period: string; now: string; base?: string; pointOf?: (airport: string) => RecapPoint | null; stays?: readonly SavedStay[]; gyms?: readonly GymVisit[]; absenceAnswers?: Readonly<Record<string, AbsenceReason>>; includeOperations?: boolean }): YearRecap {
   const { period, now } = options;
   const monthly = period.length > 4, year = Number(period.slice(0, 4)), month = Number(period.slice(5, 7));
   const today = now.slice(0, 10), nowMinute = brasiliaMinute(now);
@@ -215,6 +223,7 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
     if (!kind) continue;
     dayKinds.set(kind, (dayKinds.get(kind) || new Set()).add(iso));
   }
+  const operations=options.includeOperations?buildOperationalRecap(days,period,now):null;
   const lastMonth = !monthly && until.startsWith(period) ? Number(until.slice(5, 7)) : 0;
   const route = (sector: Sector) => [sector.from, sector.to].sort().join(' ⇄ ');
   const visits = rank(travelled.filter((sector) => away(sector, sector.to)).map((sector) => ({ label: place(sector.to) })));
@@ -238,7 +247,15 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
   ].filter((ranking) => ranking.items.length && !(monthly && ranking.id === 'months'));
 
   const point = options.pointOf || (() => null);
-  const km = flown.reduce((sum, sector) => { const a = point(sector.from), b = point(sector.to); return a && b ? sum + distanceKm(a, b) : sum; }, 0);
+  let distanceSectors = 0;
+  const km = flown.reduce((sum, sector) => {
+    const a = point(sector.from), b = point(sector.to);
+    if (!a || !b) return sum;
+    const distance = distanceKm(a, b);
+    if (!Number.isFinite(distance) || distance < 0) return sum;
+    distanceSectors++;
+    return sum + distance;
+  }, 0);
   const longest = flown.reduce<Sector | null>((best, sector) => (!best || sector.hours > best.hours ? sector : best), null);
   const perDay = rank(flown.map((sector) => ({ label: sector.iso })))[0];
   const duty = days.reduce<RosterDay | null>((best, day) => {
@@ -247,6 +264,7 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
   }, null);
   return {
     period, title: periodLabel(period), until, complete: until === lastDay,
+    coverage: { monthsWithRecords: published.size, monthsExpected: monthly ? 1 : lastMonth, distanceSectors },
     missingMonths: Array.from({ length: lastMonth }, (_, index) => index + 1).filter((month) => !published.has(month)),
     totals: { flights: flown.length, hours: flown.reduce((sum, sector) => sum + sector.hours, 0), km: Math.round(km), cities: visits.length, stays: stays.length, daysOff: dayKinds.get('Folga')?.size || 0, extras: travelled.length - flown.length },
     rankings,
@@ -256,6 +274,7 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
       perDay && perDay.count > 1 && { title: 'Mais voos em um dia', value: String(perDay.count), detail: brDate(perDay.label) },
     ].filter((record): record is { title: string; value: string; detail: string } => Boolean(record)),
     absences: absencesOf(days, inPeriod, options.absenceAnswers || {}),
+    ...(operations?{operations}:{}),
     airports: rank(travelled.flatMap((sector) => [{ label: sector.from }, { label: sector.to }])).map((item) => ({ code: item.label, count: item.count })),
     segments: travelled.map((sector) => ({ from: sector.from, to: sector.to })),
   };
@@ -264,8 +283,8 @@ export function buildYearRecap(days: readonly RosterDay[], options: { period: st
 export const monthName = (month: number) => MONTHS[month - 1];
 export const countLabel = (count: number, [one, many]: [string, string]) => `${count.toLocaleString('pt-BR')} ${count === 1 ? one : many}`;
 
-/** What leaves the app by Telegram, e-mail or PDF. Colleagues' names, room numbers and absences stay on the screen. */
-export const sharedRankings = (recap: YearRecap) => recap.rankings.filter((ranking) => !['colleagues', 'rooms'].includes(ranking.id));
+/** What leaves the app by Telegram, e-mail or PDF. Names, hotels, rooms, gyms, absences and financial details stay on the screen. */
+export const sharedRankings = (recap: YearRecap) => recap.rankings.filter((ranking) => ['stays', 'places', 'flights', 'routes', 'months', 'weekdays', 'aircraft', 'days'].includes(ranking.id));
 export const recapTitle = (recap: YearRecap) => `Meu ${recap.title.charAt(0).toLowerCase()}${recap.title.slice(1)}`;
 export const periodLabel = (period: string) => (period.length > 4 ? `${MONTHS[Number(period.slice(5, 7)) - 1]} de ${period.slice(0, 4)}` : period);
 

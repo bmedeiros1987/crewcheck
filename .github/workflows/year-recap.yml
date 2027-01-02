@@ -7,6 +7,16 @@ on:
       - 'scripts/ci/test-browser-mirror-coverage.py'
       - 'client/src/lib/yearRecap.ts'
       - 'client/src/lib/recapMilestones.ts'
+      - 'client/src/lib/recapExportMetrics.ts'
+      - 'client/src/lib/recapOperationalActivities.ts'
+      - 'client/src/lib/recapOperationalPresentation.ts'
+      - 'scripts/regression-recap-operational-activities.mjs'
+      - 'scripts/regression-recap-operational-presentation.mjs'
+      - 'scripts/regression-recap-operational-pdf.mjs'
+      - 'client/src/lib/recapStoryImage.ts'
+      - 'client/src/lib/recapDeliveryGuard.ts'
+      - 'scripts/regression-recap-delivery-guard.mjs'
+      - 'scripts/regression-recap-export-metrics.mjs'
       - 'client/src/lib/yearRecapDelivery.ts'
       - 'client/src/lib/absenceImpact.ts'
       - 'client/src/lib/gymVisits.ts'
@@ -18,6 +28,7 @@ on:
       - 'client/src/lib/airports.ts'
       - 'client/src/components/roster/YearRecap.tsx'
       - 'client/src/components/roster/RecapMagnitudeCard.tsx'
+      - 'client/src/components/roster/RecapOperationalCard.tsx'
       - 'client/src/components/roster/year-recap.css'
       - 'client/src/pages/Home.tsx'
       - 'scripts/p1-menu-premium/**'
@@ -39,6 +50,12 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node scripts/regression-year-recap.mjs
+      - run: node scripts/regression-recap-export-metrics.mjs
+      - run: node scripts/regression-recap-delivery-guard.mjs
+      - run: node scripts/regression-recap-operational-presentation.mjs
+      - run: node scripts/regression-recap-operational-pdf.mjs
+      - run: |
+          for zone in UTC America/Sao_Paulo Pacific/Auckland; do TZ=$zone node scripts/regression-recap-operational-activities.mjs || exit 1; done
       - run: node scripts/v139/apply.mjs
       - run: npx tsc --noEmit
       - run: npx vite build

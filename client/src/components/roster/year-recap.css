@@ -78,3 +78,14 @@
   @keyframes cc-recap-orbit-once { from { transform: rotate(-382deg); } to { transform: rotate(-22deg); } }
   @keyframes cc-recap-stage-once { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 }
+
+/* A local image is a distinct, explicit action; no automatic sharing. */
+.cc-recap-social { display: grid; gap: 8px; min-width: 0; }
+.cz-app .cc-recap .cc-recap-social button { width: 100%; }
+
+.cc-recap-operations { display: grid; gap: 14px; min-width: 0; }
+.cz-app .cc-recap .cc-recap-operations h2 { margin-bottom: 0; }
+.cc-recap-operations dl > div { min-width: 0; }
+.cc-recap-operations dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.cc-recap-operations dd small { display: block; margin-top: 3px; font-size: .78rem; color: var(--cc-muted); font-weight: 500; line-height: 1.4; }
+.cc-recap-operations dt { overflow-wrap: anywhere; }

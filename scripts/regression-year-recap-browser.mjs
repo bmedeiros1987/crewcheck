@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { loadClientModules } from './lib/ts-module-harness.mjs';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 const { chromium } = createRequire(process.env.MENU_PLAYWRIGHT_PACKAGE || import.meta.url)('playwright');
 const comparison = loadClientModules({ files: ['client/src/lib/rosterComparison.ts'], prefix: 'year-recap-browser-' });
 const { rosterFingerprint } = comparison.load('rosterComparison');
@@ -19,7 +20,7 @@ function roster(month, year = 2026) {
   const days = [];
   for (let block = 0; block < 6; block += 1) {
     const station = stations[(block + month) % stations.length], first = 1 + block * 5;
-    const day = (offset, legs) => ({ date: `${pad(first + offset)}/${pad(month)}/${year}`, dayOfWeek: '', type: legs.length ? 'VOO' : 'DO', pairingCode: legs.length ? 'SYN' : 'DO', dutyReport: legs.length ? '07:00' : null, dutyDebrief: legs.length ? '15:00' : null, legs, dutyHours: legs.length ? 8 : 0, flyingHours: 0, isNextDay: false, hotel: null, base: 'BSB' });
+    const day = (offset, legs) => ({ date: `${pad(first + offset)}/${pad(month)}/${year}`, dayOfWeek: '', type: legs.length ? 'VOO' : 'DO', pairingCode: legs.length ? 'SYN' : 'DO', dutyReport: legs.length ? '07:00' : null, dutyDebrief: legs.length ? '15:00' : null, legs, dutyHours: legs.length ? 8 : 0, flyingHours: 0, isNextDay: false, hotel: null, base: 'BSB', ...(month === 12 && block === 0 ? { clockBasis: 'brasilia', clockDocument: 'synthetic-december', dutyReportSource: 'published', dutyDebriefSource: 'published' } : {}) });
     const leg = (flightNumber, origin, destination, departureTime, arrivalTime, duration) => ({ flightNumber, origin, destination, departureTime, arrivalTime, duration, workType: 'OP', aircraftType: block % 3 ? 'A320' : 'A321', crew: [{ role: 'CC', name: `SYNTHETIC COLLEAGUE ${block % 3}`, order: 1 }] });
     days.push(day(0, [leg('LA3000', 'BSB', 'GRU', '08:00', '09:45', 1.75), leg(`LA31${pad(block)}`, 'GRU', station, '11:00', '14:00', 3)]),
       day(1, [leg(`LA32${pad(block)}`, station, 'BSB', '09:00', '11:30', 2.5)]), day(2, []));
@@ -27,6 +28,17 @@ function roster(month, year = 2026) {
   return { crewName: 'SYNTHETIC OWNER', crewId: '99999999', base: 'BSB', rank: 'CC', month, year, days, rawText: '' };
 }
 const active = roster(12);
+const operation=(date,type,pairingCode=type,extra={})=>({date,dayOfWeek:'',type,pairingCode,base:'BSB',legs:[],dutyReport:'08:00',dutyDebrief:'12:00',dutyReportSource:'published',dutyDebriefSource:'published',clockBasis:'brasilia',isNextDay:false,dutyHours:4,flyingHours:0,hotel:null,...extra});
+active.days.push(operation('04/12/2026','CRM','CAF'),operation('04/12/2026','OTHER','CAF',{publishedWithoutClock:true,dutyReport:null,dutyDebrief:null}),operation('09/12/2026','ASB'),operation('14/12/2026','HSB'));
+const groundOnly={...roster(12,2025),days:[operation('05/12/2025','CRM','CAF'),operation('05/12/2025','OTHER','CAF',{publishedWithoutClock:true,dutyReport:null,dutyDebrief:null}),operation('06/12/2025','ASB'),operation('07/12/2025','HSB'),operation('08/12/2025','DO')]};
+async function pdfText(file) {
+  const task=getDocument({data:new Uint8Array(fs.readFileSync(file)),useSystemFonts:true});
+  try {
+    const doc=await task.promise, pages=[];
+    for(let i=1;i<=doc.numPages;i++){const content=await (await doc.getPage(i)).getTextContent();pages.push(content.items.map(item=>item.str||'').join(' '));}
+    return pages.join(' ').replace(/\s+/g,' ').normalize('NFC');
+  } finally { await task.destroy(); }
+}
 const summary = { id: 'synthetic-active', createdAt: '2026-11-25T10:00:00Z', crewName: active.crewName, crewId: active.crewId, base: 'BSB', rank: 'CC', year: 2026, month: 12, checksum: 'synthetic', isActive: true, alertsCount: 0, criticalAlertsCount: 0 };
 // December as first published: one more duty, on the 3rd, than what was executed.
 const published = structuredClone(active);
@@ -37,6 +49,7 @@ active.days[8] = { ...active.days[8], type: 'OTHER', pairingCode: 'DM' };
 published.days.push({ ...published.days[0], date: '01/01/2027' });
 active.days.push({ ...active.days[5], date: '01/01/2027' });
 const archive = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((month) => ({ sha256: `synthetic-${pad(month)}`, owner: 'synthetic-a', fileName: `synthetic-${pad(month)}.pdf`, size: 1, archivedAt: '2026-12-01T00:00:00Z', year: 2026, month, roster: roster(month), pdf: new ArrayBuffer(0) }));
+archive.push({ ...archive[0], sha256:'synthetic-ground-only', year:2025,month:12,roster:groundOnly });
 archive.push({ ...archive[0], sha256: 'synthetic-colleague', month: 11, roster: { ...roster(11), crewId: '11111111', crewName: 'SOMEONE ELSE' } });
 
 const types = { '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.json': 'application/json' };
@@ -55,21 +68,23 @@ try {
   browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {});
   const context = await browser.newContext({ viewport: { width: 360, height: 800 }, locale: 'pt-BR', serviceWorkers: 'block', reducedMotion: 'reduce', deviceScaleFactor: 2 });
   const posts = [];
-  let linked = false;
+  const requests = [];
+  const syntheticUser = { id:'SYNTHETIC-A', name:'SYNTHETIC OWNER', crewId:'99999999', email:'owner@example.invalid', emailVerified:true, role:'user' };
   await context.route('**/*', (route) => {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     if (!url.pathname.startsWith('/api/')) return route.continue();
+    requests.push({path:url.pathname, method:request.method()});
+    if (url.pathname === '/api/auth/me') return route.fulfill({json:{ok:true,authenticated:true,user:syntheticUser,stayAlarmLease:{serverNow:0,sessionExpiresAt:600000}}});
     if (request.method() !== 'GET') posts.push({ path: url.pathname, body: request.postDataJSON?.() });
     if (url.pathname === '/api/rosters') return route.fulfill({ json: { ok: true, rosters: [summary] } });
     if (url.pathname === '/api/rosters/active') return route.fulfill({ json: { ok: true, roster: summary, data: { roster: active, compliance: { score: 100, alerts: [] }, gym: [] } } });
     if (url.pathname === '/api/rosters/synthetic-active') return route.fulfill({ json: { ok: true, data: { roster: active, compliance: { score: 100, alerts: [] }, gym: [] } } });
-    if (url.pathname === '/api/telegram/link/status') return route.fulfill({ json: { ok: linked, linked } });
-    if (['/api/telegram/send', '/api/email/share'].includes(url.pathname)) return route.fulfill({ json: { ok: true } });
+    if (['/api/telegram/link/status', '/api/telegram/send', '/api/email/share'].includes(url.pathname)) return route.abort();
     return route.fulfill({ status: 503, json: { ok: false, items: [], enabled: false } });
   });
   await context.addInitScript(({ data, planned }) => {
-    localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', email: 'owner@example.invalid', role: 'user' }));
+    localStorage.setItem('crewcheck_auth_user', JSON.stringify({ id: 'SYNTHETIC-A', name: 'SYNTHETIC OWNER', crewId: '99999999', email: 'owner@example.invalid', role: 'user' }));
     localStorage.setItem('crewcheck_auth_token', 'synthetic-a');
     localStorage.setItem('crewcheck:first-access-tour:v1434:disabled', '1');
     localStorage.setItem('crewcheck_demo_mode_seen', '1');
@@ -111,12 +126,17 @@ try {
   await page.locator('[data-card=changes]').waitFor();
   await page.locator('[data-card=hotels]').waitFor();
   const cards = await page.locator('.cc-recap-track > article').evaluateAll((nodes) => nodes.map((node) => node.dataset.card));
-  assert.deepEqual(cards, ['total', 'milestones', 'map', 'stays', 'hotels', 'rooms', 'gyms', 'places', 'flights', 'routes', 'months', 'weekdays', 'aircraft', 'days', 'colleagues', 'records', 'absences', 'changes']);
+  assert.deepEqual(cards, ['total', 'milestones', 'map', 'operations', 'reserve', 'standby', 'operationCodes', 'stays', 'hotels', 'rooms', 'gyms', 'places', 'flights', 'routes', 'months', 'weekdays', 'aircraft', 'days', 'colleagues', 'records', 'absences', 'changes']);
   assert.match(await page.locator('[data-card=stays] li').first().innerText(), /Recife/);
   assert.match(await page.locator('[data-card=flights] li').first().innerText(), /LA3000[\s\S]*64 vezes/);
   await page.locator('[data-card=map] .cz-google-map-preview').waitFor();
   const flat = (id) => page.locator(`[data-card=${id}]`).innerText().then((value) => value.replace(/\s+/g, ' '));
   const milestones = await flat('milestones');
+  assert.match(await flat('operations'),/CAFs \(combate à fadiga\) Pelo menos 1/);
+  assert.match(await flat('reserve'),/Horas sem vínculo \(estimativa\) 4h00/);
+  assert.match(await flat('reserve'),/Com acionamento \(confirmado\) A confirmar/);
+  assert.match(await flat('reserve'),/Horas ociosas confirmadas Indisponível/);
+  assert.match(await flat('standby'),/Sem acionamento \(confirmado\) A confirmar/);
   assert.match(milestones, /Distância calculada [\d.]+ km/);
   assert.match(milestones, /voltas na Terra/);
   assert.match(milestones, /distância média Terra–Lua/);
@@ -166,7 +186,7 @@ try {
     for (let index = 0; index < cards.length; index += 1) {
       assert.equal(await page.getByLabel(`Cartão ${index + 1} de ${cards.length}`).count(), 1);
       if (cards[index] === 'milestones') await verifyCumulative();
-      if (['total', 'milestones', 'map', 'stays', 'hotels', 'rooms', 'colleagues', 'records', 'absences', 'changes'].includes(cards[index])) await page.screenshot({ path: path.join(out, `SYNTHETIC-${mode}-${pad(index)}-${cards[index]}.png`), fullPage: false });
+      if (['total', 'milestones', 'map', 'operations', 'reserve', 'standby', 'operationCodes', 'stays', 'hotels', 'rooms', 'colleagues', 'records', 'absences', 'changes'].includes(cards[index])) await page.screenshot({ path: path.join(out, `SYNTHETIC-${mode}-${pad(index)}-${cards[index]}.png`), fullPage: false });
       const overflow = await page.locator('.cc-recap-track > article').nth(index).evaluate((node) => node.scrollWidth > node.clientWidth + 1);
       assert.equal(overflow, false, `${mode} ${cards[index]}: horizontal overflow`);
       if (index < cards.length - 1) { await next.click(); await page.getByLabel(`Cartão ${index + 2} de ${cards.length}`).waitFor(); }
@@ -207,33 +227,72 @@ try {
   await page.getByRole('heading', { name: 'Meu outubro de 2026' }).waitFor();
   assert.equal(await page.locator('.cc-recap-hero strong').innerText(), '18');
   await verifyCumulative();
+  await page.getByLabel('Escolher o mês').selectOption('2025-12');
+  await page.getByRole('heading',{name:'Meu dezembro de 2025'}).waitFor();
+  assert.equal(await page.locator('.cc-recap-hero strong').innerText(),'0');
+  assert.equal(await page.locator('[data-card=milestones]').count(),0);
+  assert.equal(await page.locator('[data-card=map]').count(),0);
+  assert.match(await flat('operations'),/Datas com publicação 4\/31/);
+  assert.match(await flat('reserve'),/Horas sem vínculo \(estimativa\) 4h00/);
+  assert.equal(await page.getByRole('button',{name:'PDF',exact:true}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Baixar arte Stories'}).isDisabled(),true);
+  const privateButton=page.getByRole('button',{name:'PDF operacional privado'});
+  assert.equal(await privateButton.isDisabled(),false);
+  const [groundPdf]=await Promise.all([page.waitForEvent('download'),privateButton.click()]);
+  assert.equal(groundPdf.suggestedFilename(),'CrewCheck_Retrospectiva_2025-12_Operacional_privado.pdf');
+  const groundPath=path.join(out,'SYNTHETIC-no-flight-private.pdf');await groundPdf.saveAs(groundPath);
+  const groundText=await pdfText(groundPath);
+  assert.match(groundText,/OPERACIONAL PRIVADO/);
+  assert.match(groundText,/CAFs \(combate à fadiga\).*Pelo menos 1/);
+  assert.match(groundText,/Horas sem vínculo \(estimativa\).*4h00/);
+  assert.match(groundText,/Horas ociosas confirmadas.*Indisponível/);
+  assert.match(groundText,/Datas com publicação.*4\/31/);
   await page.getByRole('button', { name: 'Ano', exact: true }).click();
   await page.getByRole('heading', { name: 'Meu 2026' }).waitFor();
 
-  // Nothing leaves until asked, and never before Telegram is connected.
+  // Both remote destinations are blocked, even with a confirmed session.
   posts.length = 0;
+  requests.length = 0;
   const send = page.locator('.cc-recap-send');
-  await send.getByRole('button', { name: 'Telegram' }).click();
-  await page.getByText('Conecte seu Telegram para receber.').waitFor();
-  assert.equal(posts.length, 0);
-  linked = true;
-  await send.getByRole('button', { name: 'Telegram' }).click();
-  await page.getByText('Retrospectiva enviada no seu Telegram.').waitFor();
-  await send.getByRole('button', { name: 'E-mail' }).click();
-  await page.getByText('Retrospectiva enviada para owner@example.invalid.').waitFor();
-  const [telegram, email] = posts;
-  assert.deepEqual(posts.map((post) => post.path), ['/api/telegram/send', '/api/email/share']);
-  assert.match(telegram.body.text, /Onde mais pernoitei\n1\. Recife/);
-  assert.equal(email.body.to, 'owner@example.invalid');
-  assert.equal(Buffer.from(email.body.attachment.contentBase64, 'base64').subarray(0, 5).toString(), '%PDF-');
-  assert.doesNotMatch(JSON.stringify([telegram.body.text, email.body.message, email.body.html]), /COLLEAGUE|Quarto|Licença|Perdeu/);
+  assert.equal(await send.getByRole('button', { name:'Telegram' }).isDisabled(),true);
+  assert.equal(await send.getByRole('button', { name:'E-mail' }).isDisabled(),true);
+  await page.getByText('Envio direto temporariamente indisponível.', {exact:false}).waitFor();
   const [download] = await Promise.all([page.waitForEvent('download'), send.getByRole('button', { name: 'PDF' }).click()]);
   assert.equal(download.suggestedFilename(), 'CrewCheck_Retrospectiva_2026.pdf');
-  await download.saveAs(path.join(out, 'SYNTHETIC-recap.pdf'));
+  const commonPath=path.join(out,'SYNTHETIC-recap.pdf');await download.saveAs(commonPath);
+  const commonText=await pdfText(commonPath);
+  assert.doesNotMatch(commonText,/OPERACIONAL PRIVADO|CAFs \(combate à fadiga\)|Horas ociosas confirmadas|Dispensa médica/);
+  const [privateDownload]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'PDF operacional privado'}).click()]);
+  assert.equal(privateDownload.suggestedFilename(),'CrewCheck_Retrospectiva_2026_Operacional_privado.pdf');
+  const privatePath=path.join(out,'SYNTHETIC-recap-private.pdf');await privateDownload.saveAs(privatePath);
+  const privateText=await pdfText(privatePath);
+  assert.match(privateText,/OPERACIONAL PRIVADO/);
+  assert.match(privateText,/CAFs \(combate à fadiga\).*Pelo menos 1/);
+  assert.match(privateText,/Horas sem vínculo \(estimativa\).*4h00/);
+  assert.match(privateText,/Horas ociosas confirmadas.*Indisponível/);
 
+  const [png] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Baixar arte Stories' }).click()]);
+  const pngPath = path.join(out, 'SYNTHETIC-stories.png');
+  await png.saveAs(pngPath);
+  const image = fs.readFileSync(pngPath);
+  assert.equal(image.subarray(1,4).toString(), 'PNG');
+  assert.equal(image.readUInt32BE(16),1080);
+  assert.equal(image.readUInt32BE(20),1920);
+  assert.equal(posts.length, 0, 'local PDF and PNG never send the data');
+  assert.ok(requests.some(r=>r.path==='/api/auth/me'));
+  assert.deepEqual(requests.filter(r=>/telegram\/link\/status|telegram\/send|email\/share|api\/downloads/.test(r.path)),[]);
   assert.equal(await page.evaluate(() => sessionStorage.getItem('crewcheck_roster')), stored, 'the active roster is untouched');
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('crewcheck:auth-will-change'));
+    localStorage.setItem('crewcheck_auth_user', JSON.stringify({id:'SYNTHETIC-B',crewId:'88888888',role:'user'}));
+    localStorage.setItem('crewcheck_auth_token', 'synthetic-b');
+    window.dispatchEvent(new CustomEvent('crewcheck:auth-changed'));
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('.cc-recap-send button, .cc-recap-social button')].filter(button => ['PDF','Baixar arte Stories','PDF operacional privado'].includes(button.textContent.trim())).every(button => button.disabled));
+  await page.waitForFunction(()=>!document.querySelector('.cc-recap-operations'));
+  assert.deepEqual(posts.filter(post => /telegram\/send|email\/share|blob|download|retrospectiv/i.test(post.path)), [], 'no export/send after the account generation changes');
   assert.deepEqual(errors, []);
-  console.log('PASS year recap in the app: archive completes the year, cards, map, both themes, Telegram, e-mail, PDF, active roster untouched');
+  console.log('PASS year recap in the app: archive, both themes, remote sends fail closed, local common/private PDFs + PNG dimensions, no-flight period, active roster untouched, account switch denied');
 } finally {
   await browser?.close();
   server.close();
